@@ -126,11 +126,9 @@ fn main() -> ExitCode {
         } => {
             let loaded = match session::load_stored(&store, &name, &config, SystemClock.now()) {
                 Ok(loaded) => loaded,
-                Err(code) => {
-                    eprintln!(
-                        "Stored session unavailable or incompatible. Check settings or log in again."
-                    );
-                    return ExitCode::from(code);
+                Err(error) => {
+                    eprintln!("{}", error.message(&name));
+                    return ExitCode::from(error.exit_code());
                 }
             };
             let Ok(mut transport) = transport(&config) else {

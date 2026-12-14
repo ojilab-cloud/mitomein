@@ -54,9 +54,9 @@ CLI は自分の時計で `now >= expiresAt` となった記録を使いませ�
 
 `mitomein login` はまず設定・トラストアンカー・保存領域（ロック取得と既存読取の事前検査）を確認し、不備があればペアリングを始めず終了コード `2` で終わります。ペアリング確立後は排他ロック下で旧記録を読み、一時ファイルへの `0600` 書き込み、`fsync`、`rename`、ディレクトリ同期で原子的に置き換えます。書き込みや同期に失敗した場合は、自分が書いた新記録（同じ Thumbprint のもの）だけを条件付き削除し、新セッションのログアウトを一回試みて終了コード `3` を返します。置き換えに成功し、束縛の一致する旧記録があれば旧鍵でログアウトを一回試みますが、旧セッションのログアウトに失敗しても新記録は維持して終了コード `0` を返し、旧セッションが期限まで残り得る旨を標準エラーに出します。
 
-`mitomein run --session` はロックを取らずに記録を読みます（`rename` による原子置き換えのため、読み手は旧または新の全体だけを得ます）。記録が使える状態ならその鍵で申請・承認待ち・取得・子プロセス実行・失効報告を行い、ログアウトは送りません。Broker から `401`（`SessionRejected`）または Thumbprint 不一致（`SessionMismatch`）を受けた場合は条件付き削除を試み、`Session rejected. Log in again with an explicit session name.` を標準エラーへ出力します。
+`mitomein run --session` はロックを取らずに記録を読みます（`rename` による原子置き換えのため、読み手は旧または新の全体だけを得ます）。通信前の検査では、保存領域の不備、不在、破損・形式版違い、束縛不一致、期限切れによる削除、期限切れ記録の削除失敗を別々の診断文で示します。診断文には検証済みのセッション名だけを含め、パスや seed は含めません。不在なら `mitomein login --session <name>`、破損なら `mitomein logout --session <name>` 後の再ログインを案内します。記録が使える状態ならその鍵で申請・承認待ち・取得・子プロセス実行・失効報告を行い、ログアウトは送りません。Broker から `401`（`SessionRejected`）または Thumbprint 不一致（`SessionMismatch`）を受けた場合は条件付き削除を試み、`Session rejected. Log in again with an explicit session name.` を標準エラーへ出力します。
 
-`mitomein logout` は排他ロック下で記録を読み取ってローカルから削除した後にロックを外し、記録が有効かつ束縛一致の場合だけ Broker へ `POST /v1/session/logout` を一回試みます。通信失敗、応答喪失（再送の 401 だけでは前回の取り消し確認としない）、記録破損、束縛不一致のいずれで確認できなくてもローカルの記録は復元せず、終了コード `4` と `Session <name> removed. Broker logout confirmed: false. Broker session may remain until expiry.` を返します。記録がもともと存在しない場合は通信せず終了コード `3` を返します。
+`mitomein logout` は排他ロック下で記録を読み取ってローカルから削除した後にロックを外し、記録が有効かつ束縛一致の場合だけ Broker へ `POST /v1/session/logout` を一回試みます。通信失敗、応答喪失（再送の 401 だけでは前回の取り消し確認としない）、記録破損、束縛不一致のいずれで確認できなくてもローカルの記録は復元せず、終了コード `4` と `Session <name> removed. Broker logout confirmed: false. Broker session may remain until expiry.` を返します。記録がもともと存在しない場合は通信せず、`No stored session <name>.` と終了コード `3` を返します。
 
 ## 終了コード
 
@@ -65,6 +65,8 @@ CLI は自分の時計で `now >= expiresAt` となった記録を使いませ�
 | `mitomein login` | 確立と保存に成功（旧セッションのログアウト成否を問わない） | 使用法・設定・保存領域の不備（通信前） | ペアリング失敗、または確立後の保存失敗 | — | — |
 | `mitomein run --session` | — | 使用法・設定・保存領域・束縛不一致（通信前） | 使える記録がない（不在・破損・期限切れ。掃除に失敗した場合は `2`） | 既存どおり（セッション照会失敗・拒否・取得失敗など） | 子の終了コード（シグナル時は `128 + シグナル番号`）、起動・待機失敗は `5` |
 | `mitomein logout` | ローカル削除と Broker のログアウト確認に成功 | 使用法・設定・保存領域の不備（何も消さない） | 記録が存在しない（通信なし） | ローカルは削除したが Broker でのログアウトを確認できない | — |
+
+ログイン失敗時は、名前付き `login` と一回完結の `run` で同じ固定文を使います。拒否・ロック・期限切れの 401 は `Login was denied, locked, or expired.`、待機上限は `Login was not approved within the wait limit.`、未送信・応答喪失・503 は `Broker could not be reached.`、その他は `Login failed.` と表示します。Broker が区別しない拒否理由を推測せず、内部エラーの Debug 表現は出力しません。診断文の変更によって終了コードは変わりません。
 
 ## 実装と検証の現在地
 

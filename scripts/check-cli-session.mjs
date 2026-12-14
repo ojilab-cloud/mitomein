@@ -113,17 +113,22 @@ try {
   // 5. Content binding is checked before opening transport, even with a valid CA.
   const changedCa = join(scope.path, 'changed-ca.pem');
   writeFileSync(changedCa, Buffer.concat([readFileSync('fixtures/tls/ca.pem'), readFileSync('fixtures/tls/unrelated-ca.pem')]));
-  await noNetwork({ session: name, markerName: 'ca-binding', changeConfig: c => { c.trustAnchorsFile = changedCa; } }, 2);
-  await noNetwork({ session: name, markerName: 'origin-binding', changeConfig: c => { c.brokerOrigin = h.origin.replace('localhost', '127.0.0.1'); } }, 2);
+  const bindingLine = `Stored session ${name} belongs to a different Broker origin or trust anchors. Log in again with this configuration.\n`;
+  const caBinding = await noNetwork({ session: name, markerName: 'ca-binding', changeConfig: c => { c.trustAnchorsFile = changedCa; } }, 2);
+  assert.equal(caBinding.stderr, bindingLine);
+  const originBinding = await noNetwork({ session: name, markerName: 'origin-binding', changeConfig: c => { c.brokerOrigin = h.origin.replace('localhost', '127.0.0.1'); } }, 2);
+  assert.equal(originBinding.stderr, bindingLine);
 
   // 6. Unsafe permissions and absent runtime storage cannot trigger pairing.
   chmodSync(recordPath, 0o644);
   try {
-    await noNetwork({ session: name, markerName: 'unsafe-mode' }, 2);
+    const unsafe = await noNetwork({ session: name, markerName: 'unsafe-mode' }, 2);
+    assert.equal(unsafe.stderr, 'Invalid or unavailable runtime store.\n');
   } finally {
     chmodSync(recordPath, 0o600);
   }
-  await noNetwork({ command: 'login', session: name, markerName: 'no-runtime', runtimeDir: null }, 2);
+  const noRuntime = await noNetwork({ command: 'login', session: name, markerName: 'no-runtime', runtimeDir: null }, 2);
+  assert.equal(noRuntime.stderr, 'Invalid or unavailable runtime store.\n');
 
   // 7. Replacement rotates the key and revokes the previous CLI Human Session.
   const replacement = await login();
@@ -137,7 +142,10 @@ try {
   assert.equal(logout.code, 0, logout.stderr);
   assert.equal(existsSync(recordPath), false);
   assert.notEqual((await cliSession(replacement.saved.thumbprint)).revoked_at, null);
-  await noNetwork({ session: name, markerName: 'after-logout' }, 3);
+  const missing = await noNetwork({ session: name, markerName: 'after-logout' }, 3);
+  assert.equal(missing.stderr, `No stored session ${name}. Run mitomein login --session ${name}.\n`);
+  const missingLogout = await noNetwork({ command: 'logout', session: name, markerName: 'logout-again' }, 3);
+  assert.equal(missingLogout.stderr, `No stored session ${name}.\n`);
 
   // 9. Only the Broker clock advances, so local validation passes but 401 cleans up.
   const brokerScope = h.scope('broker-expiry');
@@ -163,7 +171,8 @@ try {
   writeFileSync(localPath, expiredBytes);
   assert.ok(readFileSync(localPath).subarray(0, 37).equals(localLogin.saved.bytes.subarray(0, 37)));
   assert.ok(readFileSync(localPath).subarray(45).equals(localLogin.saved.bytes.subarray(45)));
-  await noNetwork({ session: name, markerName: 'local-expired' }, 3, localScope);
+  const localExpired = await noNetwork({ session: name, markerName: 'local-expired' }, 3, localScope);
+  assert.equal(localExpired.stderr, `Stored session ${name} expired and was removed. Log in again.\n`);
   assert.equal(existsSync(localPath), false);
 
   // 11. Console denial creates neither a saved record nor a Workload Session.
@@ -171,6 +180,7 @@ try {
   const beforeDenied = await count('workload_sessions');
   const denied = await h.command(deniedScope, { command: 'login', session: name, decision: 'deny' });
   assert.equal(denied.code, 3, denied.stderr);
+  assert.ok(denied.stderr.endsWith('Login was denied, locked, or expired.\n'));
   assert.equal(existsSync(join(deniedScope.home, 'mitomein', name)), false);
   assert.equal(await count('workload_sessions'), beforeDenied);
 

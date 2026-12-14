@@ -204,6 +204,7 @@ pub(super) fn session(v: &Value) -> Result<SessionView, Error> {
             "humanSessionId",
             "humanId",
             "keyThumbprint",
+            "expiresAt",
         ],
     )?;
     Ok(SessionView {
@@ -211,6 +212,7 @@ pub(super) fn session(v: &Value) -> Result<SessionView, Error> {
         human_session_id: text(&o["humanSessionId"])?.to_owned(),
         human_id: text(&o["humanId"])?.to_owned(),
         key_thumbprint: id(&o["keyThumbprint"])?,
+        expires_at: number(&o["expiresAt"])?,
     })
 }
 pub(super) fn request(v: &Value) -> Result<RequestView, Error> {

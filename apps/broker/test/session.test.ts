@@ -13,7 +13,7 @@ afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 const origin = 'https://broker.test';
 const now = 100;
 const token = 'c'.repeat(43);
-const caller = { workloadSessionId: 'ws', humanSessionId: 'cli', humanId: 'human', keyThumbprint: 'thumb', nonce: 'nonce' };
+const caller = { workloadSessionId: 'ws', humanSessionId: 'cli', humanId: 'human', keyThumbprint: 'thumb', sessionExpiresAt: 1100, nonce: 'nonce' };
 async function fixture() {
   const db = migratedSqlite();
   databases.push(db);

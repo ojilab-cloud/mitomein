@@ -109,8 +109,20 @@ describe("signed Broker session boundary", () => {
     const response = await broker.fetch(await signed());
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual({ workloadSessionId: "ws", humanSessionId: "cli", humanId: "human", keyThumbprint: keyId });
+    expect(await response.json()).toEqual({ workloadSessionId: "ws", humanSessionId: "cli", humanId: "human", keyThumbprint: keyId, expiresAt: now + 1000 });
     expect(db.prepare("SELECT count(*) AS n FROM grants").get()!['n']).toBe(0);
+  });
+
+  it.each([
+    [now + 200, now + 900],
+    [now + 900, now + 200],
+  ])("exposes the earlier Workload or Human expiry (%s, %s)", async (workloadExpiry, humanExpiry) => {
+    const { db, dependencies } = setup();
+    db.prepare("UPDATE workload_sessions SET expires_at = ?").run(workloadExpiry);
+    db.prepare("UPDATE human_sessions SET expires_at = ?").run(humanExpiry);
+    const response = await createBroker({ ...dependencies, now: () => now }).fetch(await signed());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ expiresAt: Math.min(workloadExpiry, humanExpiry) });
   });
 
   it.each([

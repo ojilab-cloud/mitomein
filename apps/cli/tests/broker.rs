@@ -202,7 +202,7 @@ fn delivered() -> Value {
 #[test]
 fn all_operations_send_exact_signed_urls() {
     let key = SessionKey::from_seed([7; 32]);
-    let session = json!({"workloadSessionId":"ws","humanSessionId":"cli","humanId":"human","keyThumbprint":key.key_id()});
+    let session = json!({"workloadSessionId":"ws","humanSessionId":"cli","humanId":"human","keyThumbprint":key.key_id(),"expiresAt":1100});
     let (mut c, o) = client(
         &key,
         vec![
@@ -216,7 +216,9 @@ fn all_operations_send_exact_signed_urls() {
             response(200, json!({"humanSessionId":"cli"})),
         ],
     );
-    assert_eq!(c.session().unwrap().workload_session_id, "ws");
+    let current = c.session().unwrap();
+    assert_eq!(current.workload_session_id, "ws");
+    assert_eq!(current.expires_at, 1100);
     c.create_request(&Submission::parse(submission()).unwrap())
         .unwrap();
     c.get_request(&id()).unwrap();
@@ -438,7 +440,7 @@ fn errors_are_categories_and_never_echo_secrets() {
         &key,
         vec![response(
             200,
-            json!({"workloadSessionId":ID,"humanSessionId":ID,"humanId":ID,"keyThumbprint":ID}),
+            json!({"workloadSessionId":ID,"humanSessionId":ID,"humanId":ID,"keyThumbprint":ID,"expiresAt":1100}),
         )],
     );
     assert_eq!(c.session().unwrap_err(), Error::SessionMismatch);
@@ -967,6 +969,37 @@ fn login_201_strict_shapes_types_ids_and_safe_expiry() {
     }
 }
 #[test]
+fn session_expiry_is_required_and_must_be_a_safe_unsigned_integer() {
+    let key = SessionKey::from_seed([7; 32]);
+    let valid = json!({"workloadSessionId":"ws","humanSessionId":"cli","humanId":"human",
+        "keyThumbprint":key.key_id(),"expiresAt":1100});
+    for invalid in [
+        json!(null),
+        json!("1100"),
+        json!(-1),
+        json!(1.5),
+        json!(9_007_199_254_740_992u64),
+    ] {
+        let mut body = valid.clone();
+        body["expiresAt"] = invalid;
+        let (mut c, _) = client(&key, vec![response(200, body)]);
+        assert_eq!(c.session().unwrap_err(), Error::InvalidResponse);
+    }
+    let mut missing = valid.clone();
+    missing.as_object_mut().unwrap().remove("expiresAt");
+    let mut unknown = valid.clone();
+    unknown["unknown"] = json!(true);
+    for body in [missing, unknown] {
+        let (mut c, _) = client(&key, vec![response(200, body)]);
+        assert_eq!(c.session().unwrap_err(), Error::InvalidResponse);
+    }
+    let mut maximum = valid;
+    maximum["expiresAt"] = json!(9_007_199_254_740_991u64);
+    let (mut c, _) = client(&key, vec![response(200, maximum)]);
+    assert_eq!(c.session().unwrap().expires_at, 9_007_199_254_740_991);
+}
+
+#[test]
 fn login_lost_poll_reconciles_session_and_rejects_mismatch() {
     for matching in [false, true] {
         let thumbprint = if matching {
@@ -979,13 +1012,16 @@ fn login_lost_poll_reconciles_session_and_rejects_mismatch() {
             Err(TransportError::Lost),
             response(
                 200,
-                json!({"humanSessionId":ID,"workloadSessionId":ID,"humanId":ID,"keyThumbprint":thumbprint}),
+                json!({"humanSessionId":ID,"workloadSessionId":ID,"humanId":ID,"keyThumbprint":thumbprint,"expiresAt":1100}),
             ),
         ]);
         c.begin_login(LABEL).unwrap();
         let result = c.wait_for_session(60, &mut Sleeper::default());
         if matching {
-            assert!(matches!(result.unwrap(), LoginSession::Recovered(_)));
+            match result.unwrap() {
+                LoginSession::Recovered(session) => assert_eq!(session.expires_at, 1100),
+                _ => panic!("Expected recovery after response loss"),
+            }
         } else {
             assert_eq!(result.unwrap_err(), Error::SessionMismatch);
         }

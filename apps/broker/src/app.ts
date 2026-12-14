@@ -76,7 +76,7 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     { method: 'POST', pattern: '/v1/console/cli-logins/:id/decision', auth: 'cookie', handle: (request, params) => consoleCliLogin?.decision(request, params.id!) ?? problem(503) },
     { method: 'GET', pattern: '/v1/session', auth: 'signed', handle: (_request, caller) => Response.json({
       workloadSessionId: caller.workloadSessionId, humanSessionId: caller.humanSessionId,
-      humanId: caller.humanId, keyThumbprint: caller.keyThumbprint,
+      humanId: caller.humanId, keyThumbprint: caller.keyThumbprint, expiresAt: caller.sessionExpiresAt,
     }, { headers: { 'Cache-Control': 'no-store' } }) },
     { method: 'POST', pattern: '/v1/session/logout', auth: 'signed', handle: (request, caller) => session?.logout(request, caller) ?? problem(503) },
     { method: 'POST', pattern: '/v1/requests', auth: 'signed', handle: (request, caller) => requests?.create(request, caller) ?? problem(503) },

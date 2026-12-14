@@ -105,7 +105,7 @@ impl Transport for Fake {
                 }
                 response(
                     200,
-                    json!({"workloadSessionId":"ws","humanSessionId":"hs","humanId":"human","keyThumbprint":self.key_id}),
+                    json!({"workloadSessionId":"ws","humanSessionId":"hs","humanId":"human","keyThumbprint":self.key_id,"expiresAt":1100}),
                 )
             }
             "/v1/requests" => {

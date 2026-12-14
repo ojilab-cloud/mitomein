@@ -28,7 +28,7 @@ pub enum LoginSession {
         workload_session_id: Id,
         expires_at: u64,
     },
-    /// The creation reply was lost. The session endpoint has no expiry field.
+    /// The creation reply was lost; session metadata and expiry were recovered.
     Recovered(SessionView),
 }
 #[derive(Debug)]

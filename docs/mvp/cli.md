@@ -30,9 +30,9 @@
 | 終了コード | 条件 |
 | --- | --- |
 | 子の終了コード | 子プロセスが起動して終了した場合。Unix のシグナル終了は `128 + シグナル番号` |
-| `2` | 使用法・設定・申請の誤り、トラストアンカー読み込みや HTTPS 初期化の失敗（通信前に汎用メッセージを出して終了） |
+| `2` | 使用法・設定・申請の誤り（申請の乱数取得失敗を含む）、トラストアンカー読み込みや HTTPS 初期化の失敗（通信前に汎用メッセージを出して終了） |
 | `3` | ペアリング失敗（拒否、期限切れ、ロック、待機上限、乱数取得・出力・通信・TLS 失敗） |
-| `4` | 申請の結果として子を起動しなかった場合（Deny、評価失敗、承認待ち上限、取得失敗） |
+| `4` | 申請・照会の結果として子を起動しなかった場合（セッション照会失敗、Deny、評価失敗、拒否・期限切れ・取り消し、承認待ち上限、取得失敗） |
 | `5` | 子の起動または待機に失敗した場合 |
 
 ログアウトの失敗は終了コードを上書きしません。また、鍵をファイルや環境変数に保存しないため、コマンドを実行するたびに別端末の Console での承認と確認コード入力が必要です。`SessionKey::generate()` が生成した 32 バイトの seed は一回の `session::run` のメモリー内に限定し、`begin_login` で 409 を受けた場合だけ新しい鍵で一回やり直します。`LoginSession::Recovered` も確立として扱い、確立後は `flow::run` や要約出力の成否にかかわらず `BrokerClient::logout()` を一回呼んだうえで鍵を破棄します。一方で、プロセスの panic や `SIGINT`・`SIGKILL` などの強制終了時はログアウトと失効報告を行えず、セッションは期限まで残ります。`ProviderRevoker` には `NotRequested`（常に `Revocation::Unknown`）を渡すため、発行済みトークンは GitHub 側の有効期限まで使える可能性があります。
@@ -121,7 +121,7 @@ Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・�
 
 ### 実バイナリによるローカル HTTPS E2E
 
-2026-12-14（UTC）に、対象コミット `a06f7b79faa103c37ef1e4a5364104b0f50292fa` で `pnpm run test:cli:https`（`scripts/check-cli-https.mjs`）と `pnpm run check` を実行しました。環境は Linux `6.8.0-1077-azure`（x86_64）、Node.js `24.24.0`、pnpm `11.25.0`、Rust `1.99.0-nightly`（`12c36e253 2026-08-10`）、Miniflare `5.20261019.2-beta` です。なお、先に既定シェルの Node `26.12.1` で `pnpm run check` を実行した際は既存の監査テストが 5 秒の上限で時間切れとなりましたが、指定版 Node `24.24.0` での再実行ではテストや制限を変更せず全項目が成功し、39 Vitest ファイル・3,203 テスト、Rust の検査、`test:cli:workerd`、`test:cli:https`、ビルド、デプロイ dry run を通過しました。
+2026-12-14（UTC）に、対象コミット `a06f7b79faa103c37ef1e4a5364104b0f50292fa` で `pnpm run test:cli:https`（`scripts/check-cli-https.mjs`）と `pnpm run check` を実行しました。環境は Linux `6.8.0-1077-azure`（x86_64）、Node.js `24.24.0`、pnpm `11.25.0`、Rust `1.99.0-nightly`（`12c36e253 2026-08-10`）、Miniflare `5.20261019.2-beta` です。この実行では環境変数（`RUSTUP_TOOLCHAIN`）による上書きで、`rust-toolchain.toml` が指定する `1.94.0` ではなく `1.99.0-nightly` を使用しており、固定版 `1.94.0` での `pnpm run check` 全体と `test:cli:https` の通走は未検証です。なお、先に既定シェルの Node `26.12.1` で `pnpm run check` を実行した際は既存の監査テストが 5 秒の上限で時間切れとなりましたが、指定版 Node `24.24.0` での再実行ではテストや制限を変更せず全項目が成功し、39 Vitest ファイル・3,203 テスト、Rust の検査、`test:cli:workerd`、`test:cli:https`、ビルド、デプロイ dry run を通過しました。
 
 この検査では `cargo build --offline --locked -p mitomein` でビルドした実バイナリを使い、`fixtures/tls/` の試験専用 TLS 資産（公開済みの合成 CA `ca.pem`、サーバー証明書 `server.pem`、合成秘密鍵 `server-key.pem`）を使うループバック上の Node HTTPS 中継（`https://localhost:<port>`）経由で Miniflare の Broker へ接続しました。Broker には動的な `PUBLIC_ORIGIN` と現在時刻を渡し、外向き通信はメモリー内の偽 OP と偽 GitHub（合成トークンを返す）だけに限定しました。別 Cookie 保持領域を持つヘルパーが同じ試験用 CA を使って HTTPS 経由で偽 OP の Console ログインと承認・拒否を行い、CLI には Console の Cookie を渡していません。
 

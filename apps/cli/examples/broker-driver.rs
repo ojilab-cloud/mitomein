@@ -1,13 +1,15 @@
 //! Test-only JSON-lines adapter. Never use this example with real credentials.
+use mitomein::loopback::LoopbackReceiver;
 use mitomein::{
     broker::{transport::*, *},
     exec::{Credential, ProcessResult, Revocation},
     flow::{self, FlowConfig, ProviderRevoker},
     report::summarize_flow,
 };
-use mitomein_httpsig::SessionKey;
+use mitomein_httpsig::{Request, SessionKey, SigningMode};
 use serde_json::{Value, json};
 use std::io::{self, Write};
+use std::time::Duration;
 use zeroize::Zeroizing;
 
 const TOKEN: &str = "synthetic-cli-workerd-private-token";
@@ -88,6 +90,38 @@ impl ProviderRevoker for SyntheticRevoker {
         Revocation::Confirmed
     }
 }
+// Test-only malformed exchanges still use real Rust signatures and transport.
+fn exchange(key: &SessionKey, config: &Value, body: &Value) {
+    let body = body.to_string().into_bytes();
+    let url = format!("{}/v1/sessions", config["origin"].as_str().unwrap());
+    let now = config["now"].as_u64().unwrap();
+    let signed = key
+        .sign_request(
+            &Request {
+                method: "POST",
+                target_uri: &url,
+                body: Some(&body),
+                created: now,
+                expires: now + 60,
+                nonce: "synthetic-login-negative",
+            },
+            SigningMode::Hedged,
+        )
+        .unwrap();
+    let request = HttpRequest {
+        method: Method::Post,
+        url,
+        headers: vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("Content-Digest".into(), signed.content_digest.unwrap()),
+            ("Signature-Input".into(), signed.signature_input),
+            ("Signature".into(), signed.signature),
+        ],
+        body: Some(body),
+    };
+    let response = Stdio.send(&request).unwrap();
+    assert_eq!(response.status, 401);
+}
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--child") {
@@ -95,12 +129,59 @@ fn main() {
         std::fs::write(&args[2], b"executed").unwrap();
         return;
     }
-    // Published synthetic seed only. This is not a login or a seed storage mechanism.
-    let key = SessionKey::from_seed([73; 32]);
+    // Fresh OS entropy; the duplicate key is confined to this negative-test driver.
+    let mut seed = Zeroizing::new([0; 32]);
+    getrandom::fill(seed.as_mut()).unwrap();
+    let key = SessionKey::from_seed(*seed);
     emit(
         json!({"type":"ready", "publicJwk":serde_json::from_str::<Value>(&key.public_jwk()).unwrap(), "keyId":key.key_id()}),
     );
     let config = receive();
+    let receiver = LoopbackReceiver::bind(Duration::from_secs(30)).unwrap();
+    let mut login = LoginClient::new(
+        SessionKey::from_seed(*seed),
+        Stdio,
+        Time(config["now"].as_u64().unwrap()),
+        SystemEntropy,
+        BrokerConfig {
+            origin: BrokerOrigin::parse(config["origin"].as_str().unwrap()).unwrap(),
+            signature_lifetime_seconds: config["signatureLifetime"].as_u64().unwrap(),
+        },
+    )
+    .unwrap();
+    let started = login
+        .begin_login(
+            &receiver.redirect_uri().unwrap(),
+            config["challenge"].as_str().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(started.expires_at, config["now"].as_u64().unwrap() + 120);
+    emit(json!({"type":"browser", "url":started.authorization_url}));
+    let callback = receiver.wait(started.login_id.as_str()).unwrap();
+    emit(json!({"type":"callback", "loginId":started.login_id.as_str(), "code":callback.code}));
+    loop {
+        let command = receive();
+        if command["op"] == "redeem" {
+            break;
+        }
+        assert_eq!(command["op"], "invalid");
+        if command["wrongKey"] == true {
+            exchange(&SessionKey::generate().unwrap(), &config, &command["body"]);
+        } else {
+            exchange(&key, &config, &command["body"]);
+        }
+        emit(json!({"type":"invalid-result"}));
+    }
+    let session = login
+        .redeem_login(
+            &started.login_id,
+            &callback.code,
+            config["verifier"].as_str().unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(session, LoginSession::Created { .. }));
+    let key = login.into_key().unwrap();
+    emit(json!({"type":"login-result", "debug":format!("{session:?}")}));
     let mut client = BrokerClient::new(
         &key,
         Stdio,
@@ -118,6 +199,10 @@ fn main() {
         let result = match command["op"].as_str().unwrap() {
             "exit" => break,
             "session" => format!("{:?}", client.session()),
+            "invalid" => {
+                exchange(&key, &config, &command["body"]);
+                "Ok(Rejected)".to_owned()
+            }
             "create" => format!(
                 "{:?}",
                 client.create_request(&Submission::parse(command["submission"].clone()).unwrap())

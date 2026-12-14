@@ -1,4 +1,7 @@
 import { createBroker } from '../../src/app.js';
+import { createCliLoginPrototypeHandlers } from '../../src/http/cli-login.js';
+import { CliLoginStore } from '../../src/store/cli-login.js';
+import { ConsoleLoginStore } from '../../src/store/login.js';
 import { productionDependencies } from '../../src/config/env.js';
 import { githubAppConfig } from '../../src/config/github.js';
 import type { ConsoleLoginConfig } from '../../src/config/oidc.js';
@@ -34,6 +37,20 @@ export default {
       catch { return new Response(null, { status: 502 }); }
     }
     const now = await (await env.CLOCK.fetch(new Request('https://clock.test/'))).json() as number;
+    // Only this test Worker registers the experimental login routes.
+    const store = new CliLoginStore(env.DB);
+    const login = createCliLoginPrototypeHandlers({ testOnly: true, config: consoleConfig,
+      signature: { publicOrigin: consoleConfig.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
+      lifetimes: { loginLifetimeSeconds: 120, codeLifetimeSeconds: 60,
+        cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000 },
+      store, humans: new ConsoleLoginStore(env.DB), fetch: globalThis.fetch, now: () => now,
+      mayStartSession: (human, time) => store.hasActiveDelegationPermission(human, time),
+    });
+    if (url.pathname === '/v1/cli-logins') return login.create(request);
+    if (url.pathname === '/v1/cli-logins/callback') return login.callback(request);
+    const cliStart = /^\/v1\/cli-logins\/([^/]+)\/start$/.exec(url.pathname);
+    if (cliStart) return login.start(request, cliStart[1]!);
+    if (url.pathname === '/v1/sessions') return login.session(request);
     return createBroker({ database: env.DB, now: () => now,
       signature: { publicOrigin: consoleConfig.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
       limits: { approvalDurationSeconds: 120, maxGrantDurationSeconds: 300, permitMaxIssuances: 3 },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,7 +34,8 @@ try {
   const { consoleConfig } = await server.ssrLoadModule('/apps/broker/test/e2e/worker.ts');
   const { createSigner } = await server.ssrLoadModule('/apps/broker/test/support/signer.ts');
   const logoutSigner = await createSigner();
-  const op = createFakeOp(consoleConfig, now, await createOpKey('cli-op'), [`${origin}/v1/console/callback`]);
+  const op = createFakeOp(consoleConfig, now, await createOpKey('cli-op'),
+    [`${origin}/v1/console/callback`, `${origin}/v1/cli-logins/callback`]);
   op.controls.metadata = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   runtime = await startWorkerd(new URL('../apps/broker/test/e2e/worker.ts', import.meta.url), {
@@ -81,13 +82,6 @@ try {
   const db = await runtime.getD1Database('DB');
   await applyD1Migrations(db);
   await db.prepare('INSERT INTO humans VALUES (?, ?, ?)').bind('human', consoleConfig.issuer, 'stable-subject').run();
-  await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ?)").bind(now + 1000).run();
-  await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
-    .bind(JSON.stringify(ready.publicJwk), ready.keyId, now + 1000).run();
-  // A second Workload Session shares the driver's CLI Human Session; its logout
-  // must also stop the driver's already-approved acquisition.
-  await db.prepare("INSERT INTO workload_sessions VALUES ('logout-ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
-    .bind(JSON.stringify(logoutSigner.publicJwk), logoutSigner.keyId, now + 1000).run();
   const capabilities = ['contents', 'workflows'].map(name => ({ resource: 'github:repository:3', operation: `github:${name}:write` }));
   await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
     .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now + 1000).run();
@@ -95,8 +89,95 @@ try {
     .bind(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
       maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }), now + 1000).run();
   await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', ?, ?, NULL)").bind(now - 1, now + 1000).run();
-  send({ now, origin, signatureLifetime: 60 });
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  send({ now, origin, signatureLifetime: 60, verifier, challenge });
   const dispatch = (path, init = {}) => runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
+  const count = async table => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n;
+  const noIssuance = async () => {
+    assert.equal(await count('grants'), 0);
+    assert.equal(await count('issuances'), 0);
+    assert.equal(providerCalls, 0);
+  };
+  const relayLogin = async (message, expected) => {
+    assert.equal(message.type, 'http');
+    assert.equal(new URL(message.url).origin, origin);
+    const response = await runtime.dispatchFetch(message.url, { method: message.method,
+      headers: Object.fromEntries(message.headers), redirect: 'manual',
+      body: Buffer.from(message.body, 'base64url') });
+    assert.equal(response.status, expected);
+    const body = await response.text();
+    send({ status: response.status, contentType: response.headers.get('content-type'), body: Buffer.from(body).toString('base64url') });
+    return JSON.parse(body);
+  };
+  const browser = async authorizationUrl => {
+    const start = await runtime.dispatchFetch(authorizationUrl, { redirect: 'manual' });
+    assert.equal(start.status, 302);
+    const auth = await op.fetch(start.headers.get('location'));
+    assert.equal(auth.status, 302);
+    const callback = await runtime.dispatchFetch(auth.headers.get('location'), { redirect: 'manual',
+      headers: { Cookie: start.headers.get('set-cookie').split(';')[0] } });
+    assert.equal(callback.status, 302);
+    return new URL(callback.headers.get('location'));
+  };
+  assert.equal(await count('workload_sessions'), 0);
+  const beginMessage = await next();
+  const beginBody = JSON.parse(Buffer.from(beginMessage.body, 'base64url'));
+  assert.deepEqual(beginBody.publicKey, ready.publicJwk);
+  const started = await relayLogin(beginMessage, 201);
+  await noIssuance();
+  assert.equal(await count('workload_sessions'), 0);
+  const browserMessage = await next();
+  assert.equal(browserMessage.type, 'browser');
+  assert.equal(browserMessage.url, started.authorizationUrl);
+  const loopback = await browser(browserMessage.url);
+  assert.equal(loopback.origin, new URL(beginBody.redirectUri).origin);
+  const reached = await fetch(loopback, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+  assert.equal(reached.status, 200);
+  assert.equal(reached.headers.get('cache-control'), 'no-store');
+  assert.equal(reached.headers.get('referrer-policy'), 'no-referrer');
+  const loginCallback = await next();
+  assert.equal(loginCallback.type, 'callback');
+  assert.equal(loginCallback.loginId, started.loginId);
+  assert.equal(loginCallback.code, loopback.searchParams.get('code'));
+  await noIssuance();
+  assert.equal(await count('workload_sessions'), 0);
+  // Obtain a second authorized procedure's code through the fake OP, not SQL.
+  const { kty, alg, pub } = logoutSigner.publicJwk;
+  const otherBody = JSON.stringify({ publicKey: { kty, alg, pub }, redirectUri: beginBody.redirectUri, codeChallenge: challenge });
+  const otherSigned = await logoutSigner.sign(now, { method: 'POST', url: origin + '/v1/cli-logins', body: otherBody, nonce: 'other-login' });
+  otherSigned.headers.set('content-type', 'application/json');
+  const otherBegin = await dispatch('/v1/cli-logins', { method: 'POST', headers: Object.fromEntries(otherSigned.headers), body: otherBody });
+  assert.equal(otherBegin.status, 201);
+  const otherStarted = await otherBegin.json();
+  const otherCallback = await browser(otherStarted.authorizationUrl);
+  const exchangeBody = { loginId: started.loginId, code: loginCallback.code, verifier };
+  for (const invalid of [
+    { wrongKey: true, body: exchangeBody },
+    { body: { ...exchangeBody, verifier: 'x'.repeat(43) } },
+    { body: { ...exchangeBody, code: otherCallback.searchParams.get('code') } },
+  ]) {
+    send({ op: 'invalid', ...invalid });
+    await relayLogin(await next(), 401);
+    assert.equal((await next()).type, 'invalid-result');
+    assert.equal(await count('workload_sessions'), 0);
+    assert.equal(await count('human_sessions'), 0);
+    await noIssuance();
+  }
+  send({ op: 'redeem' });
+  const established = await relayLogin(await next(), 201);
+  assert.equal((await next()).type, 'login-result');
+  assert.equal(await count('workload_sessions'), 1);
+  assert.equal(await count('human_sessions'), 1);
+  const stored = await db.prepare('SELECT * FROM workload_sessions WHERE id = ?').bind(established.workloadSessionId).first();
+  assert.equal(stored.key_thumbprint, ready.keyId);
+  assert.deepEqual(JSON.parse(stored.public_key), ready.publicJwk);
+  assert.equal(await count('audit_events'), 1);
+  await noIssuance();
+  // A second Workload Session shares the driver's CLI Human Session; its logout
+  // must also stop the driver's already-approved acquisition.
+  await db.prepare("INSERT INTO workload_sessions VALUES ('logout-ws', ?, ?, ?, 'ml-dsa-65', ?, NULL)")
+    .bind(established.humanSessionId, JSON.stringify(logoutSigner.publicJwk), logoutSigner.keyId, now + 1000).run();
   const start = await dispatch('/v1/console/login');
   assert.equal(start.status, 302);
   const auth = await op.fetch(start.headers.get('location'));
@@ -119,7 +200,7 @@ try {
       body: '{}', nonce: 'logout' });
     const response = await dispatch('/v1/session/logout', { method: 'POST', headers: Object.fromEntries(signed.headers), body: '{}' });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { humanSessionId: 'cli' });
+    assert.deepEqual(await response.json(), { humanSessionId: established.humanSessionId });
   };
   let currentRequest;
   const command = async (input, options = {}) => {
@@ -159,7 +240,11 @@ try {
     }
   };
   const last = () => responses.at(-1);
-  const count = async table => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n;
+  const sessionsBeforeReplay = await count('workload_sessions');
+  await command({ op: 'invalid', body: exchangeBody });
+  assert.equal(last().status, 401);
+  assert.equal(await count('workload_sessions'), sessionsBeforeReplay);
+  await noIssuance();
   await command({ op: 'session' }, { replay: true });
   assert.equal(last().status, 200);
   const permitMarker = join(directory, 'permit');
@@ -245,7 +330,7 @@ try {
   }
   assert.equal((await dispatch('/__network-probe')).status, 502);
   assert.deepEqual(outbound, ['https://not-allowed.test/']);
-  console.log('CLI/workerd: Rust signatures, Permit execution, Console approval/rejection, cancellation, replay, lost delivery, signed logout acquisition rejection, and token non-disclosure passed (offline synthetic fixtures).');
+  console.log('CLI/workerd: fresh Rust login key, fake OP, real loopback callback, atomic session creation, wrong key/verifier/procedure and used-code rejection, no Grant or issuance at login, Rust signatures, Permit execution, Console approval/rejection, cancellation, replay, lost delivery, signed logout acquisition rejection, and token non-disclosure passed (offline synthetic fixtures).');
 } finally {
   child?.kill();
   await runtime?.dispose();

@@ -103,4 +103,4 @@ Console は CLI ログインの確認 URL に含まれる fragment を位置特�
 
 ただし、SSH 先の CLI と別端末のブラウザが物理的に近くにあることを確かめる手段はないため、攻撃者が自分の端末で開始した手続きの URL と確認コードを本人に送り、誤って入力・承認させるフィッシング（[承認誘導](../threat-model/scenarios.md#t17-承認誘導による-cli-ログイン)）は構造的に防げません。開始元情報の表示、警告文、10 分の期限によって誤承認の機会を狭めた上で、残る危険は本人が受け入れる残余リスクとして扱います。
 
-現在、Console の画面と Broker のペアリング経路は本番入口に登録済みであり、`DB`、署名、Console ログイン、CLI 有効期間の設定がすべて有効になるまで 4 経路とも 503 を返します。手続きの期限は 10 分（`CLI_LOGIN_LIFETIME_SECONDS=600`）に確定しており、CLI Human Session と Workload Session の本番有効期間や本番公開経路の配備は未決です。
+現在、Console の画面と Broker の [CLI ペアリング 4 経路](../mvp/deploy.md#3-vars-と-secrets-の準備)は本番入口に登録済みであり、`DB`、署名、Console ログイン、CLI 有効期間の設定がすべて有効になるまで 4 経路とも 503 を返します。手続きの期限は設計判断により 10 分（`CLI_LOGIN_LIFETIME_SECONDS` に `600` を指定）と決まっており、CLI Human Session と Workload Session の本番有効期間や本番公開経路の配備は未決です。

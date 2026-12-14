@@ -1,13 +1,42 @@
 //! Argument parsing without Unicode conversion of paths or child arguments.
 use std::{ffi::OsString, path::PathBuf};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionName(String);
+impl SessionName {
+    pub fn parse(value: &str) -> Result<Self, UsageError> {
+        let bytes = value.as_bytes();
+        if !(1..=32).contains(&bytes.len())
+            || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
+            || !bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        {
+            return Err(UsageError);
+        }
+        Ok(Self(value.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
     Version,
+    Login {
+        config: PathBuf,
+        session: SessionName,
+    },
+    Logout {
+        config: PathBuf,
+        session: SessionName,
+    },
     Run {
         config: PathBuf,
         request: PathBuf,
+        session: Option<SessionName>,
         program: OsString,
         args: Vec<OsString>,
     },
@@ -28,35 +57,63 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
             Command::Version
         });
     }
-    if first != "run" {
+    let run = first == "run";
+    if !run && first != "login" && first != "logout" {
         return Err(UsageError);
     }
-    let (mut config, mut request) = (None, None);
+    let (mut config, mut request, mut session) = (None, None, None);
     loop {
-        let option = args.next().ok_or(UsageError)?;
+        let Some(option) = args.next() else {
+            if run {
+                return Err(UsageError);
+            }
+            break;
+        };
         if option == "--" {
+            if !run {
+                return Err(UsageError);
+            }
             break;
         }
-        let slot = if option == "--config" {
-            &mut config
-        } else if option == "--request" {
-            &mut request
-        } else {
-            return Err(UsageError);
-        };
-        if slot.is_some() {
+        if option != "--config" && option != "--session" && !(run && option == "--request") {
             return Err(UsageError);
         }
         let value = args.next().ok_or(UsageError)?;
-        if value.is_empty() || value == "--" || value == "--config" || value == "--request" {
+        if value.is_empty() || value == "--" || value.to_str().is_some_and(|v| v.starts_with("--"))
+        {
             return Err(UsageError);
         }
-        *slot = Some(PathBuf::from(value));
+        if option == "--session" {
+            if session.is_some() {
+                return Err(UsageError);
+            }
+            session = Some(SessionName::parse(value.to_str().ok_or(UsageError)?)?);
+        } else {
+            let slot = if option == "--config" {
+                &mut config
+            } else {
+                &mut request
+            };
+            if slot.is_some() {
+                return Err(UsageError);
+            }
+            *slot = Some(PathBuf::from(value));
+        }
+    }
+    let config = config.ok_or(UsageError)?;
+    if !run {
+        let session = session.ok_or(UsageError)?;
+        return Ok(if first == "login" {
+            Command::Login { config, session }
+        } else {
+            Command::Logout { config, session }
+        });
     }
     let program = args.next().filter(|p| !p.is_empty()).ok_or(UsageError)?;
     Ok(Command::Run {
-        config: config.ok_or(UsageError)?,
+        config,
         request: request.ok_or(UsageError)?,
+        session,
         program,
         args: args.collect(),
     })

@@ -54,6 +54,7 @@ fn arguments_require_exact_options_and_separator() {
         Command::Run {
             config: "c".into(),
             request: "r".into(),
+            session: None,
             program: "sh".into(),
             args: vec!["--config".into()],
         }
@@ -79,11 +80,59 @@ fn paths_program_and_arguments_preserve_non_unicode_bytes() {
         Command::Run {
             config: raw.clone().into(),
             request: raw.clone().into(),
+            session: None,
             program: raw.clone(),
             args: vec![raw],
         }
     );
 }
+#[test]
+fn named_commands_fail_closed_before_reading_inputs() {
+    for args in [
+        vec!["login", "--config", "sensitive", "--session", "dev"],
+        vec!["logout", "--config", "sensitive", "--session", "dev"],
+        vec![
+            "run",
+            "--config",
+            "sensitive",
+            "--request",
+            "sensitive",
+            "--session",
+            "dev",
+            "--",
+            "sensitive",
+        ],
+    ] {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_mitomein"))
+            .args(args)
+            .env_remove("XDG_RUNTIME_DIR")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        assert_eq!(result.stderr, b"Named sessions are not supported yet.\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn session_name_rejects_non_unicode_bytes() {
+    use std::os::unix::ffi::OsStringExt;
+    assert!(
+        command::parse(
+            [
+                "login".into(),
+                "--config".into(),
+                "c".into(),
+                "--session".into(),
+                OsString::from_vec(vec![0xff]),
+            ]
+            .into_iter()
+        )
+        .is_err()
+    );
+}
+
 fn config() -> Value {
     json!({"brokerOrigin":"https://broker.test", "trustAnchorsFile":"/synthetic/ca.pem", "label":"test device",
         "signatureLifetimeSeconds":30, "connectTimeoutSeconds":1, "requestTimeoutSeconds":2,
@@ -249,4 +298,105 @@ fn invalid_configuration_and_requests_never_reach_transport() {
 struct NoSleep;
 impl Sleep for NoSleep {
     fn sleep(&mut self, _: u64) {}
+}
+
+#[test]
+fn named_session_commands_are_explicit_and_strict() {
+    use command::SessionName;
+    let name = SessionName::parse("dev-1").unwrap();
+    for verb in ["login", "logout"] {
+        let got = parse(&[verb, "--session", "dev-1", "--config", "c"]).unwrap();
+        let expected = if verb == "login" {
+            Command::Login {
+                config: "c".into(),
+                session: name.clone(),
+            }
+        } else {
+            Command::Logout {
+                config: "c".into(),
+                session: name.clone(),
+            }
+        };
+        assert_eq!(got, expected);
+        for tail in [
+            vec![],
+            vec!["--session"],
+            vec!["--session", "--config"],
+            vec!["--session", "dev", "--session", "other"],
+            vec!["--session", "dev", "--request", "r"],
+            vec!["--session", "dev", "--", "sh"],
+        ] {
+            let mut args = vec![verb, "--config", "c"];
+            args.extend(tail);
+            assert!(parse(&args).is_err(), "{args:?}");
+        }
+    }
+    assert_eq!(
+        parse(&[
+            "run",
+            "--config",
+            "c",
+            "--request",
+            "r",
+            "--session",
+            "dev-1",
+            "--",
+            "sh"
+        ])
+        .unwrap(),
+        Command::Run {
+            config: "c".into(),
+            request: "r".into(),
+            session: Some(name),
+            program: "sh".into(),
+            args: vec![]
+        }
+    );
+    for bad in [
+        "",
+        "-dev",
+        "Dev",
+        "a_b",
+        "../dev",
+        "a/b",
+        "é",
+        "a b",
+        "--",
+        "--unknown",
+    ] {
+        assert!(SessionName::parse(bad).is_err());
+        assert!(
+            parse(&[
+                "run",
+                "--config",
+                "c",
+                "--request",
+                "r",
+                "--session",
+                bad,
+                "--",
+                "sh"
+            ])
+            .is_err()
+        );
+    }
+    assert!(SessionName::parse(&"a".repeat(32)).is_ok());
+    assert!(SessionName::parse(&"a".repeat(33)).is_err());
+    assert!(SessionName::parse("0").is_ok());
+    assert!(
+        parse(&[
+            "run",
+            "--config",
+            "c",
+            "--request",
+            "r",
+            "--session",
+            "dev",
+            "--session",
+            "dev",
+            "--",
+            "sh"
+        ])
+        .is_err()
+    );
 }

@@ -1,11 +1,25 @@
-//! Experimental wire client only: no command, persistence, or production transport.
+//! Experimental pairing client only: no command, persistence, or production transport.
 use super::*;
+use std::time::Instant;
+use transport::Sleep;
 
-#[derive(Debug)]
 pub struct LoginStarted {
     pub login_id: Id,
-    pub authorization_url: String,
+    pub verification_url: String,
+    /// Display only. Never send this code back from the CLI.
+    pub confirmation_code: String,
     pub expires_at: u64,
+    pub poll_interval_seconds: u64,
+}
+impl std::fmt::Debug for LoginStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginStarted")
+            .field("login_id", &self.login_id)
+            .field("verification_url", &self.verification_url)
+            .field("expires_at", &self.expires_at)
+            .field("poll_interval_seconds", &self.poll_interval_seconds)
+            .finish_non_exhaustive()
+    }
 }
 #[derive(Debug)]
 pub enum LoginSession {
@@ -17,9 +31,13 @@ pub enum LoginSession {
     /// The creation reply was lost. The session endpoint has no expiry field.
     Recovered(SessionView),
 }
+#[derive(Debug)]
+pub enum LoginPoll {
+    Pending { retry_after_seconds: u64 },
+    Session(LoginSession),
+}
 
-/// Owns the new login key so a conflict or unsuccessful redemption can destroy it.
-/// No Debug implementation: login codes and PKCE verifiers are never diagnostics.
+/// Owns the new login key and destroys it on failed start or polling.
 /// A caller may restart a conflicting begin with a new key at most once.
 pub struct LoginClient<T, C, E> {
     key: Option<SessionKey>,
@@ -27,18 +45,13 @@ pub struct LoginClient<T, C, E> {
     clock: C,
     entropy: E,
     config: BrokerConfig,
-    login_id: Option<Id>,
+    pending: Option<(Id, u64, u64)>,
     finished: bool,
 }
-struct BorrowTransport<'a, T> {
-    inner: &'a mut T,
-    lost: bool,
-}
+struct BorrowTransport<'a, T>(&'a mut T);
 impl<T: Transport> Transport for BorrowTransport<'_, T> {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
-        let result = self.inner.send(request);
-        self.lost |= matches!(result, Err(TransportError::Lost));
-        result
+        self.0.send(request)
     }
 }
 struct BorrowClock<'a, C>(&'a C);
@@ -74,17 +87,14 @@ impl<T: Transport, C: Clock, E: Entropy> LoginClient<T, C, E> {
             clock,
             entropy,
             config,
-            login_id: None,
+            pending: None,
             finished: false,
         })
     }
     fn client(&mut self) -> Result<BorrowClient<'_, T, C, E>, Error> {
         Ok(BrokerClient {
             key: self.key.as_ref().ok_or(Error::SessionRejected)?,
-            transport: BorrowTransport {
-                inner: &mut self.transport,
-                lost: false,
-            },
+            transport: BorrowTransport(&mut self.transport),
             clock: BorrowClock(&self.clock),
             entropy: BorrowEntropy(&mut self.entropy),
             config: BrokerConfig {
@@ -93,18 +103,34 @@ impl<T: Transport, C: Clock, E: Entropy> LoginClient<T, C, E> {
             },
         })
     }
-    pub fn begin_login(
-        &mut self,
-        redirect_uri: &str,
-        code_challenge: &str,
-    ) -> Result<LoginStarted, Error> {
+    pub fn begin_login(&mut self, label: &str) -> Result<LoginStarted, Error> {
+        if self.key.is_none() {
+            return Err(Error::SessionRejected);
+        }
         if self.finished
-            || self.login_id.is_some()
-            || !valid_redirect(redirect_uri)
-            || Id::parse(code_challenge).is_err()
+            || self.pending.is_some()
+            || label.is_empty()
+            || label.len() > 64
+            || !label.bytes().all(|b| (0x20..=0x7e).contains(&b))
         {
             return Err(Error::Invalid);
         }
+        let result = self.begin(label);
+        match &result {
+            Ok(started) => {
+                self.pending = Some((
+                    started.login_id.clone(),
+                    started.expires_at,
+                    started.poll_interval_seconds,
+                ))
+            }
+            Err(_) => {
+                self.key.take();
+            }
+        }
+        result
+    }
+    fn begin(&mut self, label: &str) -> Result<LoginStarted, Error> {
         let public: Value = serde_json::from_str(
             &self
                 .key
@@ -113,78 +139,84 @@ impl<T: Transport, C: Clock, E: Entropy> LoginClient<T, C, E> {
                 .public_jwk(),
         )
         .map_err(|_| Error::Signing)?;
-        let body =
-            json!({"publicKey":public,"redirectUri":redirect_uri,"codeChallenge":code_challenge})
-                .to_string()
-                .into_bytes();
+        let body = json!({"publicKey":public,"label":label})
+            .to_string()
+            .into_bytes();
         let response = self
             .client()?
             .send(Method::Post, "/v1/cli-logins", Some(body))?;
-        if response.status == 409 {
-            self.key.take();
-            return Err(Error::Conflict);
-        }
         let started = wire::login_started(&wire::success(&response, 201)?, &self.config.origin)?;
-        self.login_id = Some(started.login_id.clone());
+        if started.expires_at <= self.clock.now() {
+            return Err(Error::InvalidResponse);
+        }
         Ok(started)
     }
-    pub fn redeem_login(
+    /// A mandatory local wait bound also counts requested sleeps, so a no-op
+    /// injected sleeper or a backwards clock cannot produce an unbounded loop.
+    pub fn wait_for_session(
         &mut self,
-        login_id: &Id,
-        code: &str,
-        verifier: &str,
+        wait_seconds: u64,
+        sleep: &mut impl Sleep,
     ) -> Result<LoginSession, Error> {
-        if self.login_id.as_ref() != Some(login_id)
-            || Id::parse(code).is_err()
-            || !(43..=128).contains(&verifier.len())
-            || !verifier
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
-        {
-            return Err(Error::Invalid);
-        }
-        let result = self.redeem(login_id, code, verifier);
+        let result = self.wait(wait_seconds, sleep);
+        self.pending.take();
         self.finished = true;
-        self.login_id.take();
         if result.is_err() {
             self.key.take();
         }
         result
     }
-    fn redeem(&mut self, login_id: &Id, code: &str, verifier: &str) -> Result<LoginSession, Error> {
-        let body = json!({"loginId":login_id.as_str(),"code":code,"verifier":verifier})
-            .to_string()
-            .into_bytes();
+    fn wait(&mut self, wait_seconds: u64, sleep: &mut impl Sleep) -> Result<LoginSession, Error> {
+        let (id, expires, interval) = self.pending.clone().ok_or(Error::Invalid)?;
+        let initial = self.clock.now();
+        let limit = wait_seconds.min(expires.saturating_sub(initial));
+        let start = Instant::now();
+        let mut slept = 0u64;
+        let elapsed = |slept: u64, now: u64| {
+            slept
+                .max(now.saturating_sub(initial))
+                .max(start.elapsed().as_secs())
+        };
+        loop {
+            if elapsed(slept, self.clock.now()) >= limit || self.clock.now() >= expires {
+                return Err(Error::WaitLimit);
+            }
+            let poll = self.poll(&id)?;
+            if elapsed(slept, self.clock.now()) >= limit || self.clock.now() >= expires {
+                return Err(Error::WaitLimit);
+            }
+            match poll {
+                LoginPoll::Session(session) => return Ok(session),
+                LoginPoll::Pending {
+                    retry_after_seconds,
+                } => {
+                    let remaining = limit.saturating_sub(elapsed(slept, self.clock.now()));
+                    let delay = interval.max(retry_after_seconds).min(remaining);
+                    sleep.sleep(delay);
+                    slept += delay;
+                }
+            }
+        }
+    }
+    fn poll(&mut self, id: &Id) -> Result<LoginPoll, Error> {
         let mut client = self.client()?;
-        let response = client.send(Method::Post, "/v1/sessions", Some(body));
-        let result = response.and_then(|r| wire::login_session(&wire::success(&r, 201)?));
-        // A lost first exchange can be followed by 401, NotSent, or another failure.
-        // Only a matching, authenticated session read resolves this ambiguity.
-        if result.is_err() && client.transport.lost {
-            client.session().map(LoginSession::Recovered)
-        } else {
-            result
+        // Do not let generic transport retries bypass the pairing poll interval.
+        let response = client.send_with_attempts(
+            Method::Post,
+            &format!("/v1/cli-logins/{}/session", id.as_str()),
+            Some(b"{}".to_vec()),
+            1,
+        );
+        match response {
+            Err(Error::Lost) => client
+                .session()
+                .map(|s| LoginPoll::Session(LoginSession::Recovered(s))),
+            Err(error) => Err(error),
+            Ok(response) => wire::login_poll(&response),
         }
     }
     /// Transfers the surviving key to the caller; None means it was discarded.
     pub fn into_key(self) -> Option<SessionKey> {
         self.key
     }
-}
-fn valid_redirect(value: &str) -> bool {
-    let Some(authority) = value
-        .strip_prefix("http://")
-        .and_then(|s| s.strip_suffix("/callback"))
-    else {
-        return false;
-    };
-    let port = authority
-        .strip_prefix("127.0.0.1:")
-        .or_else(|| authority.strip_prefix("[::1]:"));
-    port.is_some_and(|p| {
-        !p.is_empty()
-            && !p.starts_with('0')
-            && p.bytes().all(|b| b.is_ascii_digit())
-            && p.parse::<u16>().is_ok_and(|p| p != 0)
-    })
 }

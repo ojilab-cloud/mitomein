@@ -72,6 +72,7 @@ fn response(status: u16, value: Value) -> Result<HttpResponse, TransportError> {
     Ok(HttpResponse {
         status,
         content_type: Some("application/json".into()),
+        retry_after_seconds: None,
         body: Zeroizing::new(value.to_string().into_bytes()),
     })
 }
@@ -79,6 +80,7 @@ fn problem(status: u16) -> Result<HttpResponse, TransportError> {
     Ok(HttpResponse {
         status,
         content_type: Some("application/problem+json".into()),
+        retry_after_seconds: None,
         body: Zeroizing::new(BODY.as_bytes().to_vec()),
     })
 }

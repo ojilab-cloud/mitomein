@@ -121,23 +121,66 @@ pub(super) fn validate_submission(v: &Value) -> Result<(), Error> {
     validate(v).map_err(|_| Error::Invalid)
 }
 pub(super) fn login_started(v: &Value, origin: &BrokerOrigin) -> Result<LoginStarted, Error> {
-    let o = exact(v, &["loginId", "authorizationUrl", "expiresAt"])?;
+    let o = exact(
+        v,
+        &[
+            "loginId",
+            "verificationUrl",
+            "confirmationCode",
+            "expiresAt",
+            "pollIntervalSeconds",
+        ],
+    )?;
     let login_id = id(&o["loginId"])?;
-    let authorization_url = text(&o["authorizationUrl"])?;
-    if authorization_url
-        != format!(
-            "{}/v1/cli-logins/{}/start",
-            origin.as_str(),
-            login_id.as_str()
-        )
+    let verification_url = text(&o["verificationUrl"])?;
+    let code = text(&o["confirmationCode"])?;
+    // The code is eight Crockford symbols; tolerate the display separator on
+    // the wire and always return the grouped form for the terminal.
+    let symbols = if code.len() == 9 && code.as_bytes()[4] == b'-' {
+        format!("{}{}", &code[..4], &code[5..])
+    } else {
+        code.to_owned()
+    };
+    let poll_interval_seconds = number(&o["pollIntervalSeconds"])?;
+    if verification_url != format!("{}/#cli-login={}", origin.as_str(), login_id.as_str())
+        || symbols.len() != 8
+        || !symbols
+            .bytes()
+            .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))
+        || poll_interval_seconds == 0
     {
         return Err(Error::InvalidResponse);
     }
     Ok(LoginStarted {
         login_id,
-        authorization_url: authorization_url.to_owned(),
+        verification_url: verification_url.to_owned(),
+        confirmation_code: format!("{}-{}", &symbols[..4], &symbols[4..]),
         expires_at: number(&o["expiresAt"])?,
+        poll_interval_seconds,
     })
+}
+pub(super) fn login_poll(response: &HttpResponse) -> Result<LoginPoll, Error> {
+    if response.status == 429 {
+        let retry = response
+            .retry_after_seconds
+            .filter(|s| *s > 0 && *s <= SAFE_INTEGER)
+            .ok_or(Error::InvalidResponse)?;
+        return Ok(LoginPoll::Pending {
+            retry_after_seconds: retry,
+        });
+    }
+    if response.status == 202 {
+        let v = success(response, 202)?;
+        let o = exact(&v, &["status", "retryAfterSeconds"])?;
+        let retry = number(&o["retryAfterSeconds"])?;
+        if text(&o["status"])? != "pending" || retry == 0 {
+            return Err(Error::InvalidResponse);
+        }
+        return Ok(LoginPoll::Pending {
+            retry_after_seconds: retry,
+        });
+    }
+    login_session(&success(response, 201)?).map(LoginPoll::Session)
 }
 pub(super) fn login_session(v: &Value) -> Result<LoginSession, Error> {
     let o = exact(v, &["humanSessionId", "workloadSessionId", "expiresAt"])?;

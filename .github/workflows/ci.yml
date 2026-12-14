@@ -30,5 +30,7 @@ jobs:
           corepack enable pnpm
           pnpm install --frozen-lockfile --ignore-scripts
           rustup show active-toolchain
+          # Offline boundary checks need the locked registry metadata and crates first.
+          cargo fetch --locked
       - name: Verify boundaries, types, behavior and Cloudflare build
         run: pnpm run check

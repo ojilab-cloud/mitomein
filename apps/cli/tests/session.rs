@@ -49,6 +49,7 @@ fn response(status: u16, v: Value) -> Result<HttpResponse, TransportError> {
         body: Zeroizing::new(v.to_string().into_bytes()),
     })
 }
+type RequestHook = Box<dyn FnMut(&str)>;
 #[derive(Default)]
 struct Fake {
     calls: Vec<String>,
@@ -66,11 +67,17 @@ struct Fake {
     request_failed: bool,
     session_failed: bool,
     start_error: Option<TransportError>,
+    signed_keys: Vec<(String, String)>,
+    hook: Option<RequestHook>,
+    mismatch: bool,
 }
 impl Transport for Fake {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         let path = request.url.strip_prefix(ORIGIN).unwrap();
         self.calls.push(path.into());
+        if let Some(hook) = &mut self.hook {
+            hook(path);
+        }
         let input = &request
             .headers
             .iter()
@@ -84,6 +91,7 @@ impl Transport for Fake {
             .split('"')
             .next()
             .unwrap();
+        self.signed_keys.push((path.into(), key_id.into()));
         match path {
             "/v1/cli-logins" => {
                 self.keys.push(key_id.into());
@@ -121,7 +129,7 @@ impl Transport for Fake {
                 }
                 response(
                     200,
-                    json!({"workloadSessionId":ID,"humanSessionId":ID,"humanId":ID,"keyThumbprint":key_id}),
+                    json!({"workloadSessionId":ID,"humanSessionId":ID,"humanId":ID,"keyThumbprint":if self.mismatch { ID } else { key_id },"expiresAt":1100}),
                 )
             }
             "/v1/requests" => {
@@ -202,6 +210,446 @@ fn logout_count(fake: &Fake) -> usize {
         .iter()
         .filter(|p| *p == "/v1/session/logout")
         .count()
+}
+struct StoreFixture(std::path::PathBuf);
+impl StoreFixture {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "mitomein-wiring-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Self(path)
+    }
+    fn open(&self) -> mitomein::runtime_store::RuntimeStore {
+        mitomein::runtime_store::RuntimeStore::open(&self.0).unwrap()
+    }
+}
+impl Drop for StoreFixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+fn name() -> mitomein::command::SessionName {
+    mitomein::command::SessionName::parse("test").unwrap()
+}
+fn record(seed: u8, expires: u64, cfg: &RunConfig) -> mitomein::stored_session::SessionRecord {
+    let key = mitomein_httpsig::SessionKey::from_seed([seed; 32]);
+    mitomein::stored_session::SessionRecord::new(
+        Zeroizing::new([seed; 32]),
+        mitomein::stored_session::Binding::new(cfg.broker_origin.clone(), &cfg.trust_anchors)
+            .unwrap(),
+        expires,
+        Id::parse(&key.key_id()).unwrap(),
+        ID.into(),
+        ID.into(),
+    )
+    .unwrap()
+}
+fn named_login(
+    store: &mitomein::runtime_store::RuntimeStore,
+    fake: &mut Fake,
+    cfg: &RunConfig,
+) -> ExitCode {
+    session::login(
+        store,
+        &name(),
+        fake,
+        &Time,
+        &mut Random(0),
+        &mut NoSleep::default(),
+        cfg,
+        &mut vec![],
+    )
+}
+fn named_run(store: &mitomein::runtime_store::RuntimeStore, fake: &mut Fake) -> (ExitCode, String) {
+    let cfg = config();
+    let loaded = match session::load_stored(store, &name(), &cfg, 100) {
+        Ok(loaded) => loaded,
+        Err(code) => return (ExitCode::from(code), String::new()),
+    };
+    let mut out = vec![];
+    let code = session::run_stored(
+        loaded,
+        store,
+        &name(),
+        fake,
+        &Time,
+        &mut Random(0),
+        &mut NoSleep::default(),
+        &cfg,
+        &submission(),
+        "/bin/true",
+        Vec::<OsString>::new(),
+        &mut out,
+    );
+    (code, String::from_utf8(out).unwrap())
+}
+#[test]
+fn one_shot_never_touches_existing_runtime_record_or_requires_runtime_env() {
+    use std::os::unix::fs::MetadataExt;
+    const CHILD: &str = "MITOMEIN_ONE_SHOT_WITH_RECORD";
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!(
+            run(&mut Fake::default(), "/bin/true", vec![]).0,
+            ExitCode::SUCCESS
+        );
+        return;
+    }
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    let bytes = record(9, 300, &config()).encode();
+    store.lock("test").unwrap().replace(&bytes).unwrap();
+    let path = fixture.0.join("mitomein/test");
+    let inode = std::fs::metadata(&path).unwrap().ino();
+    for with_runtime in [true, false] {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "one_shot_never_touches_existing_runtime_record_or_requires_runtime_env",
+            ])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env(CHILD, "1");
+        if with_runtime {
+            command.env("XDG_RUNTIME_DIR", &fixture.0);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), *bytes);
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+    }
+}
+
+#[test]
+fn failed_pairing_retains_old_record_and_failed_old_logout_keeps_new_record() {
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    let old = record(3, 300, &config()).encode();
+    store.lock("test").unwrap().replace(&old).unwrap();
+    let mut fake = Fake {
+        rejected: true,
+        ..Fake::default()
+    };
+    assert_eq!(named_login(&store, &mut fake, &config()), ExitCode::from(3));
+    assert_eq!(
+        store.read("test").unwrap().unwrap().as_bytes(),
+        old.as_slice()
+    );
+    let mut fake = Fake {
+        logout_failed: true,
+        ..Fake::default()
+    };
+    assert_eq!(named_login(&store, &mut fake, &config()), ExitCode::SUCCESS);
+    assert_eq!(logout_count(&fake), 1);
+    assert_ne!(
+        store.read("test").unwrap().unwrap().as_bytes(),
+        old.as_slice()
+    );
+}
+
+#[test]
+fn logout_transport_creation_failure_still_discards_local_record() {
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    store
+        .lock("test")
+        .unwrap()
+        .replace(&record(3, 300, &config()).encode())
+        .unwrap();
+    assert_eq!(
+        session::logout::<Fake, _, _>(
+            &store,
+            &name(),
+            &config(),
+            || Err(()),
+            &Time,
+            &mut Random(0),
+            &mut vec![]
+        ),
+        ExitCode::from(4)
+    );
+    assert!(store.read("test").unwrap().is_none());
+}
+
+#[test]
+fn named_login_created_recovered_fresh_keys_and_replacement() {
+    for recover in [false, true] {
+        let fixture = StoreFixture::new();
+        let store = fixture.open();
+        let mut fake = Fake {
+            recover,
+            ..Fake::default()
+        };
+        assert_eq!(named_login(&store, &mut fake, &config()), ExitCode::SUCCESS);
+        let bytes = store.read("test").unwrap().unwrap();
+        let first = mitomein::stored_session::SessionRecord::decode(bytes.as_bytes()).unwrap();
+        assert_eq!(first.expires_at(), if recover { 1100 } else { 300 });
+        assert_eq!(first.key_thumbprint().as_str(), fake.keys[0]);
+        assert_eq!(logout_count(&fake), 0);
+        assert_eq!(named_login(&store, &mut fake, &config()), ExitCode::SUCCESS);
+        assert_ne!(fake.keys[0], fake.keys[1]);
+        assert_eq!(logout_count(&fake), 1);
+        assert_eq!(
+            fake.signed_keys.last().unwrap().1,
+            first.key_thumbprint().as_str()
+        );
+    }
+}
+#[test]
+fn named_login_preflight_and_post_pairing_storage_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    let path = fixture.0.join("mitomein/test");
+    std::fs::write(&path, b"unsafe").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut fake = Fake::default();
+    assert_eq!(named_login(&store, &mut fake, &config()), ExitCode::from(2));
+    assert!(fake.calls.is_empty());
+    std::fs::remove_file(&path).unwrap();
+    fake.hook = Some(Box::new(move |p| {
+        if p.ends_with("/session") {
+            std::fs::write(&path, b"unsafe").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }));
+    assert_eq!(named_login(&store, &mut fake, &config()), ExitCode::from(3));
+    assert_eq!(logout_count(&fake), 1);
+    assert_eq!(fake.signed_keys.last().unwrap().1, fake.keys[0]);
+}
+#[test]
+fn replacement_does_not_send_an_old_key_to_a_different_binding() {
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    let mut other = config();
+    other.trust_anchors = b"different PEM".to_vec();
+    store
+        .lock("test")
+        .unwrap()
+        .replace(&record(5, 300, &other).encode())
+        .unwrap();
+    let mut fake = Fake::default();
+    assert_eq!(named_login(&store, &mut fake, &config()), ExitCode::SUCCESS);
+    assert_eq!(logout_count(&fake), 0);
+}
+#[test]
+fn stored_run_uses_only_record_key_without_pairing_or_logout() {
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    let record = record(7, 300, &config());
+    let key = record.key_thumbprint().as_str().to_owned();
+    store
+        .lock("test")
+        .unwrap()
+        .replace(&record.encode())
+        .unwrap();
+    for _ in 0..2 {
+        let mut fake = Fake::default();
+        let (code, out) = named_run(&store, &mut fake);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(fake.keys.is_empty());
+        assert_eq!(logout_count(&fake), 0);
+        assert!(fake.signed_keys.iter().all(|(_, k)| *k == key));
+        assert!(!out.contains(CODE));
+        assert!(!out.contains(TOKEN));
+        assert!(!out.contains("ログアウトした"));
+        assert!(out.contains("Session test remains until 300"));
+    }
+}
+#[test]
+fn stored_run_missing_corrupt_expired_and_binding_mismatch_never_send() {
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    let mut fake = Fake::default();
+    assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(3));
+    store.lock("test").unwrap().replace(b"broken").unwrap();
+    assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(3));
+    assert!(store.read("test").unwrap().is_some());
+    store
+        .lock("test")
+        .unwrap()
+        .replace(&record(8, 100, &config()).encode())
+        .unwrap();
+    assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(3));
+    assert!(store.read("test").unwrap().is_none());
+    for origin in [false, true] {
+        let mut cfg = config();
+        if origin {
+            cfg.broker_origin = BrokerOrigin::parse("https://other.test").unwrap();
+        } else {
+            cfg.trust_anchors = b"changed".to_vec();
+        }
+        store
+            .lock("test")
+            .unwrap()
+            .replace(&record(8, 300, &cfg).encode())
+            .unwrap();
+        assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(2));
+    }
+    assert!(fake.calls.is_empty());
+}
+#[test]
+fn rejection_cleanup_keeps_a_concurrent_replacement_even_with_same_session_id() {
+    for replace in [false, true] {
+        let fixture = StoreFixture::new();
+        let store = fixture.open();
+        store
+            .lock("test")
+            .unwrap()
+            .replace(&record(8, 300, &config()).encode())
+            .unwrap();
+        let mut fake = Fake {
+            session_failed: true,
+            ..Fake::default()
+        };
+        if replace {
+            let concurrent = fixture.open();
+            fake.hook = Some(Box::new(move |p| {
+                if p == "/v1/session" {
+                    concurrent
+                        .lock("test")
+                        .unwrap()
+                        .replace(&record(9, 400, &config()).encode())
+                        .unwrap();
+                }
+            }));
+        }
+        let (code, out) = named_run(&store, &mut fake);
+        assert_eq!(code, ExitCode::from(4));
+        assert!(out.contains("Log in again"));
+        assert_eq!(store.read("test").unwrap().is_some(), replace);
+        assert!(fake.keys.is_empty());
+        assert_eq!(logout_count(&fake), 0);
+    }
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    store
+        .lock("test")
+        .unwrap()
+        .replace(&record(8, 300, &config()).encode())
+        .unwrap();
+    assert_eq!(
+        named_run(
+            &store,
+            &mut Fake {
+                mismatch: true,
+                ..Fake::default()
+            }
+        )
+        .0,
+        ExitCode::from(4)
+    );
+    assert!(store.read("test").unwrap().is_none());
+}
+#[test]
+fn logout_removes_before_sending_and_never_restores_after_failure() {
+    for fail in [false, true] {
+        let fixture = StoreFixture::new();
+        let store = fixture.open();
+        store
+            .lock("test")
+            .unwrap()
+            .replace(&record(8, 300, &config()).encode())
+            .unwrap();
+        let observe = fixture.open();
+        let fake = Fake {
+            logout_failed: fail,
+            hook: Some(Box::new(move |_| {
+                assert!(observe.read("test").unwrap().is_none());
+            })),
+            ..Fake::default()
+        };
+        let code = session::logout(
+            &store,
+            &name(),
+            &config(),
+            || Ok(fake),
+            &Time,
+            &mut Random(0),
+            &mut vec![],
+        );
+        assert_eq!(code, ExitCode::from(if fail { 4 } else { 0 }));
+        assert!(store.read("test").unwrap().is_none());
+        assert_eq!(
+            session::logout::<Fake, _, _>(
+                &store,
+                &name(),
+                &config(),
+                || panic!("no network"),
+                &Time,
+                &mut Random(0),
+                &mut vec![]
+            ),
+            ExitCode::from(3)
+        );
+    }
+}
+#[test]
+fn logout_discards_corruption_and_incompatible_binding_without_transport() {
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    let mut cfg = config();
+    cfg.trust_anchors = b"other".to_vec();
+    for bytes in [
+        Zeroizing::new(b"broken".to_vec()),
+        record(8, 300, &cfg).encode(),
+    ] {
+        store.lock("test").unwrap().replace(&bytes).unwrap();
+        assert_eq!(
+            session::logout::<Fake, _, _>(
+                &store,
+                &name(),
+                &config(),
+                || panic!("no transport"),
+                &Time,
+                &mut Random(0),
+                &mut vec![]
+            ),
+            ExitCode::from(4)
+        );
+        assert!(store.read("test").unwrap().is_none());
+    }
+}
+#[test]
+fn concurrent_readers_always_decode_complete_replacements() {
+    let fixture = StoreFixture::new();
+    let store = fixture.open();
+    store
+        .lock("test")
+        .unwrap()
+        .replace(&record(8, 300, &config()).encode())
+        .unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                for _ in 0..30 {
+                    let bytes = store.read("test").unwrap().unwrap();
+                    assert!(
+                        mitomein::stored_session::SessionRecord::decode(bytes.as_bytes()).is_ok()
+                    );
+                }
+            });
+        }
+        scope.spawn(|| {
+            for i in 0..30 {
+                store
+                    .lock("test")
+                    .unwrap()
+                    .replace(&record(i, 300, &config()).encode())
+                    .unwrap();
+            }
+        });
+    });
 }
 #[test]
 fn executes_reports_unknown_and_logs_out_in_order() {

@@ -9,7 +9,7 @@ import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
-const caller: VerifiedCaller = { workloadSessionId: 'ws', humanSessionId: 'cli', humanId: 'human', keyThumbprint: 'thumb', nonce: 'nonce' };
+const caller: VerifiedCaller = { workloadSessionId: 'ws', humanSessionId: 'cli', humanId: 'human', keyThumbprint: 'thumb', sessionExpiresAt: 1100, nonce: 'nonce' };
 const other = { ...caller, workloadSessionId: 'ws2', humanSessionId: 'cli2' };
 const now = 100;
 const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' as const } };

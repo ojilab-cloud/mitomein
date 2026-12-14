@@ -57,7 +57,7 @@ async function fixture(resolved: ResolvedScope, options: { longIds?: boolean; no
   const producer = createRequestHandlers({ database, now, resolveGithubScope: async () => ({ status: 'verified', value: resolved }),
     limits: { approvalDurationSeconds: 30, maxGrantDurationSeconds: 40, permitMaxIssuances: 3 } });
   const console = createConsoleRequestHandlers({ database, consoleOrigin: origin, now });
-  const caller: VerifiedCaller = { workloadSessionId: workload, humanId: human, humanSessionId: 'cli', keyThumbprint: 'thumb', nonce: 'nonce' };
+  const caller: VerifiedCaller = { workloadSessionId: workload, humanId: human, humanSessionId: 'cli', keyThumbprint: 'thumb', sessionExpiresAt: 1100, nonce: 'nonce' };
   const submission = { idempotencyKey: 'key', intent: 'test intent', environment: 'test environment', github: resolved, grantDurationSeconds: 40 };
   async function create(body = submission) {
     const response = await producer.create(new Request(`${origin}/v1/requests`, {

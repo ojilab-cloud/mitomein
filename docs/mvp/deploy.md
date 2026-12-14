@@ -19,7 +19,7 @@
 | GitHub App と秘密鍵、対象解決で信頼する根拠、失効の担当 | [GitHub での委譲](github.md)、[Credential の管理](../design/credentials.md) |
 | 監査記録・開始元 IP と国の保存期間、期限切れ CLI ログイン手続きの掃除、改変対策と復旧時の扱い | [運用](README.md#実装前に詰める判断)、[保存層](../design/storage.md) |
 
-Broker への CLI ペアリング経路は登録済みですが、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）と CLI 用の 3 つの有効期間など必須設定群が揃うまでは 4 経路とも 503 を返します。単独の `mitomein login`、seed の保持方式、管理手段、GitHub の対象解決には未接続の部分が残ります。デプロイ完了と [MVP の完了](acceptance.md)は別に判定します。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補いません。
+Broker への CLI ペアリング経路は登録済みですが、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）と CLI 用の 3 つの有効期間など必須設定群が揃うまでは 4 経路とも 503 を返します。CLI 側の単独 `mitomein login` と `$XDG_RUNTIME_DIR/mitomein` への seed 保存は実装・オフライン検証済みですが、同一 UID からの読み取り受け入れ可否と本番有効期間の判断、管理手段、GitHub の対象解決には未決・未接続の部分が残ります。デプロイ完了と [MVP の完了](acceptance.md)は別に判定します。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補いません。
 
 ## 1. D1 の作成とバインディング
 

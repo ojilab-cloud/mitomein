@@ -117,7 +117,7 @@ describe('production-routed remote CLI pairing', () => {
     const current = await f.broker.fetch(await signed('/v1/session', undefined));
     expect(current.status).toBe(200);
     expect(await current.json()).toEqual({ workloadSessionId: session.workloadSessionId, humanSessionId: session.humanSessionId,
-      humanId: 'human', keyThumbprint: keys[0]!.thumbprint });
+      humanId: 'human', keyThumbprint: keys[0]!.thumbprint, expiresAt: session.expiresAt });
   });
 
   it('rejects substituted keys, missing signatures and tampered bodies', async () => {

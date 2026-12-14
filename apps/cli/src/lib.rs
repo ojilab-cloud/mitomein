@@ -5,4 +5,7 @@ pub mod config;
 pub mod exec;
 pub mod flow;
 pub mod report;
+#[cfg(target_os = "linux")]
+pub mod runtime_store;
 pub mod session;
+pub mod stored_session;

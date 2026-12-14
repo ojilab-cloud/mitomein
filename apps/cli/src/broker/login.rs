@@ -183,6 +183,7 @@ fn valid_redirect(value: &str) -> bool {
         .or_else(|| authority.strip_prefix("[::1]:"));
     port.is_some_and(|p| {
         !p.is_empty()
+            && !p.starts_with('0')
             && p.bytes().all(|b| b.is_ascii_digit())
             && p.parse::<u16>().is_ok_and(|p| p != 0)
     })

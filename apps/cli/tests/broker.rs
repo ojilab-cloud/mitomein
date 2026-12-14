@@ -719,6 +719,8 @@ fn login_validates_inputs_without_sending() {
         "http://localhost:10/callback",
         "http://127.0.0.1:0/callback",
         "http://127.0.0.1:65536/callback",
+        "http://127.0.0.1:080/callback",
+        "http://[::1]:0080/callback",
         "http://127.0.0.1:10/other",
         "http://127.0.0.1:10/callback?x=1",
         "http://127.0.0.1:10/callback#x",
@@ -849,6 +851,39 @@ fn login_rejection_without_loss_does_not_probe_and_recovery_failure_discards_key
             Error::SessionRejected
         );
         assert_eq!(observed.borrow().paths.len(), if loss { 4 } else { 2 });
+        assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn login_not_sent_is_not_a_lost_response() {
+    for rejected in [false, true] {
+        let final_attempt = if rejected {
+            problem(401)
+        } else {
+            Err(TransportError::NotSent)
+        };
+        let (mut c, observed) = login_client(vec![
+            response(201, login_started()),
+            Err(TransportError::NotSent),
+            final_attempt,
+        ]);
+        c.begin_login(REDIRECT, ID).unwrap();
+        assert_eq!(
+            c.redeem_login(&id(), CODE, VERIFIER).unwrap_err(),
+            if rejected {
+                Error::SessionRejected
+            } else {
+                Error::NotSent
+            }
+        );
+        assert_eq!(
+            observed.borrow().paths,
+            [
+                format!("{ORIGIN}/v1/cli-logins"),
+                format!("{ORIGIN}/v1/sessions"),
+                format!("{ORIGIN}/v1/sessions"),
+            ]
+        );
         assert!(c.into_key().is_none());
     }
 }

@@ -1,81 +1,85 @@
 import type { StoreDatabase } from './index.js';
 
 export interface CliLogin {
-  id: string;
-  keyThumbprint: string;
-  publicKey: string;
-  redirectUri: string;
-  cliChallenge: string;
-  expiresAt: number;
-  humanId?: string | null;
+  id: string; keyThumbprint: string; publicKey: string; label: string;
+  initiatorIp: string | null; initiatorCountry: string | null; createdAt: number; expiresAt: number;
+  confirmationHash: string; failedAttempts: number; lockedAt: number | null; deniedAt: number | null;
+  approvedAt: number | null; consumedAt: number | null; lastPolledAt: number | null;
+  humanId: string | null;
 }
+// Operational limits bound guessing and polling within each short-lived procedure.
+export const MAX_CONFIRMATION_ATTEMPTS = 5;
+export const POLL_INTERVAL_SECONDS = 5;
+const pending = 'approved_at IS NULL AND denied_at IS NULL AND locked_at IS NULL AND consumed_at IS NULL';
+const authority = `EXISTS (SELECT 1 FROM humans h JOIN delegation_permissions dp ON dp.human_id = h.id
+  WHERE h.id = cli_logins.human_id AND dp.revoked_at IS NULL AND dp.expires_at > ?)`;
 
-/** Experimental H3 persistence. No authority or production configuration is provisioned here. */
+/** Pairing persistence; no production routes or authority provisioning. */
 export class CliLoginStore {
   constructor(private readonly db: StoreDatabase) {}
 
-  /** Candidate P policy only: a registered Human with at least one currently valid delegation permission. */
-  async hasActiveDelegationPermission(humanId: string, now: number): Promise<boolean> {
-    if (!Number.isSafeInteger(now) || now < 0) return false;
-    const { results } = await this.db.prepare(`SELECT h.id FROM humans h
-      WHERE h.id = ? AND EXISTS (SELECT 1 FROM delegation_permissions dp
-        WHERE dp.human_id = h.id AND dp.revoked_at IS NULL AND dp.expires_at > ?)`)
-      .bind(humanId, now).all();
-    return results.length === 1;
-  }
-
-  async begin(login: CliLogin): Promise<boolean> {
+  async begin(login: Pick<CliLogin, 'id' | 'keyThumbprint' | 'publicKey' | 'label' | 'initiatorIp' | 'initiatorCountry' | 'createdAt' | 'expiresAt' | 'confirmationHash'>): Promise<boolean> {
     const { results } = await this.db.prepare(`INSERT INTO cli_logins
-      (id, key_thumbprint, public_key, redirect_uri, cli_challenge, expires_at)
-      SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM workload_sessions WHERE key_thumbprint = ?)
+      (id, key_thumbprint, public_key, label, initiator_ip, initiator_country, created_at, expires_at, confirmation_hash)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM workload_sessions WHERE key_thumbprint = ?)
       ON CONFLICT (id) DO NOTHING RETURNING id`)
-      .bind(login.id, login.keyThumbprint, login.publicKey, login.redirectUri, login.cliChallenge,
-        login.expiresAt, login.keyThumbprint).all();
+      .bind(login.id, login.keyThumbprint, login.publicKey, login.label, login.initiatorIp, login.initiatorCountry,
+        login.createdAt, login.expiresAt, login.confirmationHash, login.keyThumbprint).all();
     return results.length === 1;
   }
 
   async find(id: string): Promise<CliLogin | undefined> {
     const { results } = await this.db.prepare(`SELECT id, key_thumbprint AS keyThumbprint, public_key AS publicKey,
-      redirect_uri AS redirectUri, cli_challenge AS cliChallenge, expires_at AS expiresAt, human_id AS humanId
-      FROM cli_logins WHERE id = ? AND public_key IS NOT NULL`).bind(id).all<CliLogin>();
+      label, initiator_ip AS initiatorIp, initiator_country AS initiatorCountry, created_at AS createdAt,
+      expires_at AS expiresAt, confirmation_hash AS confirmationHash, failed_attempts AS failedAttempts,
+      locked_at AS lockedAt, denied_at AS deniedAt, approved_at AS approvedAt, consumed_at AS consumedAt,
+      last_polled_at AS lastPolledAt, human_id AS humanId FROM cli_logins WHERE id = ? AND public_key IS NOT NULL`)
+      .bind(id).all<CliLogin>();
     return results[0];
   }
 
-  async start(id: string, state: string, nonce: string, verifier: string, binding: string, now: number): Promise<boolean> {
-    const { results } = await this.db.prepare(`UPDATE cli_logins SET state_hash = ?, nonce_hash = ?,
-      verifier_hash = ?, browser_binding_hash = ? WHERE id = ? AND expires_at > ? AND state_hash IS NULL
-      AND consumed_at IS NULL RETURNING id`).bind(state, nonce, verifier, binding, id, now).all();
+  async approve(id: string, hash: string, human: string, session: string, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE cli_logins SET human_id = ?, approver_session_id = ?, approved_at = ?
+      WHERE id = ? AND confirmation_hash = ? AND failed_attempts < ? AND ${pending} AND expires_at > ?
+      AND EXISTS (SELECT 1 FROM humans h JOIN delegation_permissions dp ON dp.human_id = h.id
+        WHERE h.id = ? AND dp.revoked_at IS NULL AND dp.expires_at > ?)
+      AND EXISTS (SELECT 1 FROM human_sessions s WHERE s.id = ? AND s.human_id = ? AND s.kind = 'console'
+        AND s.revoked_at IS NULL AND s.expires_at > ?) RETURNING id`)
+      .bind(human, session, now, id, hash, MAX_CONFIRMATION_ATTEMPTS, now, human, now, session, human, now).all();
     return results.length === 1;
   }
 
-  /** Consume before OP I/O. An invalid or interrupted callback cannot be retried. */
-  async consumeCallback(state: string, nonce: string, verifier: string, binding: string, now: number): Promise<CliLogin | undefined> {
-    const { results } = await this.db.prepare(`UPDATE cli_logins SET callback_consumed_at = ?
-      WHERE state_hash = ? AND nonce_hash = ? AND verifier_hash = ? AND browser_binding_hash = ?
-      AND expires_at > ? AND callback_consumed_at IS NULL AND consumed_at IS NULL
-      RETURNING id, key_thumbprint AS keyThumbprint, public_key AS publicKey, redirect_uri AS redirectUri,
-        cli_challenge AS cliChallenge, expires_at AS expiresAt`).bind(now, state, nonce, verifier, binding, now).all<CliLogin>();
-    return results[0];
-  }
-
-  async authorize(id: string, human: string, codeHash: string, expires: number, now: number): Promise<boolean> {
-    const { results } = await this.db.prepare(`UPDATE cli_logins SET human_id = ?, code_hash = ?, code_expires_at = ?
-      WHERE id = ? AND callback_consumed_at IS NOT NULL AND code_hash IS NULL AND consumed_at IS NULL
-      AND expires_at > ? AND ? > ? AND ? <= expires_at RETURNING id`)
-      .bind(human, codeHash, expires, id, now, expires, now, expires).all();
+  async wrongCode(id: string, hash: string, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE cli_logins SET failed_attempts = failed_attempts + 1,
+      locked_at = CASE WHEN failed_attempts + 1 >= ? THEN ? ELSE NULL END
+      WHERE id = ? AND confirmation_hash != ? AND ${pending} AND expires_at > ? RETURNING id`)
+      .bind(MAX_CONFIRMATION_ATTEMPTS, now, id, hash, now).all();
     return results.length === 1;
   }
 
-  /** The migration trigger creates both sessions in this same atomic statement. */
-  async redeem(id: string, key: string, codeHash: string, challenge: string, humanSessionId: string,
-    workloadSessionId: string, sessionExpiresAt: number, workloadExpiresAt: number, now: number): Promise<boolean> {
+  async deny(id: string, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE cli_logins SET denied_at = ?
+      WHERE id = ? AND ${pending} AND expires_at > ? RETURNING id`).bind(now, id, now).all();
+    return results.length === 1;
+  }
+
+  async poll(id: string, key: string, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE cli_logins SET last_polled_at = ? WHERE id = ?
+      AND key_thumbprint = ? AND expires_at > ? AND denied_at IS NULL AND locked_at IS NULL AND consumed_at IS NULL
+      AND (last_polled_at IS NULL OR last_polled_at + ? <= ?) RETURNING id`)
+      .bind(now, id, key, now, POLL_INTERVAL_SECONDS, now).all();
+    return results.length === 1;
+  }
+
+  /** Both sessions and their audit record are inserted by the same statement's trigger. */
+  async redeem(id: string, key: string, humanSessionId: string, workloadSessionId: string,
+    sessionExpiresAt: number, workloadExpiresAt: number, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`UPDATE cli_logins SET consumed_at = ?, human_session_id = ?,
       workload_session_id = ?, session_expires_at = ?, workload_expires_at = ?
-      WHERE id = ? AND key_thumbprint = ? AND code_hash = ? AND cli_challenge = ? AND human_id IS NOT NULL
-      AND code_expires_at > ? AND expires_at > ? AND consumed_at IS NULL
+      WHERE id = ? AND key_thumbprint = ? AND approved_at IS NOT NULL AND denied_at IS NULL AND locked_at IS NULL
+      AND expires_at > ? AND consumed_at IS NULL AND ${authority}
       AND NOT EXISTS (SELECT 1 FROM workload_sessions WHERE key_thumbprint = ?) RETURNING id`)
-      .bind(now, humanSessionId, workloadSessionId, sessionExpiresAt, workloadExpiresAt,
-        id, key, codeHash, challenge, now, now, key).all();
+      .bind(now, humanSessionId, workloadSessionId, sessionExpiresAt, workloadExpiresAt, id, key, now, now, key).all();
     return results.length === 1;
   }
 }

@@ -48,6 +48,9 @@ it("preserves the full migration schema including revocation attribution trigger
       expect.objectContaining({ type: 'trigger', name: 'revocation_apply' }),
       expect.objectContaining({ type: 'trigger', name: 'revocation_basis' }),
       expect.objectContaining({ type: 'trigger', name: 'cli_login_sessions' }),
+      expect.objectContaining({ type: 'trigger', name: 'cli_login_approved' }),
+      expect.objectContaining({ type: 'trigger', name: 'cli_login_denied' }),
+      expect.objectContaining({ type: 'trigger', name: 'cli_login_locked' }),
       expect.objectContaining({ type: 'trigger', name: 'cli_login_binding_immutable' }),
     ]));
   } finally {

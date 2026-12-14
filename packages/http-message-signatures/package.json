@@ -1,6 +1,7 @@
 {
   "name": "@mitomein/http-message-signatures",
   "private": true,
+  "license": "MIT-0",
   "type": "module",
   "mitomein": {
     "kind": "standard"

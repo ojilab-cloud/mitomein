@@ -1,6 +1,7 @@
 {
   "name": "@mitomein/jwk-thumbprint",
   "private": true,
+  "license": "MIT-0",
   "type": "module",
   "mitomein": {
     "kind": "standard"

@@ -1,6 +1,7 @@
 {
   "name": "@mitomein/broker",
   "private": true,
+  "license": "MIT-0",
   "type": "module",
   "dependencies": {
     "@mitomein/digest-fields": "workspace:*",

@@ -1,6 +1,7 @@
 {
   "name": "@mitomein/console",
   "private": true,
+  "license": "MIT-0",
   "type": "module",
   "scripts": {
     "build": "vite build"

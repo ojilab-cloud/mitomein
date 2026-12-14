@@ -13,13 +13,13 @@
 | 判断する対象 | 参照する設計・未決事項 |
 | --- | --- |
 | 最初の管理者、Human・委譲権限・Policy の設定と承認手段 | [セッションの確立、委譲権限と Policy](README.md#実装前に詰める判断) |
-| 許可する Workspace と OAuth クライアント、各期限と発行上限、署名の時刻条件 | [Human の本人確認](../design/human.md)、[有効期間と署名](README.md#実装前に詰める判断) |
+| 許可する Workspace と OAuth クライアント、各期限（CLI ペアリング・CLI セッションを含む）と発行上限、署名の時刻条件 | [Human の本人確認](../design/human.md)、[有効期間と署名](README.md#実装前に詰める判断) |
 | D1 の対象アカウント、配置条件と作成・適用の時期 | [保存の責務](../design/storage.md#保存の責務)、[運用](README.md#実装前に詰める判断) |
-| PUBLIC_ORIGIN のドメイン、HTTP 経路と HSTS、OAuth のリダイレクト URI | [Console と本人確認](../design/human.md)、[運用](README.md#実装前に詰める判断) |
+| PUBLIC_ORIGIN のドメイン、HTTP 経路と HSTS、OAuth のリダイレクト URI、CLI の TLS 信頼の起点 | [Console と本人確認](../design/human.md)、[CLI の HTTPS Transport](cli.md#https-transport)、[運用](README.md#実装前に詰める判断) |
 | GitHub App と秘密鍵、対象解決で信頼する根拠、失効の担当 | [GitHub での委譲](github.md)、[Credential の管理](../design/credentials.md) |
-| 監査記録の保存期間、改変対策と復旧時の扱い | [運用](README.md#実装前に詰める判断)、[保存層](../design/storage.md) |
+| 監査記録・開始元 IP と国の保存期間、期限切れ CLI ログイン手続きの掃除、改変対策と復旧時の扱い | [運用](README.md#実装前に詰める判断)、[保存層](../design/storage.md) |
 
-CLI のログインと鍵の結び付け、管理手段、GitHub の対象解決には未接続の部分があります。デプロイ完了と [MVP の完了](acceptance.md)は別に判定します。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補いません。
+Broker への CLI ペアリング経路は登録済みですが、CLI 用の 3 つの有効期間を設定するまでは 4 経路とも 503 を返します。単独の `mitomein login`、seed の保持方式、管理手段、GitHub の対象解決には未接続の部分が残ります。デプロイ完了と [MVP の完了](acceptance.md)は別に判定します。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補いません。
 
 ## 1. D1 の作成とバインディング
 
@@ -55,10 +55,13 @@ CLI のログインと鍵の結び付け、管理手段、GitHub の対象解決
 | `OIDC_CLIENT_SECRET` | Secret として渡す空でないクライアント秘密 |
 | `OIDC_ALGORITHMS` | 許可する `RS256`、`Ed25519` のカンマ区切り。空白、重複、未知の方式は不可 |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
+| `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き、CLI Human Session、Workload Session の期限。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要 |
 | `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。Credential 取得だけに必要 |
 | `GITHUB_APP_PRIVATE_KEY` | Secret として渡す PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
 
 整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。設定が正しくても、未接続の GitHub 解決器を通る申請は実効権限を確定できず Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
+
+CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、`PUBLIC_ORIGIN`、署名設定に加えて上記 3 つの CLI 有効期間が揃ったときだけ有効になり、1 つでも欠落・不正な間は 503 を返します。本番の値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これら 3 変数を設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、3 変数を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
 
 反映担当だけが JSON または .env 形式の Secrets ファイルを用意し、後述の deploy の `--secrets-file` で渡します。ファイルはチェックアウト外のアクセス制限した一時領域に置き、作業後に削除します。秘密をコマンド引数の値、ビルド環境、Git、成果物、作業ログへ転記しません。dry run に実秘密を渡すこともしません。
 
@@ -82,7 +85,7 @@ CLI のログインと鍵の結び付け、管理手段、GitHub の対象解決
 
 - 同じ HTTPS オリジンの `/`、`/manifest.webmanifest`、`/healthz` に到達できること。healthz の 200 だけでは設定、DB、認証の正常性は分かりません。
 - Console の静的応答に CSP と残り三つの[配信ヘッダー](engineering.md#console-の配信ヘッダーの検査)が付き、意図しない公開経路がないこと。
-- 設定欠落時の 503、未認証・署名不正の拒否、解決失敗時の Decision failed と Grant 非作成を、それぞれの前提を揃えて区別すること。
+- 設定欠落時（CLI 用の 3 有効期間を含む）の 503、未認証・署名不正の拒否、解決失敗時の Decision failed と Grant 非作成を、それぞれの前提を揃えて区別すること。
 - D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除だけを行います。
 - [完了条件](acceptance.md)に沿い、実行環境、対象 SHA、クライアントの版、権限の前提、結果と未確認範囲を残すこと。秘密、Cookie、認証ヘッダー、トークン本体は記録しません。
 

@@ -23,8 +23,8 @@ it("uses the CLI wire contract with no-store cookies and never sends a code on d
     .mockResolvedValueOnce(new Response(null, { status: 403 }));
   const api = createConsoleApi(transport);
   expect(await api.cliLogin("id")).toEqual(cliLogin);
-  expect(await api.decideCliLogin("id", { decision: "approve", confirmationCode: "abcd-1234" })).toBe("saved");
-  await api.decideCliLogin("id", { decision: "deny" });
+  expect(await api.decideCliLogin("id", { decision: "approve", confirmationCode: "abcd-1234" })).toBe("approved");
+  expect(await api.decideCliLogin("id", { decision: "deny" })).toBe("denied");
   expect(await api.decideCliLogin("id", { decision: "approve", confirmationCode: "wrong" })).toBe("incorrect");
   expect(await api.decideCliLogin("id", { decision: "deny" })).toBe("stale");
   await expect(api.decideCliLogin("id", { decision: "deny" })).rejects.toMatchObject({ status: 403 });
@@ -33,6 +33,17 @@ it("uses the CLI wire contract with no-store cookies and never sends a code on d
   expect(JSON.parse(transport.mock.calls[1]?.[1]?.body as string)).toEqual({ decision: "approve", confirmationCode: "abcd-1234" });
   expect(JSON.parse(transport.mock.calls[2]?.[1]?.body as string)).toEqual({ decision: "deny" });
   for (const [, options] of transport.mock.calls) expect(options).toMatchObject({ credentials: "same-origin", cache: "no-store", redirect: "error" });
+});
+
+it.each([null, [], {}, { status: "saved" }, { status: ["approved"] }, { status: "approved", extra: true }, { other: "denied" }])("rejects invalid successful CLI decision bodies: %j", async body => {
+  const api = createConsoleApi(vi.fn<typeof fetch>().mockResolvedValue(Response.json(body)));
+  await expect(api.decideCliLogin("id", { decision: "deny" })).rejects.toThrow();
+});
+it("rejects non-JSON and malformed JSON CLI decision responses", async () => {
+  for (const response of [new Response('{"status":"approved"}'), new Response('{', { headers: { "Content-Type": "application/json" } })]) {
+    const api = createConsoleApi(vi.fn<typeof fetch>().mockResolvedValue(response));
+    await expect(api.decideCliLogin("id", { decision: "deny" })).rejects.toThrow();
+  }
 });
 
 it("parses the complete offline request without losing authority or deadlines", () => {

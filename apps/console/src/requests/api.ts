@@ -9,7 +9,7 @@ export interface ConsoleApi {
   detail(id: string): Promise<RequestDetail>;
   decide(id: string, action: "approve" | "reject", contentHash: string): Promise<"saved" | "stale">;
   cliLogin(id: string): Promise<CliLoginDetail>;
-  decideCliLogin(id: string, decision: CliLoginDecision): Promise<"saved" | "stale" | "incorrect">;
+  decideCliLogin(id: string, decision: CliLoginDecision): Promise<"approved" | "denied" | "stale" | "incorrect">;
   logout(): Promise<void>;
 }
 
@@ -63,7 +63,12 @@ export function createConsoleApi(transport: typeof fetch = fetch): ConsoleApi {
       if (response.status === 409) return "stale";
       if (response.status === 422) return "incorrect";
       if (response.status !== 200) throw new ApiError(response.status);
-      return "saved";
+      const data = await json(response);
+      if (typeof data !== "object" || data === null || Array.isArray(data) || Object.keys(data).length !== 1
+        || !("status" in data) || (data.status !== "approved" && data.status !== "denied")) {
+        throw new Error("Invalid CLI login decision response");
+      }
+      return data.status;
     },
     async logout() {
       const response = await request("logout", {});

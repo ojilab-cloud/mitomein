@@ -149,6 +149,10 @@ export interface CliLoginDetail {
   sessionLifetimeSeconds: number;
 }
 export type CliLoginDecision = { decision: "approve"; confirmationCode: string } | { decision: "deny" };
+export function normalizeConfirmationCode(value: string): string | null {
+  const code = value.replace(/[\s-]/g, "").toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1");
+  return /^[0-9A-HJKMNP-TV-Z]{8}$/.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : null;
+}
 export function parseCliLogin(value: unknown): CliLoginDetail {
   const detail = record(value);
   keys(detail, ["label", "initiatorIp", "initiatorCountry", "createdAt", "expiresAt", "sessionLifetimeSeconds"]);

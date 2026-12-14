@@ -92,7 +92,7 @@ describe('production-routed remote CLI pairing', () => {
     const detail = await f.console.detail(f.browser(a.loginId), a.loginId);
     expect(detail.status).toBe(200);
     expect(await detail.json()).toEqual({ label: 'ssh host', initiatorIp: null, initiatorCountry: null,
-      createdAt: initialTime, expiresAt: initialTime + 600, sessionLifetimeSeconds: 450 });
+      createdAt: initialTime, expiresAt: initialTime + 600, sessionLifetimeSeconds: 300 });
     expect((await f.decision(a, a.confirmationCode.toLowerCase().replaceAll('-', ''))).status).toBe(200);
     noCliSessions(f.db);
     expect((await f.console.detail(f.browser(a.loginId), a.loginId)).status).toBe(404);

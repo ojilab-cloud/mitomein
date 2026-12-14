@@ -1,5 +1,5 @@
 import { ApiError, type ConsoleApi } from "./api.js";
-import { parseLocator, stateLabels, type CliLoginDecision } from "./model.js";
+import { normalizeConfirmationCode, parseLocator, stateLabels, type CliLoginDecision } from "./model.js";
 import { append, button, element, renderCliLogin, renderDetail } from "./view.js";
 
 export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Promise<void>; invalidate(): void } {
@@ -102,7 +102,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
         button(document, "この内容を承認", () => void send("approve")), button(document, "拒否", () => void send("reject")));
     } catch (error) { if (token === generation) failure(error); }
   }
-  async function openCliLogin(id: string, notice?: string): Promise<void> {
+  async function openCliLogin(id: string, notice?: string, incorrect = false): Promise<void> {
     locator = `#cli-login=${id}`;
     const token = clear("CLI ログインを再取得中…");
     try {
@@ -120,6 +120,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
       const code = element(document, "input");
       code.type = "text";
       code.autocomplete = "off";
+      code.setAttribute("autocapitalize", "characters");
       code.spellcheck = false;
       append(label, code);
       append(article, label);
@@ -130,9 +131,13 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
       append(article, validation);
       const send = async (decision: CliLoginDecision): Promise<void> => {
         if (submitted || generation !== displayedGeneration) return;
-        if (decision.decision === "approve" && !decision.confirmationCode) {
-          validation.textContent = "CLI に表示された確認コードを入力してください。空欄のまま承認することはできません。";
-          return;
+        if (decision.decision === "approve") {
+          const normalized = normalizeConfirmationCode(decision.confirmationCode);
+          if (normalized === null) {
+            validation.textContent = "CLI に表示された 8 文字の確認コードを入力してください。使用できる文字と長さを確認してください。";
+            return;
+          }
+          decision = { decision: "approve", confirmationCode: normalized };
         }
         submitted = true;
         code.value = "";
@@ -140,13 +145,20 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
         try {
           const result = await api.decideCliLogin(id, decision);
           if (sending !== generation) return;
-          await openCliLogin(id, result === "incorrect"
-            ? "確認コードが一致しません。CLI の表示を確認してください。"
-            : result === "stale" ? "別の判断が先に確定しました。状態を再取得しました。"
-              : "判断を送信しました。状態を再取得しました。手続きが終了している場合は CLI の結果を確認してください。");
+          if (result === "approved" || result === "denied") {
+            locator = null;
+            clear(result === "approved"
+              ? "CLI ログインを承認しました。CLI に戻って結果を確認してください。"
+              : "CLI ログインを拒否しました。");
+            navigation();
+          } else {
+            await openCliLogin(id, result === "incorrect"
+              ? "確認コードが一致しません。CLI の表示を確認してください。"
+              : "別の判断が先に確定しました。状態を再取得しました。", result === "incorrect");
+          }
         } catch (error) { if (sending === generation) failure(error); }
       };
-      append(article, button(document, "CLI ログインを承認", () => void send({ decision: "approve", confirmationCode: code.value.trim() })),
+      append(article, button(document, "CLI ログインを承認", () => void send({ decision: "approve", confirmationCode: code.value })),
         button(document, "CLI ログインを拒否", () => void send({ decision: "deny" })));
     } catch (error) {
       if (token !== generation) return;
@@ -154,6 +166,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
         locator = null;
         clear("このログイン手続きは利用できません。終了・期限切れなどの状態は区別できません。CLI の結果を確認してください。");
         if (notice !== undefined) append(root, element(document, "p", notice));
+        if (incorrect) append(root, element(document, "p", "確認コードの誤入力が 5 回に達した場合も、この手続きは利用できなくなります。CLI でやり直してください。"));
         navigation();
       } else failure(error);
     }
@@ -168,6 +181,12 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
   async function start(): Promise<void> {
     const fragment = document.defaultView?.location.hash ?? "";
     locator = parseLocator(fragment) ? fragment : null;
+    if (locator !== null) {
+      try {
+        const view = document.defaultView;
+        view?.history.replaceState(null, "", view.location.pathname + view.location.search);
+      } catch { /* A sandbox may prohibit URL replacement; the fragment is only a locator. */ }
+    }
     const token = clear("セッションを確認中…");
     try {
       const authenticated = await api.session();

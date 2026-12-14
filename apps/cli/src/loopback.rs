@@ -6,7 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_HEADERS: usize = 8192;
-const POLL_INTERVAL: Duration = Duration::from_millis(2);
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const CONNECTION_READ_BUDGET: Duration = Duration::from_secs(2);
 
 /// A single-use listener bound only to the IPv4 loopback interface.
 /// The caller must supply the smaller of its wait limit and the login's remaining lifetime.
@@ -46,8 +47,10 @@ impl LoopbackReceiver {
         Ok(format!("http://{}/callback", self.local_addr()?))
     }
 
-    /// Invalid requests receive 400 and do not consume the receiver. Consuming
-    /// `self` closes the listener after the first matching callback or any error.
+    /// Invalid requests receive 400 and do not consume the receiver. Idle or
+    /// incomplete connections are closed after a short read budget, allowing
+    /// later callbacks to proceed within the mandatory overall wait limit.
+    /// Consuming `self` closes the listener after the first match or any error.
     pub fn wait(self, login_id: &str) -> io::Result<LoginCallback> {
         if !is_token(login_id) {
             return Err(io::Error::new(
@@ -66,10 +69,15 @@ impl LoopbackReceiver {
                 Err(error) => return Err(error),
             };
             stream.set_nonblocking(true)?;
-            let request = match read_headers(&mut stream, self.deadline) {
+            let read_deadline = self.deadline.min(Instant::now() + CONNECTION_READ_BUDGET);
+            let request = match read_headers(&mut stream, read_deadline) {
                 Ok(request) => request,
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => return Err(error),
-                Err(_) => continue,
+                Err(_) => {
+                    // A connection's budget expiring must not consume the login.
+                    // Only the overall deadline may time out the receiver.
+                    check_deadline(self.deadline)?;
+                    continue;
+                }
             };
             let callback = parse_callback(&request, login_id);
             let (status, body) = if callback.is_some() {

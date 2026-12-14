@@ -86,32 +86,63 @@ fn paths_program_and_arguments_preserve_non_unicode_bytes() {
         }
     );
 }
+#[cfg(unix)]
 #[test]
-fn named_commands_fail_closed_before_reading_inputs() {
-    for args in [
-        vec!["login", "--config", "sensitive", "--session", "dev"],
-        vec!["logout", "--config", "sensitive", "--session", "dev"],
-        vec![
-            "run",
-            "--config",
-            "sensitive",
-            "--request",
-            "sensitive",
-            "--session",
-            "dev",
-            "--",
-            "sensitive",
-        ],
-    ] {
-        let result = std::process::Command::new(env!("CARGO_BIN_EXE_mitomein"))
-            .args(args)
-            .env_remove("XDG_RUNTIME_DIR")
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(2));
-        assert!(result.stdout.is_empty());
-        assert_eq!(result.stderr, b"Named sessions are not supported yet.\n");
+fn named_commands_fail_closed_on_invalid_config_without_touching_runtime_or_child() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!(
+        "mitomein-invalid-named-config-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let config_path = dir.join("sensitive-config");
+    let marker = dir.join("child-started");
+    // Missing files, malformed JSON, and well-formed but incomplete configuration
+    // must all stop before reading request/trust files or opening runtime storage.
+    for contents in [None, Some("synthetic-private-config-not-json"), Some("{}")] {
+        if let Some(contents) = contents {
+            std::fs::write(&config_path, contents).unwrap();
+        }
+        for command in ["login", "run", "logout"] {
+            for with_runtime in [false, true] {
+                let mut invocation = std::process::Command::new(env!("CARGO_BIN_EXE_mitomein"));
+                invocation
+                    .arg(command)
+                    .arg("--config")
+                    .arg(&config_path)
+                    .args(["--session", "dev"])
+                    .env_clear();
+                if with_runtime {
+                    invocation.env("XDG_RUNTIME_DIR", &dir);
+                }
+                if command == "run" {
+                    invocation
+                        .arg("--request")
+                        .arg(dir.join("unread-request"))
+                        .args(["--", "/bin/sh", "-c", ": > \"$1\"", "test"])
+                        .arg(&marker);
+                }
+                let result = invocation.output().unwrap();
+                assert_eq!(result.status.code(), Some(2));
+                assert!(result.stdout.is_empty());
+                assert_eq!(
+                    result.stderr,
+                    b"Invalid or unreadable configuration, request, or trust anchors.\n"
+                );
+                assert!(!marker.exists());
+                assert!(!dir.join("mitomein").exists());
+                assert_eq!(
+                    std::fs::read_dir(&dir).unwrap().count(),
+                    usize::from(contents.is_some())
+                );
+                if let Some(contents) = contents {
+                    assert_eq!(std::fs::read(&config_path).unwrap(), contents.as_bytes());
+                }
+            }
+        }
     }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[cfg(unix)]

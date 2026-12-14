@@ -8,11 +8,11 @@
 | --- | --- |
 | [Broker](../../apps/broker/) | GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請作成・取得・取り消し、Grant 照会・Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503。未定義のパスは 404、メソッド違いは 405 を認証前に返す |
 | [Console](../../apps/console/) | Vanilla TypeScript で同じオリジンの Broker に接続し、本人の申請一覧・詳細・承認・拒否・判断履歴を表示する。通信失敗後に再試行できる |
-| [CLI](cli.md) | 公開バイナリ入口（`main.rs`）はヘルプとバージョンだけ。ライブラリ側には明示的トラストアンカーの HTTPS Transport と、1 起動 1 セッションの `run` 用コマンド・設定検証・実行合成を追加した（実バイナリ接続、`mitomein login`、seed 保持は未接続） |
+| [CLI](cli.md) | 公開コマンドはヘルプ・バージョンと、1 起動 1 セッションの `mitomein run`（明示的トラストアンカーの HTTPS Transport 使用）を提供する。単独の `mitomein login` と seed 保持は未接続 |
 
 Broker の[保存層](../design/storage.md)には D1 用マイグレーションと原子操作があります。`pnpm exec vitest run apps/broker/test/store.test.ts` で、同じ SQL を node:sqlite 上で検査できます。本番入口は `DB` バインディングを読む実装ですが、D1 の作成・設定・マイグレーション適用は行っていません。
 
-本番の設定と D1 を用意するまでは実際の認証情報や申請を扱いません。CLI の内部実行 API と実行合成は、取得・失効・通信を差し替えて子プロセスを実行できますが、公開バイナリの `mitomein run` からはまだ呼び出せません。実バイナリの HTTPS E2E 結果および認証・承認・発行・GitHub での操作に対する検証は、統合と実施後に[完了条件](acceptance.md)に沿って記録します。
+本番の設定と D1 を用意するまでは実際の認証情報や申請を扱いません。`mitomein run` とローカル HTTPS E2E（`test:cli:https`）は合成サービスと試験専用 TLS によるオフライン検査であり、認証・承認・発行・GitHub での操作に対する実環境での検証は[完了条件](acceptance.md)に沿って進めます。
 
 CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル実行 API、Broker プロトコル、再試行と検査の範囲は [CLI の内部 API](cli.md) にまとめています。`cargo test --locked -p mitomein` は合成トークン・合成 TLS フィクスチャ・偽 Transport で実行でき、本番の通信や資格情報は不要です。
 
@@ -57,7 +57,7 @@ CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル
 | 依存境界 | 直接依存のバージョン固定、実行時の外部パッケージ依存、標準パッケージの依存方向、ソースディレクトリをまたぐ相対 import、CLI への暗黙 TLS ルート証明書クレート非混入を確認する |
 | 型と振る舞い | Worker とブラウザの型環境を分けて検査し、標準パッケージとアプリのテストを実行する |
 | Rust | フォーマット、Clippy、テスト、ビルドを確認する |
-| CLI と workerd | `test:cli:workerd` で Rust のフローと本物の Broker・ローカル D1 を接続し、取得・実行・失効報告、拒否と再送を合成データで確認する |
+| CLI と workerd | `test:cli:workerd` と `test:cli:https` で Rust のフロー・実バイナリと本物の Broker・ローカル D1 を接続し、ペアリング・取得・実行・失効報告・ログアウトと拒否・不信を合成データで確認する |
 | 配布物 | Vite で Console をビルドし、cf CLI で Worker と静的ファイルをまとめる。ビルド済みの成果物に対してデプロイの dry run を実行する |
 
 本番への反映は別の権限で行います。[Broker 自身と配布経路の保護](../design/platform.md#ビルドとデプロイ)は、実際に付与した権限とリポジトリの保護設定を含めて検証します。ローカルでの成功だけで実環境の検証を完了としません。

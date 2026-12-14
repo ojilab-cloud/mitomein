@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [完了条件](acceptance.md)
 
-`apps/cli/src/main.rs` の公開バイナリ入口はまだ `--help` と `--version` だけを受け付け、実バイナリへの `mitomein run` 接続と実 HTTPS の E2E 検証は後続の統合で行います。一方でライブラリ側には、明示的な PEM トラストアンカーを使う `HTTPS Transport`（`apps/cli/src/broker/https.rs`）と、一回の起動で完結する `mitomein run` 用の引数解析・設定検証・実行合成（`command`・`config`・`session`）を追加しました。単独の `mitomein login` と seed の永続保持は、保持方式が未決のため未接続です。
+`apps/cli/src/main.rs` は `--help`、`--version` と、一回の起動で完結する公開コマンド `mitomein run` を提供します。`apps/cli/src/broker/https.rs` の `HTTPS Transport` と `command`・`config`・`session` を接続し、設定・申請・トラストアンカーを検証してからメモリー内だけのセッションを実行します。単独の `mitomein login`（起動をまたぐログイン）と seed の永続保持は、保持方式が未決のため未接続です。
 
 ## 公開コマンドと実行時設定
 
@@ -30,7 +30,7 @@
 | 終了コード | 条件 |
 | --- | --- |
 | 子の終了コード | 子プロセスが起動して終了した場合。Unix のシグナル終了は `128 + シグナル番号` |
-| `2` | 使用法・設定・申請の誤り（通信前に終了） |
+| `2` | 使用法・設定・申請の誤り、トラストアンカー読み込みや HTTPS 初期化の失敗（通信前に汎用メッセージを出して終了） |
 | `3` | ペアリング失敗（拒否、期限切れ、ロック、待機上限、乱数取得・出力・通信・TLS 失敗） |
 | `4` | 申請の結果として子を起動しなかった場合（Deny、評価失敗、承認待ち上限、取得失敗） |
 | `5` | 子の起動または待機に失敗した場合 |
@@ -65,7 +65,7 @@
 
 申請は構築時に Broker と同じキー、型、安全な正整数、UTF-16 単位の文字数、リポジトリの非空・重複なし、権限値を検証します。構築後の本文は変更できません。各送信には 16 バイトの乱数から作る nonce と指定の有効期間を付け、SessionKey の hedged モードで署名します。POST は本文の Content-Digest を含み、取り消しには空オブジェクトを送ります。
 
-`BrokerClient::logout()` は署名付きの `POST /v1/session/logout` に空オブジェクトを送り、200 の `humanSessionId` だけを受け取ります。Broker は署名元 Workload Session の CLI Human Session を本人の操作として取り消します。同じ Human の別の CLI Human Session と Console Session は取り消しません。ログアウト後は同じ鍵での照会・申請・取得と二回目のログアウトが 401 になります。`session::run` は確立後の終了経路から呼び出しますが、`main.rs` にはまだ接続していません。
+`BrokerClient::logout()` は署名付きの `POST /v1/session/logout` に空オブジェクトを送り、200 の `humanSessionId` だけを受け取ります。Broker は署名元 Workload Session の CLI Human Session を本人の操作として取り消します。同じ Human の別の CLI Human Session と Console Session は取り消しません。ログアウト後は同じ鍵での照会・申請・取得と二回目のログアウトが 401 になります。`mitomein run` は `session::run` により確立後の終了経路からこのログアウトを呼び出します。
 
 ## ペアリングログイン API
 
@@ -75,7 +75,7 @@
 
 `wait_for_session` は必須の待機上限（手続き期限以下）と `Clock`・`Sleep` を受け取り、要求した待機時間の累計、外部時計、単調時計の最大値で期限を判定します。照会は 1 回の送信（`send_with_attempts` を 1 に制限）で `POST /v1/cli-logins/:id/session` を呼び、汎用再送による間隔違反を防ぎます。202 または 429 を受け取った場合は、開始時に受け取った間隔（5 秒）と `Retry-After` の大きい方を待機上限の範囲で待ちます。
 
-照会応答を失った場合は同じ鍵で `GET /v1/session` を呼び、公開鍵の Thumbprint が一致すれば確立済みとして回復します。開始失敗、401 などの終了応答、待機上限の到達時は鍵を破棄します。手続きの期限 10 分と照会間隔 5 秒は設計判断に沿い、`session::establish` が開始情報を出力先へ書き出しますが、CLI Human Session と Workload Session の本番有効期間の確定と `main.rs` への接続は未完了です。
+照会応答を失った場合は同じ鍵で `GET /v1/session` を呼び、公開鍵の Thumbprint が一致すれば確立済みとして回復します。開始失敗、401 などの終了応答、待機上限の到達時は鍵を破棄します。手続きの期限 10 分と照会間隔 5 秒は設計判断に沿い、`mitomein run` では `session::establish` が開始情報を標準エラーへ書き出します。CLI Human Session と Workload Session の本番有効期間の確定、および単独の `mitomein login` と seed の永続保持は未完了です。
 
 ## 応答と再試行
 
@@ -89,7 +89,7 @@
 
 `apps/cli/src/flow.rs` はセッション照会、申請、必要な場合の承認待ち、取得、子の実行、Provider への失効要求、Broker への結果報告を順に行います。待機上限と照会間隔は必須の引数で、既定値はありません。照会間隔が 0 なら通信前に拒否します。ProviderRevoker は注入する境界だけを定義し、本番の失効担当は未決のままです。
 
-Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・取り消し、取得失敗では子を起動しません。Permit は一回の申請から取得へ進み、Require Approval は同じ申請 ID と内容ハッシュの approved を確認してから進みます。Grant ID がなければ取得しません。承認画面の URL は Require Approval の場合だけ結果に保持し、要約に表示します。`flow::run` 自体は承認待ち中に待機表示を行わず、`main.rs` への接続も後続です。
+Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・取り消し、取得失敗では子を起動しません。Permit は一回の申請から取得へ進み、Require Approval は同じ申請 ID と内容ハッシュの approved を確認してから進みます。Grant ID がなければ取得しません。承認画面の URL は Require Approval の場合だけ結果に保持し、要約に表示します。`flow::run` 自体は承認待ち中に待機表示を行いません。
 
 待機上限は単調時計の経過時間と要求した sleep の累計の大きい方で判定します。上限到達後の承認を採用せず、取り消しを論理的に一回試みて終了します。待機上限が 0 なら直ちに取り消しを試みます。Transport の一呼び出しの時間制限は呼び出し側の責務で、この同期 API は停止中の通信を中断しません。取り消しの通信再試行と 409 後の照会は BrokerClient の規則に従い、競合で approved を確認しても子は起動しません。
 
@@ -119,4 +119,12 @@ Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・�
 
 検査は driver の stdout・stderr、201 の取得応答以外の中継応答、D1 の全利用者テーブルに合成トークンや確認コードの平文がないことを確認します。OP と GitHub はメモリー内の偽サービスに限定し、他の外向き fetch を拒否します。試験用 Worker は既存の Broker 統合検査と共用し、本番の依存や配布物は変更しません。
 
-`main.rs` への `mitomein run` 接続と実バイナリ・実 HTTPS での E2E 検証結果は、統合・実施後に記録します。TLS の本番向け信頼の起点、公開コマンド `mitomein login` と seed の保持、CLI・Workload セッション期限の確定と本番環境設定、実 OP/GitHub での利用・失効、実端末ブラウザ・SSH 先からの到達性、リモート Workers/D1 は未検証です。[完了条件](acceptance.md)全体の達成とは扱いません。
+### 実バイナリによるローカル HTTPS E2E
+
+2026-12-14（UTC）に、対象コミット `a06f7b79faa103c37ef1e4a5364104b0f50292fa` で `pnpm run test:cli:https`（`scripts/check-cli-https.mjs`）と `pnpm run check` を実行しました。環境は Linux `6.8.0-1077-azure`（x86_64）、Node.js `24.24.0`、pnpm `11.25.0`、Rust `1.99.0-nightly`（`12c36e253 2026-08-10`）、Miniflare `5.20261019.2-beta` です。なお、先に既定シェルの Node `26.12.1` で `pnpm run check` を実行した際は既存の監査テストが 5 秒の上限で時間切れとなりましたが、指定版 Node `24.24.0` での再実行ではテストや制限を変更せず全項目が成功し、39 Vitest ファイル・3,203 テスト、Rust の検査、`test:cli:workerd`、`test:cli:https`、ビルド、デプロイ dry run を通過しました。
+
+この検査では `cargo build --offline --locked -p mitomein` でビルドした実バイナリを使い、`fixtures/tls/` の試験専用 TLS 資産（公開済みの合成 CA `ca.pem`、サーバー証明書 `server.pem`、合成秘密鍵 `server-key.pem`）を使うループバック上の Node HTTPS 中継（`https://localhost:<port>`）経由で Miniflare の Broker へ接続しました。Broker には動的な `PUBLIC_ORIGIN` と現在時刻を渡し、外向き通信はメモリー内の偽 OP と偽 GitHub（合成トークンを返す）だけに限定しました。別 Cookie 保持領域を持つヘルパーが同じ試験用 CA を使って HTTPS 経由で偽 OP の Console ログインと承認・拒否を行い、CLI には Console の Cookie を渡していません。
+
+Permit 承認の経路では、実バイナリが標準エラーに `Open`、`Code`、`Expires` をこの順で一回ずつ出し、承認後に終了コード `0` で子プロセス（`sh`）を起動しました。子は `GH_TOKEN` の一致を確かめて marker を作成し、`cli_session_started` 監査 1 件と開始要求の公開鍵・thumbprint に一致する `workload_sessions` 1 件、受領者による `unknown` の失効報告、ログアウトによる CLI Human Session の取り消しを確認しました。標準出力は空のままで、要約には `"Provider での失効は要求していない"` と `"ログアウトした"` が出力され、両ストリーム・D1 の全アプリ表・一時 `HOME`/`XDG_*`/`TMPDIR` のいずれにも合成トークンや鍵ファイルは残りませんでした。あわせて、Console 拒否時の終了コード `3`（marker・追加セッション・GitHub 呼び出しなし）、無関係 CA 指定時の終了コード `3`（中継への HTTP 要求 `0` 件）、`loginWaitSeconds` 欠落設定時の終了コード `2`（要求 `0` 件）も確認しました。
+
+この結果は試験専用 TLS と合成サービスによるオフライン検査であり、本番 Broker の証明書鎖と信頼の起点の選定、SSH 先からの到達性、実スマートフォンでの操作、Cloudflare が付与する `CF-Connecting-IP`・`CF-IPCountry`、実 Google・実 GitHub での利用と失効、リモート Workers/D1 は未検証です。また、単独の `mitomein login` と seed 保持、本番のセッション期限値、強制終了時にログアウトや失効報告を行えない制限は引き続き残ります。[完了条件](acceptance.md)全体の達成とは扱いません。

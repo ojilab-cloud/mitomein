@@ -1,12 +1,12 @@
 # CLI の内部 API とオフライン検査
 
-[MVP](README.md) · [開発環境と検証](engineering.md) · [完了条件](acceptance.md)
+[MVP](README.md) · [名前付きセッション](cli-session.md) · [開発環境と検証](engineering.md) · [完了条件](acceptance.md)
 
-`apps/cli/src/main.rs` は `--help`、`--version` と、一回の起動で完結する公開コマンド `mitomein run` を提供します。`apps/cli/src/broker/https.rs` の `HTTPS Transport` と `command`・`config`・`session` を接続し、設定・申請・トラストアンカーを検証してからメモリー内だけのセッションを実行します。単独の `mitomein login`（起動をまたぐログイン）と seed の永続保持は、保持方式が未決のため未接続です。
+`apps/cli/src/main.rs` は `--help`、`--version` と、一回の起動で完結する公開コマンド `mitomein run`、および名前付きセッションを扱う `mitomein login`・`mitomein run --session <name>`・`mitomein logout` を提供します。`apps/cli/src/broker/https.rs` の `HTTPS Transport` と `command`・`config`・`session` を接続し、設定・申請・トラストアンカーを検証してから実行します。`--session` を付けない `mitomein run` は従来どおりメモリー内だけのセッションを使い、名前付きセッションの保存領域・束縛・期限・終了コードの詳細は [名前付きセッションと再利用](cli-session.md) にまとめています。
 
 ## 公開コマンドと実行時設定
 
-`apps/cli/src/command.rs` は `mitomein --help`、`mitomein --version` と、`mitomein run --config <path> --request <path> -- <program> [args...]` の引数を解析します。`--config` と `--request` は順序を固定せず両方必須とし、重複、未知のオプション、`--` の欠落、空のコマンド名は使用法の誤り（`UsageError`）とします。設定・申請ファイルのパス、実行するコマンド名、子プロセスへの引数は UTF-8 へ変換せず `OsString` のまま引き渡します。
+`apps/cli/src/command.rs` は `mitomein --help`、`mitomein --version`、`mitomein login`、`mitomein logout`、`mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]` の引数を解析します。`--config`（`run` では `--request` も、`login`/`logout` と名前付き `run` では `--session` も）は順序を固定せず必須とし、重複、未知のオプション、`--` の欠落、空のコマンド名は使用法の誤り（`UsageError`）とします。設定・申請ファイルのパス、実行するコマンド名、子プロセスへの引数は UTF-8 へ変換せず `OsString` のまま引き渡します。
 
 `apps/cli/src/config.rs` の `RunConfig::parse` は、10 個のキーをすべて必須とする JSON 設定を受け取ります。環境変数からの読み取りと既定値の補完は行わず、キーの過不足や型違いを拒否します。呼び出し側は `trustAnchorsFile` を読み込み、`TrustAnchors::from_pem` で検証してから `HttpsTransport` を組み立てます。
 
@@ -35,7 +35,7 @@
 | `4` | 申請・照会の結果として子を起動しなかった場合（セッション照会失敗、Deny、評価失敗、拒否・期限切れ・取り消し、承認待ち上限、取得失敗） |
 | `5` | 子の起動または待機に失敗した場合 |
 
-ログアウトの失敗は終了コードを上書きしません。また、鍵をファイルや環境変数に保存しないため、コマンドを実行するたびに別端末の Console での承認と確認コード入力が必要です。`SessionKey::generate()` が生成した 32 バイトの seed は一回の `session::run` のメモリー内に限定し、`begin_login` で 409 を受けた場合だけ新しい鍵で一回やり直します。`LoginSession::Recovered` も確立として扱い、確立後は `flow::run` や要約出力の成否にかかわらず `BrokerClient::logout()` を一回呼んだうえで鍵を破棄します。一方で、プロセスの panic や `SIGINT`・`SIGKILL` などの強制終了時はログアウトと失効報告を行えず、セッションは期限まで残ります。`ProviderRevoker` には `NotRequested`（常に `Revocation::Unknown`）を渡すため、発行済みトークンは GitHub 側の有効期限まで使える可能性があります。
+ログアウトの失敗は終了コードを上書きしません。また、`--session` を指定しない一回完結の `mitomein run`（`session::run`）では鍵をファイルや環境変数に保存しないため、コマンドを実行するたびに別端末の Console での承認と確認コード入力が必要です（保存して再利用する場合は [名前付きセッションと再利用](cli-session.md) を参照）。`SessionKey::generate()` が生成した 32 バイトの seed は一回の `session::run` のメモリー内に限定し、`begin_login` で 409 を受けた場合だけ新しい鍵で一回やり直します。`LoginSession::Recovered` も確立として扱い、確立後は `flow::run` や要約出力の成否にかかわらず `BrokerClient::logout()` を一回呼んだうえで鍵を破棄します。一方で、プロセスの panic や `SIGINT`・`SIGKILL` などの強制終了時はログアウトと失効報告を行えず、セッションは期限まで残ります。`ProviderRevoker` には `NotRequested`（常に `Revocation::Unknown`）を渡すため、発行済みトークンは GitHub 側の有効期限まで使える可能性があります。
 
 ## HTTPS Transport
 
@@ -65,7 +65,7 @@
 
 申請は構築時に Broker と同じキー、型、安全な正整数、UTF-16 単位の文字数、リポジトリの非空・重複なし、権限値を検証します。構築後の本文は変更できません。各送信には 16 バイトの乱数から作る nonce と指定の有効期間を付け、SessionKey の hedged モードで署名します。POST は本文の Content-Digest を含み、取り消しには空オブジェクトを送ります。
 
-`BrokerClient::logout()` は署名付きの `POST /v1/session/logout` に空オブジェクトを送り、200 の `humanSessionId` だけを受け取ります。Broker は署名元 Workload Session の CLI Human Session を本人の操作として取り消します。同じ Human の別の CLI Human Session と Console Session は取り消しません。ログアウト後は同じ鍵での照会・申請・取得と二回目のログアウトが 401 になります。`mitomein run` は `session::run` により確立後の終了経路からこのログアウトを呼び出します。
+`BrokerClient::logout()` は署名付きの `POST /v1/session/logout` に空オブジェクトを送り、200 の `humanSessionId` だけを受け取ります。Broker は署名元 Workload Session の CLI Human Session を本人の操作として取り消します。同じ Human の別の CLI Human Session と Console Session は取り消しません。ログアウト後は同じ鍵での照会・申請・取得と二回目のログアウトが 401 になります。一回完結の `mitomein run` は `session::run` の終了経路から、名前付きセッションは `mitomein logout` および `mitomein login` による上書き時にこのログアウトを呼び出します。
 
 ## ペアリングログイン API
 
@@ -75,7 +75,7 @@
 
 `wait_for_session` は必須の待機上限（手続き期限以下）と `Clock`・`Sleep` を受け取り、要求した待機時間の累計、外部時計、単調時計の最大値で期限を判定します。照会は 1 回の送信（`send_with_attempts` を 1 に制限）で `POST /v1/cli-logins/:id/session` を呼び、汎用再送による間隔違反を防ぎます。202 または 429 を受け取った場合は、開始時に受け取った間隔（5 秒）と `Retry-After` の大きい方を待機上限の範囲で待ちます。
 
-照会応答を失った場合は同じ鍵で `GET /v1/session` を呼び、公開鍵の Thumbprint が一致すれば確立済みとして回復します。開始失敗、401 などの終了応答、待機上限の到達時は鍵を破棄します。手続きの期限 10 分と照会間隔 5 秒は設計判断に沿い、`mitomein run` では `session::establish` が開始情報を標準エラーへ書き出します。CLI Human Session と Workload Session の本番有効期間の確定、および単独の `mitomein login` と seed の永続保持は未完了です。
+照会応答を失った場合は同じ鍵で `GET /v1/session` を呼び、公開鍵の Thumbprint が一致すれば `expiresAt` を含めて確立済みとして回復します。開始失敗、401 などの終了応答、待機上限の到達時は鍵を破棄します。手続きの期限 10 分と照会間隔 5 秒は設計判断に沿い、`mitomein run` と `mitomein login` ではペアリング開始時に開始情報を標準エラーへ書き出します。CLI Human Session と Workload Session の本番有効期間の確定、および名前付きセッションを含めた実環境・HTTPS E2E の検証は未完了です。
 
 ## 応答と再試行
 
@@ -127,4 +127,4 @@ Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・�
 
 Permit 承認の経路では、実バイナリが標準エラーに `Open`、`Code`、`Expires` をこの順で一回ずつ出し、承認後に終了コード `0` で子プロセス（`sh`）を起動しました。子は `GH_TOKEN` の一致を確かめて marker を作成し、`cli_session_started` 監査 1 件と開始要求の公開鍵・thumbprint に一致する `workload_sessions` 1 件、受領者による `unknown` の失効報告、ログアウトによる CLI Human Session の取り消しを確認しました。標準出力は空のままで、要約には `"Provider での失効は要求していない"` と `"ログアウトした"` が出力され、両ストリーム・D1 の全アプリ表・一時 `HOME`/`XDG_*`/`TMPDIR` のいずれにも合成トークンや鍵ファイルは残りませんでした。あわせて、Console 拒否時の終了コード `3`（marker・追加セッション・GitHub 呼び出しなし）、無関係 CA 指定時の終了コード `3`（中継への HTTP 要求 `0` 件）、`loginWaitSeconds` 欠落設定時の終了コード `2`（要求 `0` 件）も確認しました。
 
-この結果は試験専用 TLS と合成サービスによるオフライン検査であり、本番 Broker の証明書鎖と信頼の起点の選定、SSH 先からの到達性、実スマートフォンでの操作、Cloudflare が付与する `CF-Connecting-IP`・`CF-IPCountry`、実 Google・実 GitHub での利用と失効、リモート Workers/D1 は未検証です。また、単独の `mitomein login` と seed 保持、本番のセッション期限値、強制終了時にログアウトや失効報告を行えない制限は引き続き残ります。[完了条件](acceptance.md)全体の達成とは扱いません。
+この結果は試験専用 TLS と合成サービスによるオフライン検査であり、本番 Broker の証明書鎖と信頼の起点の選定、SSH 先からの到達性、実スマートフォンでの操作、Cloudflare が付与する `CF-Connecting-IP`・`CF-IPCountry`、実 Google・実 GitHub での利用と失効、リモート Workers/D1 は未検証です。また、`a06f7b79` 時点の当該検査には後から接続した名前付きセッション（`mitomein login`・`run --session`・`logout`）を含めておらず、名前付きセッションの実バイナリ HTTPS E2E、本番のセッション期限値、同一 UID プロセスからの保存ファイル読み取りを受け入れるかの判断、強制終了時にログアウトや失効報告を行えない制限は引き続き残ります。[完了条件](acceptance.md)全体の達成とは扱いません。

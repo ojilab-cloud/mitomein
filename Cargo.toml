@@ -3,6 +3,7 @@ members = ["apps/cli", "crates/mitomein-httpsig"]
 resolver = "3"
 
 [workspace.package]
+license = "MIT-0"
 edition = "2024"
 publish = false
 

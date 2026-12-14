@@ -14,6 +14,8 @@
 
 ## ACVP
 
+抽出したベクターには、[NIST ACVP の通知全文](acvp/LICENSE.md)が適用されます。Mitomein の MIT-0 ライセンスで置き換えるものではありません。
+
 `acvp/keyGen.json` と `acvp/sigVer.json` は [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server/tree/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files) の `internalProjection.json` から抽出しています。出典コミットは `c719d09ba78c58c8a2083f0967c23fafb2e088bc` です。各 JSON に出典 URL と抽出前のファイルの SHA-256 を記録しています。
 
 keyGen は ML-DSA-65 の全 25 件を含み、公開鍵と展開済み秘密鍵を照合します。sigVer は ML-DSA-65 の external/pure グループ全 15 件を含み、指定された context で有効・無効を照合します。このグループには空でない context も含まれます。HTTP 署名用の API は context を空に固定し、ACVP テストは暗号実装の API を直接使います。HashML-DSA、internal、externalMu、他のパラメーター集合は対象外です。

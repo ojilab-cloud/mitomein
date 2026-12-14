@@ -38,6 +38,14 @@ Broker は GitHub App を通じて、申請ごとに対象と権限を限定し�
 
 [開発環境と検証](docs/mvp/engineering.md)に、pnpm と Cargo のセットアップ、ローカルでの起動方法、CI と同じ検査をまとめています。[開発時の判断基準](AGENTS.md)から設計思想と各コンポーネントの契約を確認できます。
 
+## ライセンス
+
+OJILab が権利を持つコードと文書は [MIT No Attribution（MIT-0）](LICENSE) で提供します。第三者のコード、テストベクター、依存ライブラリには、それぞれのライセンスが適用されます。ルートの LICENSE や各パッケージの MIT-0 表記は、それらの条件を置き換えません。
+
+- HTTPWG の Structured Fields テストベクターには、[同梱のライセンスと著作権表示](packages/structured-fields/test/httpwg/LICENSE.md)が適用されます。
+- NIST ACVP から抽出した [Rust 用フィクスチャ](fixtures/httpsig/README.md#acvp)と [TypeScript 用フィクスチャ](packages/http-message-signatures/test/acvp/README.md)には、[NIST の通知全文](fixtures/httpsig/acvp/LICENSE.md)が適用されます。出典と抽出内容は各 README に記録しています。
+- 依存ライブラリのライセンスは各配布元で確認してください。標準パッケージの移植元は[開発環境と検証](docs/mvp/engineering.md#標準パッケージの来歴)に記録しています。
+
 ## ドキュメント
 
 - [導入背景と脅威モデル](docs/threat-model/README.md) — 開発組織が防ぎたい被害と、導入前後で比較すること

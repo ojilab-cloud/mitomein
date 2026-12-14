@@ -142,6 +142,44 @@ fn only_the_first_matching_request_is_returned_even_when_pipelined() {
     assert!(TcpStream::connect(addr).is_err());
 }
 
+fn assert_stalled_connection_does_not_consume_login(prefix: &[u8]) {
+    let receiver = LoopbackReceiver::bind(Duration::from_secs(6)).unwrap();
+    let addr = receiver.local_addr().unwrap();
+    // Queue the stalled connection first, before the receiver accepts anything.
+    let mut stalled = TcpStream::connect(addr).unwrap();
+    stalled.write_all(prefix).unwrap();
+    let mut valid = TcpStream::connect(addr).unwrap();
+    valid
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        valid,
+        "GET /callback?code={CODE}&login_id={ID} HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+    )
+    .unwrap();
+    let start = Instant::now();
+    let worker = thread::spawn(move || receiver.wait(ID).unwrap());
+    let mut response = String::new();
+    valid.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
+    let callback = worker.join().unwrap();
+    assert_eq!(callback.code, CODE);
+    assert_eq!(callback.login_id, ID);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(TcpStream::connect(addr).is_err());
+}
+
+#[test]
+fn idle_connection_is_closed_and_a_queued_valid_callback_succeeds() {
+    assert_stalled_connection_does_not_consume_login(b"");
+}
+
+#[test]
+fn bare_lf_request_is_closed_and_a_queued_valid_callback_succeeds() {
+    let request = format!("GET /callback?code={CODE}&login_id={ID} HTTP/1.1\n\n");
+    assert_stalled_connection_does_not_consume_login(request.as_bytes());
+}
+
 #[test]
 fn wait_limit_includes_time_before_wait_is_called() {
     let receiver = LoopbackReceiver::bind(Duration::from_millis(10)).unwrap();

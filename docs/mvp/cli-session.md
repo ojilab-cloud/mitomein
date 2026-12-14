@@ -63,11 +63,26 @@ CLI は自分の時計で `now >= expiresAt` となった記録を使いませ�
 | コマンド | `0` | `2` | `3` | `4` | その他 |
 | --- | --- | --- | --- | --- | --- |
 | `mitomein login` | 確立と保存に成功（旧セッションのログアウト成否を問わない） | 使用法・設定・保存領域の不備（通信前） | ペアリング失敗、または確立後の保存失敗 | — | — |
-| `mitomein run --session` | — | 使用法・設定・保存領域・束縛不一致（通信前） | 使える記録がない（不在・破損・期限切れ） | 既存どおり（セッション照会失敗・拒否・取得失敗など） | 子の終了コード（シグナル時は `128 + シグナル番号`）、起動・待機失敗は `5` |
+| `mitomein run --session` | — | 使用法・設定・保存領域・束縛不一致（通信前） | 使える記録がない（不在・破損・期限切れ。掃除に失敗した場合は `2`） | 既存どおり（セッション照会失敗・拒否・取得失敗など） | 子の終了コード（シグナル時は `128 + シグナル番号`）、起動・待機失敗は `5` |
 | `mitomein logout` | ローカル削除と Broker のログアウト確認に成功 | 使用法・設定・保存領域の不備（何も消さない） | 記録が存在しない（通信なし） | ローカルは削除したが Broker でのログアウトを確認できない | — |
 
 ## 実装と検証の現在地
 
-コミット `f1cb866902c1de577eb6fab39e8aef1245ffd214` 時点で、`apps/cli/src/runtime_store.rs`、`stored_session.rs`、`command.rs`、`session.rs`、`main.rs` の実装と、偽 Transport・一時ディレクトリを用いた単体・結合テスト（`apps/cli/tests/runtime_store.rs`、`stored_session.rs`、`session.rs`、`cli.rs`）、ならびに `mitomein --help`・`--version`・通信前エラー時の実バイナリ出力と終了コードを確認済みです。なお、同コミット時点の `apps/cli/tests/command.rs` には S2 段階の仮テスト（旧未対応メッセージのアサーション）が残っています。
+2026-12-14（UTC）に、対象コミット `573d3bd35f60f57195d4d489aeaac7773cc7ed45` で `cargo test --offline --locked -p mitomein` と `pnpm run test:cli:session`（`scripts/check-cli-session.mjs`）を実行しました。環境は Linux x64、Node.js `24.24.0`、pnpm `11.25.0`、Rust `1.94.0`（Miniflare `5.20261019.2-beta`、workerd `1.20261019.1`）です。
 
-名前付きセッションを含む実バイナリのローカル HTTPS E2E 検査、本番の CLI Human Session・Workload Session の有効期間設定、同じ UID の他プロセスからの読み取りを受け入れるかの判断、および実環境での接続検証は未完了であり、これらを終えるまで [MVP の完了条件](acceptance.md) を達成したとは扱いません。
+`cargo test --offline --locked -p mitomein` では `apps/cli/tests/command.rs`（8 件）を含む単体・結合テストが通過しました。`pnpm run test:cli:session` では、`fixtures/tls/` の試験用 CA とループバック HTTPS 中継、ローカル workerd/D1、メモリー内の偽 OP と偽 GitHub を使い、ビルドした実バイナリで次の 12 の筋書きを確認しました。
+
+1. 単独の `mitomein login` が `0700`/`0600` で記録を保存し、Grant や発行を起こさず Human/Workload Session 各 1 件だけを作成すること、ならびにペアリング期限と保存セッション期限が一致しないこと。
+2. 連続した 2 回の `run --session` が新規ペアリングやログアウトを行わず同じ Workload Session を再利用し、`remains until` を出力すること。
+3. 並行して起動した 2 本の `run --session` が同じ記録から 2 件の発行を受けること。
+4. `--session` なしの一回完結 `mitomein run` が自身のセッションだけをログアウトし、既存記録のバイト列、更新時刻、inode を変えないこと。
+5. PEM 内容または `brokerOrigin` の不一致で通信前に終了コード `2` になること。
+6. 記録権限 `0644` と `XDG_RUNTIME_DIR` 未設定で通信前かつペアリング前に終了コード `2` になること。
+7. 同名での再 `login` により鍵が更新され、旧 CLI Human Session の取り消しが確認されること。
+8. `mitomein logout` でローカル削除とリモート取り消しが行われ、直後の `run --session` が通信せず終了コード `3` になること。
+9. Broker 側の時計だけを進めた期限切れで実行を止め（終了コード `4`）、記録を削除すること。
+10. 通常 `login` で元の `expiresAt` を Broker の記録と照合した後、合成したローカル記録の期限欄だけを過去の時刻へ書き換え、CLI 側の時計による期限切れ拒否（通信なし、終了コード `3`、記録削除）を確認すること（Broker 側の期限切れは筋書き 9 で独立に確認しています）。
+11. Console での拒否時に終了コード `3` となり、記録も Workload Session も残らないこと。
+12. 確認対象の全 D1 アプリケーション表、記録以外の全ファイル、両ストリームに seed・トークン・確認コード（ペアリング時の `Code:` 行を除く）が残らず、CLI 要求に Cookie が付かないこと。
+
+これらは試験専用 TLS と合成サービスによるオフライン検査です。本番エンドポイントへの接続と実サービス（実 Google OP・実 GitHub・リモート Workers/D1・SSH 先からの到達性・実端末ブラウザ操作）、本番の CLI Human Session・Workload Session の有効期間設定、および同じ UID の他プロセス（子プロセスを含む）から `0600` の記録を読み取れる性質を受け入れるかの Human の判断は未完了であり、これらを終えるまで [MVP の完了条件](acceptance.md) を達成したとは扱いません。

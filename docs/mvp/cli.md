@@ -75,7 +75,7 @@
 
 `wait_for_session` は必須の待機上限（手続き期限以下）と `Clock`・`Sleep` を受け取り、要求した待機時間の累計、外部時計、単調時計の最大値で期限を判定します。照会は 1 回の送信（`send_with_attempts` を 1 に制限）で `POST /v1/cli-logins/:id/session` を呼び、汎用再送による間隔違反を防ぎます。202 または 429 を受け取った場合は、開始時に受け取った間隔（5 秒）と `Retry-After` の大きい方を待機上限の範囲で待ちます。
 
-照会応答を失った場合は同じ鍵で `GET /v1/session` を呼び、公開鍵の Thumbprint が一致すれば `expiresAt` を含めて確立済みとして回復します。開始失敗、401 などの終了応答、待機上限の到達時は鍵を破棄します。手続きの期限 10 分と照会間隔 5 秒は設計判断に沿い、`mitomein run` と `mitomein login` ではペアリング開始時に開始情報を標準エラーへ書き出します。CLI Human Session と Workload Session の本番有効期間の確定、および名前付きセッションを含めた実環境・HTTPS E2E の検証は未完了です。
+照会応答を失った場合は同じ鍵で `GET /v1/session` を呼び、公開鍵の Thumbprint が一致すれば `expiresAt` を含めて確立済みとして回復します。開始失敗、401 などの終了応答、待機上限の到達時は鍵を破棄します。手続きの期限 10 分と照会間隔 5 秒は設計判断に沿い、`mitomein run` と `mitomein login` ではペアリング開始時に開始情報を標準エラーへ書き出します。名前付きセッションを含むローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスで確認済みであり、CLI Human Session と Workload Session の本番有効期間の確定、同一 UID プロセスからの保存記録読み取りを受け入れるかの判断、および実環境での検証は未完了です。
 
 ## 応答と再試行
 
@@ -127,4 +127,4 @@ Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・�
 
 Permit 承認の経路では、実バイナリが標準エラーに `Open`、`Code`、`Expires` をこの順で一回ずつ出し、承認後に終了コード `0` で子プロセス（`sh`）を起動しました。子は `GH_TOKEN` の一致を確かめて marker を作成し、`cli_session_started` 監査 1 件と開始要求の公開鍵・thumbprint に一致する `workload_sessions` 1 件、受領者による `unknown` の失効報告、ログアウトによる CLI Human Session の取り消しを確認しました。標準出力は空のままで、要約には `"Provider での失効は要求していない"` と `"ログアウトした"` が出力され、両ストリーム・D1 の全アプリ表・一時 `HOME`/`XDG_*`/`TMPDIR` のいずれにも合成トークンや鍵ファイルは残りませんでした。あわせて、Console 拒否時の終了コード `3`（marker・追加セッション・GitHub 呼び出しなし）、無関係 CA 指定時の終了コード `3`（中継への HTTP 要求 `0` 件）、`loginWaitSeconds` 欠落設定時の終了コード `2`（要求 `0` 件）も確認しました。
 
-この結果は試験専用 TLS と合成サービスによるオフライン検査であり、本番 Broker の証明書鎖と信頼の起点の選定、SSH 先からの到達性、実スマートフォンでの操作、Cloudflare が付与する `CF-Connecting-IP`・`CF-IPCountry`、実 Google・実 GitHub での利用と失効、リモート Workers/D1 は未検証です。また、`a06f7b79` 時点の当該検査には後から接続した名前付きセッション（`mitomein login`・`run --session`・`logout`）を含めておらず、名前付きセッションの実バイナリ HTTPS E2E、本番のセッション期限値、同一 UID プロセスからの保存ファイル読み取りを受け入れるかの判断、強制終了時にログアウトや失効報告を行えない制限は引き続き残ります。[完了条件](acceptance.md)全体の達成とは扱いません。
+この結果は試験専用 TLS と合成サービスによるオフライン検査であり、本番 Broker の証明書鎖と信頼の起点の選定、SSH 先からの到達性、実スマートフォンでの操作、Cloudflare が付与する `CF-Connecting-IP`・`CF-IPCountry`、実 Google・実 GitHub での利用と失効、リモート Workers/D1 は未検証です。なお、`a06f7b79` 時点の `test:cli:https` には後から接続した名前付きセッションを含んでいませんでしたが、名前付きセッションのオフライン HTTPS E2E は `test:cli:session`（[名前付きセッションの検査記録](cli-session.md#実装と検証の現在地)）で確認済みです。本番のセッション期限値、同一 UID プロセスからの保存ファイル読み取りを受け入れるかの判断、強制終了時にログアウトや失効報告を行えない制限は引き続き残るため、[完了条件](acceptance.md)全体の達成とは扱いません。

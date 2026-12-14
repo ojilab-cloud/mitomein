@@ -4,8 +4,7 @@ import { CliLoginStore, POLL_INTERVAL_SECONDS } from '../store/cli-login.js';
 import { hashCredential } from '../store/login.js';
 import { verifyProfile, verifyWithKey } from './signature.js';
 
-export interface CliLoginPrototypeDependencies {
-  testOnly: true;
+export interface CliLoginDependencies {
   config?: { consoleOrigin: string };
   signature?: unknown;
   lifetimes?: CliLoginLifetimes;
@@ -13,9 +12,9 @@ export interface CliLoginPrototypeDependencies {
   now: () => number;
 }
 export const credential = /^[A-Za-z0-9_-]{43}$/;
-export function cliLoginContext(deps: CliLoginPrototypeDependencies, request: Request, method: string, path: string) {
+export function cliLoginContext(deps: CliLoginDependencies, request: Request, method: string, path: string) {
   const { config, lifetimes } = deps, now = deps.now();
-  if (deps.testOnly !== true || !config || !validCliLoginLifetimes(lifetimes) || !signatureConfig(deps.signature)
+  if (!config || !validCliLoginLifetimes(lifetimes) || !signatureConfig(deps.signature)
     || !Number.isSafeInteger(now) || now < 0 || !Object.values(lifetimes).every(v => Number.isSafeInteger(now + v))) return reply(503);
   try {
     const origin = new URL(config.consoleOrigin);
@@ -28,8 +27,7 @@ export function cliLoginContext(deps: CliLoginPrototypeDependencies, request: Re
   } catch { return reply(503); }
 }
 
-/** Internal factory only. Production routing is deliberately unchanged. */
-export function createCliLoginPrototypeHandlers(deps: CliLoginPrototypeDependencies) {
+export function createCliLoginHandlers(deps: CliLoginDependencies) {
   return {
     async create(request: Request): Promise<Response> {
       const ctx = cliLoginContext(deps, request, 'POST', '/v1/cli-logins');

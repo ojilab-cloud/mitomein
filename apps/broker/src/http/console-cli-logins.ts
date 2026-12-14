@@ -1,8 +1,8 @@
 import { ConsoleLoginStore } from '../store/login.js';
 import { checkConsoleMutation, readConsoleSession } from './console-guard.js';
-import { cliLoginContext, confirmationHash, credential, json, members, reply, type CliLoginPrototypeDependencies } from './cli-login.js';
+import { cliLoginContext, confirmationHash, credential, json, members, reply, type CliLoginDependencies } from './cli-login.js';
 
-export interface ConsoleCliLoginDependencies extends CliLoginPrototypeDependencies {
+export interface ConsoleCliLoginDependencies extends CliLoginDependencies {
   humans: ConsoleLoginStore;
 }
 /** Cookie authentication reuses the existing Console session; no fresh OIDC login is required. */

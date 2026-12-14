@@ -1,8 +1,4 @@
 import { createBroker } from '../../src/app.js';
-import { createCliLoginPrototypeHandlers } from '../../src/http/cli-login.js';
-import { createConsoleCliLoginHandlers } from '../../src/http/console-cli-logins.js';
-import { CliLoginStore } from '../../src/store/cli-login.js';
-import { ConsoleLoginStore } from '../../src/store/login.js';
 import { productionDependencies } from '../../src/config/env.js';
 import { githubAppConfig } from '../../src/config/github.js';
 import type { ConsoleLoginConfig } from '../../src/config/oidc.js';
@@ -13,6 +9,7 @@ import type { StoreDatabase } from '../../src/store/index.js';
 interface Service { fetch(request: Request): Promise<Response> }
 interface Env {
   DB: StoreDatabase; CLOCK: Service; GITHUB: Service;
+  PUBLIC_ORIGIN?: string;
   GITHUB_APP_CLIENT_ID?: string; GITHUB_APP_PRIVATE_KEY?: string;
 }
 
@@ -38,27 +35,13 @@ export default {
       catch { return new Response(null, { status: 502 }); }
     }
     const now = await (await env.CLOCK.fetch(new Request('https://clock.test/'))).json() as number;
-    // Only this test Worker registers the experimental login routes.
-    const store = new CliLoginStore(env.DB);
-    const dependencies = { testOnly: true as const, config: consoleConfig,
-      signature: { publicOrigin: consoleConfig.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
-      lifetimes: { loginLifetimeSeconds: 120,
-        cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000 },
-      store, now: () => now,
-    };
-    const login = createCliLoginPrototypeHandlers(dependencies);
-    const consoleLogin = createConsoleCliLoginHandlers({ ...dependencies, humans: new ConsoleLoginStore(env.DB) });
-    if (url.pathname === '/v1/cli-logins') return login.create(request);
-    const cliSession = /^\/v1\/cli-logins\/([^/]+)\/session$/.exec(url.pathname);
-    if (cliSession) return login.session(request, cliSession[1]!);
-    const cliDetail = /^\/v1\/console\/cli-logins\/([^/]+)$/.exec(url.pathname);
-    if (cliDetail) return consoleLogin.detail(request, cliDetail[1]!);
-    const cliDecision = /^\/v1\/console\/cli-logins\/([^/]+)\/decision$/.exec(url.pathname);
-    if (cliDecision) return consoleLogin.decision(request, cliDecision[1]!);
+    // Existing offline harnesses use the synthetic origin; the HTTPS harness injects its bound port.
+    const config = { ...consoleConfig, consoleOrigin: env.PUBLIC_ORIGIN ?? consoleConfig.consoleOrigin };
     return createBroker({ database: env.DB, now: () => now,
-      signature: { publicOrigin: consoleConfig.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
+      signature: { publicOrigin: config.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
+      cliLogin: { loginLifetimeSeconds: 120, cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000 },
       limits: { approvalDurationSeconds: 120, maxGrantDurationSeconds: 300, permitMaxIssuances: 3 },
-      consoleLogin: consoleConfig, fetch: globalThis.fetch,
+      consoleLogin: config, fetch: globalThis.fetch,
       githubApp: githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY }),
       resolveGithubScope: async input => (await (await env.GITHUB.fetch(new Request('https://github.test/resolve', {
         method: 'POST', body: JSON.stringify(input),

@@ -4,8 +4,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import { signatureBase } from '@mitomein/http-message-signatures';
 import { parseDictionary } from '@mitomein/structured-fields';
-import { createCliLoginPrototypeHandlers, type CliLoginPrototypeDependencies } from '../src/http/cli-login.js';
-import { createConsoleCliLoginHandlers } from '../src/http/console-cli-logins.js';
+import type { CliLoginDependencies } from '../src/http/cli-login.js';
 import { CliLoginStore } from '../src/store/cli-login.js';
 import { ConsoleLoginStore } from '../src/store/login.js';
 import { createBroker } from '../src/app.js';
@@ -26,19 +25,20 @@ beforeAll(async () => {
 });
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 async function signed(path: string, body: unknown, key = 0, time = initialTime, nonce: string = crypto.randomUUID()) {
-  const text = JSON.stringify(body), headers = new Headers({ 'Content-Type': 'application/json' });
-  headers.set('Content-Digest', `sha-256=:${Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('base64')}:`);
-  const components = ['@method', '@target-uri', 'content-digest'];
-  const input = `sig1=("@method" "@target-uri" "content-digest");created=${time};expires=${time + 60};nonce="${nonce}";keyid="${keys[key]!.thumbprint}";alg="ml-dsa-65";tag="mitomein-v1"`;
+  const method = body === undefined ? 'GET' : 'POST';
+  const text = JSON.stringify(body), headers = new Headers(body === undefined ? {} : { 'Content-Type': 'application/json' });
+  if (text !== undefined) headers.set('Content-Digest', `sha-256=:${Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('base64')}:`);
+  const components = ['@method', '@target-uri', ...(text === undefined ? [] : ['content-digest'])];
+  const input = `sig1=(${components.map(component => `"${component}"`).join(' ')});created=${time};expires=${time + 60};nonce="${nonce}";keyid="${keys[key]!.thumbprint}";alg="ml-dsa-65";tag="mitomein-v1"`;
   const selected = parseDictionary(input)[0]![1];
   if (selected.kind !== 'inner-list') throw new Error('invalid test signature');
-  const base = signatureBase({ method: 'POST', url: origin + path, headers }, components, selected)!;
+  const base = signatureBase({ method, url: origin + path, headers }, components, selected)!;
   const sig = await crypto.subtle.sign('ML-DSA-65', keys[key]!.pair.privateKey, new TextEncoder().encode(base));
   headers.set('Signature-Input', input); headers.set('Signature', `sig1=:${Buffer.from(sig).toString('base64')}:`);
-  return new Request(origin + path, { method: 'POST', body: text, headers });
+  return new Request(origin + path, { method, ...(text === undefined ? {} : { body: text }), headers });
 }
 interface Started { loginId: string; verificationUrl: string; confirmationCode: string; expiresAt: number; pollIntervalSeconds: number }
-async function fixture(patch: Partial<CliLoginPrototypeDependencies> = {}) {
+async function fixture(patch: Partial<CliLoginDependencies> = {}) {
   const db = migratedSqlite(); databases.push(db);
   const database = sqliteAdapter(db), humans = new ConsoleLoginStore(database), store = new CliLoginStore(database);
   const controls = { time: initialTime };
@@ -50,8 +50,15 @@ async function fixture(patch: Partial<CliLoginPrototypeDependencies> = {}) {
       .run(human + '-permission', human, initialTime + 1200);
     await humans.createSession({ id: human + '-console', humanId: human, expiresAt: initialTime + 1200 }, await hashCredential(tokens[i]!));
   }
-  const deps = { testOnly: true as const, config: { consoleOrigin: origin }, signature, lifetimes, store, now: () => controls.time, ...patch };
-  const handlers = createCliLoginPrototypeHandlers(deps), console = createConsoleCliLoginHandlers({ ...deps, humans });
+  const deps = { config: { consoleOrigin: origin }, signature, lifetimes, store, now: () => controls.time, ...patch };
+  const broker = createBroker({ database, signature: deps.signature, now: deps.now,
+    ...(deps.config ? { consoleLogin: { issuer: 'https://op.test', clientId: 'test-client', clientSecret: 'synthetic-secret',
+      hostedDomain: 'example.test', algorithms: ['RS256'], consoleOrigin: deps.config.consoleOrigin,
+      sessionLifetimeSeconds: 1200, loginLifetimeSeconds: 120 } } : {}),
+    ...(deps.lifetimes ? { cliLogin: deps.lifetimes } : {}),
+  });
+  const handlers = { create: (request: Request) => broker.fetch(request), session: (request: Request, _id: string) => broker.fetch(request) };
+  const console = { detail: (request: Request, _id: string) => broker.fetch(request), decision: (request: Request, _id: string) => broker.fetch(request) };
   async function begin(key = 0) {
     const response = await handlers.create(await signed('/v1/cli-logins', { publicKey: keys[key]!.jwk, label: 'ssh host' }, key, controls.time));
     expect(response.status).toBe(201);
@@ -67,7 +74,7 @@ async function fixture(patch: Partial<CliLoginPrototypeDependencies> = {}) {
   const decision = (login: Started, code = login.confirmationCode, human = 0) =>
     console.decision(browser(login.loginId, { decision: 'approve', confirmationCode: code }, human), login.loginId);
   const poll = async (login: Started, key = 0) => handlers.session(await signed(`/v1/cli-logins/${login.loginId}/session`, {}, key, controls.time), login.loginId);
-  return { db, store, controls, handlers, console, begin, browser, decision, poll };
+  return { db, store, broker, controls, handlers, console, begin, browser, decision, poll };
 }
 function count(db: DatabaseSync, table: string) { return db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!['n']; }
 function noCliSessions(db: DatabaseSync) {
@@ -75,7 +82,7 @@ function noCliSessions(db: DatabaseSync) {
   expect(count(db, 'workload_sessions')).toBe(0);
 }
 
-describe('isolated remote CLI pairing', () => {
+describe('production-routed remote CLI pairing', () => {
   it('creates an unguessable URL and code, shows only initiation facts, and atomically starts both sessions', async () => {
     const f = await fixture(), a = await f.begin();
     expect(a.loginId).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -107,6 +114,10 @@ describe('isolated remote CLI pairing', () => {
       expect(dump).not.toContain(a.confirmationCode.replaceAll('-', ''));
     }
     expect((await f.handlers.create(await signed('/v1/cli-logins', { publicKey: keys[0]!.jwk, label: 'again' }))).status).toBe(409);
+    const current = await f.broker.fetch(await signed('/v1/session', undefined));
+    expect(current.status).toBe(200);
+    expect(await current.json()).toEqual({ workloadSessionId: session.workloadSessionId, humanSessionId: session.humanSessionId,
+      humanId: 'human', keyThumbprint: keys[0]!.thumbprint });
   });
 
   it('rejects substituted keys, missing signatures and tampered bodies', async () => {
@@ -267,22 +278,24 @@ describe('isolated remote CLI pairing', () => {
     expect(() => f.db.prepare('UPDATE cli_logins SET locked_at = NULL WHERE id = ?').run(c.loginId)).toThrow();
   });
 
-  it.each([{ config: undefined }, { lifetimes: undefined }, { signature: undefined }, { testOnly: false },
+  it.each([{ config: undefined }, { lifetimes: undefined }, { signature: undefined },
     ...Object.keys(lifetimes).flatMap(key => [undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER].map(value => ({ lifetimes: { ...lifetimes, [key]: value } }))),
     { lifetimes: { ...lifetimes, workloadSessionLifetimeSeconds: 451 } },
   ])('fails closed for missing or invalid configuration %j', async patch => {
-    const f = await fixture(patch as Partial<CliLoginPrototypeDependencies>), id = 'a'.repeat(43);
+    const f = await fixture(patch as Partial<CliLoginDependencies>), id = 'a'.repeat(43);
     const responses = [await f.handlers.create(await signed('/v1/cli-logins', {})),
       await f.handlers.session(await signed(`/v1/cli-logins/${id}/session`, {}), id),
       await f.console.detail(f.browser(id), id), await f.console.decision(f.browser(id, { decision: 'deny' }), id)];
     expect(responses.map(r => r.status)).toEqual([503, 503, 503, 503]); noCliSessions(f.db);
   });
 
-  it('leaves new and removed prototype paths unreachable in the production Broker', async () => {
+  it('keeps pairing unavailable without injected dependencies and removed prototype paths unreachable', async () => {
     const broker = createBroker(), id = 'a'.repeat(43);
     for (const [method, path] of [['POST', '/v1/cli-logins'], ['GET', `/v1/console/cli-logins/${id}`],
-      ['POST', `/v1/console/cli-logins/${id}/decision`], ['POST', `/v1/cli-logins/${id}/session`],
-      ['GET', `/v1/cli-logins/${id}/start`], ['GET', '/v1/cli-logins/callback'], ['POST', '/v1/sessions']] as const) {
+      ['POST', `/v1/console/cli-logins/${id}/decision`], ['POST', `/v1/cli-logins/${id}/session`]] as const) {
+      expect((await broker.fetch(new Request(origin + path, { method }))).status).toBe(503);
+    }
+    for (const [method, path] of [['GET', `/v1/cli-logins/${id}/start`], ['GET', '/v1/cli-logins/callback'], ['POST', '/v1/sessions']] as const) {
       expect((await broker.fetch(new Request(origin + path, { method }))).status).toBe(404);
     }
   });

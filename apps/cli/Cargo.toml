@@ -15,5 +15,8 @@ rustls = { version = "=0.23.49", default-features = false, features = ["ring", "
 # ureq/rustls diagnostics can contain request headers or remote TLS messages.
 log = { version = "=0.4.35", features = ["max_level_off"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "=1.1.4", features = ["fs", "process"] }
+
 [lints]
 workspace = true

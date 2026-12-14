@@ -153,7 +153,7 @@ Console の認可コードフローと Cookie によるセッション照会、�
 
 2026-12-13 に、基点 `b2067af24954adfba9ca6a30d15272c864375cdbfb9b6b87ee7fc52033f45f95` へ追加した `pnpm run test:cli:workerd` を Linux x64、Node.js 26.12.1、pnpm 11.25.0 で実行しました。Miniflare 5.20261019.2-beta、workerd 1.20261019.1、compatibilityDate 2026-10-01、webcrypto_modern_algorithms で成功しました。Rust の driver は Cargo.lock を固定してオフラインでビルドします。同じ環境で `pnpm run check` も成功し、35 ファイル・3061 テスト、Rust のフォーマット・Clippy・テスト、CLI/workerd 検査、ビルドとデプロイの dry run を通過しました。Rust は 1.99.0-nightly（12c36e253）です。
 
-[CLI の検査範囲](cli.md#rust-とローカル-workerd-d1-の統合)に記した Permit、Console 承認後の実行、recipient の失効報告、二回目の取得拒否、拒否後の起動阻止、八件並行の署名再送、取得応答喪失時の重複発行防止、stdout と D1 のトークン非保存を確認しました。資格情報と失効確認は合成です。指定版 Node.js 24.24.0、TLS、本番 CLI Transport、ログイン、実 OP/GitHub、リモート Workers/D1 は未検証です。
+[CLI の検査範囲](cli.md#rust-とローカル-workerdd1-の統合)に記した Permit、Console 承認後の実行、recipient の失効報告、二回目の取得拒否、拒否後の起動阻止、八件並行の署名再送、取得応答喪失時の重複発行防止、stdout と D1 のトークン非保存を確認しました。資格情報と失効確認は合成です。指定版 Node.js 24.24.0、TLS、本番 CLI Transport、ログイン、実 OP/GitHub、リモート Workers/D1 は未検証です。
 
 ### Broker の署名付きセッション経路
 

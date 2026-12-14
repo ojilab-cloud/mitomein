@@ -14,6 +14,16 @@ export interface CliLogin {
 export class CliLoginStore {
   constructor(private readonly db: StoreDatabase) {}
 
+  /** Candidate P policy only: a registered Human with at least one currently valid delegation permission. */
+  async hasActiveDelegationPermission(humanId: string, now: number): Promise<boolean> {
+    if (!Number.isSafeInteger(now) || now < 0) return false;
+    const { results } = await this.db.prepare(`SELECT h.id FROM humans h
+      WHERE h.id = ? AND EXISTS (SELECT 1 FROM delegation_permissions dp
+        WHERE dp.human_id = h.id AND dp.revoked_at IS NULL AND dp.expires_at > ?)`)
+      .bind(humanId, now).all();
+    return results.length === 1;
+  }
+
   async begin(login: CliLogin): Promise<boolean> {
     const { results } = await this.db.prepare(`INSERT INTO cli_logins
       (id, key_thumbprint, public_key, redirect_uri, cli_challenge, expires_at)

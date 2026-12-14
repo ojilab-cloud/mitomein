@@ -32,6 +32,8 @@ BEGIN
     VALUES (NEW.human_session_id, NEW.human_id, 'cli', NEW.session_expires_at);
   INSERT INTO workload_sessions (id, human_session_id, public_key, key_thumbprint, signature_algorithm, expires_at)
     VALUES (NEW.workload_session_id, NEW.human_session_id, NEW.public_key, NEW.key_thumbprint, 'ml-dsa-65', NEW.workload_expires_at);
+  INSERT INTO audit_events (entity_id, event, occurred_at)
+    VALUES (NEW.workload_session_id, 'cli_session_started', NEW.consumed_at);
 END;
 
 CREATE TRIGGER cli_login_binding_immutable BEFORE UPDATE ON cli_logins

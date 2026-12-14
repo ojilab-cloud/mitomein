@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
+import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import { signatureBase } from '@mitomein/http-message-signatures';
@@ -9,13 +9,14 @@ import { signJwt, type JwsSigningKey } from '@mitomein/jws';
 import { createCliLoginPrototypeHandlers, type CliLoginPrototypeDependencies } from '../src/http/cli-login.js';
 import { CliLoginStore } from '../src/store/cli-login.js';
 import { ConsoleLoginStore, hashCredential } from '../src/store/login.js';
-import type { StoreDatabase } from '../src/store/index.js';
 import { createBroker } from '../src/app.js';
 
 const origin = 'https://broker.example', issuer = 'https://op.test', initialTime = 2_000_000_000;
 // Explicit synthetic policy. These values are not production H2/H4/H5 decisions.
 const config = { issuer, clientId: 'offline-client', clientSecret: 'synthetic-secret', hostedDomain: 'example.test',
-  algorithms: ['RS256'] as const, consoleOrigin: origin, sessionLifetimeSeconds: 600, loginLifetimeSeconds: 120 };
+  algorithms: ['RS256'] as const, consoleOrigin: origin, sessionLifetimeSeconds: 600, loginLifetimeSeconds: 17 };
+const lifetimes = { loginLifetimeSeconds: 120, codeLifetimeSeconds: 30,
+  cliSessionLifetimeSeconds: 450, workloadSessionLifetimeSeconds: 300 };
 const signature = { publicOrigin: origin, clockSkewSeconds: 0, maxValiditySeconds: 60 };
 const verifier = 'a'.repeat(43);
 let keys: { pair: CryptoKeyPair; jwk: JsonWebKey; thumbprint: string }[];
@@ -48,15 +49,10 @@ async function signed(path: string, body: unknown, key = 0, time = initialTime, 
   return new Request(origin + path, { method: 'POST', body: text, headers });
 }
 
-function fixture(patch: Partial<CliLoginPrototypeDependencies> = {}) {
-  const db = new DatabaseSync(':memory:'); databases.push(db);
-  const directory = new URL('../src/store/migrations/', import.meta.url);
-  for (const name of readdirSync(directory).filter(n => n.endsWith('.sql')).sort()) db.exec(readFileSync(new URL(name, directory), 'utf8'));
+function fixture(patch: Partial<CliLoginPrototypeDependencies> = {}, candidatePolicy = false) {
+  const db = migratedSqlite(); databases.push(db);
   db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('human', issuer, 'registered');
-  const database: StoreDatabase = { prepare(sql) {
-    let values: (string | number | null)[] = [];
-    return { bind(...v) { values = v; return this; }, async all<T>() { return { results: db.prepare(sql).all(...values) as T[] }; } };
-  } };
+  const database = sqliteAdapter(db);
   const controls = { time: initialTime, allowed: true, claims: {} as Record<string, unknown>, slow: false, fail: false, slowPolicy: false };
   const codes = new Map<string, URL>();
   const calls: string[] = [];
@@ -74,18 +70,18 @@ function fixture(patch: Partial<CliLoginPrototypeDependencies> = {}) {
       const issued = codes.get(body.get('code')!); codes.delete(body.get('code')!);
       if (!issued || body.get('redirect_uri') !== issued.searchParams.get('redirect_uri')
         || await s256CodeChallenge(body.get('code_verifier')!) !== issued.searchParams.get('code_challenge')) return new Response(null, { status: 400 });
-      if (controls.slow) controls.time += config.loginLifetimeSeconds;
+      if (controls.slow) controls.time += lifetimes.loginLifetimeSeconds;
       return Response.json({ id_token: await signJwt(opKey, 'JWT', { iss: issuer, sub: 'registered', aud: config.clientId,
         hd: config.hostedDomain, nonce: issued.searchParams.get('nonce'), iat: initialTime, exp: initialTime + 300,
         ...controls.claims }), access_token: 'ignored-op-access' });
     }
     throw new Error('Offline test forbids every other outbound URL');
   };
-  const deps: CliLoginPrototypeDependencies = { testOnly: true, config, signature, workloadLifetimeSeconds: 300,
-    codeLifetimeSeconds: 30, store: new CliLoginStore(database), humans: new ConsoleLoginStore(database),
-    fetch: fetcher, now: () => controls.time, mayStartSession: async human => {
-      if (controls.slowPolicy) controls.time += config.loginLifetimeSeconds;
-      return human === 'human' && controls.allowed;
+  const store = new CliLoginStore(database);
+  const deps: CliLoginPrototypeDependencies = { testOnly: true, config, signature, lifetimes, store, humans: new ConsoleLoginStore(database),
+    fetch: fetcher, now: () => controls.time, mayStartSession: async (human, now) => {
+      if (controls.slowPolicy) controls.time += lifetimes.loginLifetimeSeconds;
+      return candidatePolicy ? store.hasActiveDelegationPermission(human, now) : human === 'human' && controls.allowed;
     }, ...patch };
   const handlers = createCliLoginPrototypeHandlers(deps);
   const request = (path: string, cookie?: string) => new Request(origin + path, { headers: cookie ? { Cookie: cookie } : {} });
@@ -94,7 +90,8 @@ function fixture(patch: Partial<CliLoginPrototypeDependencies> = {}) {
     const req = await signed('/v1/cli-logins', body, key, controls.time, nonce);
     const response = await handlers.create(req);
     expect(response.status).toBe(201);
-    const { loginId, authorizationUrl } = await response.json() as { loginId: string; authorizationUrl: string };
+    const { loginId, authorizationUrl, expiresAt } = await response.json() as { loginId: string; authorizationUrl: string; expiresAt: number };
+    expect(expiresAt).toBe(controls.time + lifetimes.loginLifetimeSeconds);
     return { loginId, authorizationUrl, req };
   }
   async function start(id: string) {
@@ -146,7 +143,10 @@ describe('unregistered offline CLI login/key-binding prototype (H3 not authorize
     expect(sessions[0]!['human_session_id']).not.toBe(sessions[1]!['human_session_id']);
     expect(sessions.map(s => s['key_thumbprint']).sort()).toEqual(keys.slice(0, 2).map(k => k.thumbprint).sort());
     expect(f.db.prepare('SELECT DISTINCT human_id, kind, expires_at FROM human_sessions').all()).toEqual([
-      { human_id: 'human', kind: 'cli', expires_at: initialTime + 600 }]);
+      { human_id: 'human', kind: 'cli', expires_at: initialTime + lifetimes.cliSessionLifetimeSeconds }]);
+    expect(f.db.prepare('SELECT entity_id, event, occurred_at FROM audit_events ORDER BY entity_id').all()).toEqual(
+      sessions.map(s => ({ entity_id: s['id'], event: 'cli_session_started', occurred_at: initialTime }))
+        .sort((a, b) => String(a.entity_id).localeCompare(String(b.entity_id))));
     expect(sessions.every(s => s['expires_at'] === initialTime + 300)).toBe(true);
     for (const table of ['grants', 'issuances', 'permission_requests', 'decisions']) expect(count(f.db, table)).toBe(0);
     expect(f.calls.every(url => new URL(url).origin === issuer)).toBe(true);
@@ -154,7 +154,7 @@ describe('unregistered offline CLI login/key-binding prototype (H3 not authorize
 
   it('rejects key substitution, unsigned initiation and altered signed bodies', async () => {
     const f = fixture();
-    const body = { publicKey: keys[1]!.jwk, redirectUri: 'http://127.0.0.1:12345/cb', codeChallenge: await s256CodeChallenge(verifier) };
+    const body = { publicKey: keys[1]!.jwk, redirectUri: 'http://127.0.0.1:12345/callback', codeChallenge: await s256CodeChallenge(verifier) };
     expect((await f.handlers.create(await signed('/v1/cli-logins', body))).status).toBe(401);
     expect((await f.handlers.create(new Request(origin + '/v1/cli-logins', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }))).status).toBe(401);
     const req = await signed('/v1/cli-logins', { ...body, publicKey: keys[0]!.jwk });
@@ -164,7 +164,7 @@ describe('unregistered offline CLI login/key-binding prototype (H3 not authorize
 
   it('rejects simultaneous initiation replay before a session exists', async () => {
     const f = fixture();
-    const body = { publicKey: keys[0]!.jwk, redirectUri: 'http://127.0.0.1:12345/cb', codeChallenge: await s256CodeChallenge(verifier) };
+    const body = { publicKey: keys[0]!.jwk, redirectUri: 'http://127.0.0.1:12345/callback', codeChallenge: await s256CodeChallenge(verifier) };
     const requests = await Promise.all([signed('/v1/cli-logins', body, 0, initialTime, 'fixed-nonce'),
       signed('/v1/cli-logins', body, 0, initialTime, 'fixed-nonce')]);
     const responses = await Promise.all(requests.map(request => f.handlers.create(request)));
@@ -243,24 +243,33 @@ describe('unregistered offline CLI login/key-binding prototype (H3 not authorize
     const f = fixture(), a = await f.authorize(); f.controls.allowed = false;
     expect((await f.redeem(a.loginId, a.code)).status).toBe(401); noSessions(f.db);
     f.controls.allowed = true; expect((await f.redeem(a.loginId, a.code)).status).toBe(201);
-    const body = { publicKey: keys[0]!.jwk, redirectUri: 'http://127.0.0.1:12345/cb', codeChallenge: await s256CodeChallenge(verifier) };
+    const body = { publicKey: keys[0]!.jwk, redirectUri: 'http://127.0.0.1:12345/callback', codeChallenge: await s256CodeChallenge(verifier) };
     expect((await f.handlers.create(await signed('/v1/cli-logins', body))).status).toBe(409);
   });
 
-  it.each(['https://evil.test/cb', 'http://localhost:12345/cb', 'http://127.0.0.2:12345/cb',
+  it.each(['http://127.0.0.1:12345/callback\n', 'http://127.0.0.1:12345/callback?x=1',
+    'http://127.0.0.1:12345/callback#x', 'http://127.0.0.1:12345/cb', 'http://[::1]:12345/cli/callback',
+    'http://127.0.0.1:0/callback', 'http://127.0.0.1:65536/callback', 'https://evil.test/cb', 'http://localhost:12345/cb', 'http://127.0.0.2:12345/cb',
     'http://127.0.0.1/cb', 'http://127.0.0.1:12345/cb?next=evil', 'http://127.0.0.1:12345/cb#x'])('rejects unsafe redirect %s', async redirectUri => {
     const f = fixture(); const body = { publicKey: keys[0]!.jwk, redirectUri, codeChallenge: await s256CodeChallenge(verifier) };
     expect((await f.handlers.create(await signed('/v1/cli-logins', body))).status).toBe(400);
     expect(count(f.db, 'cli_logins')).toBe(0);
   });
 
+  it.each([1, 80, 65535])('accepts explicit loopback port %s without URL default-port normalization', async port => {
+    const f = fixture();
+    await f.begin(0, undefined, `http://127.0.0.1:${port}/callback`);
+    expect(f.db.prepare('SELECT redirect_uri FROM cli_logins').get()!['redirect_uri'])
+      .toBe(`http://127.0.0.1:${port}/callback`);
+  });
+
   it('supports an explicitly addressed IPv6 loopback and binds its exact path', async () => {
-    const f = fixture(), login = await f.begin(0, undefined, 'http://[::1]:43210/cli/callback');
+    const f = fixture(), login = await f.begin(0, undefined, 'http://[::1]:43210/callback');
     const browser = await f.start(login.loginId);
     const response = await f.handlers.callback(f.request(browser.callback, browser.cookie));
     expect(response.status).toBe(302);
     const location = new URL(response.headers.get('Location')!);
-    expect(location.origin + location.pathname).toBe('http://[::1]:43210/cli/callback');
+    expect(location.origin + location.pathname).toBe('http://[::1]:43210/callback');
   });
 
   it('rejects duplicate browser cookies and state or code parameters before OP exchange', async () => {
@@ -284,20 +293,77 @@ describe('unregistered offline CLI login/key-binding prototype (H3 not authorize
     expect((await f.redeem(a.loginId, a.code)).status).toBe(201);
   });
 
-  it('rolls back code consumption and both sessions if either insert fails', async () => {
+  it.each(['human_sessions', 'workload_sessions', 'audit_events'])('rolls back code, sessions and audit if %s insert fails', async table => {
     const f = fixture(), a = await f.authorize();
-    f.db.exec(`CREATE TRIGGER simulated_failure BEFORE INSERT ON workload_sessions BEGIN SELECT RAISE(ABORT, 'synthetic storage failure'); END;`);
+    f.db.exec(`CREATE TRIGGER simulated_failure BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'synthetic storage failure'); END;`);
     expect((await f.redeem(a.loginId, a.code)).status).toBe(503); noSessions(f.db);
+    expect(count(f.db, 'audit_events')).toBe(0);
     expect(f.db.prepare('SELECT consumed_at FROM cli_logins').get()!['consumed_at']).toBeNull();
     f.db.exec('DROP TRIGGER simulated_failure');
     expect((await f.redeem(a.loginId, a.code)).status).toBe(201);
+    expect(count(f.db, 'audit_events')).toBe(1);
   });
 
-  it.each([{ config: undefined }, { workloadLifetimeSeconds: undefined }, { codeLifetimeSeconds: undefined },
-    { signature: undefined }, { workloadLifetimeSeconds: 601 }, { testOnly: false }])('has no implicit production policy for %j', async patch => {
+  it.each([{ config: undefined }, { lifetimes: undefined }, { signature: undefined }, { testOnly: false },
+    { mayStartSession: undefined },
+    ...Object.keys(lifetimes).flatMap(key => [undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER].map(value =>
+      ({ lifetimes: { ...lifetimes, [key]: value } }))),
+    { lifetimes: { ...lifetimes, workloadSessionLifetimeSeconds: 451 } },
+  ])('has no implicit production policy for %j', async patch => {
     const f = fixture(patch as Partial<CliLoginPrototypeDependencies>);
-    expect((await f.handlers.create(await signed('/v1/cli-logins', {}))).status).toBe(503);
-    expect(f.calls).toHaveLength(0); noSessions(f.db);
+    const id = 'a'.repeat(43);
+    for (const response of [await f.handlers.create(await signed('/v1/cli-logins', {})),
+      await f.handlers.start(f.request(`/v1/cli-logins/${id}/start`), id),
+      await f.handlers.callback(f.request('/v1/cli-logins/callback')),
+      await f.handlers.session(await signed('/v1/sessions', {}))]) expect(response.status).toBe(503);
+    expect(f.calls).toHaveLength(0); expect(count(f.db, 'cli_logins')).toBe(0); noSessions(f.db);
+  });
+
+  it.each(['revoked', 'expired', 'missing', 'unregistered'])('candidate P rejects %s authority at callback', async scenario => {
+    const f = fixture({}, true);
+    if (scenario !== 'missing') {
+      f.db.prepare(`INSERT INTO delegation_permissions VALUES (?, ?, 1, '{}', 'offline', ?, ?)`)
+        .run('permission', 'human', scenario === 'expired' ? initialTime : initialTime + 60,
+          scenario === 'revoked' ? initialTime : null);
+    }
+    if (scenario === 'unregistered') f.controls.claims = { sub: 'not-registered' };
+    const login = await f.begin(), browser = await f.start(login.loginId);
+    const response = await f.handlers.callback(f.request(browser.callback, browser.cookie));
+    expect(response.status).toBe(401);
+    expect(response.headers.has('Location')).toBe(false);
+    expect(f.db.prepare('SELECT code_hash FROM cli_logins').get()!['code_hash']).toBeNull();
+    noSessions(f.db);
+  });
+
+  it.each(['revoked', 'expired', 'missing', 'unregistered'])('candidate P rechecks %s authority at redemption', async scenario => {
+    const f = fixture({}, true);
+    f.db.prepare(`INSERT INTO delegation_permissions VALUES ('permission', 'human', 1, '{}', 'offline', ?, NULL)`)
+      .run(initialTime + 1);
+    const login = await f.authorize();
+    if (scenario === 'revoked') f.db.prepare('UPDATE delegation_permissions SET revoked_at = ?').run(initialTime);
+    if (scenario === 'expired') f.controls.time += 1;
+    if (scenario === 'missing' || scenario === 'unregistered') f.db.exec('DELETE FROM delegation_permissions');
+    if (scenario === 'unregistered') {
+      // Model an orphaned login defensively; normal foreign keys prevent this deletion.
+      f.db.exec("PRAGMA foreign_keys = OFF; DELETE FROM humans WHERE id = 'human'; PRAGMA foreign_keys = ON;");
+    }
+    expect((await f.redeem(login.loginId, login.code)).status).toBe(401);
+    noSessions(f.db);
+    expect(f.db.prepare('SELECT consumed_at FROM cli_logins').get()!['consumed_at']).toBeNull();
+    expect(f.db.prepare("SELECT count(*) AS n FROM audit_events WHERE event = 'cli_session_started'").get()!['n']).toBe(0);
+  });
+
+  it('candidate P accepts any one active permission and does not provision authority', async () => {
+    const f = fixture({}, true);
+    for (const [id, expires, revoked] of [['revoked', initialTime + 60, initialTime],
+      ['expired', initialTime, null], ['active', initialTime + 60, null]] as const) {
+      f.db.prepare(`INSERT INTO delegation_permissions VALUES (?, 'human', 1, '{}', 'offline', ?, ?)`)
+        .run(id, expires, revoked);
+    }
+    const login = await f.authorize();
+    expect((await f.redeem(login.loginId, login.code)).status).toBe(201);
+    expect(count(f.db, 'delegation_permissions')).toBe(3);
+    expect(count(f.db, 'audit_events')).toBe(1);
   });
 
   it('leaves every experimental path unreachable from the production Broker', async () => {

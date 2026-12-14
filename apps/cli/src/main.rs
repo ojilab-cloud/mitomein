@@ -1,22 +1,39 @@
 use mitomein::{
     broker::{
         https::{HttpsConfig, HttpsTransport, SystemClock, ThreadSleep, TrustAnchors},
-        transport::SystemEntropy,
+        transport::{Clock, SystemEntropy},
     },
     command::{self, Command},
     config::{RunConfig, request_body},
+    runtime_store::RuntimeStore,
     session,
 };
-use std::{env, fs, process::ExitCode};
+use std::{env, fs, path::Path, process::ExitCode};
 
 const HELP: &str = "Mitomein — Human-to-Workload delegation
 
 Usage: mitomein --help | --version
-       mitomein run --config <path> --request <path> -- <program> [args...]
+       mitomein login --config <path> --session <name>
+       mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
+       mitomein logout --config <path> --session <name>
 
-Each run pairs a memory-only session, requests credentials, runs the child,
-and attempts logout. All connection and timing settings must be explicit.";
+Without --session, run pairs a memory-only session and attempts logout.
+Named sessions use only $XDG_RUNTIME_DIR/mitomein and require explicit names.
+All connection and timing settings must be explicit.";
 
+fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {
+    HttpsTransport::new(HttpsConfig {
+        origin: config.broker_origin.clone(),
+        trust_anchors: TrustAnchors::from_pem(&config.trust_anchors).map_err(|_| ())?,
+        connect_timeout_seconds: config.connect_timeout_seconds,
+        request_timeout_seconds: config.request_timeout_seconds,
+    })
+    .map_err(|_| ())
+}
+fn store() -> Result<RuntimeStore, ()> {
+    let path = env::var_os("XDG_RUNTIME_DIR").ok_or(())?;
+    RuntimeStore::open(Path::new(&path)).map_err(|_| ())
+}
 fn main() -> ExitCode {
     let command = match command::parse(env::args_os().skip(1)) {
         Ok(command) => command,
@@ -25,55 +42,124 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Command::Run {
-        config,
-        request,
-        session: None,
-        program,
-        args,
-    } = command
-    else {
-        match command {
-            Command::Help => println!("{HELP}"),
-            Command::Version => println!("mitomein {}", env!("CARGO_PKG_VERSION")),
-            Command::Run { .. } | Command::Login { .. } | Command::Logout { .. } => {
-                eprintln!("Named sessions are not supported yet.");
-                return ExitCode::from(2);
-            }
+    let config_path = match &command {
+        Command::Help => {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
         }
-        return ExitCode::SUCCESS;
+        Command::Version => {
+            println!("mitomein {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Command::Run { config, .. }
+        | Command::Login { config, .. }
+        | Command::Logout { config, .. } => config,
     };
-    // Errors are deliberately generic: file contents, paths, and TLS diagnostics
-    // may contain secrets. No transport is used until every input is validated.
+    // Generic diagnostics never include paths, TLS diagnostics, or input contents.
+    // Request validation precedes trust-anchor validation, as in one-shot run.
     let prepare = || {
-        let mut config = RunConfig::parse(&fs::read(config).map_err(|_| ())?).map_err(|_| ())?;
+        let mut config =
+            RunConfig::parse(&fs::read(config_path).map_err(|_| ())?).map_err(|_| ())?;
         let mut entropy = SystemEntropy;
-        let submission =
-            request_body(&fs::read(request).map_err(|_| ())?, &mut entropy).map_err(|_| ())?;
+        let submission = if let Command::Run { request, .. } = &command {
+            Some(request_body(&fs::read(request).map_err(|_| ())?, &mut entropy).map_err(|_| ())?)
+        } else {
+            None
+        };
         config.trust_anchors = fs::read(&config.trust_anchors_file).map_err(|_| ())?;
-        let trust_anchors = TrustAnchors::from_pem(&config.trust_anchors).map_err(|_| ())?;
-        let transport = HttpsTransport::new(HttpsConfig {
-            origin: config.broker_origin.clone(),
-            trust_anchors,
-            connect_timeout_seconds: config.connect_timeout_seconds,
-            request_timeout_seconds: config.request_timeout_seconds,
-        })
-        .map_err(|_| ())?;
-        Ok::<_, ()>((config, submission, transport, entropy))
+        TrustAnchors::from_pem(&config.trust_anchors).map_err(|_| ())?;
+        Ok::<_, ()>((config, submission, entropy))
     };
-    let Ok((config, submission, mut transport, mut entropy)) = prepare() else {
+    let Ok((config, submission, mut entropy)) = prepare() else {
         eprintln!("Invalid or unreadable configuration, request, or trust anchors.");
         return ExitCode::from(2);
     };
-    session::run(
-        &mut transport,
-        &SystemClock,
-        &mut entropy,
-        &mut ThreadSleep,
-        &config,
-        &submission,
+    let mut out = std::io::stderr().lock();
+    // This branch must not even consult XDG_RUNTIME_DIR.
+    if let Command::Run {
+        session: None,
         program,
         args,
-        &mut std::io::stderr().lock(),
-    )
+        ..
+    } = command
+    {
+        let Ok(mut transport) = transport(&config) else {
+            return ExitCode::from(2);
+        };
+        return session::run(
+            &mut transport,
+            &SystemClock,
+            &mut entropy,
+            &mut ThreadSleep,
+            &config,
+            submission.as_ref().expect("run request validated"),
+            program,
+            args,
+            &mut out,
+        );
+    }
+    let Ok(store) = store() else {
+        eprintln!("Invalid or unavailable runtime store.");
+        return ExitCode::from(2);
+    };
+    match command {
+        Command::Login { session: name, .. } => {
+            let Ok(mut transport) = transport(&config) else {
+                return ExitCode::from(2);
+            };
+            session::login(
+                &store,
+                &name,
+                &mut transport,
+                &SystemClock,
+                &mut entropy,
+                &mut ThreadSleep,
+                &config,
+                &mut out,
+            )
+        }
+        Command::Run {
+            session: Some(name),
+            program,
+            args,
+            ..
+        } => {
+            let loaded = match session::load_stored(&store, &name, &config, SystemClock.now()) {
+                Ok(loaded) => loaded,
+                Err(code) => {
+                    eprintln!(
+                        "Stored session unavailable or incompatible. Check settings or log in again."
+                    );
+                    return ExitCode::from(code);
+                }
+            };
+            let Ok(mut transport) = transport(&config) else {
+                return ExitCode::from(2);
+            };
+            session::run_stored(
+                loaded,
+                &store,
+                &name,
+                &mut transport,
+                &SystemClock,
+                &mut entropy,
+                &mut ThreadSleep,
+                &config,
+                submission.as_ref().expect("run request validated"),
+                program,
+                args,
+                &mut out,
+            )
+        }
+        Command::Logout { session: name, .. } => session::logout(
+            &store,
+            &name,
+            &config,
+            || transport(&config),
+            &SystemClock,
+            &mut entropy,
+            &mut out,
+        ),
+        _ => unreachable!("non-session commands handled above"),
+    }
 }

@@ -1,6 +1,7 @@
 import type { BrokerDependencies } from '../app.js';
 import { unavailableGithubScopeResolver } from '../github/resolver.js';
 import type { StoreDatabase } from '../store/index.js';
+import { validCliLoginLifetimes } from './cli-login.js';
 import { githubAppConfig } from './github.js';
 import { validRequestLimits } from './limits.js';
 import { validConsoleLoginConfig, type ConsoleLoginConfig } from './oidc.js';
@@ -32,12 +33,16 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
     algorithms: algorithms as ConsoleLoginConfig['algorithms'], consoleOrigin: text(env.PUBLIC_ORIGIN),
     sessionLifetimeSeconds: integer(env.CONSOLE_SESSION_LIFETIME_SECONDS),
     loginLifetimeSeconds: integer(env.CONSOLE_LOGIN_LIFETIME_SECONDS) };
+  const cliLogin = { loginLifetimeSeconds: integer(env.CLI_LOGIN_LIFETIME_SECONDS),
+    cliSessionLifetimeSeconds: integer(env.CLI_SESSION_LIFETIME_SECONDS),
+    workloadSessionLifetimeSeconds: integer(env.WORKLOAD_SESSION_LIFETIME_SECONDS) };
   const db = database(env.DB);
   return {
     ...(db ? { database: db } : {}),
     ...(signature ? { signature } : {}),
     ...(validRequestLimits(limits) ? { limits } : {}),
     ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
+    ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),
     githubApp: githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY }),
     resolveGithubScope: unavailableGithubScopeResolver,
     fetch: globalThis.fetch,

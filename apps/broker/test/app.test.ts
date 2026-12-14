@@ -19,6 +19,7 @@ const configured: ProductionEnvironment = {
   OIDC_ISSUER: 'https://op.test', OIDC_CLIENT_ID: 'client', OIDC_CLIENT_SECRET: 'test-only',
   OIDC_HOSTED_DOMAIN: 'example.test', OIDC_ALGORITHMS: 'RS256',
   CONSOLE_SESSION_LIFETIME_SECONDS: '600', CONSOLE_LOGIN_LIFETIME_SECONDS: '300',
+  CLI_LOGIN_LIFETIME_SECONDS: '600', CLI_SESSION_LIFETIME_SECONDS: '450', WORKLOAD_SESSION_LIFETIME_SECONDS: '300',
 };
 const signed = [['GET', '/v1/session'], ['POST', '/v1/session/logout'], ['POST', '/v1/requests'], ['GET', `/v1/requests/${id}`],
   ['POST', `/v1/requests/${id}/cancel`], ['GET', `/v1/grants/${id}`],
@@ -27,6 +28,8 @@ const consoleRoutes = [['GET', '/v1/console/login'], ['GET', '/v1/console/callba
   ['GET', '/v1/console/session'], ['POST', '/v1/console/logout'],
   ['GET', '/v1/console/requests?state=pending'], ['GET', `/v1/console/requests/${id}`],
   ['POST', `/v1/console/requests/${id}/decision`]] as const;
+const cliRoutes = [['POST', '/v1/cli-logins'], ['POST', `/v1/cli-logins/${id}/session`],
+  ['GET', `/v1/console/cli-logins/${id}`], ['POST', `/v1/console/cli-logins/${id}/decision`]] as const;
 const request = (method: string, path: string, headers?: HeadersInit) => new Request(origin + path, { method, ...(headers ? { headers } : {}) });
 
 describe('Composed production boundary', () => {
@@ -38,7 +41,7 @@ describe('Composed production boundary', () => {
         '/v1/grants/short', `/v1/grants/${id}x`, `/v1/grants/${id}/credentials/`, '/v1/issuances/short/revocation']) {
         expect((await broker.fetch(request('GET', path))).status).toBe(404);
       }
-      for (const [method, path] of [...signed, ...consoleRoutes, ['GET', '/healthz']]) {
+      for (const [method, path] of [...signed, ...consoleRoutes, ...cliRoutes, ['GET', '/healthz']]) {
         const response = await broker.fetch(request('DELETE', path!));
         expect(response.status).toBe(405);
         expect(response.headers.get('allow')).toBe(method);
@@ -88,7 +91,7 @@ describe('Composed production boundary', () => {
 
   it('fails closed with absent configuration but keeps health public', async () => {
     const broker = createBroker(productionDependencies({}));
-    for (const [method, path] of [...signed, ...consoleRoutes]) {
+    for (const [method, path] of [...signed, ...consoleRoutes, ...cliRoutes]) {
       const response = await broker.fetch(request(method, path));
       expect(response.status).toBe(503);
       expect(response.headers.get('cache-control')).toBe('no-store');
@@ -154,6 +157,7 @@ describe('Composed production boundary', () => {
     expect(deps.consoleLogin?.consoleOrigin).toBe(origin);
     expect(deps.limits).toEqual({ approvalDurationSeconds: 300, maxGrantDurationSeconds: 600, permitMaxIssuances: 1 });
     expect(deps.database).toBe(db);
+    expect(deps.cliLogin).toEqual({ loginLifetimeSeconds: 600, cliSessionLifetimeSeconds: 450, workloadSessionLifetimeSeconds: 300 });
   });
 
   it('rejects each missing or malformed configuration value in its dependency group', async () => {
@@ -163,6 +167,7 @@ describe('Composed production boundary', () => {
       consoleLogin: ['PUBLIC_ORIGIN', 'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_HOSTED_DOMAIN',
         'OIDC_ALGORITHMS', 'CONSOLE_SESSION_LIFETIME_SECONDS', 'CONSOLE_LOGIN_LIFETIME_SECONDS'],
       database: ['DB'],
+      cliLogin: ['CLI_LOGIN_LIFETIME_SECONDS', 'CLI_SESSION_LIFETIME_SECONDS', 'WORKLOAD_SESSION_LIFETIME_SECONDS'],
     } as const;
     for (const [group, keys] of Object.entries(groups)) {
       for (const key of keys) {
@@ -172,6 +177,11 @@ describe('Composed production boundary', () => {
         for (const value of [undefined, ...invalid]) {
           const deps = productionDependencies({ ...configured, [key]: value });
           expect(deps[group as keyof typeof deps], `${group}: ${key}=${String(value)}`).toBeUndefined();
+          if (['signature', 'database', 'consoleLogin', 'cliLogin'].includes(group)) {
+            for (const [method, path] of cliRoutes) {
+              expect((await createBroker(deps).fetch(request(method, path))).status).toBe(503);
+            }
+          }
           if (group === 'signature' || group === 'database') {
             expect((await createBroker(deps).fetch(request('GET', '/v1/session'))).status).toBe(503);
           }
@@ -183,6 +193,19 @@ describe('Composed production boundary', () => {
         }
       }
     }
+  });
+
+  it('rejects zero lifetimes and Workload lifetimes beyond the CLI session without disabling other groups', async () => {
+    for (const patch of [
+      ...['CLI_LOGIN_LIFETIME_SECONDS', 'CLI_SESSION_LIFETIME_SECONDS', 'WORKLOAD_SESSION_LIFETIME_SECONDS'].map(key => ({ [key]: '0' })),
+      { WORKLOAD_SESSION_LIFETIME_SECONDS: '451' },
+    ]) {
+      const deps = productionDependencies({ ...configured, ...patch });
+      expect(deps.cliLogin).toBeUndefined();
+      expect(deps.consoleLogin).toBeDefined(); expect(deps.signature).toBeDefined();
+      for (const [method, path] of cliRoutes) expect((await createBroker(deps).fetch(request(method, path))).status).toBe(503);
+    }
+    expect(productionDependencies({}).cliLogin).toBeUndefined();
   });
 
   it('keeps missing or invalid GitHub credentials unavailable without disabling other groups', async () => {

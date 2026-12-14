@@ -1,3 +1,7 @@
+import type { CliLoginLifetimes } from './config/cli-login.js';
+import { createCliLoginHandlers } from './http/cli-login.js';
+import { createConsoleCliLoginHandlers } from './http/console-cli-logins.js';
+import { CliLoginStore } from './store/cli-login.js';
 import type { GithubAppConfig } from './config/github.js';
 import { createCredentialHandlers } from './http/credentials.js';
 import type { RequestLimits } from './config/limits.js';
@@ -30,6 +34,7 @@ export interface BrokerDependencies {
   signature?: unknown;
   limits?: RequestLimits;
   consoleLogin?: ConsoleLoginConfig;
+  cliLogin?: CliLoginLifetimes;
   resolveGithubScope?: GithubScopeResolver;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
   fetch?: OidcFetch;
@@ -56,9 +61,19 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     store: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
   const consoleRequests = dependencies.database && dependencies.consoleLogin
     ? createConsoleRequestHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
+  const cliDependencies = dependencies.database ? { store: new CliLoginStore(dependencies.database), now,
+    ...(dependencies.consoleLogin ? { config: { consoleOrigin: dependencies.consoleLogin.consoleOrigin } } : {}),
+    ...(dependencies.cliLogin ? { lifetimes: dependencies.cliLogin } : {}), signature: dependencies.signature } : undefined;
+  const cliLogin = cliDependencies ? createCliLoginHandlers(cliDependencies) : undefined;
+  const consoleCliLogin = cliDependencies && dependencies.database
+    ? createConsoleCliLoginHandlers({ ...cliDependencies, humans: new ConsoleLoginStore(dependencies.database) }) : undefined;
   const routes: readonly Route[] = [
     { method: 'GET', pattern: '/healthz', auth: 'public', handle: () =>
       Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } }) },
+    { method: 'POST', pattern: '/v1/cli-logins', auth: 'public', handle: request => cliLogin?.create(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/cli-logins/:id/session', auth: 'public', handle: (request, params) => cliLogin?.session(request, params.id!) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/cli-logins/:id', auth: 'cookie', handle: (request, params) => consoleCliLogin?.detail(request, params.id!) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/cli-logins/:id/decision', auth: 'cookie', handle: (request, params) => consoleCliLogin?.decision(request, params.id!) ?? problem(503) },
     { method: 'GET', pattern: '/v1/session', auth: 'signed', handle: (_request, caller) => Response.json({
       workloadSessionId: caller.workloadSessionId, humanSessionId: caller.humanSessionId,
       humanId: caller.humanId, keyThumbprint: caller.keyThumbprint,

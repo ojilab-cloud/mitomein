@@ -21,7 +21,59 @@ pub enum LoginFailure {
     Broker(Error),
     Output,
 }
+impl LoginFailure {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Broker(Error::SessionRejected) => "Login was denied, locked, or expired.",
+            Self::Broker(Error::WaitLimit) => "Login was not approved within the wait limit.",
+            Self::Broker(Error::NotSent | Error::Lost | Error::Unavailable) => {
+                "Broker could not be reached."
+            }
+            _ => "Login failed.",
+        }
+    }
+}
 pub type LogoutResult = Result<LogoutView, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredSessionError {
+    Store,
+    Missing,
+    Corrupt,
+    Binding,
+    Expired,
+    Cleanup,
+}
+impl StoredSessionError {
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::Store | Self::Binding | Self::Cleanup => 2,
+            Self::Missing | Self::Corrupt | Self::Expired => 3,
+        }
+    }
+
+    pub fn message(self, name: &SessionName) -> String {
+        let name = name.as_str();
+        match self {
+            Self::Store => "Invalid or unavailable runtime store.".into(),
+            Self::Missing => {
+                format!("No stored session {name}. Run mitomein login --session {name}.")
+            }
+            Self::Corrupt => format!(
+                "Stored session {name} is unreadable or from another version. Run mitomein logout --session {name}, then log in again."
+            ),
+            Self::Binding => format!(
+                "Stored session {name} belongs to a different Broker origin or trust anchors. Log in again with this configuration."
+            ),
+            Self::Expired => {
+                format!("Stored session {name} expired and was removed. Log in again.")
+            }
+            Self::Cleanup => {
+                format!("Stored session {name} expired but could not be removed safely.")
+            }
+        }
+    }
+}
 
 // Local forwarding adapters keep the existing public protocol APIs unchanged.
 struct BorrowTransport<'a, T>(&'a mut T);
@@ -134,7 +186,7 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     let (key, _session) = match establish(transport, clock, entropy, sleep, config, out) {
         Ok(session) => session,
         Err(error) => {
-            let _ = writeln!(out, "Login failed: {error:?}");
+            let _ = writeln!(out, "{}", error.message());
             return ExitCode::from(3);
         }
     };
@@ -219,15 +271,22 @@ pub fn load_stored(
     name: &SessionName,
     config: &RunConfig,
     now: u64,
-) -> Result<LoadedSession, u8> {
-    let snapshot = store.read(name.as_str()).map_err(|_| 2)?.ok_or(3)?;
-    let record = SessionRecord::decode(snapshot.as_bytes()).map_err(|_| 3)?;
-    if !record.binding().matches(&binding(config)?) {
-        return Err(2);
+) -> Result<LoadedSession, StoredSessionError> {
+    let snapshot = store
+        .read(name.as_str())
+        .map_err(|_| StoredSessionError::Store)?
+        .ok_or(StoredSessionError::Missing)?;
+    let record =
+        SessionRecord::decode(snapshot.as_bytes()).map_err(|_| StoredSessionError::Corrupt)?;
+    if !record
+        .binding()
+        .matches(&binding(config).map_err(|_| StoredSessionError::Binding)?)
+    {
+        return Err(StoredSessionError::Binding);
     }
     if record.is_expired(now) {
-        cleanup(store, name, &snapshot)?;
-        return Err(3);
+        cleanup(store, name, &snapshot).map_err(|_| StoredSessionError::Cleanup)?;
+        return Err(StoredSessionError::Expired);
     }
     Ok(LoadedSession {
         snapshot,
@@ -283,7 +342,7 @@ pub fn login<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         }) {
             Ok(value) => value,
             Err(error) => {
-                let _ = writeln!(out, "Login failed: {error:?}");
+                let _ = writeln!(out, "{}", error.message());
                 return ExitCode::from(3);
             }
         };
@@ -455,7 +514,12 @@ pub fn logout<T: Transport, C: Clock, E: Entropy>(
     };
     let snapshot = match remove() {
         Ok(snapshot) => snapshot,
-        Err(code) => return ExitCode::from(code),
+        Err(code) => {
+            if code == 3 {
+                let _ = writeln!(out, "No stored session {}.", name.as_str());
+            }
+            return ExitCode::from(code);
+        }
     };
     let record = SessionRecord::decode(snapshot.as_bytes())
         .ok()

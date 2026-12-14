@@ -135,8 +135,23 @@ describe('unregistered offline CLI login/key-binding prototype (H3 not authorize
     expect(f.db.prepare('SELECT code_hash FROM cli_logins').get()!['code_hash']).toBe(await hashCredential(first.code));
     const accepted = await f.redeem(first.loginId, first.code);
     expect(accepted.status).toBe(201);
+    const firstSession = await accepted.json() as { humanSessionId: string; workloadSessionId: string; expiresAt: number };
     const second = await f.authorize(1);
-    expect((await f.redeem(second.loginId, second.code, 1)).status).toBe(201);
+    const secondAccepted = await f.redeem(second.loginId, second.code, 1);
+    expect(secondAccepted.status).toBe(201);
+    const secondSession = await secondAccepted.json() as typeof firstSession;
+    const issuedIds = [firstSession.humanSessionId, firstSession.workloadSessionId,
+      secondSession.humanSessionId, secondSession.workloadSessionId];
+    expect(new Set(issuedIds).size).toBe(4);
+    for (const id of issuedIds) {
+      expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(Buffer.from(id, 'base64url')).toHaveLength(32);
+    }
+    for (const session of [firstSession, secondSession]) {
+      expect(session.expiresAt).toBe(initialTime + lifetimes.workloadSessionLifetimeSeconds);
+      expect(f.db.prepare('SELECT human_session_id FROM workload_sessions WHERE id = ?').get(session.workloadSessionId))
+        .toEqual({ human_session_id: session.humanSessionId });
+    }
     const sessions = f.db.prepare('SELECT * FROM workload_sessions ORDER BY key_thumbprint').all();
     expect(sessions).toHaveLength(2);
     expect(sessions[0]!['id']).not.toBe(sessions[1]!['id']);
@@ -146,7 +161,7 @@ describe('unregistered offline CLI login/key-binding prototype (H3 not authorize
       { human_id: 'human', kind: 'cli', expires_at: initialTime + lifetimes.cliSessionLifetimeSeconds }]);
     expect(f.db.prepare('SELECT entity_id, event, occurred_at FROM audit_events ORDER BY entity_id').all()).toEqual(
       sessions.map(s => ({ entity_id: s['id'], event: 'cli_session_started', occurred_at: initialTime }))
-        .sort((a, b) => String(a.entity_id).localeCompare(String(b.entity_id))));
+        .sort((a, b) => String(a.entity_id) < String(b.entity_id) ? -1 : 1));
     expect(sessions.every(s => s['expires_at'] === initialTime + 300)).toBe(true);
     for (const table of ['grants', 'issuances', 'permission_requests', 'decisions']) expect(count(f.db, table)).toBe(0);
     expect(f.calls.every(url => new URL(url).origin === issuer)).toBe(true);

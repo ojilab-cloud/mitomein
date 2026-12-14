@@ -146,7 +146,7 @@ export function createCliLoginPrototypeHandlers(deps: CliLoginPrototypeDependenc
         const verified = await verifyWithKey(request, profile.selected, JSON.parse(login.publicKey));
         if (!verified.ok) return reply(verified.status);
         if (!await deps.mayStartSession(login.humanId, ctx.now)) return reply(401);
-        const humanSessionId = crypto.randomUUID(), workloadSessionId = crypto.randomUUID();
+        const humanSessionId = random(), workloadSessionId = random();
         const now = deps.now();
         if (!validCompletion(now, ctx.now, login.expiresAt)
           || !Number.isSafeInteger(now + ctx.lifetimes.cliSessionLifetimeSeconds) || !Number.isSafeInteger(now + ctx.lifetimes.workloadSessionLifetimeSeconds)) return reply(401);

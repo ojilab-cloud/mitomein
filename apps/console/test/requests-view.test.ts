@@ -272,7 +272,8 @@ it("renders only Broker CLI details, sends the entered code once and refetches a
   const approve = root.find("CLI ログインを承認");
   approve.click(); await settle();
   expect(broker.decideCliLogin).not.toHaveBeenCalled();
-  input.value = "abcd-1234";
+  expect(root.text).toContain("空欄のまま承認することはできません");
+  input.value = " abcd-1234 ";
   vi.mocked(broker.cliLogin).mockRejectedValue(new ApiError(404));
   approve.click(); approve.click(); await settle();
   expect(broker.decideCliLogin).toHaveBeenCalledExactlyOnceWith(id, { decision: "approve", confirmationCode: "abcd-1234" });
@@ -318,6 +319,76 @@ it("does not resend a CLI decision after a lost response", async () => {
   expect(broker.decideCliLogin).toHaveBeenCalledTimes(1);
   expect(root.text).toContain("判断は自動再送しません");
   expect(root.text).not.toContain("ssh-host");
+});
+
+it.each(["request", "cli-login"])("does not re-save a consumed %s handoff after navigating to the list and logging out", async kind => {
+  const store = new MapStorage();
+  store.setItem("mitomein.console.return-fragment", `#${kind}=${"C".repeat(43)}`);
+  const { root } = dom("", store);
+  const broker = api();
+  const app = mountConsole(root as unknown as HTMLElement, broker);
+  await app.start();
+  expect(store.values.size).toBe(0);
+  root.find("承認待ち").click(); await settle();
+  root.find("ログアウト").click(); await settle();
+  expect(store.values.size).toBe(0);
+  vi.mocked(broker.list).mockClear();
+  await app.start();
+  expect(broker.list).toHaveBeenCalledExactlyOnceWith("pending");
+  expect(kind === "request" ? broker.detail : broker.cliLogin).toHaveBeenCalledTimes(1);
+});
+
+it("does not save an authenticated fragment visit on deliberate logout", async () => {
+  const store = new MapStorage();
+  const { root } = dom(`#cli-login=${"C".repeat(43)}`, store);
+  const broker = api();
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  root.find("ログアウト").click(); await settle();
+  expect(store.values.size).toBe(0);
+});
+
+it("preserves only the current CLI target if the session expires while opening it", async () => {
+  const store = new MapStorage();
+  const id = "C".repeat(43);
+  const { root } = dom(`#cli-login=${id}`, store);
+  const broker = api();
+  vi.mocked(broker.cliLogin).mockRejectedValue(new ApiError(401));
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  expect([...store.values.values()]).toEqual([`#cli-login=${id}`]);
+  expect(root.text).toContain("ログインしてください");
+});
+
+it.each(["incorrect", "stale"] as const)("shows the unavailable message when %s is followed by a 404", async result => {
+  const { root } = dom(`#cli-login=${"C".repeat(43)}`);
+  const broker = api();
+  vi.mocked(broker.cliLogin).mockResolvedValueOnce(cliDetail()).mockRejectedValueOnce(new ApiError(404));
+  vi.mocked(broker.decideCliLogin).mockResolvedValue(result);
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  root.find("CLI ログインを拒否").click(); await settle();
+  expect(root.text).toContain("このログイン手続きは利用できません");
+  expect(root.text).toContain(result === "incorrect" ? "確認コードが一致しません" : "別の判断が先に確定しました");
+  expect(() => root.find("CLI ログインを承認")).toThrow();
+});
+
+it("shows unavailable CLI targets without displaying the fragment", async () => {
+  const id = "C".repeat(43);
+  const { root } = dom(`#cli-login=${id}`);
+  const broker = api();
+  vi.mocked(broker.cliLogin).mockRejectedValue(new ApiError(404));
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  expect(root.text).toContain("このログイン手続きは利用できません");
+  expect(root.text).not.toContain(id);
+  expect(() => root.find("CLI ログインを承認")).toThrow();
+});
+
+it("does not offer decisions for locally expired CLI targets", async () => {
+  const { root } = dom(`#cli-login=${"C".repeat(43)}`);
+  const broker = api();
+  vi.mocked(broker.cliLogin).mockResolvedValue({ ...cliDetail(), expiresAt: 200 });
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  expect(root.text).toContain("ログイン手続きの期限を過ぎています");
+  expect(() => root.find("CLI ログインを承認")).toThrow();
+  expect(() => root.find("CLI ログインを拒否")).toThrow();
 });
 
 it("keeps source free from markup sinks, persistent content storage and background resending", () => {

@@ -25,6 +25,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
   }
   function login(): void {
     storage("save");
+    locator = null;
     clear("Console にログインしてください。ログインだけでは申請は承認されません。");
     const link = element(document, "a", "ログイン");
     link.href = "/v1/console/login";
@@ -42,6 +43,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
     append(root, nav);
   }
   async function list(state: "pending" | "resolved", cursor?: string): Promise<void> {
+    locator = null;
     const token = clear("一覧を取得中…");
     try {
       const page = await (cursor === undefined ? api.list(state) : api.list(state, cursor));
@@ -67,6 +69,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
     } catch (error) { if (token === generation) failure(error); }
   }
   async function open(id: string, notice?: string): Promise<void> {
+    locator = parseLocator(`#request=${id}`) ? `#request=${id}` : null;
     const token = clear("申請を再取得中…");
     try {
       const detail = await api.detail(id);
@@ -100,6 +103,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
     } catch (error) { if (token === generation) failure(error); }
   }
   async function openCliLogin(id: string, notice?: string): Promise<void> {
+    locator = `#cli-login=${id}`;
     const token = clear("CLI ログインを再取得中…");
     try {
       const detail = await api.cliLogin(id);
@@ -121,9 +125,15 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
       append(article, label);
       const displayedGeneration = generation;
       let submitted = false;
+      const validation = element(document, "p");
+      validation.setAttribute("role", "status");
+      append(article, validation);
       const send = async (decision: CliLoginDecision): Promise<void> => {
         if (submitted || generation !== displayedGeneration) return;
-        if (decision.decision === "approve" && !decision.confirmationCode.trim()) return;
+        if (decision.decision === "approve" && !decision.confirmationCode) {
+          validation.textContent = "CLI に表示された確認コードを入力してください。空欄のまま承認することはできません。";
+          return;
+        }
         submitted = true;
         code.value = "";
         const sending = clear("判断を送信中…");
@@ -136,17 +146,21 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
               : "判断を送信しました。状態を再取得しました。手続きが終了している場合は CLI の結果を確認してください。");
         } catch (error) { if (sending === generation) failure(error); }
       };
-      append(article, button(document, "CLI ログインを承認", () => void send({ decision: "approve", confirmationCode: code.value })),
+      append(article, button(document, "CLI ログインを承認", () => void send({ decision: "approve", confirmationCode: code.value.trim() })),
         button(document, "CLI ログインを拒否", () => void send({ decision: "deny" })));
     } catch (error) {
       if (token !== generation) return;
       if (error instanceof ApiError && error.status === 404) {
-        clear(notice ?? "このログイン手続きは利用できません。終了・期限切れなどの状態は区別できません。CLI の結果を確認してください。");
+        locator = null;
+        clear("このログイン手続きは利用できません。終了・期限切れなどの状態は区別できません。CLI の結果を確認してください。");
+        if (notice !== undefined) append(root, element(document, "p", notice));
         navigation();
       } else failure(error);
     }
   }
   async function logout(): Promise<void> {
+    locator = null;
+    storage("take");
     const token = clear("ログアウト中…");
     try { await api.logout(); if (token === generation) login(); }
     catch (error) { if (token === generation) failure(error); }
@@ -163,6 +177,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
       const saved = storage("take");
       locator ??= saved !== null && parseLocator(saved) ? saved : null;
       const target = locator === null ? null : parseLocator(locator);
+      locator = null;
       if (target?.kind === "request") await open(target.id);
       else if (target?.kind === "cli-login") await openCliLogin(target.id);
       else await list("pending");

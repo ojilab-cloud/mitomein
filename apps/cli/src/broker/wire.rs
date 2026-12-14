@@ -120,6 +120,33 @@ pub(super) fn validate_submission(v: &Value) -> Result<(), Error> {
     }
     validate(v).map_err(|_| Error::Invalid)
 }
+pub(super) fn login_started(v: &Value, origin: &BrokerOrigin) -> Result<LoginStarted, Error> {
+    let o = exact(v, &["loginId", "authorizationUrl", "expiresAt"])?;
+    let login_id = id(&o["loginId"])?;
+    let authorization_url = text(&o["authorizationUrl"])?;
+    if authorization_url
+        != format!(
+            "{}/v1/cli-logins/{}/start",
+            origin.as_str(),
+            login_id.as_str()
+        )
+    {
+        return Err(Error::InvalidResponse);
+    }
+    Ok(LoginStarted {
+        login_id,
+        authorization_url: authorization_url.to_owned(),
+        expires_at: number(&o["expiresAt"])?,
+    })
+}
+pub(super) fn login_session(v: &Value) -> Result<LoginSession, Error> {
+    let o = exact(v, &["humanSessionId", "workloadSessionId", "expiresAt"])?;
+    Ok(LoginSession::Created {
+        human_session_id: id(&o["humanSessionId"])?,
+        workload_session_id: id(&o["workloadSessionId"])?,
+        expires_at: number(&o["expiresAt"])?,
+    })
+}
 pub(super) fn logout(v: &Value) -> Result<LogoutView, Error> {
     let o = exact(v, &["humanSessionId"])?;
     Ok(LogoutView {

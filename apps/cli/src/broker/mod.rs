@@ -1,4 +1,6 @@
 //! Offline Broker protocol client. All Human-selected configuration is required.
+mod login;
+pub use login::{LoginClient, LoginSession, LoginStarted};
 pub mod transport;
 mod wire;
 

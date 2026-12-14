@@ -140,6 +140,34 @@ export function parseList(value: unknown): RequestPage {
   if (nextCursor !== null && (!/^[A-Za-z0-9_-]+$/.test(nextCursor) || requests.length !== 100)) throw new Error("Invalid cursor");
   return { requests, nextCursor };
 }
+export interface CliLoginDetail {
+  label: string;
+  initiatorIp: string | null;
+  initiatorCountry: string | null;
+  createdAt: number;
+  expiresAt: number;
+  sessionLifetimeSeconds: number;
+}
+export type CliLoginDecision = { decision: "approve"; confirmationCode: string } | { decision: "deny" };
+export function parseCliLogin(value: unknown): CliLoginDetail {
+  const detail = record(value);
+  keys(detail, ["label", "initiatorIp", "initiatorCountry", "createdAt", "expiresAt", "sessionLifetimeSeconds"]);
+  const label = text(detail.label, 64);
+  if (!/^[\x20-\x7e]+$/.test(label)) throw new Error("Invalid label");
+  const createdAt = integer(detail.createdAt);
+  const expiresAt = integer(detail.expiresAt);
+  if (expiresAt <= createdAt) throw new Error("Invalid login expiry");
+  return {
+    label, initiatorIp: detail.initiatorIp === null ? null : text(detail.initiatorIp),
+    initiatorCountry: detail.initiatorCountry === null ? null : text(detail.initiatorCountry),
+    createdAt, expiresAt, sessionLifetimeSeconds: integer(detail.sessionLifetimeSeconds),
+  };
+}
+export function parseLocator(fragment: string): { kind: "request" | "cli-login"; id: string } | null {
+  const match = /^#(request|cli-login)=([A-Za-z0-9_-]{43})$/.exec(fragment);
+  if (!match || match[0] !== fragment) return null;
+  return { kind: match[1] as "request" | "cli-login", id: match[2]! };
+}
 export const stateLabels: Record<RequestState, string> = {
   pending: "承認待ち", approved: "承認済み", rejected: "拒否済み", cancelled: "取り消し済み", expired: "期限切れ",
 };

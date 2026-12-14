@@ -1,4 +1,4 @@
-import { stateLabels, type RequestDetail } from "./model.js";
+import { stateLabels, type CliLoginDetail, type RequestDetail } from "./model.js";
 
 export function element<K extends keyof HTMLElementTagNameMap>(document: Document, tag: K, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -24,6 +24,19 @@ function section(document: Document, parent: HTMLElement, title: string, rows: [
   for (const [label, value] of rows) append(list, element(document, "dt", label), element(document, "dd", value));
   append(section, list);
   append(parent, section);
+}
+
+export function renderCliLogin(document: Document, detail: CliLoginDetail): HTMLElement {
+  const article = element(document, "article");
+  append(article, element(document, "h2", "CLI ログインの確認"),
+    element(document, "p", "自分で mitomein login を実行していない場合は承認しないでください。URL と確認コードを他人から受け取った場合も承認しないでください。"));
+  section(document, article, "開始元の情報", [
+    ["端末名（自己申告・未検証）", detail.label],
+    ["開始元 IP", detail.initiatorIp ?? "情報なし"], ["開始元の国", detail.initiatorCountry ?? "情報なし"],
+    ["開始時刻", time(detail.createdAt)], ["ログイン手続きの期限", time(detail.expiresAt)],
+  ]);
+  append(article, element(document, "p", `承認すると、この端末は事前承認の範囲で、追加の確認なしに GitHub のトークンを取得できるようになります。CLI セッションの有効期間は確立から ${detail.sessionLifetimeSeconds} 秒です。ログインだけではトークンは発行されません。`));
+  return article;
 }
 
 export function renderDetail(document: Document, detail: RequestDetail): HTMLElement {

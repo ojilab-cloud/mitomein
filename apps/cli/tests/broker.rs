@@ -34,6 +34,7 @@ struct Observed {
     paths: Vec<String>,
     bodies: Vec<Option<Vec<u8>>>,
     nonces: HashSet<String>,
+    times: Vec<u64>,
 }
 struct Fake {
     replies: VecDeque<Result<HttpResponse, TransportError>>,
@@ -70,7 +71,16 @@ impl Transport for Fake {
             .next()
             .unwrap();
         let params = input.strip_prefix("sig1=").unwrap();
-        assert!(params.contains("created=100;expires=137;"));
+        let created = params
+            .split("created=")
+            .nth(1)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(params.contains(&format!("created={created};expires={};", created + 37)));
         let key_id = params
             .split("keyid=\"")
             .nth(1)
@@ -82,8 +92,8 @@ impl Transport for Fake {
             method: request.method.as_str(),
             target_uri: &request.url,
             body: request.body.as_deref(),
-            created: 100,
-            expires: 137,
+            created,
+            expires: created + 37,
             nonce,
         }
         .prepare(key_id)
@@ -94,8 +104,26 @@ impl Transport for Fake {
             .unwrap()
             .strip_suffix(':')
             .unwrap();
+        let public = if request.url.ends_with("/v1/cli-logins") {
+            let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+            let jwk = &body["publicKey"];
+            assert_eq!(jwk.as_object().unwrap().len(), 3);
+            assert_eq!(jwk["kty"], "AKP");
+            assert_eq!(jwk["alg"], "ML-DSA-65");
+            let public = decode(
+                &jwk["pub"]
+                    .as_str()
+                    .unwrap()
+                    .replace('-', "+")
+                    .replace('_', "/"),
+            );
+            assert_eq!(public, self.public);
+            public
+        } else {
+            self.public.clone()
+        };
         assert!(verify(
-            &self.public,
+            &public,
             prepared.signature_base.as_bytes(),
             &decode(signature)
         ));
@@ -107,6 +135,7 @@ impl Transport for Fake {
         }
         let mut observed = self.observed.borrow_mut();
         assert!(observed.nonces.insert(nonce.to_owned()));
+        observed.times.push(created);
         observed.paths.push(request.url.clone());
         observed.bodies.push(request.body.clone());
         self.replies
@@ -118,6 +147,7 @@ fn response(status: u16, value: Value) -> Result<HttpResponse, TransportError> {
     Ok(HttpResponse {
         status,
         content_type: Some("application/json".into()),
+        retry_after_seconds: None,
         body: Zeroizing::new(value.to_string().into_bytes()),
     })
 }
@@ -125,6 +155,7 @@ fn problem(status: u16) -> Result<HttpResponse, TransportError> {
     Ok(HttpResponse {
         status,
         content_type: Some("application/problem+json".into()),
+        retry_after_seconds: None,
         body: Zeroizing::new(b"synthetic-private-response".to_vec()),
     })
 }
@@ -393,6 +424,7 @@ fn errors_are_categories_and_never_echo_secrets() {
             vec![Ok(HttpResponse {
                 status: 201,
                 content_type: Some("application/json".into()),
+                retry_after_seconds: None,
                 body: Zeroizing::new(body),
             })],
         );
@@ -572,6 +604,7 @@ fn response_types_and_other_operations_fail_closed() {
             vec![Ok(HttpResponse {
                 status: 201,
                 content_type: media.map(str::to_owned),
+                retry_after_seconds: None,
                 body: Zeroizing::new(delivered().to_string().into_bytes()),
             })],
         );
@@ -604,4 +637,434 @@ fn response_types_and_other_operations_fail_closed() {
             .unwrap_err(),
         Error::InvalidResponse
     );
+}
+
+fn login_started() -> Value {
+    json!({"loginId":ID,"verificationUrl":format!("{ORIGIN}/#cli-login={ID}"),"confirmationCode":CODE,"expiresAt":200,"pollIntervalSeconds":5})
+}
+fn login_created() -> Value {
+    json!({"humanSessionId":ID,"workloadSessionId":ID,"expiresAt":300})
+}
+fn login_client(
+    replies: Vec<Result<HttpResponse, TransportError>>,
+) -> (LoginClient<Fake, Time, Random>, Rc<RefCell<Observed>>) {
+    let key = SessionKey::from_seed([42; 32]);
+    let observed = Rc::new(RefCell::new(Observed::default()));
+    let fake = Fake {
+        replies: replies.into(),
+        observed: observed.clone(),
+        public: key.public_key().to_vec(),
+    };
+    (
+        LoginClient::new(
+            key,
+            fake,
+            Time,
+            Random(0),
+            BrokerConfig {
+                origin: BrokerOrigin::parse(ORIGIN).unwrap(),
+                signature_lifetime_seconds: 37,
+            },
+        )
+        .unwrap(),
+        observed,
+    )
+}
+const LABEL: &str = "ssh-host";
+const CODE: &str = "ABCD-EF01";
+#[derive(Default)]
+struct Sleeper(Vec<u64>);
+impl Sleep for Sleeper {
+    fn sleep(&mut self, seconds: u64) {
+        self.0.push(seconds);
+    }
+}
+#[derive(Clone)]
+struct TickClock(Rc<std::cell::Cell<u64>>);
+impl Clock for TickClock {
+    fn now(&self) -> u64 {
+        self.0.get()
+    }
+}
+struct TickSleep {
+    clock: TickClock,
+    delays: Vec<u64>,
+}
+impl Sleep for TickSleep {
+    fn sleep(&mut self, seconds: u64) {
+        self.delays.push(seconds);
+        self.clock.0.set(self.clock.now() + seconds);
+    }
+}
+#[test]
+fn login_accepts_ungrouped_code_for_display_only() {
+    let mut started = login_started();
+    started["confirmationCode"] = json!("ABCDEF01");
+    let (mut c, _) = login_client(vec![response(201, started)]);
+    let started = c.begin_login(LABEL).unwrap();
+    assert_eq!(started.confirmation_code, CODE);
+    assert!(!format!("{started:?}").contains("ABCDEF01"));
+}
+struct LateReply {
+    fake: Fake,
+    clock: TickClock,
+}
+impl Transport for LateReply {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        let reply = self.fake.send(request);
+        if request.url.ends_with("/session") {
+            self.clock.0.set(200);
+        }
+        reply
+    }
+}
+#[test]
+fn login_does_not_accept_a_session_returned_after_wait_limit() {
+    let key = SessionKey::from_seed([42; 32]);
+    let observed = Rc::new(RefCell::new(Observed::default()));
+    let clock = TickClock(Rc::new(std::cell::Cell::new(100)));
+    let fake = Fake {
+        replies: vec![
+            response(201, login_started()),
+            response(201, login_created()),
+        ]
+        .into(),
+        observed,
+        public: key.public_key().to_vec(),
+    };
+    let transport = LateReply {
+        fake,
+        clock: clock.clone(),
+    };
+    let mut c = LoginClient::new(
+        key,
+        transport,
+        clock,
+        Random(0),
+        BrokerConfig {
+            origin: BrokerOrigin::parse(ORIGIN).unwrap(),
+            signature_lifetime_seconds: 37,
+        },
+    )
+    .unwrap();
+    c.begin_login(LABEL).unwrap();
+    assert_eq!(
+        c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
+        Error::WaitLimit
+    );
+    assert!(c.into_key().is_none());
+}
+#[test]
+fn login_pending_and_rate_limit_respect_server_and_start_intervals() {
+    let key = SessionKey::from_seed([42; 32]);
+    let observed = Rc::new(RefCell::new(Observed::default()));
+    let clock = TickClock(Rc::new(std::cell::Cell::new(100)));
+    let mut sleeper = TickSleep {
+        clock: clock.clone(),
+        delays: vec![],
+    };
+    let mut limited = problem(429).unwrap();
+    limited.retry_after_seconds = Some(9);
+    let fake = Fake {
+        replies: vec![
+            response(201, login_started()),
+            response(202, json!({"status":"pending","retryAfterSeconds":2})),
+            Ok(limited),
+            response(202, json!({"status":"pending","retryAfterSeconds":7})),
+            response(201, login_created()),
+        ]
+        .into(),
+        observed: observed.clone(),
+        public: key.public_key().to_vec(),
+    };
+    let mut c = LoginClient::new(
+        key,
+        fake,
+        clock,
+        Random(0),
+        BrokerConfig {
+            origin: BrokerOrigin::parse(ORIGIN).unwrap(),
+            signature_lifetime_seconds: 37,
+        },
+    )
+    .unwrap();
+    c.begin_login(LABEL).unwrap();
+    assert!(matches!(
+        c.wait_for_session(60, &mut sleeper).unwrap(),
+        LoginSession::Created { .. }
+    ));
+    assert_eq!(sleeper.delays, [5, 9, 7]);
+    assert_eq!(observed.borrow().times, [100, 100, 105, 114, 121]);
+    assert!(c.into_key().is_some());
+}
+#[test]
+fn login_wait_limit_and_expiry_discard_keys_without_late_polls() {
+    for (limit, expires, delays, count) in [
+        (0, 200, vec![], 1),
+        (12, 200, vec![5, 5, 2], 4),
+        (60, 106, vec![5, 1], 3),
+    ] {
+        let mut started = login_started();
+        started["expiresAt"] = json!(expires);
+        let mut replies = vec![response(201, started)];
+        replies.extend(
+            (0..3).map(|_| response(202, json!({"status":"pending","retryAfterSeconds":5}))),
+        );
+        let (mut c, observed) = login_client(replies);
+        c.begin_login(LABEL).unwrap();
+        let mut sleeper = Sleeper::default();
+        assert_eq!(
+            c.wait_for_session(limit, &mut sleeper).unwrap_err(),
+            Error::WaitLimit
+        );
+        assert_eq!(sleeper.0, delays);
+        assert_eq!(observed.borrow().paths.len(), count);
+        assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn login_terminal_statuses_and_malformed_pending_discard_keys() {
+    for reply in [
+        problem(401),
+        problem(409),
+        problem(503),
+        problem(429),
+        response(202, json!({"status":"other","retryAfterSeconds":5})),
+        response(202, json!({"status":"pending","retryAfterSeconds":0})),
+        response(202, json!({"status":"pending","retryAfterSeconds":"5"})),
+        response(
+            202,
+            json!({"status":"pending","retryAfterSeconds":5,"extra":true}),
+        ),
+    ] {
+        let (mut c, observed) = login_client(vec![response(201, login_started()), reply]);
+        c.begin_login(LABEL).unwrap();
+        assert!(c.wait_for_session(60, &mut Sleeper::default()).is_err());
+        assert_eq!(observed.borrow().paths.len(), 2);
+        assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn login_wire_exact_urls_bodies_and_body_key_signatures() {
+    let (mut c, observed) = login_client(vec![
+        response(201, login_started()),
+        response(201, login_created()),
+    ]);
+    let started = c.begin_login(LABEL).unwrap();
+    assert_eq!(started.expires_at, 200);
+    assert_eq!(started.confirmation_code, CODE);
+    let result = c.wait_for_session(60, &mut Sleeper::default()).unwrap();
+    assert!(matches!(
+        result,
+        LoginSession::Created {
+            expires_at: 300,
+            ..
+        }
+    ));
+    let observed = observed.borrow();
+    assert_eq!(
+        observed.paths,
+        [
+            format!("{ORIGIN}/v1/cli-logins"),
+            format!("{ORIGIN}/v1/cli-logins/{ID}/session")
+        ]
+    );
+    let begin: Value = serde_json::from_slice(observed.bodies[0].as_ref().unwrap()).unwrap();
+    assert_eq!(
+        begin
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["label", "publicKey"]
+    );
+    assert_eq!(begin["label"], LABEL);
+    let poll: Value = serde_json::from_slice(observed.bodies[1].as_ref().unwrap()).unwrap();
+    assert_eq!(poll, json!({}));
+    assert!(c.into_key().is_some());
+}
+#[test]
+fn login_conflict_destroys_key_and_prevents_reuse() {
+    let (mut c, observed) = login_client(vec![problem(409)]);
+    assert_eq!(c.begin_login(LABEL).unwrap_err(), Error::Conflict);
+    assert_eq!(c.begin_login(LABEL).unwrap_err(), Error::SessionRejected);
+    assert_eq!(observed.borrow().paths.len(), 1);
+    assert!(c.into_key().is_none());
+}
+#[test]
+fn login_validates_inputs_without_sending() {
+    let (mut c, observed) = login_client(vec![]);
+    for label in ["", "\n", "\u{7f}", "日本語", &"x".repeat(65)] {
+        assert_eq!(c.begin_login(label).unwrap_err(), Error::Invalid);
+    }
+    assert_eq!(
+        c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
+        Error::Invalid
+    );
+    assert!(observed.borrow().paths.is_empty());
+}
+#[test]
+fn login_201_strict_shapes_types_ids_and_safe_expiry() {
+    for (field, bad) in [
+        ("loginId", json!(42)),
+        ("loginId", json!("short")),
+        ("verificationUrl", json!(42)),
+        ("verificationUrl", json!("https://evil.test/")),
+        (
+            "verificationUrl",
+            json!(format!("{ORIGIN}/#cli-login={ID}&extra=1")),
+        ),
+        (
+            "verificationUrl",
+            json!(format!("{ORIGIN}/v1/cli-logins/{ID}/start")),
+        ),
+        ("confirmationCode", json!("ABCI-EF01")),
+        ("confirmationCode", json!("abcd-ef01")),
+        ("confirmationCode", json!(42)),
+        ("pollIntervalSeconds", json!(0)),
+        ("pollIntervalSeconds", json!("5")),
+        ("expiresAt", json!(100)),
+        ("expiresAt", json!("200")),
+        ("expiresAt", json!(-1)),
+        ("expiresAt", json!(1.5)),
+        ("expiresAt", json!(9_007_199_254_740_992u64)),
+        ("unknown", json!(true)),
+    ] {
+        let mut v = login_started();
+        v[field] = bad;
+        let (mut c, _) = login_client(vec![response(201, v)]);
+        assert_eq!(c.begin_login(LABEL).unwrap_err(), Error::InvalidResponse);
+    }
+    for field in [
+        "loginId",
+        "verificationUrl",
+        "confirmationCode",
+        "expiresAt",
+        "pollIntervalSeconds",
+    ] {
+        let mut v = login_started();
+        v.as_object_mut().unwrap().remove(field);
+        let (mut c, _) = login_client(vec![response(201, v)]);
+        assert_eq!(c.begin_login(LABEL).unwrap_err(), Error::InvalidResponse);
+    }
+    for (field, bad) in [
+        ("humanSessionId", json!(42)),
+        ("workloadSessionId", json!("short")),
+        ("expiresAt", json!(null)),
+        ("expiresAt", json!(9_007_199_254_740_992u64)),
+        ("unknown", json!(true)),
+    ] {
+        let mut v = login_created();
+        v[field] = bad;
+        let (mut c, _) = login_client(vec![response(201, login_started()), response(201, v)]);
+        c.begin_login(LABEL).unwrap();
+        assert_eq!(
+            c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
+            Error::InvalidResponse
+        );
+        assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn login_lost_poll_reconciles_session_and_rejects_mismatch() {
+    for matching in [false, true] {
+        let thumbprint = if matching {
+            SessionKey::from_seed([42; 32]).key_id()
+        } else {
+            ID.to_owned()
+        };
+        let (mut c, observed) = login_client(vec![
+            response(201, login_started()),
+            Err(TransportError::Lost),
+            response(
+                200,
+                json!({"humanSessionId":ID,"workloadSessionId":ID,"humanId":ID,"keyThumbprint":thumbprint}),
+            ),
+        ]);
+        c.begin_login(LABEL).unwrap();
+        let result = c.wait_for_session(60, &mut Sleeper::default());
+        if matching {
+            assert!(matches!(result.unwrap(), LoginSession::Recovered(_)));
+        } else {
+            assert_eq!(result.unwrap_err(), Error::SessionMismatch);
+        }
+        assert_eq!(
+            observed.borrow().paths.last().unwrap(),
+            &format!("{ORIGIN}/v1/session")
+        );
+        assert_eq!(c.into_key().is_some(), matching);
+    }
+}
+#[test]
+fn login_errors_and_debug_never_contain_confirmation_code() {
+    let (mut c, _) = login_client(vec![
+        response(201, login_started()),
+        response(400, json!({"confirmationCode":CODE})),
+    ]);
+    let begin = c.begin_login(LABEL).unwrap();
+    let error = c.wait_for_session(60, &mut Sleeper::default()).unwrap_err();
+    let diagnostic = format!("{begin:?} {error:?} {error}");
+    assert!(!diagnostic.contains(CODE));
+    assert!(c.into_key().is_none());
+}
+#[test]
+fn login_rejection_without_loss_does_not_probe_and_recovery_failure_discards_key() {
+    for loss in [false, true] {
+        let mut replies = vec![response(201, login_started())];
+        if loss {
+            replies.push(Err(TransportError::Lost));
+        }
+        replies.push(problem(401));
+        if loss {
+            replies.push(problem(401));
+        }
+        let (mut c, observed) = login_client(replies);
+        c.begin_login(LABEL).unwrap();
+        assert_eq!(
+            c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
+            Error::SessionRejected
+        );
+        assert_eq!(observed.borrow().paths.len(), if loss { 3 } else { 2 });
+        assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn login_not_sent_is_not_a_lost_response() {
+    let (mut c, observed) = login_client(vec![
+        response(201, login_started()),
+        Err(TransportError::NotSent),
+    ]);
+    c.begin_login(LABEL).unwrap();
+    assert_eq!(
+        c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
+        Error::NotSent
+    );
+    assert_eq!(observed.borrow().paths.len(), 2);
+    assert!(c.into_key().is_none());
+}
+#[test]
+fn login_wire_rejects_non_json_redirect_and_missing_session_members() {
+    for field in ["humanSessionId", "workloadSessionId", "expiresAt"] {
+        let mut value = login_created();
+        value.as_object_mut().unwrap().remove(field);
+        let (mut c, _) = login_client(vec![response(201, login_started()), response(201, value)]);
+        c.begin_login(LABEL).unwrap();
+        assert_eq!(
+            c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
+            Error::InvalidResponse
+        );
+    }
+    for (status, media, error) in [
+        (201, "text/plain", Error::InvalidResponse),
+        (302, "application/json", Error::Redirect),
+    ] {
+        let (mut c, _) = login_client(vec![Ok(HttpResponse {
+            status,
+            content_type: Some(media.into()),
+            retry_after_seconds: None,
+            body: Zeroizing::new(login_started().to_string().into_bytes()),
+        })]);
+        assert_eq!(c.begin_login(LABEL).unwrap_err(), error);
+    }
 }

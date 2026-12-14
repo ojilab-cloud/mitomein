@@ -1,4 +1,6 @@
 //! Offline Broker protocol client. All Human-selected configuration is required.
+mod login;
+pub use login::{LoginClient, LoginPoll, LoginSession, LoginStarted};
 pub mod transport;
 mod wire;
 
@@ -15,6 +17,7 @@ const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Invalid,
+    WaitLimit,
     NotFound,
     Conflict,
     Unavailable,
@@ -259,8 +262,17 @@ impl<'k, T: Transport, C: Clock, E: Entropy> BrokerClient<'k, T, C, E> {
         path: &str,
         body: Option<Vec<u8>>,
     ) -> Result<HttpResponse, Error> {
+        self.send_with_attempts(method, path, body, MAX_ATTEMPTS)
+    }
+    fn send_with_attempts(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        attempts: usize,
+    ) -> Result<HttpResponse, Error> {
         let url = format!("{}{path}", self.config.origin.as_str());
-        for attempt in 0..MAX_ATTEMPTS {
+        for attempt in 0..attempts {
             let nonce = self.random_id()?;
             let created = self.clock.now();
             let expires = created
@@ -296,7 +308,7 @@ impl<'k, T: Transport, C: Clock, E: Entropy> BrokerClient<'k, T, C, E> {
             };
             let result = self.transport.send(&request);
             match result {
-                Err(_) if attempt + 1 < MAX_ATTEMPTS => continue,
+                Err(_) if attempt + 1 < attempts => continue,
                 Err(TransportError::NotSent) => return Err(Error::NotSent),
                 Err(TransportError::Lost) => return Err(Error::Lost),
                 Ok(response) => {
@@ -306,7 +318,7 @@ impl<'k, T: Transport, C: Clock, E: Entropy> BrokerClient<'k, T, C, E> {
                     if (300..400).contains(&response.status) {
                         return Err(Error::Redirect);
                     }
-                    if response.status == 503 && attempt + 1 < MAX_ATTEMPTS {
+                    if response.status == 503 && attempt + 1 < attempts {
                         continue;
                     }
                     return Ok(response);

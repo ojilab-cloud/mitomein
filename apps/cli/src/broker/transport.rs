@@ -27,6 +27,9 @@ pub struct HttpRequest {
 pub struct HttpResponse {
     pub status: u16,
     pub content_type: Option<String>,
+    /// Parsed Retry-After delta-seconds. Adapters must reject malformed values
+    /// (or leave None); pairing fails closed on a 429 without this value.
+    pub retry_after_seconds: Option<u64>,
     pub body: Zeroizing<Vec<u8>>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

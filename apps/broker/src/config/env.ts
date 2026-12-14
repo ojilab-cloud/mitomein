@@ -1,0 +1,46 @@
+import type { BrokerDependencies } from '../app.js';
+import { unavailableGithubScopeResolver } from '../github/resolver.js';
+import type { StoreDatabase } from '../store/index.js';
+import { githubAppConfig } from './github.js';
+import { validRequestLimits } from './limits.js';
+import { validConsoleLoginConfig, type ConsoleLoginConfig } from './oidc.js';
+import { signatureConfig } from './signature.js';
+
+export type ProductionEnvironment = Record<string, unknown>;
+
+/** Environment variables are decimal strings, not JavaScript coercions or defaults. */
+function integer(value: unknown): number {
+  return typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value) ? Number(value) : NaN;
+}
+function text(value: unknown): string { return typeof value === 'string' ? value : ''; }
+function database(value: unknown): StoreDatabase | undefined {
+  return typeof value === 'object' && value !== null && 'prepare' in value && typeof value.prepare === 'function'
+    ? value as StoreDatabase : undefined;
+}
+
+/** Human-selected values only. Invalid groups remain unavailable to their routes. */
+export function productionDependencies(env: ProductionEnvironment = {}): BrokerDependencies {
+  const signature = signatureConfig({ publicOrigin: env.PUBLIC_ORIGIN,
+    clockSkewSeconds: integer(env.SIGNATURE_CLOCK_SKEW_SECONDS),
+    maxValiditySeconds: integer(env.SIGNATURE_MAX_VALIDITY_SECONDS) });
+  const limits = { approvalDurationSeconds: integer(env.APPROVAL_DURATION_SECONDS),
+    maxGrantDurationSeconds: integer(env.MAX_GRANT_DURATION_SECONDS),
+    permitMaxIssuances: integer(env.PERMIT_MAX_ISSUANCES) };
+  const algorithms = text(env.OIDC_ALGORITHMS).split(',');
+  const consoleLogin = { issuer: text(env.OIDC_ISSUER), clientId: text(env.OIDC_CLIENT_ID),
+    clientSecret: text(env.OIDC_CLIENT_SECRET), hostedDomain: text(env.OIDC_HOSTED_DOMAIN),
+    algorithms: algorithms as ConsoleLoginConfig['algorithms'], consoleOrigin: text(env.PUBLIC_ORIGIN),
+    sessionLifetimeSeconds: integer(env.CONSOLE_SESSION_LIFETIME_SECONDS),
+    loginLifetimeSeconds: integer(env.CONSOLE_LOGIN_LIFETIME_SECONDS) };
+  const db = database(env.DB);
+  return {
+    ...(db ? { database: db } : {}),
+    ...(signature ? { signature } : {}),
+    ...(validRequestLimits(limits) ? { limits } : {}),
+    ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
+    githubApp: githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY }),
+    resolveGithubScope: unavailableGithubScopeResolver,
+    fetch: globalThis.fetch,
+    now: () => Math.floor(Date.now() / 1000),
+  };
+}

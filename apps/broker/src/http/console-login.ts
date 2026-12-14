@@ -1,0 +1,148 @@
+import { s256CodeChallenge } from '@mitomein/pkce';
+import { validConsoleLoginConfig, type ConsoleLoginConfig } from '../config/oidc.js';
+import { OidcClient, type OidcFetch } from '../oidc/client.js';
+import { ConsoleLoginStore, hashCredential } from '../store/login.js';
+import { verifyIdToken } from './oidc-rp.js';
+import {
+  CONSOLE_LOGIN_COOKIE, CONSOLE_SESSION_COOKIE, checkConsoleMutation, credentialCookie, readConsoleSession,
+} from './console-guard.js';
+
+export interface ConsoleLoginDependencies {
+  readonly config?: ConsoleLoginConfig;
+  readonly store: ConsoleLoginStore;
+  readonly fetch: OidcFetch;
+  /** Trusted Unix seconds, not supplied by requests. */
+  readonly now: () => number;
+}
+
+/** Unregistered handlers: callers must explicitly wire these to the documented paths. */
+export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
+  function context(request: Request, method: string) {
+    const config = deps.config;
+    if (!validConsoleLoginConfig(config)) return problem(503);
+    if (new URL(request.url).origin !== config.consoleOrigin) return problem(403);
+    if (request.method !== method) return problem(405, { Allow: method });
+    const now = deps.now();
+    if (!Number.isSafeInteger(now) || now < 0 ||
+      !Number.isSafeInteger(now + config.loginLifetimeSeconds) ||
+      !Number.isSafeInteger(now + config.sessionLifetimeSeconds)) return problem(503);
+    return { config, now, client: new OidcClient(config, deps.fetch) };
+  }
+
+  return {
+    async login(request: Request): Promise<Response> {
+      const ctx = context(request, 'GET');
+      if (ctx instanceof Response) return ctx;
+      try {
+        const metadata = await ctx.client.discover();
+        const state = randomCredential();
+        const nonce = randomCredential();
+        const codeVerifier = randomCredential();
+        const binding = randomCredential();
+        const challenge = await s256CodeChallenge(codeVerifier);
+        await deps.store.begin({ stateHash: await hashCredential(state), nonce, codeVerifier,
+          browserBindingHash: await hashCredential(binding), expiresAt: ctx.now + ctx.config.loginLifetimeSeconds });
+        const location = new URL(metadata.authorization_endpoint);
+        for (const [name, value] of Object.entries({
+          response_type: 'code', client_id: ctx.config.clientId, scope: 'openid',
+          redirect_uri: `${ctx.config.consoleOrigin}/v1/console/callback`,
+          state, nonce, code_challenge: challenge, code_challenge_method: 'S256', hd: ctx.config.hostedDomain,
+        })) location.searchParams.set(name, value);
+        return response(302, { Location: location.href,
+          'Set-Cookie': cookie(CONSOLE_LOGIN_COOKIE, binding, ctx.config.loginLifetimeSeconds, 'Lax') });
+      } catch {
+        return problem(503);
+      }
+    },
+
+    async callback(request: Request): Promise<Response> {
+      const ctx = context(request, 'GET');
+      if (ctx instanceof Response) return ctx;
+      const clear = cookie(CONSOLE_LOGIN_COOKIE, '', 0, 'Lax');
+      const failed = () => problem(401, { 'Set-Cookie': clear });
+      let failureStatus = 503;
+      try {
+        const params = new URL(request.url).searchParams;
+        const state = params.get('state');
+        const binding = credentialCookie(request, CONSOLE_LOGIN_COOKIE);
+        if (!state || !/^[A-Za-z0-9_-]{43}$/.test(state) || params.getAll('state').length !== 1 || !binding) return failed();
+        const login = await deps.store.consume(await hashCredential(state), await hashCredential(binding), ctx.now);
+        if (!login) return failed();
+        // Consume even OP error responses; a code exchange can never be retried for this state.
+        const code = params.get('code');
+        if (params.has('error') || !code || code.length > 8192 || params.getAll('code').length !== 1 ||
+          (params.has('iss') && (params.getAll('iss').length !== 1 || params.get('iss') !== ctx.config.issuer))) return failed();
+        failureStatus = 401;
+        const metadata = await ctx.client.discover();
+        if (metadata.authorization_response_iss_parameter_supported && params.get('iss') !== ctx.config.issuer) return failed();
+        const token = await ctx.client.exchange(metadata, code, login.codeVerifier,
+          `${ctx.config.consoleOrigin}/v1/console/callback`);
+        const identity = await verifyIdToken(token, { ...ctx.config, keys: await ctx.client.keys(metadata) }, login.nonce, deps.now());
+        failureStatus = 503;
+        const humanId = await deps.store.findHuman(identity);
+        if (!humanId) return failed();
+        const sessionToken = randomCredential();
+        const completedAt = deps.now();
+        // Recheck the original login deadline after potentially slow OP I/O.
+        if (!Number.isSafeInteger(completedAt) || completedAt < ctx.now || completedAt >= login.expiresAt ||
+          !Number.isSafeInteger(completedAt + ctx.config.sessionLifetimeSeconds)) return failed();
+        await deps.store.createSession({ id: crypto.randomUUID(), humanId,
+          expiresAt: completedAt + ctx.config.sessionLifetimeSeconds }, await hashCredential(sessionToken));
+        const headers = new Headers({ Location: '/', 'Set-Cookie': clear });
+        headers.append('Set-Cookie', cookie(CONSOLE_SESSION_COOKIE, sessionToken, ctx.config.sessionLifetimeSeconds, 'Strict'));
+        return response(302, headers);
+      } catch {
+        // Provider and database exception text can contain secrets. Never return or log it.
+        return problem(failureStatus, { 'Set-Cookie': clear });
+      }
+    },
+
+    async session(request: Request): Promise<Response> {
+      const ctx = context(request, 'GET');
+      if (ctx instanceof Response) return ctx;
+      try {
+        if (!await readConsoleSession(request, deps.store, ctx.now)) return problem(401);
+        return response(200, { 'Content-Type': 'application/json' }, JSON.stringify({ authenticated: true }));
+      } catch {
+        return problem(503);
+      }
+    },
+
+    async logout(request: Request): Promise<Response> {
+      const ctx = context(request, 'POST');
+      if (ctx instanceof Response) return ctx;
+      if (!checkConsoleMutation(request, ctx.config.consoleOrigin)) return problem(403);
+      try {
+        const session = await readConsoleSession(request, deps.store, ctx.now);
+        if (!session) return problem(401);
+        await deps.store.revokeSession(session, ctx.now);
+        return response(200, { 'Set-Cookie': cookie(CONSOLE_SESSION_COOKIE, '', 0, 'Strict') });
+      } catch {
+        return problem(503);
+      }
+    },
+  };
+}
+
+function randomCredential(): string {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+function cookie(name: string, value: string, maxAge: number, sameSite: 'Lax' | 'Strict'): string {
+  return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}`;
+}
+
+function response(status: number, headers?: HeadersInit, body: string | null = null): Response {
+  const safeHeaders = new Headers(headers);
+  safeHeaders.set('Cache-Control', 'no-store');
+  safeHeaders.set('Referrer-Policy', 'no-referrer');
+  return new Response(body, { status, headers: safeHeaders });
+}
+
+function problem(status: number, headers?: HeadersInit): Response {
+  const safeHeaders = new Headers(headers);
+  safeHeaders.set('Content-Type', 'application/problem+json');
+  return response(status, safeHeaders, JSON.stringify({ type: 'about:blank', status,
+    title: ({ 401: 'Authentication failed', 403: 'Forbidden', 405: 'Method not allowed', 503: 'Service unavailable' })[status] }));
+}

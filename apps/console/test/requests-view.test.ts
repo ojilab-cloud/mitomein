@@ -1,0 +1,226 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+import { createConsoleApi, type ConsoleApi } from "../src/requests/api.js";
+import { mountConsole } from "../src/requests/app.js";
+import { renderDetail } from "../src/requests/view.js";
+import { fixture } from "./fixtures.js";
+
+// Minimal DOM port: no HTML parser is available, so accidental markup sinks fail.
+// These tests exercise controller ordering and text insertion, not browser layout.
+class Node {
+  children: Node[] = [];
+  textContent = "";
+  private listeners: Record<string, (() => void)[]> = {};
+  constructor(readonly ownerDocument: Document, readonly tagName: string) {}
+  appendChild(node: Node): Node { this.children.push(node); return node; }
+  replaceChildren(...nodes: Node[]): void { this.children = nodes; }
+  setAttribute(): void {}
+  addEventListener(name: string, listener: () => void): void { (this.listeners[name] ??= []).push(listener); }
+  click(): void { for (const listener of this.listeners.click ?? []) listener(); }
+  get text(): string { return [this.textContent, ...this.children.map(child => child.text)].join("\n"); }
+  find(text: string): Node {
+    if (this.tagName === "button" && this.textContent.includes(text)) return this;
+    for (const child of this.children) { try { return child.find(text); } catch { /* Search next child. */ } }
+    throw new Error(`Missing button: ${text}`);
+  }
+}
+function dom(hash = ""): { root: Node; document: Document } {
+  const document = { defaultView: { location: { hash } }, createElement: (tag: string) => new Node(document as unknown as Document, tag) };
+  return { root: document.createElement("div"), document: document as unknown as Document };
+}
+async function settle(): Promise<void> { for (let i = 0; i < 30; i++) await Promise.resolve(); }
+function api(): ConsoleApi {
+  return { session: vi.fn().mockResolvedValue(true), list: vi.fn().mockResolvedValue({ requests: [fixture()], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()), decide: vi.fn().mockResolvedValue("saved"), logout: vi.fn().mockResolvedValue(undefined) };
+}
+
+it("separates verified authority, self reports, impacts and all three deadlines using text nodes", () => {
+  const { document } = dom();
+  const request = fixture();
+  const payload = '<img src=x onerror="alert(1)">';
+  request.content.intent = payload;
+  const article = renderDetail(document, request) as unknown as Node;
+  expect(article.text).toContain(payload);
+  for (const label of ["Broker が確認した主体", "Workload の自己申告（未検証）", "Broker が確認した対象・実効権限", "承認期限", "Grant 期限", "取得後のトークン自体の最長有効期間", "3600 秒", "Deploy Key", "トークン失効後も続き得ます"]) expect(article.text).toContain(label);
+  expect(article.children.some(child => child.tagName === "img")).toBe(false);
+  expect(article.text).toContain("github:repository:30");
+  expect(article.text).toContain("github:workflows:write");
+  expect(article.text).not.toContain("retry-key-not-for-display");
+  expect(article.text).not.toContain("[object Object]");
+});
+
+it("opens a valid fragment only after authentication and fetches the approval target from Broker", async () => {
+  const id = "A".repeat(43);
+  const { root } = dom(`#request=${id}`);
+  const broker = api();
+  vi.mocked(broker.detail).mockResolvedValue({ ...fixture(), content: { ...fixture().content, requestId: id } });
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  expect(broker.detail).toHaveBeenCalledExactlyOnceWith(id);
+  expect(broker.list).not.toHaveBeenCalled();
+  expect(root.text).toContain("human-1");
+  root.find("この内容を承認").click(); await settle();
+  expect(broker.decide).toHaveBeenCalledExactlyOnceWith(id, "approve", fixture().contentHash);
+});
+
+it.each(["#request=", "#request=short", `#request=${"A".repeat(42)}`, `#request=${"A".repeat(44)}`,
+  `#request=${"A".repeat(42)}%`, `#request=${"A".repeat(43)}\n`, `#request=${"A".repeat(43)}&extra=true`, "#request=%2F..", "#other=value"])("ignores invalid fragments and shows the pending list: %s", async hash => {
+  const { root } = dom(hash);
+  const broker = api();
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  expect(broker.list).toHaveBeenCalledExactlyOnceWith("pending");
+  expect(broker.detail).not.toHaveBeenCalled();
+  expect(root.text).toContain("request-1");
+});
+
+it("does not fetch a fragment target while unauthenticated or display a failed target", async () => {
+  const { root } = dom(`#request=${"A".repeat(43)}`);
+  const broker = api();
+  vi.mocked(broker.session).mockResolvedValue(false);
+  const app = mountConsole(root as unknown as HTMLElement, broker);
+  await app.start();
+  expect(broker.detail).not.toHaveBeenCalled();
+  expect(root.text).toContain("ログインしてください");
+  vi.mocked(broker.session).mockResolvedValue(true);
+  vi.mocked(broker.detail).mockRejectedValue(new Error("not found"));
+  await app.start();
+  expect(root.text).not.toContain("human-1");
+  expect(() => root.find("この内容を承認")).toThrow();
+});
+
+it("refetches on 409, uses only the displayed hash and ignores double-clicks", async () => {
+  const { root } = dom();
+  const broker = api();
+  vi.mocked(broker.decide).mockResolvedValue("stale");
+  const app = mountConsole(root as unknown as HTMLElement, broker);
+  await app.start();
+  root.find("request-1").click(); await settle();
+  const approve = root.find("この内容を承認");
+  approve.click(); approve.click(); await settle();
+  expect(broker.decide).toHaveBeenCalledExactlyOnceWith("request-1", "approve", fixture().contentHash);
+  expect(broker.detail).toHaveBeenCalledTimes(2);
+  expect(root.text).toContain("申請の状態が変わった");
+});
+
+it("removes the old approval target after a lost response, without retrying on recovery", async () => {
+  const { root } = dom();
+  const broker = api();
+  vi.mocked(broker.decide).mockRejectedValue(new Error("lost"));
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  root.find("request-1").click(); await settle();
+  const approve = root.find("この内容を承認");
+  approve.click(); await settle();
+  expect(root.text).toContain("判断は自動再送しません");
+  expect(() => root.find("この内容を承認")).toThrow();
+  approve.click();
+  root.find("最新の一覧を取得").click(); await settle();
+  expect(broker.decide).toHaveBeenCalledTimes(1);
+});
+
+it("invalidates offline/background targets and ignores late responses and detached buttons", async () => {
+  const { root } = dom();
+  const broker = api();
+  const app = mountConsole(root as unknown as HTMLElement, broker);
+  await app.start(); root.find("request-1").click(); await settle();
+  const approve = root.find("この内容を承認");
+  app.invalidate(); approve.click();
+  expect(broker.decide).not.toHaveBeenCalled();
+  expect(root.text).not.toContain("human-1");
+  let resolve!: (value: ReturnType<typeof fixture>) => void;
+  vi.mocked(broker.detail).mockImplementation(() => new Promise(done => { resolve = done; }));
+  await app.start(); root.find("request-1").click();
+  app.invalidate(); resolve(fixture()); await settle();
+  expect(root.text).not.toContain("human-1");
+});
+
+it("does not offer decisions for resolved or locally expired requests", async () => {
+  for (const request of [{ ...fixture(), state: "rejected" as const, resolvedAt: 123 }, { ...fixture(), content: { ...fixture().content, approvalExpiresAt: 1 } }]) {
+    const { root } = dom();
+    const broker = api(); vi.mocked(broker.detail).mockResolvedValue(request);
+    await mountConsole(root as unknown as HTMLElement, broker).start();
+    root.find("request-1").click(); await settle();
+    expect(() => root.find("この内容を承認")).toThrow();
+  }
+});
+
+it("loads history separately and clears authority when logged out", async () => {
+  const { root } = dom();
+  const broker = api();
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  root.find("判断の履歴").click(); await settle();
+  expect(broker.list).toHaveBeenLastCalledWith("resolved");
+  root.find("ログアウト").click(); await settle();
+  expect(broker.logout).toHaveBeenCalledTimes(1);
+  expect(root.text).toContain("Console にログインしてください");
+  expect(root.text).not.toContain("request-1");
+});
+
+it("offers the next page without retaining old approval targets and can restart from the newest page", async () => {
+  const { root } = dom();
+  const broker = api();
+  vi.mocked(broker.list)
+    .mockResolvedValueOnce({ requests: [fixture()], nextCursor: "next-cursor" })
+    .mockResolvedValueOnce({ requests: [{ ...fixture(), content: { ...fixture().content, requestId: "older-request" } }], nextCursor: null })
+    .mockResolvedValueOnce({ requests: [fixture()], nextCursor: null });
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  const oldNext = root.find("次のページ");
+  oldNext.click(); await settle();
+  expect(broker.list).toHaveBeenLastCalledWith("pending", "next-cursor");
+  expect(root.text).toContain("older-request");
+  expect(root.text).not.toContain("request-1");
+  expect(() => root.find("次のページ")).toThrow();
+  oldNext.click();
+  expect(broker.list).toHaveBeenCalledTimes(2);
+  root.find("承認待ち").click(); await settle();
+  expect(broker.list).toHaveBeenLastCalledWith("pending");
+  expect(root.text).toContain("request-1");
+});
+
+it("reads the final result after a successful decision without resending it", async () => {
+  const { root } = dom();
+  const broker = api();
+  vi.mocked(broker.detail).mockResolvedValueOnce(fixture()).mockResolvedValueOnce({ ...fixture(), state: "approved", resolvedAt: 123 });
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  root.find("request-1").click(); await settle();
+  root.find("この内容を承認").click(); await settle();
+  expect(root.text).toContain("承認済み");
+  expect(broker.detail).toHaveBeenCalledTimes(2);
+  expect(broker.decide).toHaveBeenCalledTimes(1);
+  expect(() => root.find("この内容を承認")).toThrow();
+});
+
+it("never displays malformed detail responses or their action buttons", async () => {
+  const { root } = dom();
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ authenticated: true }))
+    .mockResolvedValueOnce(Response.json({ requests: [fixture()], nextCursor: null }))
+    .mockResolvedValueOnce(Response.json({ ...fixture(), contentHash: null }));
+  await mountConsole(root as unknown as HTMLElement, createConsoleApi(transport)).start();
+  root.find("request-1").click(); await settle();
+  expect(root.text).not.toContain("human-1");
+  expect(() => root.find("この内容を承認")).toThrow();
+});
+
+it.each<{ state: unknown }>([
+  { state: ["approved"] }, { state: [["approved"]] }, { state: ["pending"] },
+  { state: null }, { state: 123 }, { state: {} }, { state: { toString: "approved" } },
+])("hides details and decisions for non-string response states: %j", async ({ state }) => {
+  for (const resolvedAt of [null, 123]) {
+    const { root } = dom();
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ authenticated: true }))
+      .mockResolvedValueOnce(Response.json({ requests: [fixture()], nextCursor: null }))
+      .mockResolvedValueOnce(Response.json({ ...fixture(), state, resolvedAt }));
+    await mountConsole(root as unknown as HTMLElement, createConsoleApi(transport)).start();
+    root.find("request-1").click(); await settle();
+    expect(root.text).toContain("最新の状態を確認できません");
+    expect(root.text).not.toContain("human-1");
+    expect(root.children.some(child => child.tagName === "article")).toBe(false);
+    expect(() => root.find("この内容を承認")).toThrow();
+    expect(() => root.find("拒否")).toThrow();
+  }
+});
+
+it("keeps source free from markup sinks, persistent storage and background resending", () => {
+  const directory = new URL("../src/requests/", import.meta.url);
+  const source = readdirSync(directory).filter(name => name.endsWith(".ts")).map(name => readFileSync(new URL(name, directory), "utf8")).join("\n") + readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  expect(source).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|indexedDB|serviceWorker|setInterval/);
+});

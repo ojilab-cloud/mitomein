@@ -1,0 +1,25 @@
+import type { StoreDatabase } from './index.js';
+
+/** Bound each invocation's writes; later scheduled runs drain any remaining backlog. */
+export const MAINTENANCE_BATCH_SIZE = 100;
+
+/** now is trusted Unix time in seconds, never a caller-supplied request timestamp. */
+export async function maintainStore(db: StoreDatabase, now: number): Promise<void> {
+  if (!Number.isSafeInteger(now) || now < 0) throw new Error('Invalid maintenance time');
+
+  await db.prepare(`DELETE FROM used_nonces WHERE (session_id, nonce) IN (
+    SELECT session_id, nonce FROM used_nonces WHERE retain_until < ?
+    ORDER BY retain_until, session_id, nonce LIMIT ?
+  )`).bind(now, MAINTENANCE_BATCH_SIZE).all();
+
+  // Match BrokerStore.expire: Deny, Permit, failed and undecided rows are not expiry.
+  // The conditional update and its audit triggers commit together, even on overlapping runs.
+  await db.prepare(`UPDATE permission_requests SET state = 'expired', resolved_at = ?
+    WHERE id IN (
+      SELECT r.id FROM permission_requests r
+      WHERE r.state = 'pending' AND r.approval_expires_at <= ?
+        AND EXISTS (SELECT 1 FROM decisions d WHERE d.request_id = r.id
+          AND d.status = 'evaluated' AND d.outcome = 'require_approval')
+      ORDER BY r.approval_expires_at, r.id LIMIT ?
+    ) AND state = 'pending'`).bind(now, now, MAINTENANCE_BATCH_SIZE).all();
+}

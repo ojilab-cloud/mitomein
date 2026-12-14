@@ -1,0 +1,14 @@
+{
+  "name": "@mitomein/problem-details",
+  "private": true,
+  "type": "module",
+  "mitomein": {
+    "kind": "standard"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

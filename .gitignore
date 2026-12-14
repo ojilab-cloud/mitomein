@@ -1,0 +1,14 @@
+node_modules/
+dist/
+target/
+.cf/
+.cloudflare/
+.vite/
+coverage/
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+.DS_Store

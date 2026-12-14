@@ -1,0 +1,135 @@
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+import { createConsoleApi } from "../src/requests/api.js";
+import { parseList, parseRequest } from "../src/requests/model.js";
+import { fixture } from "./fixtures.js";
+
+it("parses the complete offline request without losing authority or deadlines", () => {
+  expect(parseRequest(fixture())).toEqual(fixture());
+  expect(parseList({ requests: [fixture()], nextCursor: null }).requests).toHaveLength(1);
+  const shared = JSON.parse(readFileSync(new URL("../../../fixtures/console-api/pending.json", import.meta.url), "utf8"));
+  expect(parseRequest(shared)).toEqual(shared);
+});
+
+it.each([
+  { state: "unknown" }, { contentHash: undefined }, { contentHash: "" }, { contentHash: "not-a-hash" },
+  { decision: "permit" }, { decision: "deny" }, { resolvedAt: 100 }, { extra: "secret" }, { impacts: [42] },
+])("rejects malformed or unsafe request responses: %j", change => {
+  expect(() => parseRequest({ ...fixture(), ...change })).toThrow();
+});
+
+it.each<{ state: unknown }>([
+  { state: ["approved"] }, { state: [["approved"]] }, { state: ["pending"] },
+  { state: null }, { state: 123 }, { state: {} }, { state: { toString: "approved" } },
+])("rejects non-string states without coercion: %j", ({ state }) => {
+  for (const resolvedAt of [null, 123]) {
+    const response = { ...fixture(), state, resolvedAt };
+    expect(() => parseRequest(response)).toThrow("Unknown request state");
+    expect(() => parseList({ requests: [response], nextCursor: null })).toThrow("Unknown request state");
+  }
+});
+
+it.each([
+  { schema: "future" }, { approvalExpiresAt: 1.5 }, { grantExpiresAt: "tomorrow" },
+  { providerMaxDurationSeconds: -1 }, { workload: null }, { recipient: "" }, { capabilities: [] },
+  { maxIssuances: 0 }, { unexpected: true },
+  { capabilities: ["github:repository:30 github:workflows:write"] },
+  { capabilities: [{ resource: "repo", operation: "op", extra: true }] },
+  { submission: { ...fixture().content.submission, extra: true } },
+  { submission: { ...fixture().content.submission, github: null } },
+  { submission: { ...fixture().content.submission, grantDurationSeconds: 0 } },
+  { issuanceLimit: 1, maxIssuances: undefined }, { providerMaxTokenLifetimeSeconds: 3600, providerMaxDurationSeconds: undefined },
+  { github: { ...fixture().content.github, permissions: { contents: "admin" } } },
+  { github: { ...fixture().content.github, repositoryIds: [30, 30] } },
+])("rejects incomplete or unknown fixed content: %j", change => {
+  expect(() => parseRequest({ ...fixture(), content: { ...fixture().content, ...change } })).toThrow();
+});
+
+it.each([
+  { capabilities: [...fixture().content.capabilities, fixture().content.capabilities[0]] },
+  { capabilities: [fixture().content.capabilities[0]] },
+  { capabilities: [fixture().content.capabilities[0], { resource: 'github:repository:999', operation: 'github:workflows:write' }] },
+  { capabilities: [fixture().content.capabilities[0], { resource: 'github:repository:30', operation: 'github:workflows:read' }] },
+  { github: { ...fixture().content.github, permissions: { unknown: 'write' } } },
+  { github: { ...fixture().content.github, permissions: { workflows: 'read' } } },
+  { submission: { ...fixture().content.submission, idempotencyKey: 'k'.repeat(257) } },
+  { submission: { ...fixture().content.submission, idempotencyKey: 'bad\u0000key' } },
+  { submission: { ...fixture().content.submission, intent: 'i'.repeat(2001) } },
+  { submission: { ...fixture().content.submission, environment: 'e'.repeat(2001) } },
+  { submission: { ...fixture().content.submission, github: { ...fixture().content.github, permissions: { ['p'.repeat(101)]: 'read' } } } },
+  { submission: { ...fixture().content.submission, github: { ...fixture().content.github, permissions: { '': 'read' } } } },
+])("retains strict expansion and submission constraints: %j", change => {
+  expect(() => parseRequest({ ...fixture(), content: { ...fixture().content, ...change } })).toThrow();
+});
+
+it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '0'])("rejects invalid resolution times: %j", resolvedAt => {
+  expect(() => parseRequest({ ...fixture(), state: 'approved', resolvedAt })).toThrow();
+});
+
+it("rejects duplicate lists and enforces resolved state consistency", () => {
+  expect(() => parseList({ requests: [fixture(), fixture()], nextCursor: null })).toThrow();
+  expect(() => parseRequest({ ...fixture(), state: "approved" })).toThrow();
+  expect(parseRequest({ ...fixture(), state: "approved", resolvedAt: 100 }).state).toBe("approved");
+});
+
+it("uses same-origin cookies and no-store on every request, and binds decisions to the displayed hash", async () => {
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ authenticated: true }))
+    .mockResolvedValueOnce(Response.json({ requests: [fixture()], nextCursor: null }))
+    .mockResolvedValueOnce(Response.json(fixture()))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  const api = createConsoleApi(transport);
+  expect(await api.session()).toBe(true);
+  await api.list("pending");
+  await api.detail("request-1");
+  expect(await api.decide("request-1", "approve", fixture().contentHash)).toBe("stale");
+  await api.logout();
+  for (const [url, options] of transport.mock.calls) {
+    expect(url).toMatch(/^\/v1\/console\//);
+    expect(options).toMatchObject({ credentials: "same-origin", cache: "no-store", redirect: "error" });
+  }
+  expect(transport.mock.calls[3]?.[1]).toMatchObject({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "approve", contentHash: fixture().contentHash }) });
+});
+
+it.each([
+  { requests: [], nextCursor: undefined }, { requests: [], nextCursor: "bad.cursor" },
+  { requests: [], nextCursor: "abc" }, { requests: [], nextCursor: null, extra: true },
+  { requests: Array.from({ length: 101 }, (_, i) => ({ ...fixture(), content: { ...fixture().content, requestId: `id-${i}` } })), nextCursor: null },
+])("rejects invalid or oversized list pages: %j", page => {
+  expect(() => parseList(page)).toThrow();
+});
+
+it("reads explicit bounded pages and refuses a non-advancing cursor", async () => {
+  const requests = Array.from({ length: 100 }, (_, i) => ({ ...fixture(), content: { ...fixture().content, requestId: `id-${i}` } }));
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ requests, nextCursor: "abc" }))
+    .mockResolvedValueOnce(Response.json({ requests: [fixture()], nextCursor: null }))
+    .mockResolvedValueOnce(Response.json({ requests, nextCursor: "abc" }));
+  const api = createConsoleApi(transport);
+  expect((await api.list("pending")).nextCursor).toBe("abc");
+  expect((await api.list("pending", "abc")).requests).toHaveLength(1);
+  expect(transport.mock.calls[1]?.[0]).toBe("/v1/console/requests?state=pending&cursor=abc");
+  await expect(api.list("pending", "abc")).rejects.toThrow("Non-advancing cursor");
+});
+
+it("never retries failed or unknown decision results", async () => {
+  const transport = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+  await expect(createConsoleApi(transport).decide("id", "reject", fixture().contentHash)).rejects.toThrow();
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it("rejects fallback HTML, other request IDs, wrong list states and invalid sessions", async () => {
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response("<html>fallback</html>"))
+    .mockResolvedValueOnce(Response.json(fixture()))
+    .mockResolvedValueOnce(Response.json({ requests: [fixture()], nextCursor: null }))
+    .mockResolvedValueOnce(Response.json({ authenticated: true, token: "unwanted" }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const api = createConsoleApi(transport);
+  await expect(api.detail("request-1")).rejects.toThrow();
+  await expect(api.detail("other")).rejects.toThrow();
+  await expect(api.list("resolved")).rejects.toThrow();
+  await expect(api.session()).rejects.toThrow();
+  expect(await api.session()).toBe(false);
+});

@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Mitomein",
+  "short_name": "Mitomein",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f6f1",
+  "theme_color": "#f8f6f1",
+  "icons": [
+    { "src": "/seal.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

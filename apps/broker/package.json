@@ -1,0 +1,25 @@
+{
+  "name": "@mitomein/broker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mitomein/digest-fields": "workspace:*",
+    "@mitomein/http-message-signatures": "workspace:*",
+    "@mitomein/jwk-thumbprint": "workspace:*",
+    "@mitomein/structured-fields": "workspace:*",
+    "@mitomein/jws": "workspace:*",
+    "@mitomein/oidc-discovery": "workspace:*",
+    "@mitomein/pkce": "workspace:*",
+    "@mitomein/problem-details": "workspace:*"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-beta.v.4",
+    "vite": "8.3.5"
+  },
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "check:deploy": "cf deploy --prebuilt --dry-run"
+  }
+}

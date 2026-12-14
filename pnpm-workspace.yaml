@@ -1,0 +1,10 @@
+packages:
+  - apps/broker
+  - apps/console
+  - packages/*
+
+minimumReleaseAge: 20160
+trustPolicy: no-downgrade
+strictDepBuilds: true
+allowBuilds:
+  workerd: false

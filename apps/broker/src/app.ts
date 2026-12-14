@@ -1,0 +1,105 @@
+import type { GithubAppConfig } from './config/github.js';
+import { createCredentialHandlers } from './http/credentials.js';
+import type { RequestLimits } from './config/limits.js';
+import type { ConsoleLoginConfig } from './config/oidc.js';
+import type { GithubScopeResolver } from './github/resolver.js';
+import { createConsoleLoginHandlers } from './http/console-login.js';
+import { createConsoleRequestHandlers } from './http/console-requests.js';
+import { normalizeProblem, problem } from './http/problem.js';
+import { createRequestHandlers } from './http/requests.js';
+import { createSessionHandlers } from './http/session.js';
+import { verifySignedRequest, type VerifiedCaller } from './http/signature.js';
+import type { OidcFetch } from './oidc/client.js';
+import type { StoreDatabase } from './store/index.js';
+import { ConsoleLoginStore } from './store/login.js';
+
+export { problem } from './http/problem.js';
+type Params = Readonly<Record<string, string>>;
+type Route = { method: string; pattern: string } & (
+  | { auth: 'signed'; handle(request: Request, caller: VerifiedCaller, params: Params): Response | Promise<Response> }
+  | { auth: 'cookie' | 'public'; handle(request: Request, params: Params): Response | Promise<Response> }
+);
+/** Compatibility port for existing signature-only offline probes. */
+export interface SignedRoute {
+  method: string;
+  matches(pathname: string): boolean;
+  handle(request: Request, caller: VerifiedCaller): Response | Promise<Response>;
+}
+export interface BrokerDependencies {
+  database?: StoreDatabase;
+  signature?: unknown;
+  limits?: RequestLimits;
+  consoleLogin?: ConsoleLoginConfig;
+  resolveGithubScope?: GithubScopeResolver;
+  githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
+  fetch?: OidcFetch;
+  now?: () => number;
+  signedRoutes?: readonly SignedRoute[];
+}
+
+function match(pattern: string, path: string): Params | undefined {
+  const names: string[] = [];
+  const source = pattern.split('/').map(part => {
+    if (part.startsWith(':')) { names.push(part.slice(1)); return '([A-Za-z0-9_-]{43})'; }
+    return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }).join('/');
+  const matched = new RegExp(`^${source}$`).exec(path);
+  return matched ? Object.fromEntries(names.map((name, index) => [name, matched[index + 1]!])) : undefined;
+}
+
+export function createBroker(dependencies: BrokerDependencies = {}) {
+  const now = dependencies.now ?? (() => Math.floor(Date.now() / 1000));
+  const session = dependencies.database ? createSessionHandlers({ database: dependencies.database, now }) : undefined;
+  const credentials = dependencies.database ? createCredentialHandlers({ ...dependencies, database: dependencies.database, now }) : undefined;
+  const requests = dependencies.database ? createRequestHandlers({ ...dependencies, database: dependencies.database, now }) : undefined;
+  const console = dependencies.database ? createConsoleLoginHandlers({ ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}),
+    store: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
+  const consoleRequests = dependencies.database && dependencies.consoleLogin
+    ? createConsoleRequestHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
+  const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/healthz', auth: 'public', handle: () =>
+      Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } }) },
+    { method: 'GET', pattern: '/v1/session', auth: 'signed', handle: (_request, caller) => Response.json({
+      workloadSessionId: caller.workloadSessionId, humanSessionId: caller.humanSessionId,
+      humanId: caller.humanId, keyThumbprint: caller.keyThumbprint,
+    }, { headers: { 'Cache-Control': 'no-store' } }) },
+    { method: 'POST', pattern: '/v1/session/logout', auth: 'signed', handle: (request, caller) => session?.logout(request, caller) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/requests', auth: 'signed', handle: (request, caller) => requests?.create(request, caller) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/requests/:id', auth: 'signed', handle: (_request, caller, params) => requests?.get(params.id!, caller) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/requests/:id/cancel', auth: 'signed', handle: (_request, caller, params) => requests?.cancel(params.id!, caller) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/grants/:id', auth: 'signed', handle: (_request, caller, params) => credentials?.get(params.id!, caller) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/grants/:id/credentials', auth: 'signed', handle: (request, caller, params) => credentials?.acquire(request, params.id!, caller) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/issuances/:id/revocation', auth: 'signed', handle: (request, caller, params) => credentials?.report(request, params.id!, caller) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/login', auth: 'public', handle: request => console?.login(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/callback', auth: 'public', handle: request => console?.callback(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/session', auth: 'cookie', handle: request => console?.session(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/logout', auth: 'cookie', handle: request => console?.logout(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/requests', auth: 'cookie', handle: request => consoleRequests?.list(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/requests/:id', auth: 'cookie', handle: (request, params) => consoleRequests?.detail(request, params.id!) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/requests/:id/decision', auth: 'cookie', handle: (request, params) => consoleRequests?.decide(request, params.id!) ?? problem(503) },
+  ];
+  return {
+    async fetch(request: Request): Promise<Response> {
+      const path = new URL(request.url).pathname;
+      const matching = routes.flatMap(route => {
+        const params = match(route.pattern, path);
+        return params ? [{ route, params }] : [];
+      });
+      const legacy = (dependencies.signedRoutes ?? []).filter(route => route.matches(path));
+      if (!matching.length && !legacy.length) return problem(404);
+      const selected = matching.find(({ route }) => route.method === request.method);
+      const extra = legacy.find(route => route.method === request.method);
+      if (!selected && !extra) return problem(405, undefined, {
+        Allow: [...new Set([...matching.map(({ route }) => route.method), ...legacy.map(route => route.method)])].join(', '),
+      });
+      try {
+        if (selected && selected.route.auth !== 'signed') return normalizeProblem(await selected.route.handle(request, selected.params));
+        const verification = await verifySignedRequest(request, dependencies, now());
+        if (!verification.ok) return problem(verification.status);
+        return normalizeProblem(selected && selected.route.auth === 'signed'
+          ? await selected.route.handle(request, verification.caller, selected.params)
+          : await extra!.handle(request, verification.caller));
+      } catch { return problem(503); }
+    },
+  };
+}

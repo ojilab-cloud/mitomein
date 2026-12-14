@@ -1,0 +1,64 @@
+# GitHub での委譲
+
+[MVP](README.md) · [権限ごとの承認方針](permissions.md) · [Credential の管理](../design/credentials.md) · [完了条件](acceptance.md)
+
+MVP では Organization にインストールした GitHub App を利用します。[GitHub が認証する操作主体](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)は App の Bot です。Mitomein は、実行した Workload、セッションを開始した人、申請ごとの委譲の根拠を記録します。
+
+## 誰の権限で操作するか
+
+| 判断 | 根拠 |
+| --- | --- |
+| 開発者は誰か | [Google Workspace による本人確認](../design/human.md)。発行者と主体識別子の組で Human を特定する |
+| 開発者が Workload に何を委譲できるか | Mitomein の管理者が Human ごとに定めた[委譲権限の上限](../design/delegation.md#操作する権限と委譲する権限) |
+| 今回の Workload に何を認めるか | 承認済みの [Delegation Policy](../design/delegation-policy.md) の評価結果と、必要な場合は本人の個別承認 |
+| GitHub が App に何を許可しているか | Installation に認められた対象リポジトリと権限。発行できる範囲の上限となる |
+
+[GitHub App の認証方式](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/best-practices-for-creating-a-github-app)のうち、Installation Access Token には開発者個人の GitHub 上の権限が反映されません。MVP で扱うのは GitHub Organization の管理者が App に許可した操作です。個人の GitHub アカウントの権限を代行する用途は対象外です。
+
+Google Workspace の認証を必須にできるのは Mitomein 経由の委譲です。GitHub の Web UI、個人のトークン、SSH 鍵を使った直接アクセスには GitHub 側の設定が適用されます。
+
+## 二つの認証情報
+
+| 認証情報 | 用途 | 保持する主体 |
+| --- | --- | --- |
+| GitHub App の秘密鍵 | GitHub に対して App として認証するための JWT に署名する | Broker |
+| Installation Access Token | 承認された範囲で GitHub の API を利用する | 発行時の Broker と、引き渡し先の CLI・対象プロセス |
+
+GitHub は [App の JWT 署名に RS256 を要求](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)します。この方式は GitHub との接続に限定します。
+
+## 発行範囲の決め方
+
+発行には三つの条件があります。対象が App のインストール先でアクセス可能であること、Human にその範囲を委譲する権限があること、今回の Grant がその範囲を許可していることです。
+
+Broker は権限を明示し、リポジトリを対象とする場合はその一覧も指定します。[GitHub の発行仕様](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)では、省略した項目は App のインストールに認められた全範囲に広がり得ます。空の申請、解決できない対象、未対応の権限を拒否します。組織の管理権限は組織単位で評価し、リポジトリへの付随的なアクセスも照合します。
+
+Broker は [権限ごとの承認方針](permissions.md) に基づき、発行前に承認範囲を確かめ、発行結果とも照合します。権限が意図せず広がる場合、必要な範囲を満たせない場合、実効権限を確認できない場合はトークンを引き渡しません。
+
+## CLI への引き渡し
+
+CLI は [GitHub CLI の環境変数による認証](https://cli.github.com/manual/gh_help_environment) を利用し、対象コマンドの起動時にトークンを渡します。親シェルや GitHub CLI の永続的なログイン情報には保存しません。発行に失敗した場合、既存の個人用資格情報でコマンドを続行させません。
+
+直接受け取ったプロセスはトークンを読み出せます。そこから起動される子孫プロセスにも環境変数が引き継がれ得ます。対象コマンドの指定だけで、そのコマンド以外からの利用を防ぐことはできません。
+
+GitHub CLI の各操作が内部で要求する権限は異なります。対応範囲を実際のコマンドで検証し、権限不足の際は理由を提示します。追加の権限が必要な場合は新たに申請し、Broker が改めて判断します。
+
+Git の Push には Git 自身の認証経路があります。[HTTPS の Git 認証](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)で Installation Access Token を使う場合、通常の Push には事前承認を適用できます。Workflow ファイルを変更する場合は、必要な権限を改めて申請し、本人の個別承認を受けます。GitHub CLI にトークンを渡しただけで、端末上のすべての Git 操作を制御できるとは限りません。
+
+## 承認画面と終了処理で伝える限界
+
+| 項目 | GitHub が提供する範囲 |
+| --- | --- |
+| 期限 | 発行から 1 時間。任意の短い期限は発行時に指定できない |
+| 早期失効 | [発行済みトークン自身を使って失効を要求](https://docs.github.com/en/rest/apps/installations#revoke-an-installation-access-token)できる |
+| 利用回数 | トークンに API 呼び出し回数の上限を設定できない |
+| 操作の範囲 | 対象リポジトリと GitHub の権限単位に従う。申告された目的や単一操作に固定できない |
+
+コマンドの成功・失敗にかかわらず、終了を検知したら早期失効を要求します。端末の停止や通信断により処理できない場合は、発行時の期限までトークンが有効な可能性があります。コマンドの実行結果と失効結果を別々に通知します。事前承認を使う場合も、CLI でトークンの期限と失効結果を確認できるようにします。
+
+## 事故後にどこまでたどれるか
+
+Broker の発行記録からは、許可された範囲、受領者、申請と承認の根拠を確認できます。GitHub 上の同じ Bot 名と時刻だけでは、並行する複数の発行のうちどれが使われたかを断定できません。
+
+[GitHub Enterprise Cloud の監査ログ](https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/identifying-audit-log-events-performed-by-an-access-token)では、対象のイベントにトークンのハッシュが含まれる場合があります。実際に照合できる範囲は、利用するプラン、イベント、発行側で保持する情報によって変わります。トークンを特定できても、受領したプロセス以外が利用した可能性は残ります。
+
+[導入効果の評価](../threat-model/evaluation.md)では、発行から委譲の根拠までたどれる範囲と、外部操作から発行を特定できる範囲を別々に確かめます。

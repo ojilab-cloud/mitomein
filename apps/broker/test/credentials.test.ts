@@ -1,0 +1,222 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { githubAppConfig } from '../src/config/github.js';
+import { createCredentialHandlers } from '../src/http/credentials.js';
+import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
+import { BrokerStore } from '../src/store/index.js';
+import { fakeGithub } from './support/fake-github.js';
+import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
+
+const databases: DatabaseSync[] = [];
+afterEach(() => { for (const db of databases.splice(0)) db.close(); });
+const caller: VerifiedCaller = { workloadSessionId: 'ws', humanSessionId: 'cli', humanId: 'human', keyThumbprint: 'thumb', nonce: 'nonce' };
+const other = { ...caller, workloadSessionId: 'ws2', humanSessionId: 'cli2' };
+const now = 100;
+const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' as const } };
+const post = (value: unknown = { acquisitionId: 'acquire' }) => new Request('https://broker.test', { method: 'POST', body: JSON.stringify(value) });
+type Mode = 'normal' | 'metadata' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
+async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: boolean; approval?: boolean; revoke?: boolean; storageOutage?: boolean;
+  resolve?: 'unavailable' | 'changed' | 'throws'; revocation?: number } = {}) {
+  const db = migratedSqlite();
+  databases.push(db);
+  db.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject');
+    INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000),
+      ('cli2', 'human', 'cli', 1000), ('console', 'human', 'console', 1000);
+    INSERT INTO workload_sessions VALUES ('ws', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000, NULL),
+      ('ws2', 'cli2', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);`);
+  const capability = { resource: 'github:repository:3', operation: 'github:contents:write' };
+  db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
+    .run('dp', 'human', JSON.stringify({ capabilities: [capability] }), 'admin');
+  db.prepare('INSERT INTO policy_versions VALUES (?, ?, 1, ?, 1000, NULL)').run('pv', 'policy', JSON.stringify({
+    delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0, maxGrantDuration: 100,
+    rules: [{ ...capability, effect: options.approval ? 'RequireApproval' : 'Permit' }],
+  }));
+  db.exec("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', 0, 1000, NULL)");
+  let clock = now;
+  const adapter = sqliteAdapter(db, { beforeAll(sql) {
+    if (options.storageOutage && sql.startsWith('UPDATE issuances SET state')) throw new Error('synthetic storage outage');
+  } });
+  const store = new BrokerStore(adapter);
+  const requests = createRequestHandlers({ database: adapter, now: () => clock,
+    limits: { approvalDurationSeconds: 30, maxGrantDurationSeconds: 50, permitMaxIssuances: 3 },
+    resolveGithubScope: async input => ({ status: 'verified', value: input }) });
+  const result = await (await requests.create(post({ idempotencyKey: 'key', intent: 'test', environment: 'test', github, grantDurationSeconds: 40 }), caller)).json() as { requestId: string; contentHash: string };
+  if (options.approval) expect(await store.approve(result.requestId, result.contentHash, 'console', now)).toBe(true);
+  expect(await store.issuanceStatus(result.requestId, caller.workloadSessionId)).not.toBeNull();
+  const fake = fakeGithub({ installationId: 1, body: { repository_ids: [3], permissions: github.permissions } }, now, 'synthetic-client');
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await fake.fetch(input, init);
+    if (init?.method === 'DELETE') return options.revocation ? new Response(null, { status: options.revocation }) : response;
+    if (options.revoke) await store.revoke('delegation', 'dp', now,
+      { humanId: 'human', authorityReference: 'admin', humanSessionId: 'console' });
+    const mode = options.mode ?? 'normal';
+    if (mode === 'exception' || mode === 'timeout') throw new Error(`${mode}: ${fake.token}`);
+    if (mode === '4xx') return new Response(fake.token, { status: 422 });
+    if (mode === '5xx') return new Response(fake.token, { status: 503 });
+    if (mode === 'broken') return new Response('{', { status: 201 });
+    const body = await response.json() as Record<string, unknown>;
+    if (mode === 'metadata') body.permissions = { contents: 'write', metadata: 'read' };
+    if (mode === 'repositories') body.repositories = [{ id: 4 }];
+    if (mode === 'past' || mode === 'long') body.expires_at = new Date((now + (mode === 'past' ? 0 : 3661)) * 1000).toISOString().replace('.000Z', 'Z');
+    return Response.json(body, { status: 201 });
+  };
+  const app = options.missing ? undefined : githubAppConfig({ clientId: 'synthetic-client', privateKeyPem: options.invalid ? '-----BEGIN RSA PRIVATE KEY-----\ninvalid' : fake.pem });
+  const handlers = createCredentialHandlers({ database: adapter, now: () => clock, fetch,
+    ...(app ? { githubApp: app } : {}), resolveGithubScope: async input => {
+      if (options.resolve === 'throws') throw new Error(fake.token);
+      if (options.resolve === 'unavailable') return { status: 'unavailable', reason: 'test' };
+      return { status: 'verified', value: options.resolve === 'changed' ? { ...input, repositoryIds: [4] } : input };
+    } });
+  const acquire = (acquisitionId = 'acquire', who = caller) => handlers.acquire(post({ acquisitionId }), result.requestId, who);
+  const status = () => store.issuanceStatus(result.requestId, caller.workloadSessionId);
+  return { db, store, handlers, fake, id: result.requestId, acquire, status, setClock: (value: number) => { clock = value; } };
+}
+
+describe('offline credential issuance, delivery and revocation', () => {
+  it('claims exactly once for eight concurrent acquisitions; only one response contains the token', async () => {
+    const f = await fixture();
+    const responses = await Promise.all(Array.from({ length: 8 }, () => f.acquire()));
+    expect(responses.filter(r => r.status === 201)).toHaveLength(1);
+    expect(responses.filter(r => r.status === 409)).toHaveLength(7);
+    const bodies = await Promise.all(responses.map(r => r.text()));
+    expect(bodies.filter(b => b.includes(f.fake.token))).toHaveLength(1);
+    for (const r of responses) expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(f.fake.calls).toHaveLength(1);
+    expect((await f.status())?.claimCount).toBe(1);
+    expect((await f.status())?.issuances[0]).toMatchObject({ state: 'delivered', expiresAt: 3700 });
+    const retry = await f.acquire();
+    expect(retry.status).toBe(409);
+    expect(await retry.text()).not.toContain(f.fake.token);
+    expect((await f.handlers.get(f.id, caller)).status).toBe(200);
+    expect(await (await f.handlers.get(f.id, caller)).text()).not.toContain(f.fake.token);
+    expect(JSON.stringify(f.db.prepare('SELECT * FROM audit_events').all())).not.toContain(f.fake.token);
+    expect(JSON.stringify(f.db.prepare('SELECT * FROM issuances').all())).not.toContain(f.fake.token);
+  });
+  it('permits a new acquisition after delivery without extending Grant; lost responses are not resent', async () => {
+    const f = await fixture();
+    expect((await f.acquire()).status).toBe(201);
+    expect((await f.acquire()).status).toBe(409);
+    expect((await f.acquire('second')).status).toBe(201);
+    expect((await f.status())?.validUntil).toBe(140);
+    expect(f.fake.calls).toHaveLength(2);
+  });
+  it('limits an individually approved Grant to one issuance even with another acquisition ID', async () => {
+    const f = await fixture({ approval: true });
+    expect((await f.acquire()).status).toBe(201);
+    expect((await f.acquire('second')).status).toBe(409);
+    expect((await f.status())?.claimCount).toBe(1);
+    expect(f.fake.calls).toHaveLength(1);
+  });
+  it.each([{ missing: true }, { invalid: true }, { resolve: 'unavailable' as const }, { resolve: 'changed' as const }, { resolve: 'throws' as const }])
+    ('does not consume a claim when configuration or re-resolution fails: %j', async options => {
+      const f = await fixture(options);
+      const response = await f.acquire();
+      expect(response.status).toBe(options.missing || options.invalid ? 503 : 409);
+      expect(await response.text()).not.toContain(f.fake.token);
+      expect((await f.status())?.claimCount).toBe(0);
+      expect(f.fake.calls).toHaveLength(0);
+    });
+  it.each([NaN, -1, 10, 1.5, Number.MAX_SAFE_INTEGER])('does not claim with untrusted time %s', async clock => {
+    const f = await fixture(); f.setClock(clock);
+    expect((await f.acquire()).status).toBe(503);
+    expect((await f.status())?.claimCount).toBe(0);
+  });
+  it.each([{}, { acquisitionId: '' }, { acquisitionId: 'a'.repeat(129) }, { acquisitionId: 'a=' }, { acquisitionId: 'a', extra: 1 }])
+    ('rejects malformed acquisition bodies %j', async body => {
+      const f = await fixture();
+      expect((await f.handlers.acquire(post(body), f.id, caller)).status).toBe(400);
+      expect((await f.status())?.claimCount).toBe(0);
+    });
+  it.each(['4xx', '5xx', 'broken', 'timeout', 'exception'] as const)('records %s without automatic retry or token leakage', async mode => {
+    const f = await fixture({ mode });
+    const response = await f.acquire();
+    expect(response.status).toBe(502);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.text()).not.toContain(f.fake.token);
+    const status = await f.status();
+    expect(status?.issuances[0]).toMatchObject({ state: mode === '4xx' ? 'failed' : 'unknown',
+      possiblyValidUntil: mode === '4xx' ? null : 3700 });
+    expect(status?.claimCount).toBe(1);
+    expect((await f.acquire()).status).toBe(409);
+    if (mode !== '4xx') {
+      expect((await f.acquire('next')).status).toBe(409);
+      expect(f.fake.calls).toHaveLength(1);
+    } else {
+      expect((await f.acquire('next')).status).toBe(502);
+      expect((await f.status())?.claimCount).toBe(2);
+    }
+  });
+  it.each(['metadata', 'repositories', 'past', 'long'] as const)('withholds %s and revokes exactly once', async mode => {
+    const f = await fixture({ mode });
+    const response = await f.acquire();
+    expect(response.status).toBe(409);
+    expect(await response.text()).not.toContain(f.fake.token);
+    expect(f.fake.calls.map(c => c.method)).toEqual(['POST', 'DELETE']);
+    expect((await f.status())?.issuances[0]).toMatchObject({ state: 'issued',
+      withheldReason: mode === 'metadata' || mode === 'repositories' ? 'scope-mismatch' : 'expiry-out-of-range',
+      revocation: { state: 'confirmed', actor: 'broker' } });
+    expect((await f.acquire()).status).toBe(409);
+    expect(f.fake.calls).toHaveLength(2);
+  });
+  it.each([401, 503])('does not present a failed/unknown broker revocation %s as confirmed', async revocation => {
+    const f = await fixture({ mode: 'metadata', revocation });
+    const response = await f.acquire();
+    expect(response.status).toBe(409);
+    expect(await response.text()).not.toContain(f.fake.token);
+    expect((await f.status())?.issuances[0]).toMatchObject({ possiblyValidUntil: 3700,
+      revocation: { state: revocation === 401 ? 'failed' : 'unknown', actor: 'broker' } });
+  });
+  it('revokes instead of delivering when the authorization basis changes during issuance', async () => {
+    const f = await fixture({ revoke: true });
+    expect((await f.acquire()).status).toBe(409);
+    expect((await f.status())?.issuances[0]).toMatchObject({ state: 'issued', withheldReason: 'basis-changed', revocation: { state: 'confirmed' } });
+    expect(f.fake.calls.map(c => c.method)).toEqual(['POST', 'DELETE']);
+  });
+  it('attempts revocation even when storing the issued result fails', async () => {
+    const f = await fixture({ storageOutage: true });
+    expect((await f.acquire()).status).toBe(503);
+    expect(f.fake.calls.map(c => c.method)).toEqual(['POST', 'DELETE']);
+    expect((await f.acquire('next')).status).toBe(409);
+  });
+  it('blocks new acquisitions for a Worker interrupted after claiming', async () => {
+    const f = await fixture();
+    expect(await f.store.claim('interrupted', f.id, 'old', 'ws', now)).toBe(true);
+    expect((await f.acquire()).status).toBe(409);
+    expect(f.fake.calls).toHaveLength(0);
+  });
+  it('blocks a different acquisition while issuance is in flight', async () => {
+    const f = await fixture();
+    const responses = await Promise.all([f.acquire(), f.acquire('another')]);
+    expect(responses.map(r => r.status).sort()).toEqual([201, 409]);
+    expect(f.fake.calls).toHaveLength(1);
+  });
+  it.each(['confirmed', 'failed', 'unknown'] as const)('records a recipient %s separately from provider confirmation', async result => {
+    const f = await fixture();
+    const issued = await (await f.acquire()).json() as { issuanceId: string };
+    const report = await f.handlers.report(post({ result }), issued.issuanceId, caller);
+    expect(report.status).toBe(200);
+    expect(await report.text()).not.toContain(f.fake.token);
+    expect((await f.status())?.issuances[0]?.revocation).toMatchObject({ state: result, actor: 'recipient' });
+    const retry = await f.handlers.report(post({ result: 'confirmed' }), issued.issuanceId, caller);
+    expect(retry.status).toBe(result === 'confirmed' ? 409 : 200);
+  });
+  it('hides GET, acquisition and reports from other sessions, even for the same Human', async () => {
+    const f = await fixture();
+    const issued = await (await f.acquire()).json() as { issuanceId: string };
+    const responses = [await f.handlers.get(f.id, other), await f.acquire('other', other),
+      await f.handlers.report(post({ result: 'confirmed' }), issued.issuanceId, other)];
+    for (const response of responses) {
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain(f.fake.token);
+    }
+    expect((await f.status())?.issuances[0]?.revocation.state).toBe('not_requested');
+  });
+  it('rejects recipient reports for withheld/claimed tokens and malformed reports', async () => {
+    const f = await fixture({ mode: 'metadata' });
+    await f.acquire();
+    const id = (await f.status())!.issuances[0]!.issuanceId;
+    expect((await f.handlers.report(post({ result: 'confirmed' }), id, caller)).status).toBe(409);
+    expect((await f.handlers.report(post({ result: 'confirmed', extra: true }), id, caller)).status).toBe(400);
+    expect((await f.status())?.issuances[0]?.revocation).toMatchObject({ state: 'confirmed', actor: 'broker' });
+  });
+});

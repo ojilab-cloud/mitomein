@@ -1,0 +1,30 @@
+{
+  "name": "mitomein",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "24.24.0"
+  },
+  "scripts": {
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/console/tsconfig.json && tsc -p apps/broker/tsconfig.json && pnpm --filter './packages/*' run typecheck",
+    "test": "vitest run",
+    "test:httpsig:workerd": "node scripts/check-httpsig-workerd.mjs",
+    "test:cli:workerd": "node scripts/check-cli-workerd.mjs",
+    "check:cli": "cargo fmt --all -- --check && cargo clippy --workspace --locked --all-targets -- -D warnings && cargo test --workspace --locked && cargo build --workspace --locked",
+    "build": "pnpm --filter @mitomein/console run build && pnpm --filter @mitomein/broker run build",
+    "check": "pnpm run check:boundaries && pnpm run typecheck && pnpm run test && pnpm run check:cli && pnpm run test:cli:workerd && pnpm run build && pnpm run check:deploy",
+    "dev": "pnpm --filter @mitomein/console run build && pnpm --filter @mitomein/broker run dev",
+    "check:deploy": "pnpm --filter @mitomein/broker run check:deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261025.1",
+    "@types/node": "26.6.5",
+    "cf": "1.0.0-beta.21",
+    "miniflare": "5.20261019.2-beta",
+    "typescript": "6.0.3",
+    "vite": "8.3.5",
+    "vitest": "5.0.5"
+  }
+}

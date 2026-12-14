@@ -1,0 +1,117 @@
+# Broker の本番設定とデプロイ手順
+
+[MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
+
+この手順は本番反映の準備用です。現在の配布設定には D1 バインディング、vars、公開 HTTP 経路を追加していません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+
+## 実行者と判断の前提
+
+[技術選定](../design/platform.md#ビルドとデプロイ)に従い、ビルド担当は本番の秘密を持たず、反映担当が検証済み成果物を配布します。反映担当は Human が認めた Cloudflare アカウントの D1 作成・更新、Worker 反映・Secrets 設定、採用する公開経路の設定に必要な権限だけを使います。実際の付与権限とリポジトリの保護設定を記録し、Mitomein から取得できる権限で Broker 自身や配布経路を変更できないことを確認します。
+
+実行前に、[Human が決める事項](README.md#実装前に詰める判断)を確定し、その決定への参照を作業記録に残します。この文書に本番の値や秘密は記載しません。
+
+| 判断する対象 | 参照する設計・未決事項 |
+| --- | --- |
+| 最初の管理者、Human・委譲権限・Policy の設定と承認手段 | [セッションの確立、委譲権限と Policy](README.md#実装前に詰める判断) |
+| 許可する Workspace と OAuth クライアント、各期限と発行上限、署名の時刻条件 | [Human の本人確認](../design/human.md)、[有効期間と署名](README.md#実装前に詰める判断) |
+| D1 の対象アカウント、配置条件と作成・適用の時期 | [保存の責務](../design/storage.md#保存の責務)、[運用](README.md#実装前に詰める判断) |
+| PUBLIC_ORIGIN のドメイン、HTTP 経路と HSTS、OAuth のリダイレクト URI | [Console と本人確認](../design/human.md)、[運用](README.md#実装前に詰める判断) |
+| GitHub App と秘密鍵、対象解決で信頼する根拠、失効の担当 | [GitHub での委譲](github.md)、[Credential の管理](../design/credentials.md) |
+| 監査記録の保存期間、改変対策と復旧時の扱い | [運用](README.md#実装前に詰める判断)、[保存層](../design/storage.md) |
+
+CLI のログインと鍵の結び付け、管理手段、GitHub の対象解決には未接続の部分があります。デプロイ完了と [MVP の完了](acceptance.md)は別に判定します。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補いません。
+
+## 1. D1 の作成とバインディング
+
+反映担当は承認されたアカウントを選び、リポジトリのルートで `pnpm exec cf d1 create --name <承認された名前> --read-replication-mode disabled` を実行します。[保存層の設計](../design/storage.md#保存の責務)に従い、読み取りレプリカは使用しません。配置を指定する場合の `--jurisdiction` または `--primary-location-hint` は、対象環境の判断に従って指定します。配置を省略すると CLI が実行者に近い場所を選ぶため、省略の可否も先に確認します。
+
+返された UUID とアカウントの対応を確認し、`apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。cf の `bindings.d1` の `id` にその UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
+
+`DB` が欠けた認証・申請経路は 503 になります。scheduled ハンドラーも DB 欠落時は保存処理を行わず失敗します。空の DB や不一致のスキーマによる SQL 例外を、設定欠落の 503 と同一視せず、次の適用が成功するまで公開しません。
+
+## 2. マイグレーションの適用
+
+反映担当は対象コミットと UUID を照合して、ルートから順に実行します。cf CLI は DB 名やバインディング名ではなく UUID を受け取ります。
+
+1. `pnpm exec cf d1 migrations list <D1のUUID> --dir apps/broker/src/store/migrations` で未適用ファイルを確認します。
+2. `pnpm exec cf d1 migrations apply <D1のUUID> --dir apps/broker/src/store/migrations` で確認プロンプトを読み、番号付き SQL を順に適用します。
+3. 同じ `migrations list` を再実行し、未適用がないことを確認します。失敗したら Worker の反映へ進まず、適用履歴と実スキーマを調べます。
+
+適用履歴の表は既定の `d1_migrations` を使い、ファイル名や適用済み SQL を後から変更しません。`migrations list` も履歴表を準備する処理を含むため、書き込み権限を要する操作として扱います。既存 DB への適用前には、Human が認めた復旧手段と復旧点を確認します。CLI の警告どおり、適用中に DB を利用できない可能性があります。
+
+ローカルだけで検証するときは、各コマンドに必ず `--local --persist-to <使い捨て状態ディレクトリ>` を付け、合成 UUID を使います。`--local` を外して再試行するとリモート操作になるため、ローカルのエラー時にも外しません。
+
+## 3. vars と Secrets の準備
+
+[設定解析](../../apps/broker/src/config/env.ts)には既定値も試験用の値もありません。非秘密の文字列は cf の Worker `env` に text バインディングとして設定し、秘密は secret バインディングとして宣言します。従来の Wrangler 用の設定を追加せず、cf の設定形式を使います。
+
+| 設定 | 用途と形式 |
+| --- | --- |
+| `DB` | D1 バインディング。全ての認証・申請経路に必要 |
+| `PUBLIC_ORIGIN` | 署名の送信先と Console の共通 HTTPS オリジン。末尾の `/`、パス、クエリー、資格情報は不可 |
+| `SIGNATURE_CLOCK_SKEW_SECONDS`、`SIGNATURE_MAX_VALIDITY_SECONDS` | Human が決める時刻許容差（0 以上）と署名最大有効期間（正数） |
+| `APPROVAL_DURATION_SECONDS`、`MAX_GRANT_DURATION_SECONDS`、`PERMIT_MAX_ISSUANCES` | 承認期間、Grant 期間の上限、Permit の発行上限。全て正数 |
+| `OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_HOSTED_DOMAIN` | 信頼する HTTPS issuer、クライアント、許可ドメイン |
+| `OIDC_CLIENT_SECRET` | Secret として渡す空でないクライアント秘密 |
+| `OIDC_ALGORITHMS` | 許可する `RS256`、`Ed25519` のカンマ区切り。空白、重複、未知の方式は不可 |
+| `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
+| `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。Credential 取得だけに必要 |
+| `GITHUB_APP_PRIVATE_KEY` | Secret として渡す PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
+
+整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。設定が正しくても、未接続の GitHub 解決器を通る申請は実効権限を確定できず Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
+
+反映担当だけが JSON または .env 形式の Secrets ファイルを用意し、後述の deploy の `--secrets-file` で渡します。ファイルはチェックアウト外のアクセス制限した一時領域に置き、作業後に削除します。秘密をコマンド引数の値、ビルド環境、Git、成果物、作業ログへ転記しません。dry run に実秘密を渡すこともしません。
+
+## 4. PUBLIC_ORIGIN と公開経路
+
+反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger として設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。CLI の送信先も同じオリジンです。
+
+`PUBLIC_ORIGIN` の変数だけでは DNS、証明書、Worker の経路は作られません。選んだ経路と対象ゾーンの権限、静的アセットと API の振り分け、Cookie・Origin の条件を確認します。HSTS はドメイン全体に影響するため、Human が判断するまで追加しません。
+
+## 5. ビルド済み成果物の反映
+
+ビルド担当は対象コミットで `pnpm run check` を成功させ、成果物と対象 SHA を反映担当に渡します。`pnpm run check:deploy` は既存の `cf deploy --prebuilt --dry-run` を実行するローカル検査であり、リモートへの反映や認証・経路の成功を示すものではありません。環境用設定を加えて作った成果物についても、同じ検査とレビューを行います。
+
+反映担当は、成果物が承認済み UUID の `DB`、非秘密の設定、公開経路、互換性日付と `webcrypto_modern_algorithms` を含むことを確認します。[定期メンテナンス](../design/storage.md#定期メンテナンス)の scheduled trigger `*/5 * * * *` も含めます。HTTP 経路を追加するときに scheduled trigger を置き換えて消さないようにします。
+
+反映担当は `apps/broker` を作業ディレクトリにして、`pnpm exec cf deploy --prebuilt --no-provision --secrets-file <Secretsファイルのパス>` を実行します。`--no-provision` で意図しないリソースの自動作成を避け、ビルドし直さず検証済み成果物を反映します。成果物、反映された版、実行者と権限、時刻を記録し、秘密そのものは記録しません。
+
+## 6. 反映後の確認
+
+反映担当は、承認済みの検証範囲内で次を確かめます。実認証・申請・発行の検証は、Human の判断と未接続部分の実装を終えてから行います。
+
+- 同じ HTTPS オリジンの `/`、`/manifest.webmanifest`、`/healthz` に到達できること。healthz の 200 だけでは設定、DB、認証の正常性は分かりません。
+- Console の静的応答に CSP と残り三つの[配信ヘッダー](engineering.md#console-の配信ヘッダーの検査)が付き、意図しない公開経路がないこと。
+- 設定欠落時の 503、未認証・署名不正の拒否、解決失敗時の Decision failed と Grant 非作成を、それぞれの前提を揃えて区別すること。
+- D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除だけを行います。
+- [完了条件](acceptance.md)に沿い、実行環境、対象 SHA、クライアントの版、権限の前提、結果と未確認範囲を残すこと。秘密、Cookie、認証ヘッダー、トークン本体は記録しません。
+
+## ロールバックと再適用
+
+Worker のコードだけを戻しても D1、Secrets、経路、cron の設定は元に戻りません。前の成果物を再反映する場合は、現スキーマ・設定との互換性と scheduled の副作用を先に確認します。互換性を確認できなければ公開を止め、Human に復旧方法を求めます。新旧コードが混在しても認可根拠を復活させないことが条件です。
+
+マイグレーションの逆適用手順はありません。正常に適用済みのファイルは履歴により再実行されませんが、失敗時は履歴とスキーマを照合してから再適用します。履歴表を消して最初から実行したり、監査や取り消し記録を消して整合させたりしません。修正は新しい番号の前進マイグレーションとして検証します。
+
+D1 の過去時点への復元は、取り消した根拠や使用済み nonce まで過去に戻すおそれがあります。単なるコードの切り戻しとは分け、失効・再送防止の整合を回復する判断と手順を Human が認めるまで行いません。Secrets の交換と公開経路の戻し方も、実環境で別途確認します。
+
+## オフラインで確認した範囲
+
+2026-12-13 に基点 `ff40850a540e980c53312975719a263d912debb9475a29939c9a052d39f75d16` 上で確認しました。環境は Linux x64、Node.js 26.12.1、pnpm 11.25.0、`pnpm exec cf --version` の結果は 1.0.0-beta.21 です。次のヘルプを実行し、本文で使うサブコマンドとオプションを確認しました。
+
+| 実行したヘルプ | 確認した引数・オプション |
+| --- | --- |
+| `pnpm exec cf d1 create --help` | `--name`、`--jurisdiction`、`--primary-location-hint`、`--read-replication-mode` |
+| `pnpm exec cf d1 migrations list --help` | UUID、`--dir`、`--table`、`--local`、`--persist-to` |
+| `pnpm exec cf d1 migrations apply --help` | UUID、`--dir`、`--table`、`--local`、`--persist-to` |
+| `pnpm exec cf d1 raw --help` | UUID、`--sql`、`--local`、`--persist-to` |
+| `pnpm exec cf deploy --help` | `--prebuilt`、`--dry-run`、`--secrets-file`、boolean の `--provision`（無効化は `--no-provision`） |
+
+ルートから `pnpm exec cf d1 migrations apply <合成UUID> --dir apps/broker/src/store/migrations --local --persist-to .cf/runbook-state` を実行し、0001〜0005 の全五件が成功しました。同じ引数の `migrations list` は空、再度の `migrations apply` も空で、再適用されませんでした。この状態は本番と分離した使い捨てデータです。
+
+同じ UUID とローカル指定で `pnpm exec cf d1 raw` の `--sql` に既存ハーネスの `schemaQuery` を渡し、別のローカル D1 に `test/support/migrations.ts` の `applyD1Migrations` で適用したスキーマと比較しました。CLI だけが追加する `d1_migrations` を除き、表・索引・トリガーの名前、種別、SQL の全 65 オブジェクトが一致しました。ハーネスと同じ Miniflare 5.20261019.2-beta、workerd 1.20261019.1 を使い、外向き通信を拒否しています。
+
+`pnpm exec cf d1 query --help` も確認しましたが、同じローカル照会は 404（local equivalent なし）となったため、成功した `d1 raw` の結果を比較に使いました。リモートへ切り替えてはいません。
+
+同じ環境で `pnpm run check` が成功し、37 ファイル・3098 テスト、Rust のフォーマット・Clippy・テスト・ビルド、CLI/workerd 検査、配布物のビルドと dry run を通過しました。さらに `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision` が成功し、boolean オプションの無効化も確認しました。出力の `worker.config.json` に scheduled trigger が残ることも確認しています。
+
+ヘルプと dry run の確認は実アカウントの権限や API の成功を保証しません。指定版 Node.js、リモート D1/Workers、Secrets の反映、DNS・証明書・経路、cron の配信、実 OP/GitHub、復旧手順は未確認です。

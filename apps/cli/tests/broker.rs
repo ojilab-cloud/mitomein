@@ -94,8 +94,26 @@ impl Transport for Fake {
             .unwrap()
             .strip_suffix(':')
             .unwrap();
+        let public = if request.url.ends_with("/v1/cli-logins") {
+            let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+            let jwk = &body["publicKey"];
+            assert_eq!(jwk.as_object().unwrap().len(), 3);
+            assert_eq!(jwk["kty"], "AKP");
+            assert_eq!(jwk["alg"], "ML-DSA-65");
+            let public = decode(
+                &jwk["pub"]
+                    .as_str()
+                    .unwrap()
+                    .replace('-', "+")
+                    .replace('_', "/"),
+            );
+            assert_eq!(public, self.public);
+            public
+        } else {
+            self.public.clone()
+        };
         assert!(verify(
-            &self.public,
+            &public,
             prepared.signature_base.as_bytes(),
             &decode(signature)
         ));
@@ -604,4 +622,257 @@ fn response_types_and_other_operations_fail_closed() {
             .unwrap_err(),
         Error::InvalidResponse
     );
+}
+
+fn login_started() -> Value {
+    json!({"loginId":ID,"authorizationUrl":format!("{ORIGIN}/v1/cli-logins/{ID}/start"),"expiresAt":200})
+}
+fn login_created() -> Value {
+    json!({"humanSessionId":ID,"workloadSessionId":ID,"expiresAt":300})
+}
+fn login_client(
+    replies: Vec<Result<HttpResponse, TransportError>>,
+) -> (LoginClient<Fake, Time, Random>, Rc<RefCell<Observed>>) {
+    let key = SessionKey::from_seed([42; 32]);
+    let observed = Rc::new(RefCell::new(Observed::default()));
+    let fake = Fake {
+        replies: replies.into(),
+        observed: observed.clone(),
+        public: key.public_key().to_vec(),
+    };
+    (
+        LoginClient::new(
+            key,
+            fake,
+            Time,
+            Random(0),
+            BrokerConfig {
+                origin: BrokerOrigin::parse(ORIGIN).unwrap(),
+                signature_lifetime_seconds: 37,
+            },
+        )
+        .unwrap(),
+        observed,
+    )
+}
+const REDIRECT: &str = "http://127.0.0.1:12345/callback";
+const CODE: &str = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+const VERIFIER: &str = "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV";
+#[test]
+fn login_wire_exact_urls_bodies_and_body_key_signatures() {
+    let (mut c, observed) = login_client(vec![
+        response(201, login_started()),
+        response(201, login_created()),
+    ]);
+    let started = c.begin_login(REDIRECT, ID).unwrap();
+    assert_eq!(started.expires_at, 200);
+    let result = c.redeem_login(&started.login_id, CODE, VERIFIER).unwrap();
+    assert!(matches!(
+        result,
+        LoginSession::Created {
+            expires_at: 300,
+            ..
+        }
+    ));
+    let observed = observed.borrow();
+    assert_eq!(
+        observed.paths,
+        [
+            format!("{ORIGIN}/v1/cli-logins"),
+            format!("{ORIGIN}/v1/sessions")
+        ]
+    );
+    let begin: Value = serde_json::from_slice(observed.bodies[0].as_ref().unwrap()).unwrap();
+    assert_eq!(
+        begin
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["codeChallenge", "publicKey", "redirectUri"]
+    );
+    assert_eq!(begin["redirectUri"], REDIRECT);
+    assert_eq!(begin["codeChallenge"], ID);
+    let redeem: Value = serde_json::from_slice(observed.bodies[1].as_ref().unwrap()).unwrap();
+    assert_eq!(
+        redeem,
+        json!({"loginId":ID,"code":CODE,"verifier":VERIFIER})
+    );
+    assert!(c.into_key().is_some());
+}
+#[test]
+fn login_conflict_destroys_key_and_prevents_reuse() {
+    let (mut c, observed) = login_client(vec![problem(409)]);
+    assert_eq!(c.begin_login(REDIRECT, ID).unwrap_err(), Error::Conflict);
+    assert_eq!(
+        c.begin_login(REDIRECT, ID).unwrap_err(),
+        Error::SessionRejected
+    );
+    assert_eq!(observed.borrow().paths.len(), 1);
+    assert!(c.into_key().is_none());
+}
+#[test]
+fn login_validates_inputs_without_sending() {
+    let (mut c, observed) = login_client(vec![]);
+    for redirect in [
+        "http://localhost:10/callback",
+        "http://127.0.0.1:0/callback",
+        "http://127.0.0.1:65536/callback",
+        "http://127.0.0.1:10/other",
+        "http://127.0.0.1:10/callback?x=1",
+        "http://127.0.0.1:10/callback#x",
+        "https://127.0.0.1:10/callback",
+    ] {
+        assert_eq!(c.begin_login(redirect, ID).unwrap_err(), Error::Invalid);
+    }
+    assert_eq!(c.begin_login(REDIRECT, "bad").unwrap_err(), Error::Invalid);
+    assert_eq!(
+        c.redeem_login(&id(), CODE, VERIFIER).unwrap_err(),
+        Error::Invalid
+    );
+    assert!(observed.borrow().paths.is_empty());
+}
+#[test]
+fn login_201_strict_shapes_types_ids_and_safe_expiry() {
+    for (field, bad) in [
+        ("loginId", json!(42)),
+        ("loginId", json!("short")),
+        ("authorizationUrl", json!(42)),
+        ("authorizationUrl", json!("https://evil.test/")),
+        ("expiresAt", json!("200")),
+        ("expiresAt", json!(-1)),
+        ("expiresAt", json!(1.5)),
+        ("expiresAt", json!(9_007_199_254_740_992u64)),
+        ("unknown", json!(true)),
+    ] {
+        let mut v = login_started();
+        v[field] = bad;
+        let (mut c, _) = login_client(vec![response(201, v)]);
+        assert_eq!(
+            c.begin_login(REDIRECT, ID).unwrap_err(),
+            Error::InvalidResponse
+        );
+    }
+    for field in ["loginId", "authorizationUrl", "expiresAt"] {
+        let mut v = login_started();
+        v.as_object_mut().unwrap().remove(field);
+        let (mut c, _) = login_client(vec![response(201, v)]);
+        assert_eq!(
+            c.begin_login(REDIRECT, ID).unwrap_err(),
+            Error::InvalidResponse
+        );
+    }
+    for (field, bad) in [
+        ("humanSessionId", json!(42)),
+        ("workloadSessionId", json!("short")),
+        ("expiresAt", json!(null)),
+        ("expiresAt", json!(9_007_199_254_740_992u64)),
+        ("unknown", json!(true)),
+    ] {
+        let mut v = login_created();
+        v[field] = bad;
+        let (mut c, _) = login_client(vec![response(201, login_started()), response(201, v)]);
+        c.begin_login(REDIRECT, ID).unwrap();
+        assert_eq!(
+            c.redeem_login(&id(), CODE, VERIFIER).unwrap_err(),
+            Error::InvalidResponse
+        );
+        assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn login_lost_redemption_reconciles_session_and_rejects_mismatch() {
+    for retry_status in [0, 401, 503, 1] {
+        for matching in [false, true] {
+            let thumbprint = if matching {
+                SessionKey::from_seed([42; 32]).key_id()
+            } else {
+                ID.to_owned()
+            };
+            let (mut c, observed) = login_client(vec![
+                response(201, login_started()),
+                Err(TransportError::Lost),
+                match retry_status {
+                    0 => Err(TransportError::Lost),
+                    1 => Err(TransportError::NotSent),
+                    status => problem(status),
+                },
+                response(
+                    200,
+                    json!({"humanSessionId":ID,"workloadSessionId":ID,"humanId":ID,"keyThumbprint":thumbprint}),
+                ),
+            ]);
+            c.begin_login(REDIRECT, ID).unwrap();
+            let result = c.redeem_login(&id(), CODE, VERIFIER);
+            if matching {
+                assert!(matches!(result.unwrap(), LoginSession::Recovered(_)));
+            } else {
+                assert_eq!(result.unwrap_err(), Error::SessionMismatch);
+            }
+            assert_eq!(
+                observed.borrow().paths.last().unwrap(),
+                &format!("{ORIGIN}/v1/session")
+            );
+            assert_eq!(c.into_key().is_some(), matching);
+        }
+    }
+}
+#[test]
+fn login_errors_and_debug_never_contain_code_or_verifier() {
+    let (mut c, _) = login_client(vec![
+        response(201, login_started()),
+        response(400, json!({"code":CODE,"verifier":VERIFIER})),
+    ]);
+    let begin = c.begin_login(REDIRECT, ID).unwrap();
+    let error = c.redeem_login(&begin.login_id, CODE, VERIFIER).unwrap_err();
+    let diagnostic = format!("{begin:?} {error:?} {error}");
+    assert!(!diagnostic.contains(CODE));
+    assert!(!diagnostic.contains(VERIFIER));
+    assert!(c.into_key().is_none());
+}
+#[test]
+fn login_rejection_without_loss_does_not_probe_and_recovery_failure_discards_key() {
+    for loss in [false, true] {
+        let mut replies = vec![response(201, login_started())];
+        if loss {
+            replies.push(Err(TransportError::Lost));
+        }
+        replies.push(problem(401));
+        if loss {
+            replies.push(problem(401));
+        }
+        let (mut c, observed) = login_client(replies);
+        c.begin_login(REDIRECT, ID).unwrap();
+        assert_eq!(
+            c.redeem_login(&id(), CODE, VERIFIER).unwrap_err(),
+            Error::SessionRejected
+        );
+        assert_eq!(observed.borrow().paths.len(), if loss { 4 } else { 2 });
+        assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn login_wire_rejects_non_json_redirect_and_missing_session_members() {
+    for field in ["humanSessionId", "workloadSessionId", "expiresAt"] {
+        let mut value = login_created();
+        value.as_object_mut().unwrap().remove(field);
+        let (mut c, _) = login_client(vec![response(201, login_started()), response(201, value)]);
+        c.begin_login(REDIRECT, ID).unwrap();
+        assert_eq!(
+            c.redeem_login(&id(), CODE, VERIFIER).unwrap_err(),
+            Error::InvalidResponse
+        );
+    }
+    for (status, media, error) in [
+        (201, "text/plain", Error::InvalidResponse),
+        (302, "application/json", Error::Redirect),
+    ] {
+        let (mut c, _) = login_client(vec![Ok(HttpResponse {
+            status,
+            content_type: Some(media.into()),
+            body: Zeroizing::new(login_started().to_string().into_bytes()),
+        })]);
+        assert_eq!(c.begin_login(REDIRECT, ID).unwrap_err(), error);
+    }
 }

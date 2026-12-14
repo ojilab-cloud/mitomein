@@ -364,6 +364,7 @@ dependencies = [
  "mitomein-httpsig",
  "rustls",
  "serde_json",
+ "sha2",
  "ureq",
  "zeroize",
 ]

@@ -28,6 +28,7 @@ fn main() -> ExitCode {
     let Command::Run {
         config,
         request,
+        session: None,
         program,
         args,
     } = command
@@ -35,7 +36,10 @@ fn main() -> ExitCode {
         match command {
             Command::Help => println!("{HELP}"),
             Command::Version => println!("mitomein {}", env!("CARGO_PKG_VERSION")),
-            Command::Run { .. } => unreachable!(),
+            Command::Run { .. } | Command::Login { .. } | Command::Logout { .. } => {
+                eprintln!("Named sessions are not supported yet.");
+                return ExitCode::from(2);
+            }
         }
         return ExitCode::SUCCESS;
     };

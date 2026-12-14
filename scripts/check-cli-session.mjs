@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { createCliHttpsHarness } from './lib/cli-https-harness.mjs';
 
 const h = await createCliHttpsHarness();
@@ -152,16 +151,20 @@ try {
   assert.equal(existsSync(join(brokerScope.home, 'mitomein', name)), false);
   h.setOffset(0);
 
-  // 10. Give the saved record a real-time expiry about ten seconds from now.
+  // 10. Normal login above verifies the original expiry against the Broker.
+  // Alter only the synthetic local record's expiry to test the CLI clock path:
+  // moving the Broker clock backwards would reject signed login requests first.
+  // Broker-enforced expiry is covered independently in scenario 9.
   const localScope = h.scope('local-expiry');
-  h.setOffset(-990);
   const localLogin = await login(localScope);
-  h.setOffset(0);
-  const waitMs = localLogin.saved.expiresAt * 1000 - Date.now() + 100;
-  assert.ok(waitMs > 0 && waitMs < 15000, 'unexpected local expiry window');
-  await delay(waitMs);
+  const localPath = join(localScope.home, 'mitomein', name);
+  const expiredBytes = Buffer.from(localLogin.saved.bytes);
+  expiredBytes.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000) - 1), 37);
+  writeFileSync(localPath, expiredBytes);
+  assert.ok(readFileSync(localPath).subarray(0, 37).equals(localLogin.saved.bytes.subarray(0, 37)));
+  assert.ok(readFileSync(localPath).subarray(45).equals(localLogin.saved.bytes.subarray(45)));
   await noNetwork({ session: name, markerName: 'local-expired' }, 3, localScope);
-  assert.equal(existsSync(join(localScope.home, 'mitomein', name)), false);
+  assert.equal(existsSync(localPath), false);
 
   // 11. Console denial creates neither a saved record nor a Workload Session.
   const deniedScope = h.scope('denied');

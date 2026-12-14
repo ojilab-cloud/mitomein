@@ -309,7 +309,8 @@ try {
   await command({ op: 'session' }, { replay: true });
   assert.equal(last().status, 200);
   assert.deepEqual(last().body, { workloadSessionId: established.workloadSessionId,
-    humanSessionId: established.humanSessionId, humanId: 'human', keyThumbprint: ready.keyId });
+    humanSessionId: established.humanSessionId, humanId: 'human', keyThumbprint: ready.keyId,
+    expiresAt: established.expiresAt });
   const permitMarker = join(directory, 'permit');
   let result = await command({ op: 'flow', submission: submission('permit'), marker: permitMarker });
   assert.equal(result.started, true);

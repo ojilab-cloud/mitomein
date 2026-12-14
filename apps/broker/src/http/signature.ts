@@ -11,6 +11,7 @@ export interface VerifiedCaller {
   humanSessionId: string;
   humanId: string;
   keyThumbprint: string;
+  sessionExpiresAt: number;
   nonce: string;
 }
 export type Verification = { ok: true; caller: VerifiedCaller } | { ok: false; status: 401 | 409 | 503 };
@@ -121,7 +122,8 @@ export async function verifySignedRequest(
     } catch { return { ok: false, status: 503 }; }
     return { ok: true, caller: {
       workloadSessionId: session.workloadSessionId, humanSessionId: session.humanSessionId,
-      humanId: session.humanId, keyThumbprint: session.keyThumbprint, nonce: selected.nonce,
+      humanId: session.humanId, keyThumbprint: session.keyThumbprint,
+      sessionExpiresAt: session.sessionExpiresAt, nonce: selected.nonce,
     } };
   } catch {
     // Malformed client fields never authenticate and do not consume a nonce.

@@ -136,6 +136,7 @@ pub struct SessionView {
     pub human_session_id: String,
     pub human_id: String,
     pub key_thumbprint: Id,
+    pub expires_at: u64,
 }
 /// Remote reason text is deliberately not retained in diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

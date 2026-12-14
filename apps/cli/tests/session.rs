@@ -270,7 +270,12 @@ fn named_run(store: &mitomein::runtime_store::RuntimeStore, fake: &mut Fake) -> 
     let cfg = config();
     let loaded = match session::load_stored(store, &name(), &cfg, 100) {
         Ok(loaded) => loaded,
-        Err(code) => return (ExitCode::from(code), String::new()),
+        Err(error) => {
+            return (
+                ExitCode::from(error.exit_code()),
+                format!("{}\n", error.message(&name())),
+            );
+        }
     };
     let mut out = vec![];
     let code = session::run_stored(
@@ -467,36 +472,125 @@ fn stored_run_uses_only_record_key_without_pairing_or_logout() {
     }
 }
 #[test]
-fn stored_run_missing_corrupt_expired_and_binding_mismatch_never_send() {
+fn stored_run_diagnostics_are_specific_redacted_and_never_send() {
+    use session::StoredSessionError::*;
+    use std::os::unix::fs::PermissionsExt;
+    for (variant, code, line) in [
+        (Store, 2, "Invalid or unavailable runtime store."),
+        (
+            Missing,
+            3,
+            "No stored session test. Run mitomein login --session test.",
+        ),
+        (
+            Corrupt,
+            3,
+            "Stored session test is unreadable or from another version. Run mitomein logout --session test, then log in again.",
+        ),
+        (
+            Binding,
+            2,
+            "Stored session test belongs to a different Broker origin or trust anchors. Log in again with this configuration.",
+        ),
+        (
+            Expired,
+            3,
+            "Stored session test expired and was removed. Log in again.",
+        ),
+        (
+            Cleanup,
+            2,
+            "Stored session test expired but could not be removed safely.",
+        ),
+    ] {
+        let fixture = StoreFixture::new();
+        let store = fixture.open();
+        let mut cfg = config();
+        cfg.trust_anchors = b"changed".to_vec();
+        let bytes = match variant {
+            Missing => None,
+            Corrupt => Some(b"broken".to_vec()),
+            Binding => Some(record(8, 300, &cfg).encode().to_vec()),
+            Expired | Cleanup => Some(record(8, 100, &config()).encode().to_vec()),
+            Store => Some(record(8, 300, &config()).encode().to_vec()),
+        };
+        if let Some(bytes) = bytes {
+            store.lock("test").unwrap().replace(&bytes).unwrap();
+        }
+        if variant == Store || variant == Cleanup {
+            let file = if variant == Store {
+                "test"
+            } else {
+                ".test.lock"
+            };
+            std::fs::set_permissions(
+                fixture.0.join("mitomein").join(file),
+                std::fs::Permissions::from_mode(0o644),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            session::load_stored(&store, &name(), &config(), 100).err(),
+            Some(variant)
+        );
+        let mut fake = Fake::default();
+        // The first expiry check already removed the record; recreate it for the
+        // command adapter's independent exact-line assertion.
+        if variant == Expired {
+            store
+                .lock("test")
+                .unwrap()
+                .replace(&record(8, 100, &config()).encode())
+                .unwrap();
+        }
+        let (actual_code, output) = named_run(&store, &mut fake);
+        assert_eq!(actual_code, ExitCode::from(code));
+        assert_eq!(output, format!("{line}\n"));
+        assert!(!output.contains(fixture.0.to_str().unwrap()));
+        assert!(!output.contains("/synthetic/ca.pem"));
+        assert!(!output.contains("CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"));
+        assert!(!output.contains(&"08".repeat(32)));
+        assert!(fake.calls.is_empty());
+        if variant != Store {
+            assert_eq!(
+                store.read("test").unwrap().is_none(),
+                matches!(variant, Missing | Expired)
+            );
+        }
+    }
+    // The other binding component has the same diagnostic and never sends.
     let fixture = StoreFixture::new();
     let store = fixture.open();
-    let mut fake = Fake::default();
-    assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(3));
-    store.lock("test").unwrap().replace(b"broken").unwrap();
-    assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(3));
-    assert!(store.read("test").unwrap().is_some());
+    let mut cfg = config();
+    cfg.broker_origin = BrokerOrigin::parse("https://other.test").unwrap();
     store
         .lock("test")
         .unwrap()
-        .replace(&record(8, 100, &config()).encode())
+        .replace(&record(8, 300, &cfg).encode())
         .unwrap();
-    assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(3));
-    assert!(store.read("test").unwrap().is_none());
-    for origin in [false, true] {
-        let mut cfg = config();
-        if origin {
-            cfg.broker_origin = BrokerOrigin::parse("https://other.test").unwrap();
-        } else {
-            cfg.trust_anchors = b"changed".to_vec();
-        }
-        store
-            .lock("test")
-            .unwrap()
-            .replace(&record(8, 300, &cfg).encode())
-            .unwrap();
-        assert_eq!(named_run(&store, &mut fake).0, ExitCode::from(2));
-    }
+    let mut fake = Fake::default();
+    let (code, output) = named_run(&store, &mut fake);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(output, format!("{}\n", Binding.message(&name())));
+    assert!(!output.contains("other.test"));
     assert!(fake.calls.is_empty());
+}
+
+#[test]
+fn logout_missing_record_prints_a_redacted_line_without_transport() {
+    let fixture = StoreFixture::new();
+    let mut output = vec![];
+    let code = session::logout::<Fake, _, _>(
+        &fixture.open(),
+        &name(),
+        &config(),
+        || panic!("missing record must not construct transport"),
+        &Time,
+        &mut Random(0),
+        &mut output,
+    );
+    assert_eq!(code, ExitCode::from(3));
+    assert_eq!(output, b"No stored session test.\n");
 }
 #[test]
 fn rejection_cleanup_keeps_a_concurrent_replacement_even_with_same_session_id() {
@@ -725,6 +819,81 @@ fn conflict_restarts_once_with_a_new_key() {
         assert_eq!(output.matches(CODE).count(), usize::from(conflicts == 1));
     }
 }
+#[test]
+fn login_failure_messages_are_fixed_for_named_and_one_shot_commands() {
+    use session::LoginFailure::{self, *};
+    for (failure, message) in [
+        (
+            Broker(Error::SessionRejected),
+            "Login was denied, locked, or expired.",
+        ),
+        (
+            Broker(Error::WaitLimit),
+            "Login was not approved within the wait limit.",
+        ),
+        (Broker(Error::NotSent), "Broker could not be reached."),
+        (Broker(Error::Lost), "Broker could not be reached."),
+        (Broker(Error::Unavailable), "Broker could not be reached."),
+        (Broker(Error::InvalidResponse), "Login failed."),
+        (KeyGeneration, "Login failed."),
+        (Output, "Login failed."),
+    ] {
+        assert_eq!(failure.message(), message);
+    }
+    for case in 0..4 {
+        let make_fake = || match case {
+            0 => Fake {
+                rejected: true,
+                ..Fake::default()
+            },
+            1 => Fake {
+                pending: true,
+                ..Fake::default()
+            },
+            2 => Fake {
+                start_error: Some(TransportError::NotSent),
+                ..Fake::default()
+            },
+            _ => Fake {
+                conflicts: 2,
+                ..Fake::default()
+            },
+        };
+        let failure = match case {
+            0 => LoginFailure::Broker(Error::SessionRejected),
+            1 => LoginFailure::Broker(Error::WaitLimit),
+            2 => LoginFailure::Broker(Error::NotSent),
+            _ => LoginFailure::Broker(Error::Conflict),
+        };
+        let expected = format!("{}\n", failure.message());
+        let mut fake = make_fake();
+        let (code, output) = run(&mut fake, "/not/a/program", vec![]);
+        assert_eq!(code, ExitCode::from(3));
+        assert!(output.ends_with(&expected));
+        assert!(!output.contains("Broker("));
+        let fixture = StoreFixture::new();
+        let store = fixture.open();
+        let mut output = vec![];
+        let mut fake = make_fake();
+        let code = session::login(
+            &store,
+            &name(),
+            &mut fake,
+            &Time,
+            &mut Random(0),
+            &mut NoSleep::default(),
+            &config(),
+            &mut output,
+        );
+        assert_eq!(code, ExitCode::from(3));
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.ends_with(&expected));
+        assert!(!output.contains("Broker("));
+        assert!(store.read("test").unwrap().is_none());
+        assert_eq!(logout_count(&fake), 0);
+    }
+}
+
 #[test]
 fn rejected_locked_and_expired_pairings_never_start_a_child_or_logout() {
     // The protocol intentionally gives the same 401 for refusal, lock and expiry.

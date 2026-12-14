@@ -18,7 +18,7 @@ export function createConsoleCliLoginHandlers(deps: ConsoleCliLoginDependencies)
         if (!row || row.expiresAt <= ctx.now || row.approvedAt !== null || row.deniedAt !== null
           || row.lockedAt !== null || row.consumedAt !== null) return reply(404);
         return reply(200, { label: row.label, initiatorIp: row.initiatorIp, initiatorCountry: row.initiatorCountry,
-          createdAt: row.createdAt, expiresAt: row.expiresAt, sessionLifetimeSeconds: ctx.lifetimes.cliSessionLifetimeSeconds });
+          createdAt: row.createdAt, expiresAt: row.expiresAt, sessionLifetimeSeconds: ctx.lifetimes.workloadSessionLifetimeSeconds });
       } catch { return reply(503); }
     },
     async decision(request: Request, id: string): Promise<Response> {

@@ -29,13 +29,14 @@ function section(document: Document, parent: HTMLElement, title: string, rows: [
 export function renderCliLogin(document: Document, detail: CliLoginDetail): HTMLElement {
   const article = element(document, "article");
   append(article, element(document, "h2", "CLI ログインの確認"),
-    element(document, "p", "自分で mitomein login を実行していない場合は承認しないでください。URL と確認コードを他人から受け取った場合も承認しないでください。"));
+    element(document, "p", "自分で mitomein login または mitomein run を実行していない場合は承認しないでください。URL と確認コードを他人から受け取った場合も承認しないでください。"),
+    element(document, "p", "mitomein login で保存するセッションは、期限まで端末の同じアカウントで動くプロセスからも使われる可能性があります。"));
   section(document, article, "開始元の情報", [
     ["端末名（自己申告・未検証）", detail.label],
     ["開始元 IP", detail.initiatorIp ?? "情報なし"], ["開始元の国", detail.initiatorCountry ?? "情報なし"],
     ["開始時刻", time(detail.createdAt)], ["ログイン手続きの期限", time(detail.expiresAt)],
   ]);
-  append(article, element(document, "p", `承認すると、この端末は事前承認の範囲で、追加の確認なしに GitHub のトークンを取得できるようになります。CLI セッションの有効期間は確立から ${detail.sessionLifetimeSeconds} 秒です。ログインだけではトークンは発行されません。`));
+  append(article, element(document, "p", `承認すると、この端末は事前承認の範囲で、追加の確認なしに GitHub のトークンを取得できるようになります。CLI で利用する Workload Session の有効期間は確立から ${detail.sessionLifetimeSeconds} 秒です。ログインだけではトークンは発行されません。`));
   return article;
 }
 

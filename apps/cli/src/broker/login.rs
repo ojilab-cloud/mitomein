@@ -172,6 +172,7 @@ impl<T: Transport, C: Clock, E: Entropy> LoginClient<T, C, E> {
         let limit = wait_seconds.min(expires.saturating_sub(initial));
         let start = Instant::now();
         let mut slept = 0u64;
+        let mut lost_poll = false;
         let elapsed = |slept: u64, now: u64| {
             slept
                 .max(now.saturating_sub(initial))
@@ -181,7 +182,13 @@ impl<T: Transport, C: Clock, E: Entropy> LoginClient<T, C, E> {
             if elapsed(slept, self.clock.now()) >= limit || self.clock.now() >= expires {
                 return Err(Error::WaitLimit);
             }
-            let poll = self.poll(&id)?;
+            let poll = match self.poll(&id, &mut lost_poll) {
+                Ok(poll) => poll,
+                Err(Error::NotSent | Error::Lost | Error::Unavailable) => LoginPoll::Pending {
+                    retry_after_seconds: interval,
+                },
+                Err(error) => return Err(error),
+            };
             if elapsed(slept, self.clock.now()) >= limit || self.clock.now() >= expires {
                 return Err(Error::WaitLimit);
             }
@@ -198,7 +205,7 @@ impl<T: Transport, C: Clock, E: Entropy> LoginClient<T, C, E> {
             }
         }
     }
-    fn poll(&mut self, id: &Id) -> Result<LoginPoll, Error> {
+    fn poll(&mut self, id: &Id, lost_poll: &mut bool) -> Result<LoginPoll, Error> {
         let mut client = self.client()?;
         // Do not let generic transport retries bypass the pairing poll interval.
         let response = client.send_with_attempts(
@@ -207,12 +214,31 @@ impl<T: Transport, C: Clock, E: Entropy> LoginClient<T, C, E> {
             Some(b"{}".to_vec()),
             1,
         );
-        match response {
-            Err(Error::Lost) => client
-                .session()
-                .map(|s| LoginPoll::Session(LoginSession::Recovered(s))),
-            Err(error) => Err(error),
-            Ok(response) => wire::login_poll(&response),
+        let poll = response.and_then(|response| wire::login_poll(&response));
+        if matches!(poll, Err(Error::Lost)) {
+            *lost_poll = true;
+        }
+        match poll {
+            Err(Error::Lost) | Err(Error::Conflict) if *lost_poll => {
+                // Reconcile once, without generic retries consuming the next poll.
+                let response = client.send_with_attempts(Method::Get, "/v1/session", None, 1)?;
+                let value = match wire::success(&response, 200) {
+                    Ok(value) => value,
+                    // Only the next poll can authoritatively reject this login.
+                    Err(Error::SessionRejected) => {
+                        return Ok(LoginPoll::Pending {
+                            retry_after_seconds: 0,
+                        });
+                    }
+                    Err(error) => return Err(error),
+                };
+                let session = wire::session(&value)?;
+                if session.key_thumbprint.as_str() != client.key.key_id() {
+                    return Err(Error::SessionMismatch);
+                }
+                Ok(LoginPoll::Session(LoginSession::Recovered(session)))
+            }
+            result => result,
         }
     }
     /// Transfers the surviving key to the caller; None means it was discarded.

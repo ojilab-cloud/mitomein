@@ -829,7 +829,7 @@ fn login_terminal_statuses_and_malformed_pending_discard_keys() {
     for reply in [
         problem(401),
         problem(409),
-        problem(503),
+        problem(400),
         problem(429),
         response(202, json!({"status":"other","retryAfterSeconds":5})),
         response(202, json!({"status":"pending","retryAfterSeconds":0})),
@@ -1045,7 +1045,7 @@ fn login_errors_and_debug_never_contain_confirmation_code() {
     assert!(c.into_key().is_none());
 }
 #[test]
-fn login_rejection_without_loss_does_not_probe_and_recovery_failure_discards_key() {
+fn login_poll_rejection_is_terminal_even_after_reconciliation() {
     for loss in [false, true] {
         let mut replies = vec![response(201, login_started())];
         if loss {
@@ -1061,23 +1061,160 @@ fn login_rejection_without_loss_does_not_probe_and_recovery_failure_discards_key
             c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
             Error::SessionRejected
         );
-        assert_eq!(observed.borrow().paths.len(), if loss { 3 } else { 2 });
+        assert_eq!(observed.borrow().paths.len(), if loss { 4 } else { 2 });
         assert!(c.into_key().is_none());
     }
 }
 #[test]
-fn login_not_sent_is_not_a_lost_response() {
+fn login_transient_poll_failures_preserve_key_and_interval() {
+    for unavailable in [false, true] {
+        let mut replies = vec![response(201, login_started())];
+        if unavailable {
+            replies.push(problem(503));
+        } else {
+            replies.push(Err(TransportError::NotSent));
+            replies.push(response(
+                202,
+                json!({"status":"pending","retryAfterSeconds":2}),
+            ));
+        }
+        replies.push(response(201, login_created()));
+        let (mut c, observed) = login_client(replies);
+        c.begin_login(LABEL).unwrap();
+        let mut sleeper = Sleeper::default();
+        assert!(matches!(
+            c.wait_for_session(60, &mut sleeper).unwrap(),
+            LoginSession::Created { .. }
+        ));
+        assert_eq!(sleeper.0, if unavailable { vec![5] } else { vec![5, 5] });
+        assert!(
+            observed
+                .borrow()
+                .paths
+                .iter()
+                .all(|p| !p.ends_with("/v1/session"))
+        );
+        assert!(c.into_key().is_some());
+    }
+}
+#[test]
+fn login_lost_poll_without_session_continues_polling() {
     let (mut c, observed) = login_client(vec![
         response(201, login_started()),
-        Err(TransportError::NotSent),
+        Err(TransportError::Lost),
+        problem(401),
+        response(202, json!({"status":"pending","retryAfterSeconds":5})),
+        response(201, login_created()),
     ]);
+    c.begin_login(LABEL).unwrap();
+    let mut sleeper = Sleeper::default();
+    assert!(matches!(
+        c.wait_for_session(60, &mut sleeper).unwrap(),
+        LoginSession::Created { .. }
+    ));
+    assert_eq!(sleeper.0, [5, 5]);
+    assert_eq!(
+        observed
+            .borrow()
+            .paths
+            .iter()
+            .filter(|p| p.ends_with("/v1/session"))
+            .count(),
+        1
+    );
+    assert!(c.into_key().is_some());
+}
+#[test]
+fn login_conflict_after_loss_reconciles_again() {
+    for recovery_failure in [
+        Err(TransportError::NotSent),
+        Err(TransportError::Lost),
+        problem(503),
+        problem(401),
+    ] {
+        let thumbprint = SessionKey::from_seed([42; 32]).key_id();
+        let (mut c, observed) = login_client(vec![
+            response(201, login_started()),
+            Err(TransportError::Lost),
+            recovery_failure,
+            problem(409),
+            response(
+                200,
+                json!({"humanSessionId":ID,"workloadSessionId":ID,"humanId":ID,"keyThumbprint":thumbprint,"expiresAt":1100}),
+            ),
+        ]);
+        c.begin_login(LABEL).unwrap();
+        let mut sleeper = Sleeper::default();
+        assert!(matches!(
+            c.wait_for_session(60, &mut sleeper).unwrap(),
+            LoginSession::Recovered(_)
+        ));
+        assert_eq!(sleeper.0, [5]);
+        assert_eq!(observed.borrow().paths.len(), 5);
+        assert!(c.into_key().is_some());
+    }
+}
+#[test]
+fn login_conflict_without_loss_is_terminal() {
+    let (mut c, observed) = login_client(vec![response(201, login_started()), problem(409)]);
     c.begin_login(LABEL).unwrap();
     assert_eq!(
         c.wait_for_session(60, &mut Sleeper::default()).unwrap_err(),
-        Error::NotSent
+        Error::Conflict
     );
     assert_eq!(observed.borrow().paths.len(), 2);
     assert!(c.into_key().is_none());
+}
+#[test]
+fn login_transient_failures_end_at_budget_with_spaced_polls() {
+    for (limit, expires, expected_delays) in [(12, 200, vec![5, 5, 2]), (60, 106, vec![5, 1])] {
+        for unavailable in [false, true] {
+            let key = SessionKey::from_seed([42; 32]);
+            let observed = Rc::new(RefCell::new(Observed::default()));
+            let clock = TickClock(Rc::new(std::cell::Cell::new(100)));
+            let mut sleeper = TickSleep {
+                clock: clock.clone(),
+                delays: vec![],
+            };
+            let mut started = login_started();
+            started["expiresAt"] = json!(expires);
+            let mut replies = vec![response(201, started)];
+            replies.extend((0..3).map(|_| {
+                if unavailable {
+                    problem(503)
+                } else {
+                    Err(TransportError::NotSent)
+                }
+            }));
+            let fake = Fake {
+                replies: replies.into(),
+                observed: observed.clone(),
+                public: key.public_key().to_vec(),
+            };
+            let mut c = LoginClient::new(
+                key,
+                fake,
+                clock,
+                Random(0),
+                BrokerConfig {
+                    origin: BrokerOrigin::parse(ORIGIN).unwrap(),
+                    signature_lifetime_seconds: 37,
+                },
+            )
+            .unwrap();
+            c.begin_login(LABEL).unwrap();
+            assert_eq!(
+                c.wait_for_session(limit, &mut sleeper).unwrap_err(),
+                Error::WaitLimit
+            );
+            assert_eq!(sleeper.delays, expected_delays);
+            let observed = observed.borrow();
+            let polls = &observed.times[1..];
+            assert!(polls.len() as u64 <= limit / 5 + 1);
+            assert!(polls.windows(2).all(|times| times[1] - times[0] >= 5));
+            assert!(c.into_key().is_none());
+        }
+    }
 }
 #[test]
 fn login_wire_rejects_non_json_redirect_and_missing_session_members() {

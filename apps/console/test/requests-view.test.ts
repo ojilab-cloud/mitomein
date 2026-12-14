@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import { createConsoleApi, type ConsoleApi } from "../src/requests/api.js";
+import { ApiError, createConsoleApi, type ConsoleApi } from "../src/requests/api.js";
 import { mountConsole } from "../src/requests/app.js";
 import { renderDetail } from "../src/requests/view.js";
 import { fixture } from "./fixtures.js";
@@ -10,6 +10,7 @@ import { fixture } from "./fixtures.js";
 class Node {
   children: Node[] = [];
   textContent = "";
+  value = "";
   private listeners: Record<string, (() => void)[]> = {};
   constructor(readonly ownerDocument: Document, readonly tagName: string) {}
   appendChild(node: Node): Node { this.children.push(node); return node; }
@@ -24,13 +25,20 @@ class Node {
     throw new Error(`Missing button: ${text}`);
   }
 }
-function dom(hash = ""): { root: Node; document: Document } {
-  const document = { defaultView: { location: { hash } }, createElement: (tag: string) => new Node(document as unknown as Document, tag) };
+function dom(hash = "", sessionStorage = new MapStorage()): { root: Node; document: Document } {
+  const document = { defaultView: { location: { hash }, sessionStorage }, createElement: (tag: string) => new Node(document as unknown as Document, tag) };
   return { root: document.createElement("div"), document: document as unknown as Document };
 }
+class MapStorage {
+  values = new Map<string, string>();
+  getItem(key: string): string | null { return this.values.get(key) ?? null; }
+  setItem(key: string, value: string): void { this.values.set(key, value); }
+  removeItem(key: string): void { this.values.delete(key); }
+}
+const cliDetail = () => ({ label: "ssh-host", initiatorIp: "192.0.2.1", initiatorCountry: "JP", createdAt: 100, expiresAt: 9999999999, sessionLifetimeSeconds: 3600 });
 async function settle(): Promise<void> { for (let i = 0; i < 30; i++) await Promise.resolve(); }
 function api(): ConsoleApi {
-  return { session: vi.fn().mockResolvedValue(true), list: vi.fn().mockResolvedValue({ requests: [fixture()], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()), decide: vi.fn().mockResolvedValue("saved"), logout: vi.fn().mockResolvedValue(undefined) };
+  return { cliLogin: vi.fn().mockResolvedValue(cliDetail()), decideCliLogin: vi.fn().mockResolvedValue("saved"), session: vi.fn().mockResolvedValue(true), list: vi.fn().mockResolvedValue({ requests: [fixture()], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()), decide: vi.fn().mockResolvedValue("saved"), logout: vi.fn().mockResolvedValue(undefined) };
 }
 
 it("separates verified authority, self reports, impacts and all three deadlines using text nodes", () => {
@@ -219,8 +227,101 @@ it.each<{ state: unknown }>([
   }
 });
 
-it("keeps source free from markup sinks, persistent storage and background resending", () => {
+it.each(["request", "cli-login"])("restores a %s locator once after login, storing no approval content", async kind => {
+  const store = new MapStorage();
+  const id = "B".repeat(43);
+  const before = dom(`#${kind}=${id}`, store);
+  const broker = api();
+  vi.mocked(broker.session).mockResolvedValue(false);
+  await mountConsole(before.root as unknown as HTMLElement, broker).start();
+  expect([...store.values.values()]).toEqual([`#${kind}=${id}`]);
+  expect(broker.cliLogin).not.toHaveBeenCalled();
+  expect(broker.detail).not.toHaveBeenCalled();
+  const after = dom("", store);
+  vi.mocked(broker.session).mockResolvedValue(true);
+  const app = mountConsole(after.root as unknown as HTMLElement, broker);
+  await app.start();
+  expect(kind === "request" ? broker.detail : broker.cliLogin).toHaveBeenCalledExactlyOnceWith(id);
+  expect(store.values.size).toBe(0);
+  await app.start();
+  expect(broker.list).toHaveBeenCalledExactlyOnceWith("pending");
+});
+
+it.each(["#cli-login=", "#cli-login=short", `#cli-login=${"A".repeat(44)}`, `#cli-login=${"A".repeat(43)}\n`, `#cli-login=${"A".repeat(43)}&extra=true`, "#cli-login=%2F.."]) ("ignores invalid CLI fragments: %s", async hash => {
+  const { root } = dom(hash);
+  const broker = api();
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  expect(broker.cliLogin).not.toHaveBeenCalled();
+  expect(broker.list).toHaveBeenCalledExactlyOnceWith("pending");
+});
+
+it("renders only Broker CLI details, sends the entered code once and refetches after approval", async () => {
+  const id = "A".repeat(43);
+  const { root } = dom(`#cli-login=${id}`);
+  const broker = api();
+  const app = mountConsole(root as unknown as HTMLElement, broker);
+  await app.start();
+  expect(root.text).toContain("ssh-host");
+  expect(root.text).toContain("自己申告・未検証");
+  expect(root.text).toContain("192.0.2.1");
+  expect(root.text).toContain("追加の確認なし");
+  expect(root.text).toContain("3600 秒");
+  expect(root.text).not.toContain(id);
+  const article = root.children.find(child => child.tagName === "article")!;
+  const input = article.children.find(child => child.tagName === "label")!.children[0]!;
+  const approve = root.find("CLI ログインを承認");
+  approve.click(); await settle();
+  expect(broker.decideCliLogin).not.toHaveBeenCalled();
+  input.value = "abcd-1234";
+  vi.mocked(broker.cliLogin).mockRejectedValue(new ApiError(404));
+  approve.click(); approve.click(); await settle();
+  expect(broker.decideCliLogin).toHaveBeenCalledExactlyOnceWith(id, { decision: "approve", confirmationCode: "abcd-1234" });
+  expect(broker.cliLogin).toHaveBeenCalledTimes(2);
+  expect(input.value).toBe("");
+  expect(root.text).toContain("判断を送信しました");
+  expect(() => root.find("CLI ログインを承認")).toThrow();
+});
+
+it("denies without a code and removes detached or invalidated CLI targets", async () => {
+  const id = "A".repeat(43);
+  const { root } = dom(`#cli-login=${id}`);
+  const broker = api();
+  const app = mountConsole(root as unknown as HTMLElement, broker);
+  await app.start();
+  const oldApprove = root.find("CLI ログインを承認");
+  root.find("CLI ログインを拒否").click(); await settle();
+  expect(broker.decideCliLogin).toHaveBeenCalledExactlyOnceWith(id, { decision: "deny" });
+  oldApprove.click();
+  app.invalidate();
+  expect(root.text).not.toContain("ssh-host");
+  expect(broker.decideCliLogin).toHaveBeenCalledTimes(1);
+});
+
+it.each(["incorrect", "stale"] as const)("refetches CLI details after %s without resending", async result => {
+  const { root } = dom(`#cli-login=${"A".repeat(43)}`);
+  const broker = api();
+  vi.mocked(broker.decideCliLogin).mockResolvedValue(result);
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  root.find("CLI ログインを拒否").click(); await settle();
+  expect(broker.cliLogin).toHaveBeenCalledTimes(2);
+  expect(broker.decideCliLogin).toHaveBeenCalledTimes(1);
+  expect(root.text).toContain(result === "incorrect" ? "確認コードが一致しません" : "別の判断が先に確定しました");
+});
+
+it("does not resend a CLI decision after a lost response", async () => {
+  const { root } = dom(`#cli-login=${"A".repeat(43)}`);
+  const broker = api();
+  vi.mocked(broker.decideCliLogin).mockRejectedValue(new Error("lost"));
+  await mountConsole(root as unknown as HTMLElement, broker).start();
+  const deny = root.find("CLI ログインを拒否");
+  deny.click(); await settle(); deny.click();
+  expect(broker.decideCliLogin).toHaveBeenCalledTimes(1);
+  expect(root.text).toContain("判断は自動再送しません");
+  expect(root.text).not.toContain("ssh-host");
+});
+
+it("keeps source free from markup sinks, persistent content storage and background resending", () => {
   const directory = new URL("../src/requests/", import.meta.url);
   const source = readdirSync(directory).filter(name => name.endsWith(".ts")).map(name => readFileSync(new URL(name, directory), "utf8")).join("\n") + readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-  expect(source).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|indexedDB|serviceWorker|setInterval/);
+  expect(source).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|localStorage|indexedDB|serviceWorker|setInterval/);
 });

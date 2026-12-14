@@ -1,4 +1,4 @@
-import { parseList, parseRequest, type RequestDetail, type RequestPage } from "./model.js";
+import { parseCliLogin, parseList, parseRequest, type CliLoginDecision, type CliLoginDetail, type RequestDetail, type RequestPage } from "./model.js";
 
 export class ApiError extends Error {
   constructor(readonly status: number) { super("Broker request failed"); }
@@ -8,6 +8,8 @@ export interface ConsoleApi {
   list(state: "pending" | "resolved", cursor?: string): Promise<RequestPage>;
   detail(id: string): Promise<RequestDetail>;
   decide(id: string, action: "approve" | "reject", contentHash: string): Promise<"saved" | "stale">;
+  cliLogin(id: string): Promise<CliLoginDetail>;
+  decideCliLogin(id: string, decision: CliLoginDecision): Promise<"saved" | "stale" | "incorrect">;
   logout(): Promise<void>;
 }
 
@@ -51,6 +53,16 @@ export function createConsoleApi(transport: typeof fetch = fetch): ConsoleApi {
       if (response.status === 409) return "stale";
       if (response.status !== 200) throw new ApiError(response.status);
       // Never treat a POST response as a new approval target. Read the detail again.
+      return "saved";
+    },
+    async cliLogin(id) {
+      return parseCliLogin(await json(await request(`cli-logins/${encodeURIComponent(id)}`)));
+    },
+    async decideCliLogin(id, decision) {
+      const response = await request(`cli-logins/${encodeURIComponent(id)}/decision`, decision);
+      if (response.status === 409) return "stale";
+      if (response.status === 422) return "incorrect";
+      if (response.status !== 200) throw new ApiError(response.status);
       return "saved";
     },
     async logout() {

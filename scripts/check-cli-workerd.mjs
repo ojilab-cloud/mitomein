@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ const server = await createServer({ configFile: false, server: { middlewareMode:
 let runtime;
 let child;
 const token = 'synthetic-cli-workerd-private-token';
-const now = 1800000000;
+let now = 1800000000;
 const origin = 'https://broker.test';
 const stdout = [];
 const responses = [];
@@ -35,7 +35,7 @@ try {
   const { createSigner } = await server.ssrLoadModule('/apps/broker/test/support/signer.ts');
   const logoutSigner = await createSigner();
   const op = createFakeOp(consoleConfig, now, await createOpKey('cli-op'),
-    [`${origin}/v1/console/callback`, `${origin}/v1/cli-logins/callback`]);
+    [`${origin}/v1/console/callback`]);
   op.controls.metadata = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   runtime = await startWorkerd(new URL('../apps/broker/test/e2e/worker.ts', import.meta.url), {
@@ -89,9 +89,7 @@ try {
     .bind(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
       maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }), now + 1000).run();
   await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', ?, ?, NULL)").bind(now - 1, now + 1000).run();
-  const verifier = randomBytes(32).toString('base64url');
-  const challenge = createHash('sha256').update(verifier).digest('base64url');
-  send({ now, origin, signatureLifetime: 60, verifier, challenge });
+  send({ now, origin, signatureLifetime: 60 });
   const dispatch = (path, init = {}) => runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
   const count = async table => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n;
   const noIssuance = async () => {
@@ -102,90 +100,144 @@ try {
   const relayLogin = async (message, expected) => {
     assert.equal(message.type, 'http');
     assert.equal(new URL(message.url).origin, origin);
+    assert.equal(message.headers.some(([name]) => name.toLowerCase() === 'cookie'), false);
     const response = await runtime.dispatchFetch(message.url, { method: message.method,
       headers: Object.fromEntries(message.headers), redirect: 'manual',
       body: Buffer.from(message.body, 'base64url') });
     assert.equal(response.status, expected);
     const body = await response.text();
-    send({ status: response.status, contentType: response.headers.get('content-type'), body: Buffer.from(body).toString('base64url') });
+    send({ status: response.status, contentType: response.headers.get('content-type'),
+      retryAfterSeconds: response.headers.has('retry-after') ? Number(response.headers.get('retry-after')) : null,
+      body: Buffer.from(body).toString('base64url') });
     return JSON.parse(body);
   };
-  const browser = async authorizationUrl => {
-    const start = await runtime.dispatchFetch(authorizationUrl, { redirect: 'manual' });
-    assert.equal(start.status, 302);
-    const auth = await op.fetch(start.headers.get('location'));
-    assert.equal(auth.status, 302);
-    const callback = await runtime.dispatchFetch(auth.headers.get('location'), { redirect: 'manual',
-      headers: { Cookie: start.headers.get('set-cookie').split(';')[0] } });
-    assert.equal(callback.status, 302);
-    return new URL(callback.headers.get('location'));
+  // This browser owns its cookie jar. Rust's transport never receives cookies.
+  const consoleCookies = new Map();
+  const rememberCookies = response => {
+    for (const value of response.headers.getSetCookie()) {
+      const [pair] = value.split(';');
+      const index = pair.indexOf('=');
+      consoleCookies.set(pair.slice(0, index), pair.slice(index + 1));
+    }
   };
-  assert.equal(await count('workload_sessions'), 0);
+  const cookieHeader = () => [...consoleCookies].map(([key, value]) => `${key}=${value}`).join('; ');
+  const start = await dispatch('/v1/console/login');
+  assert.equal(start.status, 302);
+  rememberCookies(start);
+  const auth = await op.fetch(start.headers.get('location'));
+  assert.equal(auth.status, 302);
+  const callback = await runtime.dispatchFetch(auth.headers.get('location'), { redirect: 'manual',
+    headers: { Cookie: cookieHeader() } });
+  assert.equal(callback.status, 302);
+  rememberCookies(callback);
+  const cookie = cookieHeader();
+  const consoleRequest = (path, body, headers = {}) => dispatch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const decision = (login, body, headers) => consoleRequest(`/v1/console/cli-logins/${login.loginId}/decision`, body, headers);
+  let nonce = 0;
+  const signed = async (signer, path, body) => {
+    const text = JSON.stringify(body);
+    const signature = await signer.sign(now, { method: 'POST', url: origin + path, body: text, nonce: `pair-${nonce++}` });
+    signature.headers.set('content-type', 'application/json');
+    return dispatch(path, { method: 'POST', headers: Object.fromEntries(signature.headers), body: text });
+  };
+  const begin = async signer => {
+    const { kty, alg, pub } = signer.publicJwk;
+    const response = await signed(signer, '/v1/cli-logins', { publicKey: { kty, alg, pub }, label: 'other terminal' });
+    assert.equal(response.status, 201);
+    return response.json();
+  };
+  const pollPath = login => `/v1/cli-logins/${login.loginId}/session`;
+  const sessions = async () => ({ cli: (await db.prepare("SELECT count(*) AS n FROM human_sessions WHERE kind = 'cli'").first()).n,
+    workload: await count('workload_sessions') });
+  assert.deepEqual(await sessions(), { cli: 0, workload: 0 });
   const beginMessage = await next();
+  assert.equal(new URL(beginMessage.url).pathname, '/v1/cli-logins');
   const beginBody = JSON.parse(Buffer.from(beginMessage.body, 'base64url'));
-  assert.deepEqual(beginBody.publicKey, ready.publicJwk);
+  assert.deepEqual(beginBody, { publicKey: ready.publicJwk, label: 'synthetic SSH terminal' });
   const started = await relayLogin(beginMessage, 201);
-  await noIssuance();
-  assert.equal(await count('workload_sessions'), 0);
-  const browserMessage = await next();
-  assert.equal(browserMessage.type, 'browser');
-  assert.equal(browserMessage.url, started.authorizationUrl);
-  const loopback = await browser(browserMessage.url);
-  assert.equal(loopback.origin, new URL(beginBody.redirectUri).origin);
-  const reached = await fetch(loopback, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
-  assert.equal(reached.status, 200);
-  assert.equal(reached.headers.get('cache-control'), 'no-store');
-  assert.equal(reached.headers.get('referrer-policy'), 'no-referrer');
-  const loginCallback = await next();
-  assert.equal(loginCallback.type, 'callback');
-  assert.equal(loginCallback.loginId, started.loginId);
-  assert.equal(loginCallback.code, loopback.searchParams.get('code'));
-  await noIssuance();
-  assert.equal(await count('workload_sessions'), 0);
-  // Obtain a second authorized procedure's code through the fake OP, not SQL.
-  const { kty, alg, pub } = logoutSigner.publicJwk;
-  const otherBody = JSON.stringify({ publicKey: { kty, alg, pub }, redirectUri: beginBody.redirectUri, codeChallenge: challenge });
-  const otherSigned = await logoutSigner.sign(now, { method: 'POST', url: origin + '/v1/cli-logins', body: otherBody, nonce: 'other-login' });
-  otherSigned.headers.set('content-type', 'application/json');
-  const otherBegin = await dispatch('/v1/cli-logins', { method: 'POST', headers: Object.fromEntries(otherSigned.headers), body: otherBody });
-  assert.equal(otherBegin.status, 201);
-  const otherStarted = await otherBegin.json();
-  const otherCallback = await browser(otherStarted.authorizationUrl);
-  const exchangeBody = { loginId: started.loginId, code: loginCallback.code, verifier };
-  for (const invalid of [
-    { wrongKey: true, body: exchangeBody },
-    { body: { ...exchangeBody, verifier: 'x'.repeat(43) } },
-    { body: { ...exchangeBody, code: otherCallback.searchParams.get('code') } },
-  ]) {
-    send({ op: 'invalid', ...invalid });
-    await relayLogin(await next(), 401);
+  const pairing = await next();
+  assert.equal(pairing.type, 'pairing');
+  assert.equal(pairing.url, `${origin}/#cli-login=${started.loginId}`);
+  assert.equal(pairing.confirmationCode, started.confirmationCode);
+  const detailPath = `/v1/console/cli-logins/${started.loginId}`;
+  assert.equal((await dispatch(detailPath)).status, 401);
+  const detail = await consoleRequest(detailPath);
+  assert.equal(detail.status, 200);
+  assert.equal((await detail.json()).label, beginBody.label);
+  assert.equal((await decision(started, { decision: 'approve', confirmationCode: started.confirmationCode }, { Origin: 'https://attacker.test' })).status, 403);
+  const rawRustPoll = async (login, expected, wrongKey = false) => {
+    send({ op: 'invalid', path: pollPath(login), body: {}, expected, wrongKey });
+    const message = await next();
+    assert.equal(message.headers.some(([name]) => name.toLowerCase() === 'cookie'), false);
+    await relayLogin(message, expected);
     assert.equal((await next()).type, 'invalid-result');
-    assert.equal(await count('workload_sessions'), 0);
-    assert.equal(await count('human_sessions'), 0);
-    await noIssuance();
+  };
+  await rawRustPoll(started, 401, true);
+  const otherSigner = await createSigner();
+  const other = await begin(otherSigner);
+  // A valid signature for the first procedure cannot establish another intent.
+  await rawRustPoll(other, 401);
+  assert.equal((await decision(other, { decision: 'approve', confirmationCode: started.confirmationCode })).status, 422);
+  assert.equal((await decision(other, { decision: 'deny' })).status, 200);
+  assert.equal((await signed(otherSigner, pollPath(other), {})).status, 401);
+  const locked = await begin(otherSigner);
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await decision(locked, { decision: 'approve', confirmationCode: '!!!!-!!!!' })).status, 422);
   }
+  assert.equal((await decision(locked, { decision: 'approve', confirmationCode: locked.confirmationCode })).status, 404);
+  assert.equal((await signed(otherSigner, pollPath(locked), {})).status, 401);
+  const expired = await begin(otherSigner);
+  assert.deepEqual(await sessions(), { cli: 0, workload: 0 });
+  await noIssuance();
+  // Let the real LoginClient observe pending, then enforce Retry-After on an
+  // immediate second request. Only the sleeper advances the shared test clock.
+  await rawRustPoll(started, 202);
   send({ op: 'redeem' });
+  const limited = await next();
+  const limitedResponse = await runtime.dispatchFetch(limited.url, { method: limited.method,
+    headers: Object.fromEntries(limited.headers), body: Buffer.from(limited.body, 'base64url'), redirect: 'manual' });
+  assert.equal(limitedResponse.status, 429);
+  assert.equal(limitedResponse.headers.get('retry-after'), '5');
+  const limitedBody = await limitedResponse.text();
+  send({ status: limitedResponse.status, contentType: limitedResponse.headers.get('content-type'),
+    retryAfterSeconds: Number(limitedResponse.headers.get('retry-after')), body: Buffer.from(limitedBody).toString('base64url') });
+  const rateLimitSleep = await next();
+  assert.equal(rateLimitSleep.type, 'sleep');
+  assert.equal(rateLimitSleep.seconds, 5);
+  now += rateLimitSleep.seconds;
+  send({ now });
+  const pending = await relayLogin(await next(), 202);
+  assert.deepEqual(pending, { status: 'pending', retryAfterSeconds: 5 });
+  const sleep = await next();
+  assert.equal(sleep.type, 'sleep');
+  assert.equal(sleep.seconds, 5);
+  assert.equal((await decision(started, { decision: 'approve', confirmationCode: started.confirmationCode.toLowerCase().replace('-', '') })).status, 200);
+  assert.equal((await consoleRequest(detailPath)).status, 404);
+  assert.equal((await decision(started, { decision: 'deny' })).status, 409);
+  assert.deepEqual(await sessions(), { cli: 0, workload: 0 });
+  await noIssuance();
+  now += sleep.seconds;
+  send({ now });
   const established = await relayLogin(await next(), 201);
   assert.equal((await next()).type, 'login-result');
-  assert.equal(await count('workload_sessions'), 1);
-  assert.equal(await count('human_sessions'), 1);
+  assert.deepEqual(await sessions(), { cli: 1, workload: 1 });
   const stored = await db.prepare('SELECT * FROM workload_sessions WHERE id = ?').bind(established.workloadSessionId).first();
   assert.equal(stored.key_thumbprint, ready.keyId);
   assert.deepEqual(JSON.parse(stored.public_key), ready.publicJwk);
-  assert.equal(await count('audit_events'), 1);
+  assert.equal(stored.human_session_id, established.humanSessionId);
+  const intent = await db.prepare('SELECT * FROM cli_logins WHERE id = ?').bind(started.loginId).first();
+  assert.equal(intent.human_id, 'human');
+  assert.equal(intent.workload_session_id, established.workloadSessionId);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM audit_events WHERE event = 'cli_session_started'").first()).n, 1);
   await noIssuance();
   // A second Workload Session shares the driver's CLI Human Session; its logout
   // must also stop the driver's already-approved acquisition.
   await db.prepare("INSERT INTO workload_sessions VALUES ('logout-ws', ?, ?, ?, 'ml-dsa-65', ?, NULL)")
     .bind(established.humanSessionId, JSON.stringify(logoutSigner.publicJwk), logoutSigner.keyId, now + 1000).run();
-  const start = await dispatch('/v1/console/login');
-  assert.equal(start.status, 302);
-  const auth = await op.fetch(start.headers.get('location'));
-  assert.equal(auth.status, 302);
-  const callback = await runtime.dispatchFetch(auth.headers.get('location'), { redirect: 'manual',
-    headers: { Cookie: start.headers.get('set-cookie').split(';')[0] } });
-  assert.equal(callback.status, 302);
-  const cookie = callback.headers.getSetCookie().find(v => v.startsWith('__Host-mitomein-session=')).split(';')[0];
   const decide = async (request, action) => {
     const response = await dispatch(`/v1/console/requests/${request.requestId}/decision`, { method: 'POST',
       headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
@@ -213,6 +265,7 @@ try {
         return message;
       }
       assert.equal(message.type, 'http');
+      assert.equal(message.headers.some(([name]) => name.toLowerCase() === 'cookie'), false);
       const path = new URL(message.url).pathname;
       assert.equal(new URL(message.url).origin, origin);
       requests.push({ path, body: message.body === null ? null : JSON.parse(Buffer.from(message.body, 'base64url')) });
@@ -236,15 +289,23 @@ try {
         assert.equal(response.status, 201);
         lost = true;
         send({ lost: true });
-      } else send({ status: response.status, contentType: response.headers.get('content-type'), body: Buffer.from(body).toString('base64url') });
+      } else send({ status: response.status, contentType: response.headers.get('content-type'),
+        retryAfterSeconds: response.headers.has('retry-after') ? Number(response.headers.get('retry-after')) : null,
+        body: Buffer.from(body).toString('base64url') });
     }
   };
   const last = () => responses.at(-1);
   const sessionsBeforeReplay = await count('workload_sessions');
-  await command({ op: 'invalid', body: exchangeBody });
-  assert.equal(last().status, 401);
+  await command({ op: 'invalid', path: pollPath(started), body: {}, expected: 409 });
+  assert.equal(last().status, 409);
   assert.equal(await count('workload_sessions'), sessionsBeforeReplay);
   await noIssuance();
+  now += 120;
+  assert.equal((await signed(otherSigner, pollPath(expired), {})).status, 401);
+  assert.equal((await decision(expired, { decision: 'approve', confirmationCode: expired.confirmationCode })).status, 404);
+  assert.equal(await count('workload_sessions'), sessionsBeforeReplay);
+  await noIssuance();
+  await command({ op: 'clock', now });
   await command({ op: 'session' }, { replay: true });
   assert.equal(last().status, 200);
   assert.deepEqual(last().body, { workloadSessionId: established.workloadSessionId,
@@ -321,7 +382,12 @@ try {
   const tables = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*'").all();
   for (const { name } of tables.results) {
     const rows = await db.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all();
-    assert.equal(JSON.stringify(rows.results).includes(token), false, `token in D1 ${name}`);
+    const serialized = JSON.stringify(rows.results);
+    assert.equal(serialized.includes(token), false, `token in D1 ${name}`);
+    for (const login of [started, other, locked, expired]) {
+      assert.equal(serialized.includes(login.confirmationCode), false, `confirmation code in D1 ${name}`);
+      assert.equal(serialized.includes(login.confirmationCode.replace('-', '')), false, `normalized confirmation code in D1 ${name}`);
+    }
   }
   assert.equal(stdout.join('\n').includes(token), false, 'token in driver stdout');
   assert.equal(JSON.stringify(requests).includes(token), false, 'token in decoded driver request bodies');
@@ -332,7 +398,7 @@ try {
   }
   assert.equal((await dispatch('/__network-probe')).status, 502);
   assert.deepEqual(outbound, ['https://not-allowed.test/']);
-  console.log('CLI/workerd: fresh Rust login key, fake OP, real loopback callback, atomic session creation, wrong key/verifier/procedure and used-code rejection, no Grant or issuance at login, Rust signatures, Permit execution, Console approval/rejection, cancellation, replay, lost delivery, signed logout acquisition rejection, and token non-disclosure passed (offline synthetic fixtures).');
+  console.log('CLI/workerd: fresh Rust login key, fake OP, separate Console cookie jar, signed bounded pairing polls, atomic session creation, wrong key/intent, denial, code lock, expiry and consumed-intent rejection, no Grant or issuance at login, Rust signatures, Permit execution, Console approval/rejection, cancellation, replay, lost delivery, signed logout acquisition rejection, and token non-disclosure passed (offline synthetic fixtures).');
 } finally {
   child?.kill();
   await runtime?.dispose();

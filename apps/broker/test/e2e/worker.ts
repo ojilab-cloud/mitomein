@@ -1,5 +1,6 @@
 import { createBroker } from '../../src/app.js';
 import { createCliLoginPrototypeHandlers } from '../../src/http/cli-login.js';
+import { createConsoleCliLoginHandlers } from '../../src/http/console-cli-logins.js';
 import { CliLoginStore } from '../../src/store/cli-login.js';
 import { ConsoleLoginStore } from '../../src/store/login.js';
 import { productionDependencies } from '../../src/config/env.js';
@@ -39,18 +40,21 @@ export default {
     const now = await (await env.CLOCK.fetch(new Request('https://clock.test/'))).json() as number;
     // Only this test Worker registers the experimental login routes.
     const store = new CliLoginStore(env.DB);
-    const login = createCliLoginPrototypeHandlers({ testOnly: true, config: consoleConfig,
+    const dependencies = { testOnly: true as const, config: consoleConfig,
       signature: { publicOrigin: consoleConfig.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
-      lifetimes: { loginLifetimeSeconds: 120, codeLifetimeSeconds: 60,
+      lifetimes: { loginLifetimeSeconds: 120,
         cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000 },
-      store, humans: new ConsoleLoginStore(env.DB), fetch: globalThis.fetch, now: () => now,
-      mayStartSession: (human, time) => store.hasActiveDelegationPermission(human, time),
-    });
+      store, now: () => now,
+    };
+    const login = createCliLoginPrototypeHandlers(dependencies);
+    const consoleLogin = createConsoleCliLoginHandlers({ ...dependencies, humans: new ConsoleLoginStore(env.DB) });
     if (url.pathname === '/v1/cli-logins') return login.create(request);
-    if (url.pathname === '/v1/cli-logins/callback') return login.callback(request);
-    const cliStart = /^\/v1\/cli-logins\/([^/]+)\/start$/.exec(url.pathname);
-    if (cliStart) return login.start(request, cliStart[1]!);
-    if (url.pathname === '/v1/sessions') return login.session(request);
+    const cliSession = /^\/v1\/cli-logins\/([^/]+)\/session$/.exec(url.pathname);
+    if (cliSession) return login.session(request, cliSession[1]!);
+    const cliDetail = /^\/v1\/console\/cli-logins\/([^/]+)$/.exec(url.pathname);
+    if (cliDetail) return consoleLogin.detail(request, cliDetail[1]!);
+    const cliDecision = /^\/v1\/console\/cli-logins\/([^/]+)\/decision$/.exec(url.pathname);
+    if (cliDecision) return consoleLogin.decision(request, cliDecision[1]!);
     return createBroker({ database: env.DB, now: () => now,
       signature: { publicOrigin: consoleConfig.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
       limits: { approvalDurationSeconds: 120, maxGrantDurationSeconds: 300, permitMaxIssuances: 3 },

@@ -1,5 +1,4 @@
 //! Test-only JSON-lines adapter. Never use this example with real credentials.
-use mitomein::loopback::LoopbackReceiver;
 use mitomein::{
     broker::{transport::*, *},
     exec::{Credential, ProcessResult, Revocation},
@@ -9,7 +8,7 @@ use mitomein::{
 use mitomein_httpsig::{Request, SessionKey, SigningMode};
 use serde_json::{Value, json};
 use std::io::{self, Write};
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc};
 use zeroize::Zeroizing;
 
 const TOKEN: &str = "synthetic-cli-workerd-private-token";
@@ -51,10 +50,17 @@ fn receive() -> Value {
     assert!(io::stdin().read_line(&mut line).unwrap() > 0);
     serde_json::from_str(&line).expect("invalid harness JSON")
 }
-struct Time(u64);
+struct Time(Rc<Cell<u64>>);
 impl Clock for Time {
     fn now(&self) -> u64 {
-        self.0
+        self.0.get()
+    }
+}
+struct PairSleep(Rc<Cell<u64>>);
+impl Sleep for PairSleep {
+    fn sleep(&mut self, seconds: u64) {
+        emit(json!({"type":"sleep", "seconds":seconds}));
+        self.0.set(receive()["now"].as_u64().unwrap());
     }
 }
 struct Stdio;
@@ -73,6 +79,7 @@ impl Transport for Stdio {
         Ok(HttpResponse {
             status: response["status"].as_u64().unwrap().try_into().unwrap(),
             content_type: response["contentType"].as_str().map(str::to_owned),
+            retry_after_seconds: response["retryAfterSeconds"].as_u64(),
             body: Zeroizing::new(body),
         })
     }
@@ -93,7 +100,11 @@ impl ProviderRevoker for SyntheticRevoker {
 // Test-only malformed exchanges still use real Rust signatures and transport.
 fn exchange(key: &SessionKey, config: &Value, body: &Value) {
     let body = body.to_string().into_bytes();
-    let url = format!("{}/v1/sessions", config["origin"].as_str().unwrap());
+    let url = format!(
+        "{}{}",
+        config["origin"].as_str().unwrap(),
+        config["path"].as_str().unwrap()
+    );
     let now = config["now"].as_u64().unwrap();
     let signed = key
         .sign_request(
@@ -120,7 +131,7 @@ fn exchange(key: &SessionKey, config: &Value, body: &Value) {
         body: Some(body),
     };
     let response = Stdio.send(&request).unwrap();
-    assert_eq!(response.status, 401);
+    assert_eq!(response.status, config["expected"].as_u64().unwrap() as u16);
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -137,11 +148,11 @@ fn main() {
         json!({"type":"ready", "publicJwk":serde_json::from_str::<Value>(&key.public_jwk()).unwrap(), "keyId":key.key_id()}),
     );
     let config = receive();
-    let receiver = LoopbackReceiver::bind(Duration::from_secs(30)).unwrap();
+    let clock = Rc::new(Cell::new(config["now"].as_u64().unwrap()));
     let mut login = LoginClient::new(
         SessionKey::from_seed(*seed),
         Stdio,
-        Time(config["now"].as_u64().unwrap()),
+        Time(clock.clone()),
         SystemEntropy,
         BrokerConfig {
             origin: BrokerOrigin::parse(config["origin"].as_str().unwrap()).unwrap(),
@@ -149,35 +160,33 @@ fn main() {
         },
     )
     .unwrap();
-    let started = login
-        .begin_login(
-            &receiver.redirect_uri().unwrap(),
-            config["challenge"].as_str().unwrap(),
-        )
-        .unwrap();
+    let started = login.begin_login("synthetic SSH terminal").unwrap();
     assert_eq!(started.expires_at, config["now"].as_u64().unwrap() + 120);
-    emit(json!({"type":"browser", "url":started.authorization_url}));
-    let callback = receiver.wait(started.login_id.as_str()).unwrap();
-    emit(json!({"type":"callback", "loginId":started.login_id.as_str(), "code":callback.code}));
+    emit(json!({"type":"pairing", "url":started.verification_url,
+        "loginId":started.login_id.as_str(), "confirmationCode":started.confirmation_code}));
     loop {
         let command = receive();
         if command["op"] == "redeem" {
             break;
         }
         assert_eq!(command["op"], "invalid");
+        let mut exchange_config = config.clone();
+        exchange_config["path"] = command["path"].clone();
+        exchange_config["expected"] = command["expected"].clone();
+        exchange_config["now"] = json!(clock.get());
         if command["wrongKey"] == true {
-            exchange(&SessionKey::generate().unwrap(), &config, &command["body"]);
+            exchange(
+                &SessionKey::generate().unwrap(),
+                &exchange_config,
+                &command["body"],
+            );
         } else {
-            exchange(&key, &config, &command["body"]);
+            exchange(&key, &exchange_config, &command["body"]);
         }
         emit(json!({"type":"invalid-result"}));
     }
     let session = login
-        .redeem_login(
-            &started.login_id,
-            &callback.code,
-            config["verifier"].as_str().unwrap(),
-        )
+        .wait_for_session(60, &mut PairSleep(clock.clone()))
         .unwrap();
     assert!(matches!(session, LoginSession::Created { .. }));
     let key = login.into_key().unwrap();
@@ -185,7 +194,7 @@ fn main() {
     let mut client = BrokerClient::new(
         &key,
         Stdio,
-        Time(config["now"].as_u64().unwrap()),
+        Time(clock.clone()),
         SystemEntropy,
         BrokerConfig {
             origin: BrokerOrigin::parse(config["origin"].as_str().unwrap()).unwrap(),
@@ -198,9 +207,18 @@ fn main() {
         let id = || Id::parse(command["id"].as_str().unwrap()).unwrap();
         let result = match command["op"].as_str().unwrap() {
             "exit" => break,
+            "clock" => {
+                assert!(command["now"].as_u64().unwrap() >= clock.get());
+                clock.set(command["now"].as_u64().unwrap());
+                "Ok(ClockAdvanced)".to_owned()
+            }
             "session" => format!("{:?}", client.session()),
             "invalid" => {
-                exchange(&key, &config, &command["body"]);
+                let mut exchange_config = config.clone();
+                exchange_config["path"] = command["path"].clone();
+                exchange_config["expected"] = command["expected"].clone();
+                exchange_config["now"] = json!(clock.get());
+                exchange(&key, &exchange_config, &command["body"]);
                 "Ok(Rejected)".to_owned()
             }
             "create" => format!(

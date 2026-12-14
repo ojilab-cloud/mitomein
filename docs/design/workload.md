@@ -29,7 +29,7 @@ MVP では、SSH 先で動く CLI と別端末のブラウザ（Console）を組
 
 これで Workload は申請できるようになります。セッションの開始だけでは Grant も Credential も発生しません。Workload Session の期限は開始元の CLI の Human Session 以下とし、元のセッションが終了すれば申請や取得も止めます。
 
-現在、CLI のペアリングクライアントと Broker の保存・HTTP 部品、ローカル統合検査は実装済みですが、公開コマンドの `mitomein login`、鍵や seed の保持先、本番入口への接続は未実装です。手続きの期限は 10 分に確定していますが、CLI Human Session と Workload Session の有効期間は未決であり、本接続前に確定します。
+現在、CLI のペアリングクライアントと Broker の保存・HTTP 部品、一回完結の `mitomein run` に加え、名前付きセッションを `$XDG_RUNTIME_DIR/mitomein` に保存して再利用する `mitomein login`・`run --session`・`logout` を実装済みです（詳細と検証範囲は [名前付きセッションと再利用](../mvp/cli-session.md) を参照）。一方で、本番入口への接続、CLI Human Session と Workload Session の有効期間の確定、同じ UID のプロセス（起動する子プロセスを含む）から `0600` の保存ファイルを読める性質を MVP で受け入れるかの判断は未決であり、本接続前に確定します。
 
 ## MVP でセッションを使って申請する
 

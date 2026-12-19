@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。現在の配布設定には D1 バインディング、vars、公開 HTTP 経路を追加していません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込みます。モード未指定では従来どおりバインディングがなく、公開 HTTP 経路はどちらにも追加していません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -25,7 +25,7 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 反映担当は承認されたアカウントを選び、リポジトリのルートで `pnpm exec cf d1 create --name <承認された名前> --read-replication-mode disabled` を実行します。[保存層の設計](../design/storage.md#保存の責務)に従い、読み取りレプリカは使用しません。配置を指定する場合の `--jurisdiction` または `--primary-location-hint` は、対象環境の判断に従って指定します。配置を省略すると CLI が実行者に近い場所を選ぶため、省略の可否も先に確認します。
 
-返された UUID とアカウントの対応を確認し、`apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。cf の `bindings.d1` の `id` にその UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
+返された UUID とアカウントの対応を確認します。Console ログインだけを配布する場合は、後述の `console-login` モードの `MITOMEIN_D1_ID` にその UUID を渡します。それ以外の構成は `apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。いずれも cf の `bindings.d1` の `id` に UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
 
 `DB` が欠けた認証・申請経路は 503 になります。scheduled ハンドラーも DB 欠落時は保存処理を行わず失敗します。空の DB や不一致のスキーマによる SQL 例外を、設定欠落の 503 と同一視せず、次の適用が成功するまで公開しません。
 
@@ -65,9 +65,31 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 
 反映担当だけが JSON または .env 形式の Secrets ファイルを用意し、後述の deploy の `--secrets-file` で渡します。ファイルはチェックアウト外のアクセス制限した一時領域に置き、作業後に削除します。秘密をコマンド引数の値、ビルド環境、Git、成果物、作業ログへ転記しません。dry run に実秘密を渡すこともしません。
 
+### Console ログインだけを配布するモード
+
+`console-login` モードでは、ビルド担当が次の非秘密の環境変数を渡します。リポジトリ外の設定ファイルを使う場合も、ビルドを起動するプロセスの環境変数として渡してください。値を Git に追加する必要はありません。
+
+| 環境変数 | 配布設定への反映 |
+| --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | ルート成果物の対象アカウント |
+| `MITOMEIN_D1_ID` | `DB` の承認済み UUID |
+| `PUBLIC_ORIGIN`、`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_HOSTED_DOMAIN`、`OIDC_ALGORITHMS` | 同名の text バインディング |
+| `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Human が決めた期限の text バインディング |
+
+一つでも空、未設定、前後の空白付きならビルドは失敗します。値の意味や有効範囲は Broker が起動時に検証します。`OIDC_CLIENT_SECRET` は宣言だけを作り、ビルド環境から値を読みません。署名・CLI・発行用の変数は、このモードでは環境にあっても取り込みません。そのため CLI ペアリングの 4 経路は 503 のままです。
+
+1. ルートで `pnpm run check` を成功させ、Console の静的成果物も作ります。
+2. 上表の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode console-login` を実行します。
+3. `pnpm run check:deploy --mode console-login` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode console-login` を実行します。実秘密や Secrets ファイルは渡しません。
+4. `apps/broker/.cloudflare/output/v0/config.json` の accountId と mode、同じ階層の `workers/default/worker.config.json` の D1 UUID、text vars、Secret 宣言、cron、無効な workers.dev と preview を確認します。署名・CLI 用 vars と公開 HTTP 経路がないことも確認し、この成果物と SHA を反映担当へ渡します。
+
+その後に通常モードのビルドや `pnpm run check` を実行すると、成果物はバインディングなしのものに置き換わります。反映前に成果物を再確認します。反映担当は第 5 節の prebuilt deploy に `--mode console-login` を加え、Secret を別に渡します。Human の登録と実 OP でのログイン成功は、このローカル検査とは別に確認します。
+
 ## 4. PUBLIC_ORIGIN と公開経路
 
-反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger として設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。CLI の送信先も同じオリジンです。
+反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger または別の管理元が所有する Worker のカスタムドメインとして設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。CLI の送信先も同じオリジンです。
+
+`console-login` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
 
 `PUBLIC_ORIGIN` の変数だけでは DNS、証明書、Worker の経路は作られません。選んだ経路と対象ゾーンの権限、静的アセットと API の振り分け、Cookie・Origin の条件を確認します。HSTS はドメイン全体に影響するため、Human が判断するまで追加しません。
 

@@ -18,6 +18,14 @@ const cliPairingVariables = [
   "WORKLOAD_SESSION_LIFETIME_SECONDS",
 ] as const;
 
+const githubIssuanceVariables = [
+  "APPROVAL_DURATION_SECONDS",
+  "MAX_GRANT_DURATION_SECONDS",
+  "PERMIT_MAX_ISSUANCES",
+  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_TARGETS",
+] as const;
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value || value.trim() !== value) {
@@ -27,7 +35,7 @@ function required(name: string): string {
 }
 
 export default defineConfig(({ mode }) => ({
-  ...(mode === "console-login" || mode === "cli-pairing"
+  ...(mode === "console-login" || mode === "cli-pairing" || mode === "github-issuance"
     ? { accountId: required("CLOUDFLARE_ACCOUNT_ID") }
     : {}),
   worker: {
@@ -39,17 +47,23 @@ export default defineConfig(({ mode }) => ({
     previewUrls: false,
     triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
     assets: { notFoundHandling: "none" },
-    ...(mode === "console-login" || mode === "cli-pairing"
+    ...(mode === "console-login" || mode === "cli-pairing" || mode === "github-issuance"
       ? {
           env: {
             DB: bindings.d1({ id: required("MITOMEIN_D1_ID") }),
             ...Object.fromEntries(
               [
                 ...consoleVariables,
-                ...(mode === "cli-pairing" ? cliPairingVariables : []),
+                ...(mode === "cli-pairing" || mode === "github-issuance"
+                  ? cliPairingVariables
+                  : []),
+                ...(mode === "github-issuance" ? githubIssuanceVariables : []),
               ].map((name) => [name, bindings.text(required(name))]),
             ),
             OIDC_CLIENT_SECRET: bindings.secret(),
+            ...(mode === "github-issuance"
+              ? { GITHUB_APP_PRIVATE_KEY: bindings.secret() }
+              : {}),
           },
         }
       : {}),

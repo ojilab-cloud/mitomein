@@ -28,12 +28,15 @@ describe('production resolver configuration', () => {
     const fetch = vi.fn(async () => Response.json(installation));
     vi.stubGlobal('fetch', fetch);
     const db = database();
-    const env = { DB: sqliteAdapter(db), GITHUB_APP_CLIENT_ID: 'synthetic-client', GITHUB_APP_PRIVATE_KEY: fake.pem };
+    const env = { DB: sqliteAdapter(db), GITHUB_APP_CLIENT_ID: 'synthetic-client', GITHUB_APP_PRIVATE_KEY: fake.pem,
+      GITHUB_APP_CLIENT_SECRET: 'synthetic-user-client-secret' };
     for (const changes of [{ DB: undefined }, { GITHUB_APP_PRIVATE_KEY: 'invalid' }, { GITHUB_APP_CLIENT_ID: '' }]) {
       expect((await productionDependencies({ ...env, ...changes }).resolveGithubScope!(scope)).status).toBe('unavailable');
     }
     expect(fetch).not.toHaveBeenCalled();
-    expect((await productionDependencies(env).resolveGithubScope!(scope)).status).toBe('verified');
+    const dependencies = productionDependencies(env);
+    expect(dependencies.githubUser).toEqual({ clientId: 'synthetic-client', clientSecret: 'synthetic-user-client-secret' });
+    expect((await dependencies.resolveGithubScope!(scope)).status).toBe('verified');
     expect(fetch).toHaveBeenCalledExactlyOnceWith('https://api.github.com/app/installations/1', expect.objectContaining({ method: 'GET' }));
   });
 });

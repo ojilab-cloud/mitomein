@@ -22,7 +22,7 @@ export interface GitHubInstallationBinding {
 }
 
 /** Persistence only: observations never create, restore or remove Human bindings.
- * Provision bindings explicitly with SQL until binding authorization is defined.
+ * Console binding authorization is owned by GithubBindingStore and its OAuth handlers.
  */
 export class GitHubInstallationStore {
   constructor(private readonly db: StoreDatabase) {}

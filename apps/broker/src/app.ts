@@ -1,4 +1,6 @@
 import type { GithubUserConfig } from './config/github-user.js';
+import { createConsoleGithubBindingHandlers } from './http/console-github-bindings.js';
+import { GithubBindingStore } from './store/github-bindings.js';
 import { createConsoleGithubHandlers } from './http/console-github.js';
 import { GithubIdentityStore } from './store/github-identity.js';
 import { receiveGithubWebhook } from './github/webhook.js';
@@ -40,6 +42,7 @@ export interface BrokerDependencies {
   consoleLogin?: ConsoleLoginConfig;
   cliLogin?: CliLoginLifetimes;
   githubUser?: GithubUserConfig;
+  githubAppSlug?: string;
   resolveGithubScope?: GithubScopeResolver;
   githubWebhookSecret?: unknown;
   githubEvents?: unknown;
@@ -79,7 +82,18 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.githubUser ? { github: dependencies.githubUser } : {}),
     store: new GithubIdentityStore(dependencies.database), humans: new ConsoleLoginStore(dependencies.database),
     fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
+  const consoleBindings = dependencies.database ? createConsoleGithubBindingHandlers({
+    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}),
+    ...(dependencies.githubUser ? { github: dependencies.githubUser } : {}),
+    ...(dependencies.githubApp ? { app: dependencies.githubApp } : {}),
+    ...(dependencies.githubAppSlug ? { slug: dependencies.githubAppSlug } : {}),
+    store: new GithubBindingStore(dependencies.database), identities: new GithubIdentityStore(dependencies.database),
+    humans: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/github/installations', auth: 'cookie', handle: request => consoleBindings?.installations(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/github/bindings', auth: 'cookie', handle: request => consoleBindings?.bind(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/github/bindings/unbind', auth: 'cookie', handle: request => consoleBindings?.unbind(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/github/bindings/callback', auth: 'public', handle: request => consoleBindings?.callback(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github', auth: 'cookie', handle: request => consoleGithub?.status(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/github/link', auth: 'cookie', handle: request => consoleGithub?.link(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github/callback', auth: 'public', handle: request => consoleGithub?.callback(request) ?? problem(503) },

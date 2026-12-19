@@ -23,7 +23,6 @@ const githubIssuanceVariables = [
   "MAX_GRANT_DURATION_SECONDS",
   "PERMIT_MAX_ISSUANCES",
   "GITHUB_APP_CLIENT_ID",
-  "GITHUB_TARGETS",
 ] as const;
 
 function required(name: string): string {

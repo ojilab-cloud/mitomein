@@ -10,6 +10,14 @@ const consoleVariables = [
   "CONSOLE_LOGIN_LIFETIME_SECONDS",
 ] as const;
 
+const cliPairingVariables = [
+  "SIGNATURE_CLOCK_SKEW_SECONDS",
+  "SIGNATURE_MAX_VALIDITY_SECONDS",
+  "CLI_LOGIN_LIFETIME_SECONDS",
+  "CLI_SESSION_LIFETIME_SECONDS",
+  "WORKLOAD_SESSION_LIFETIME_SECONDS",
+] as const;
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value || value.trim() !== value) {
@@ -19,7 +27,7 @@ function required(name: string): string {
 }
 
 export default defineConfig(({ mode }) => ({
-  ...(mode === "console-login"
+  ...(mode === "console-login" || mode === "cli-pairing"
     ? { accountId: required("CLOUDFLARE_ACCOUNT_ID") }
     : {}),
   worker: {
@@ -31,12 +39,15 @@ export default defineConfig(({ mode }) => ({
     previewUrls: false,
     triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
     assets: { notFoundHandling: "none" },
-    ...(mode === "console-login"
+    ...(mode === "console-login" || mode === "cli-pairing"
       ? {
           env: {
             DB: bindings.d1({ id: required("MITOMEIN_D1_ID") }),
             ...Object.fromEntries(
-              consoleVariables.map((name) => [name, bindings.text(required(name))]),
+              [
+                ...consoleVariables,
+                ...(mode === "cli-pairing" ? cliPairingVariables : []),
+              ].map((name) => [name, bindings.text(required(name))]),
             ),
             OIDC_CLIENT_SECRET: bindings.secret(),
           },

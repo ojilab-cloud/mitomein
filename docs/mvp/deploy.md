@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込みます。モード未指定では従来どおりバインディングがなく、公開 HTTP 経路はどちらにも追加していません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -85,11 +85,26 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 
 その後に通常モードのビルドや `pnpm run check` を実行すると、成果物はバインディングなしのものに置き換わります。反映前に成果物を再確認します。反映担当は第 5 節の prebuilt deploy に `--mode console-login` を加え、Secret を別に渡します。Human の登録と実 OP でのログイン成功は、このローカル検査とは別に確認します。
 
+### CLI ペアリングも配布するモード
+
+`cli-pairing` は `console-login` の全設定に、次の 5 変数の同名 text バインディングを加えます。各変数は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の条件と本番有効化前の Human 判断は第 3 節に従います。
+
+| 追加の環境変数 | 用途 |
+| --- | --- |
+| `SIGNATURE_CLOCK_SKEW_SECONDS`、`SIGNATURE_MAX_VALIDITY_SECONDS` | 署名の時刻許容差と最大有効期間 |
+| `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ペアリングとセッションの有効期間 |
+
+1. `pnpm run check` を成功させ、Console 用と追加の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode cli-pairing` を実行します。
+2. `pnpm run check:deploy --mode cli-pairing` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode cli-pairing` を実行します。ローカル検査は合成値だけを使い、実秘密や Secrets ファイルは渡しません。
+3. 前節と同じ成果物を確認します。text vars は計 12 個で、`DB`、`OIDC_CLIENT_SECRET` の宣言、cron があり、申請・発行用の `APPROVAL_*`、`MAX_GRANT_*`、`PERMIT_*`、`GITHUB_*` と公開 HTTP 経路がないことを確かめます。
+
+このモードは申請・発行用設定を取り込まず、有効な署名で認証した申請・発行経路も 503 のままです。CLI ペアリングには別途、適用済みスキーマと有効な本人・委譲権限が必要です。ビルドはそれらを作成・変更しません。反映担当は第 5 節の prebuilt deploy に `--mode cli-pairing` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
+
 ## 4. PUBLIC_ORIGIN と公開経路
 
 反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger または別の管理元が所有する Worker のカスタムドメインとして設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。CLI の送信先も同じオリジンです。
 
-`console-login` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
+`console-login` と `cli-pairing` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
 
 `PUBLIC_ORIGIN` の変数だけでは DNS、証明書、Worker の経路は作られません。選んだ経路と対象ゾーンの権限、静的アセットと API の振り分け、Cookie・Origin の条件を確認します。HSTS はドメイン全体に影響するため、Human が判断するまで追加しません。
 

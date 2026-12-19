@@ -11,7 +11,7 @@ export default {
     if (!database) throw new Error('Maintenance database is unavailable');
     await maintainStore(database, Math.floor(controller.scheduledTime / 1000));
     // Cleanup must complete even when Store secrets or GitHub are unavailable.
-    if (env.GITHUB_APP_CLIENT_ID === undefined && env.GITHUB_APP_PRIVATE_KEY_STORE === undefined) return;
+    if (env.GITHUB_APP_PRIVATE_KEY_STORE === undefined) return;
     const dependencies = productionDependencies(await withSecretValues(env));
     const app = await dependencies.githubApp;
     if (!app) throw new Error('GitHub installation sync configuration is unavailable');

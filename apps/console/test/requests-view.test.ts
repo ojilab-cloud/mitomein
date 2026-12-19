@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { ApiError, createConsoleApi, type ConsoleApi } from "../src/requests/api.js";
 import { mountConsole } from "../src/requests/app.js";
+import { createGithubApi } from "../src/github/api.js";
 import { renderDetail } from "../src/requests/view.js";
 import { fixture } from "./fixtures.js";
 
@@ -43,6 +44,82 @@ async function settle(): Promise<void> { for (let i = 0; i < 30; i++) await Prom
 function api(): ConsoleApi {
   return { cliLogin: vi.fn().mockResolvedValue(cliDetail()), decideCliLogin: vi.fn().mockResolvedValue("approved"), session: vi.fn().mockResolvedValue(true), list: vi.fn().mockResolvedValue({ requests: [fixture()], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()), decide: vi.fn().mockResolvedValue("saved"), logout: vi.fn().mockResolvedValue(undefined) };
 }
+
+it.each([
+  { expectedUserId: null, linked: null },
+  { expectedUserId: 123, linked: null },
+  { expectedUserId: 123, linked: { userId: 123, login: '<img src=x onerror="alert(1)">', linkedAt: 1700000000 } },
+])("shows GitHub identity and follows only the POST response URL: %j", async identity => {
+  const { root } = dom();
+  const authorizeUrl = "https://github.com/login/oauth/authorize?client_id=test&state=opaque";
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(identity)).mockResolvedValueOnce(Response.json({ authorizeUrl }));
+  const navigate = vi.fn();
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
+  expect(transport).not.toHaveBeenCalled();
+  root.find("GitHub").click(); await settle();
+  expect(root.text).toContain(identity.linked === null ? "未連携" : "連携済み");
+  expect(root.text).toContain("期待 ID");
+  expect(root.text).toContain(identity.expectedUserId === null ? "未登録" : "123");
+  if (identity.linked !== null) {
+    expect(root.text).toContain(identity.linked.login);
+    expect(root.text).toContain("連携日時");
+    expect(root.text).toContain("UTC");
+  }
+  expect(navigate).not.toHaveBeenCalled();
+  const link = root.find("連携");
+  link.click(); link.click(); await settle();
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(transport).toHaveBeenNthCalledWith(1, "/v1/console/github", expect.objectContaining({ method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error" }));
+  expect(transport).toHaveBeenNthCalledWith(2, "/v1/console/github/link", expect.objectContaining({ method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json" } }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(authorizeUrl);
+});
+
+it("shows GitHub fetch failure without response details, and refetches without POST retries", async () => {
+  const { root } = dom();
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("private upstream message", { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }))
+    .mockRejectedValueOnce(new Error("private transport error"))
+    .mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }));
+  const navigate = vi.fn();
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
+  root.find("GitHub").click(); await settle();
+  expect(root.text).toContain("取得失敗");
+  expect(root.text).not.toContain("private");
+  root.find("再取得").click(); await settle();
+  root.find("連携").click(); await settle();
+  expect(root.text).toContain("取得失敗");
+  expect(root.text).not.toContain("private");
+  root.find("再取得").click(); await settle();
+  expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it("ignores retained GitHub buttons and late link responses after invalidation", async () => {
+  const { root } = dom();
+  let resolve!: (value: Response) => void;
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }))
+    .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  const navigate = vi.fn();
+  const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate });
+  await app.start();
+  root.find("GitHub").click(); await settle();
+  const link = root.find("連携");
+  link.click(); await settle();
+  app.invalidate();
+  resolve(Response.json({ authorizeUrl: "https://github.com/login/oauth/authorize?state=test" }));
+  await settle(); link.click();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
+it("discards GitHub identity on expired sessions", async () => {
+  const { root } = dom();
+  const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }));
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
+  root.find("GitHub").click(); await settle();
+  expect(root.text).toContain("未ログイン");
+  expect(() => root.find("連携")).toThrow();
+});
 
 it("separates verified authority, self reports, impacts and all three deadlines using text nodes", () => {
   const { document } = dom();

@@ -12,6 +12,11 @@ Run `pnpm run test:scoped-proof` from the repository root. The tests launch dumm
 gh and Git executables, including a real shell execution of the credential helper.
 They need no credentials or network and also run in `pnpm run check` and CI.
 
+For the Device Flow orchestrator that issues, checks and individually revokes
+Contents-read tokens, see [the live command guide](github-scoped-live.md).
+It invokes this harness as a child, treating push dry run as diagnostic for read-only scope.
+Its offline tests also run in `pnpm run test:scoped-proof`.
+
 ## Live invocation, in a separately approved task
 
 Run `scripts/prove-github-scoped.mjs` with Node **inside** the command executed

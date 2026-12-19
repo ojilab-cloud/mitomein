@@ -11,7 +11,7 @@
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/console/tsconfig.json && tsc -p apps/broker/tsconfig.json && pnpm --filter './packages/*' run typecheck",
     "test": "vitest run",
-    "test:scoped-proof": "node --test scripts/check-github-scoped-proof.test.mjs",
+    "test:scoped-proof": "node --test scripts/check-github-scoped-proof.test.mjs scripts/check-github-scoped-live.test.mjs",
     "test:httpsig:workerd": "node scripts/check-httpsig-workerd.mjs",
     "test:cli:workerd": "node scripts/check-cli-workerd.mjs",
     "test:cli:https": "node scripts/check-cli-https.mjs",

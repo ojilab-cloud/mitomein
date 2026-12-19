@@ -17,6 +17,12 @@ export async function maintainStore(db: StoreDatabase, now: number): Promise<voi
     ORDER BY expires_at, state_hash LIMIT ?
   )`).bind(now, MAINTENANCE_BATCH_SIZE).all();
 
+  // Successful decisions remain the authority/audit basis of binding and unbinding.
+  await db.prepare(`DELETE FROM github_binding_attempts WHERE id IN (
+    SELECT id FROM github_binding_attempts WHERE expires_at <= ? AND (outcome IS NULL OR outcome NOT IN ('bound', 'unbound'))
+    ORDER BY expires_at, id LIMIT ?
+  )`).bind(now, MAINTENANCE_BATCH_SIZE).all();
+
   // Match BrokerStore.expire: Deny, Permit, failed and undecided rows are not expiry.
   // The conditional update and its audit triggers commit together, even on overlapping runs.
   await db.prepare(`UPDATE permission_requests SET state = 'expired', resolved_at = ?

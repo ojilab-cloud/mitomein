@@ -51,6 +51,8 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
     ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),
     githubApp: app,
     ...(githubUser ? { githubUser } : {}),
+    ...(typeof env.GITHUB_APP_SLUG === 'string' && /^[A-Za-z0-9-]+$/.test(env.GITHUB_APP_SLUG)
+      ? { githubAppSlug: env.GITHUB_APP_SLUG } : {}),
     githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
     githubEvents: env.GITHUB_EVENTS,
     ...(targets ? { githubTargets: targets } : {}),

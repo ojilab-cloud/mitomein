@@ -151,9 +151,14 @@ describe('bounded scheduled maintenance', () => {
   });
 });
 
-it('invokes the production scheduled handler in local workerd with D1', async () => {
+it('invokes production scheduled cleanup without outbound requests when App configuration is absent', async () => {
+  const outboundUrls: string[] = [];
   const runtime = await startWorkerd(new URL('../src/index.ts', import.meta.url), {
     env: { DB: { type: 'd1', id: 'maintenance-test' } },
+    outboundService: { type: 'fetcher', handler(request) {
+      outboundUrls.push(request.url);
+      throw new Error('Unexpected outbound request from test Worker');
+    } },
   });
   try {
     const db = await runtime.getD1Database('DB');
@@ -169,8 +174,9 @@ it('invokes the production scheduled handler in local workerd with D1', async ()
     await db.prepare(`INSERT INTO decisions VALUES ('decision', 'pending', 'dp', ?, 'evaluation', 'evaluated', 'require_approval', 1)`)
       .bind(JSON.stringify([{ policyVersionId: 'pv', policyApprovalId: 'pa' }])).run();
     const service = await runtime.getWorker();
-    await service.scheduled({ scheduledTime: new Date(20000), cron: '*/5 * * * *' });
-    await service.scheduled({ scheduledTime: new Date(20000), cron: '*/5 * * * *' });
+    expect((await service.scheduled({ scheduledTime: new Date(20000), cron: '*/5 * * * *' })).outcome).toBe('ok');
+    expect((await service.scheduled({ scheduledTime: new Date(20000), cron: '*/5 * * * *' })).outcome).toBe('ok');
+    expect(outboundUrls).toEqual([]);
     expect((await db.prepare('SELECT nonce FROM used_nonces ORDER BY nonce').all()).results)
       .toEqual([{ nonce: 'boundary' }, { nonce: 'future' }]);
     expect(await db.prepare('SELECT state, resolved_at FROM permission_requests').first())

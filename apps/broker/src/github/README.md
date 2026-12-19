@@ -16,6 +16,16 @@ Preparation is not authorization. The caller must submit **all** returned capabi
 
 The issuance verifier must receive that exact Grant scope and a complete, trusted response from the corresponding issuance attempt. It compares selected repository IDs and permission levels exactly; the credential route also supplies the expected repository names and owner IDs. It does not infer omitted fields from the request, union partially successful results, or return token values. Callers must withhold a mismatched token and arrange revocation separately.
 
+## Scheduled installation detection
+
+After bounded storage cleanup, the production scheduled handler loads the App key from its Secrets Store binding and lists `GET /app/installations?per_page=100&page=N` with App JWTs. Modes with neither an App client ID nor an App key Store binding skip detection without outbound requests. Partially configured or unavailable App credentials fail the scheduled invocation after cleanup; legacy Worker secrets are never used.
+
+`installation-sync.ts` buffers and validates every page before writing observations through `GitHubInstallationStore`. Full pages trigger another page even without Link; a next Link must identify the next GitHub page but is never used as the fetch destination. Each page has a 10-second deadline covering authentication, fetch and body reading. The listing is bounded to 1,000 pages; hitting that bound fails without writing. Redirects, failed requests, malformed observations, duplicate IDs, and timeouts also fail without changing the previous snapshot or marking missing rows removed.
+
+A successful listing updates current metadata, clears prior removal markers on observed IDs, and marks absent IDs removed. Conditional writes use the listing's start time rather than its completion time, so older listings cannot overwrite newer observations. A storage error fails the invocation; successfully written observations may remain, but removal marking runs only after every observation write succeeds. Detection never creates or removes Human bindings, creates installation tokens, or participates in authorization.
+
+`installation-sync.test.ts` exercises initial detection, pagination, disappearance and restoration, invalid or incomplete reads, secret-safe failures, and cleanup before configuration failure. Its local workerd test uses real local D1 migrations and a synthetic Secrets Store key to invoke the production scheduled handler with intercepted GitHub requests. `maintenance.test.ts` also exercises production scheduled cleanup without App configuration, records intercepted outbound request URLs, and asserts successful scheduled outcomes and an empty URL list. These are offline checks, not live GitHub or Cloudflare validation.
+
 ## Deliberate fail-closed limits
 
 - `metadata`, `checks`, and `statuses` are explicit repository capabilities eligible for preapproval at read level only. Write requests are unsupported. Every request containing a repository permission must explicitly include `metadata: read`; missing metadata denies the entire request rather than being added by the Broker. Authority and Policy must cover it like every other capability.

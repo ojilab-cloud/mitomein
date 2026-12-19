@@ -13,7 +13,9 @@ Broker を改変できる主体は、承認判断や秘密鍵の利用にも影�
 | Console | Vanilla TypeScript、PWA | ブラウザの標準機能で申請内容の確認と判断に集中できる |
 | Proxy | 隔離環境に隣接して配置。言語は未決定 | 外向き通信を制御する基盤ごとに配置条件が異なる |
 
-永続データには D1、GitHub App の秘密鍵などの保管には Workers Secrets を使う方針です。MVP の[保存層](storage.md)では、競合する承認、再送検出、取得要求の重複防止を、一つの条件付き SQL 文とトリガーで D1 内に閉じます。Durable Objects は併用しません。D1 実体での動作確認は接続時に行います。
+OIDC クライアント秘密と GitHub App 秘密鍵は Cloudflare Secrets Store に置き、Worker は Secrets Store バインディングで取得します。登録と設定は[デプロイ手順](../mvp/deploy.md#3-vars-と-secrets-の準備)に従います。
+
+永続データには D1 を使います。MVP の[保存層](storage.md)では、競合する承認、再送検出、取得要求の重複防止を、一つの条件付き SQL 文とトリガーで D1 内に閉じます。Durable Objects は併用しません。D1 実体での動作確認は接続時に行います。
 
 ## サードパーティ依存
 

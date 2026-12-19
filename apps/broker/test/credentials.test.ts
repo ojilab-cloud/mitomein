@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { githubTargets } from '../src/config/github-targets.js';
+import { createGithubScopeResolver } from '../src/github/resolver.js';
+import { GitHubInstallationStore } from '../src/store/github-installations.js';
 import { githubAppConfig } from '../src/config/github.js';
 import { createCredentialHandlers } from '../src/http/credentials.js';
 import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
@@ -15,7 +16,7 @@ const other = { ...caller, workloadSessionId: 'ws2', humanSessionId: 'cli2' };
 const now = 100;
 const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read' as const, contents: 'write' as const } };
 const post = (value: unknown = { acquisitionId: 'acquire' }) => new Request('https://broker.test', { method: 'POST', body: JSON.stringify(value) });
-type Mode = 'normal' | 'name' | 'owner' | 'missing-name' | 'extra-permission' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
+type Mode = 'normal' | 'name' | 'owner' | 'missing-owner' | 'missing-name' | 'extra-permission' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
 async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: boolean; approval?: boolean; revoke?: boolean; storageOutage?: boolean;
   resolve?: 'unavailable' | 'changed' | 'throws'; revocation?: number } = {}) {
   const db = migratedSqlite();
@@ -24,7 +25,10 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000),
       ('cli2', 'human', 'cli', 1000), ('console', 'human', 'console', 1000);
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000, NULL),
-      ('ws2', 'cli2', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);`);
+      ('ws2', 'cli2', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);
+    INSERT INTO github_installation_bindings
+      (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+      VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 90);`);
   const capability = { resource: 'github:repository:3', operation: 'github:contents:write' };
   const metadata = { resource: 'github:repository:3', operation: 'github:metadata:read' };
   db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
@@ -60,23 +64,32 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     if (mode === 'name') body.repositories = [{ id: 3, name: 'other', owner: { id: 2 } }];
     if (mode === 'owner') body.repositories = [{ id: 3, name: 'repo-3', owner: { id: 4 } }];
     if (mode === 'missing-name') body.repositories = [{ id: 3, owner: { id: 2 } }];
+    if (mode === 'missing-owner') body.repositories = [{ id: 3, name: 'repo-3' }];
     if (mode === 'extra-permission') body.permissions = { ...github.permissions, checks: 'read' };
     if (mode === 'repositories') body.repositories = [{ id: 4 }];
     if (mode === 'past' || mode === 'long') body.expires_at = new Date((now + (mode === 'past' ? 0 : 3661)) * 1000).toISOString().replace('.000Z', 'Z');
     return Response.json(body, { status: 201 });
   };
   const app = options.missing ? undefined : githubAppConfig({ clientId: 'synthetic-client', privateKeyPem: options.invalid ? '-----BEGIN RSA PRIVATE KEY-----\ninvalid' : fake.pem });
+  const bindingStore = new GitHubInstallationStore(adapter);
+  const resolutionCalls: string[] = [];
+  const resolver = createGithubScopeResolver({ app: app ?? Promise.resolve(undefined), store: bindingStore, now: () => clock,
+    fetch: async (url, init) => {
+      resolutionCalls.push(String(url));
+      expect(String(url)).toBe('https://api.github.com/app/installations/1');
+      expect(init?.method).toBe('GET'); expect(init?.redirect).toBe('manual');
+      return Response.json({ id: 1, account: { type: 'Organization', id: 2 }, suspended_at: null, permissions: github.permissions });
+    } });
   const handlers = createCredentialHandlers({ database: adapter, now: () => clock, fetch,
-    githubTargets: githubTargets(JSON.stringify([{ organizationId: 2, organizationLogin: 'org', installationId: 1,
-      repositories: [{ id: 3, name: 'repo-3' }] }]))!,
     ...(app ? { githubApp: app } : {}), resolveGithubScope: async input => {
       if (options.resolve === 'throws') throw new Error(fake.token);
       if (options.resolve === 'unavailable') return { status: 'unavailable', reason: 'test' };
-      return { status: 'verified', value: options.resolve === 'changed' ? { ...input, repositoryIds: [4] } : input };
+      if (options.resolve === 'changed') return { status: 'verified', value: { ...input, repositoryIds: [4] } };
+      return resolver(input);
     } });
   const acquire = (acquisitionId = 'acquire', who = caller) => handlers.acquire(post({ acquisitionId }), result.requestId, who);
   const status = () => store.issuanceStatus(result.requestId, caller.workloadSessionId);
-  return { db, store, handlers, fake, id: result.requestId, acquire, status, setClock: (value: number) => { clock = value; } };
+  return { db, store, bindingStore, resolutionCalls, handlers, fake, id: result.requestId, acquire, status, setClock: (value: number) => { clock = value; } };
 }
 
 describe('offline credential issuance, delivery and revocation', () => {
@@ -153,7 +166,7 @@ describe('offline credential issuance, delivery and revocation', () => {
       expect((await f.status())?.claimCount).toBe(2);
     }
   });
-  it.each(['name', 'owner', 'missing-name', 'extra-permission', 'repositories', 'past', 'long'] as const)('withholds %s and revokes exactly once', async mode => {
+  it.each(['owner', 'missing-owner', 'extra-permission', 'repositories', 'past', 'long'] as const)('withholds %s and revokes exactly once', async mode => {
     const f = await fixture({ mode });
     const response = await f.acquire();
     expect(response.status).toBe(409);
@@ -164,6 +177,20 @@ describe('offline credential issuance, delivery and revocation', () => {
       revocation: { state: 'confirmed', actor: 'broker' } });
     expect((await f.acquire()).status).toBe(409);
     expect(f.fake.calls).toHaveLength(2);
+  });
+  it.each(['name', 'missing-name'] as const)('compares IDs rather than repository names: %s', async mode => {
+    const f = await fixture({ mode });
+    expect((await f.acquire()).status).toBe(201);
+    expect(f.resolutionCalls).toEqual(['https://api.github.com/app/installations/1']);
+    expect(f.fake.calls.map(c => c.method)).toEqual(['POST']);
+  });
+  it('refuses issuance after an explicit binding is released without consuming a claim', async () => {
+    const f = await fixture();
+    expect(await f.bindingStore.unbind('binding', 'human', now)).toBe(true);
+    expect((await f.acquire()).status).toBe(409);
+    expect((await f.status())?.claimCount).toBe(0);
+    expect(f.resolutionCalls).toEqual([]);
+    expect(f.fake.calls).toEqual([]);
   });
   it.each([401, 503])('does not present a failed/unknown broker revocation %s as confirmed', async revocation => {
     const f = await fixture({ mode: 'extra-permission', revocation });

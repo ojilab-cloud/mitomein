@@ -1,4 +1,3 @@
-import type { GithubRepositoryTarget } from '../config/github-targets.js';
 import type { Capability, Evidence } from "../domain/policy.js";
 
 /** This table classifies policy, not verified GitHub command compatibility. */
@@ -87,7 +86,7 @@ export function prepareInstallationTokenRequest(scope: Evidence<ResolvedScope>):
   const value = scope.value;
   const levels = permissions(value.permissions);
   if (!validId(value.installationId) || !validId(value.organizationId)
-    || !Array.isArray(value.repositoryIds) || value.repositoryIds.length === 0
+    || !Array.isArray(value.repositoryIds) || value.repositoryIds.length === 0 || value.repositoryIds.length > 10
     || !value.repositoryIds.every(validId) || new Set(value.repositoryIds).size !== value.repositoryIds.length) {
     return reject("invalid-target");
   }
@@ -120,20 +119,18 @@ export function prepareInstallationTokenRequest(scope: Evidence<ResolvedScope>):
  * No token value is returned or included in diagnostics. Additional implicit rights
  * (including metadata) must not be silently exempted from the Grant comparison.
  */
-export function verifyInstallationTokenScope(grant: Evidence<ResolvedScope>, response: Evidence<unknown>, targets?: readonly GithubRepositoryTarget[]):
+export function verifyInstallationTokenScope(grant: Evidence<ResolvedScope>, response: Evidence<unknown>, target: { readonly organizationId: number }):
   { readonly status: "matched" } | Rejection {
   const prepared = prepareInstallationTokenRequest(grant);
   if (prepared.status === "rejected") return prepared;
+  if (grant.status !== 'verified' || target.organizationId !== grant.value.organizationId) return reject('organization-scope-mismatch');
   if (response.status !== "verified" || !record(response.value)) return reject("uncertain-response");
   const value = response.value;
   if (value.repository_selection !== "selected" || !Array.isArray(value.repositories)) return reject("uncertain-repositories");
   const ids: number[] = [];
   for (const repository of value.repositories) {
     if (!record(repository) || !validId(repository.id)) return reject("uncertain-repositories");
-    if (targets) {
-      const target = targets.find(t => t.id === repository.id);
-      if (!target || repository.name !== target.name || repository.ownerId !== target.ownerId) return reject("repository-scope-mismatch");
-    }
+    if (!validId(repository.ownerId) || repository.ownerId !== target.organizationId) return reject("repository-scope-mismatch");
     ids.push(repository.id);
   }
   const expected = prepared.request.body;

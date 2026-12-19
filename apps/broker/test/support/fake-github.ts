@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import type { InstallationTokenRequest } from '../../src/github/scope.js';
 
 /** Generated synthetic keys only. No provider SDK or network fallback. */
-export function fakeGithub(request: InstallationTokenRequest, now: number, clientId: string) {
+export function fakeGithub(request: InstallationTokenRequest, now: number, clientId: string, organizationId = 2) {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const calls: { url: string; method: string | undefined }[] = [];
@@ -30,7 +30,7 @@ export function fakeGithub(request: InstallationTokenRequest, now: number, clien
     expect(JSON.parse(Buffer.from(header!, 'base64url').toString())).toEqual({ alg: 'RS256', kid: 'github-app', typ: 'JWT' });
     expect(JSON.parse(Buffer.from(payload!, 'base64url').toString())).toEqual({ iss: clientId, iat: now - 60, exp: now + 540 });
     return Response.json({ token, expires_at: new Date((now + 3600) * 1000).toISOString().replace('.000Z', 'Z'),
-      repository_selection: 'selected', repositories: request.body.repository_ids.map(id => ({ id, name: `repo-${id}`, owner: { id: 2 } })), permissions: request.body.permissions,
+      repository_selection: 'selected', repositories: request.body.repository_ids.map(id => ({ id, name: `repo-${id}`, owner: { id: organizationId } })), permissions: request.body.permissions,
       ignored_secret: token,
     }, { status: 201 });
   };

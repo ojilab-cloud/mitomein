@@ -4,15 +4,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { githubAppConfig } from '../src/config/github.js';
 import { createInstallationToken, ProviderToken, revokeInstallationToken } from '../src/github/installation-token.js';
-import { prepareInstallationTokenRequest, verifyInstallationTokenScope } from '../src/github/scope.js';
+import { prepareInstallationTokenRequest, verifyInstallationTokenScope as verifyScope } from '../src/github/scope.js';
 import { fakeGithub } from './support/fake-github.js';
 
+const verifyInstallationTokenScope = (grant: Parameters<typeof verifyScope>[0], response: Parameters<typeof verifyScope>[1]) =>
+  verifyScope(grant, response, { organizationId: 29 });
 const now = 1_800_000_000;
 const scope = { status: 'verified', value: { installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' } } } as const;
 const prepared = prepareInstallationTokenRequest(scope);
 if (prepared.status !== 'prepared') throw new Error('Invalid test scope');
 const request = prepared.request;
-const fake = fakeGithub(request, now, 'synthetic-client');
+const fake = fakeGithub(request, now, 'synthetic-client', scope.value.organizationId);
 const deps = { fetch: fake.fetch, jwt: async () => githubAppJwt(await importGithubAppKey(fake.pem), 'synthetic-client', now), now: () => now };
 const secret = fake.token;
 function redacted(value: unknown) {
@@ -130,7 +132,7 @@ describe('offline GitHub App client', () => {
         const permissions = { ...scope.value.permissions, [name]: level };
         const result = await createInstallationToken(request, { ...deps, fetch: transport(() => Response.json({
           token: secret, expires_at: '2027-01-01T00:00:00Z', repository_selection: 'selected',
-          repositories: [{ id: 31 }, { id: 37 }], permissions,
+          repositories: [{ id: 31, owner: { id: 29 } }, { id: 37, owner: { id: 29 } }], permissions,
         }, { status: 201 })) });
         expect(result.status).toBe('issued'); redacted(result);
         if (result.status !== 'issued') throw new Error('Expected issuance');

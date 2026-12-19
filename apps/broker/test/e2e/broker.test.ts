@@ -46,9 +46,12 @@ it('runs login, signed requests, Console decisions and rejection races offline i
   try {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
-    // Only pre-existing Human identities are seeded before Console login.
+    // Human identities and an explicit organization binding are provisioned before login.
     await db.prepare('INSERT INTO humans VALUES (?, ?, ?), (?, ?, ?)')
       .bind('human', consoleConfig.issuer, 'stable-subject', 'other', consoleConfig.issuer, 'other-subject').run();
+    await db.prepare(`INSERT INTO github_installation_bindings
+      (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+      VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 1)`).run();
     const dispatch = (path: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
     const login = async () => {
       const before = clockCalls;

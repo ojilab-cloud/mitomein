@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { evaluatePolicy, type Evidence } from "../src/domain/policy";
 import {
-  classifyPermission, prepareInstallationTokenRequest, verifyInstallationTokenScope,
+  classifyPermission, prepareInstallationTokenRequest, verifyInstallationTokenScope as verifyScope,
   type ResolvedScope,
 } from "../src/github/scope";
 
+const verifyInstallationTokenScope = (grant: Evidence<ResolvedScope>, response: Evidence<unknown>) =>
+  verifyScope(grant, response, { organizationId: 2 });
 const verified = <T>(value: T): Evidence<T> => ({ status: "verified", value });
 const unavailable = { status: "unavailable", reason: "Not resolved" } as const;
 const scope: ResolvedScope = {
   installationId: 1, organizationId: 2, repositoryIds: [3, 4], permissions: { metadata: "read", contents: "write" },
 };
 const response = {
-  repository_selection: "selected", repositories: [{ id: 4 }, { id: 3 }], permissions: { contents: "write", metadata: "read" },
+  repository_selection: "selected", repositories: [{ id: 4, ownerId: 2 }, { id: 3, ownerId: 2 }], permissions: { contents: "write", metadata: "read" },
 };
 const preapproved = ["contents", "pull_requests", "issues", "actions"];
 const readOnly = ["metadata", "checks", "statuses"];
@@ -111,6 +113,7 @@ describe("explicit installation token request", () => {
 
   it.each([
     { repositoryIds: [] }, { repositoryIds: [0] }, { repositoryIds: [3, 3] },
+    { repositoryIds: Array.from({ length: 11 }, (_, i) => i + 1) },
     { repositoryIds: [Number.MAX_SAFE_INTEGER + 1] }, { installationId: 0 }, { organizationId: NaN },
     { permissions: {} }, { permissions: { metadata: "read", workflows: "read" } }, { permissions: { contents: "admin" } },
   ])("rejects empty, invalid or unsupported input %j", (changes) => {
@@ -125,9 +128,12 @@ describe("issuance scope verification (synthetic fixtures, not real GitHub evide
   });
 
   it.each([
-    { repositories: [{ id: 3 }] }, { repositories: [{ id: 3 }, { id: 4 }, { id: 5 }] },
-    { repositories: [{ id: 3 }, { id: 5 }] }, { repositories: [{ id: 3 }, { id: 3 }] },
-    { repositories: [{ id: "3" }, { id: 4 }] }, { repositories: null }, { repositories: undefined },
+    { repositories: [{ id: 3, ownerId: 2 }] }, { repositories: [{ id: 3, ownerId: 2 }, { id: 4, ownerId: 2 }, { id: 5, ownerId: 2 }] },
+    { repositories: [{ id: 3 }, { id: 4, ownerId: 2 }] },
+    ...[4, 0, -1, 2.5, '2', undefined].map(ownerId => ({ repositories: [{ id: 3, ownerId }, { id: 4, ownerId: 2 }] })),
+    { repositories: [{ id: 3, ownerId: 2 }, { id: 5, ownerId: 2 }] },
+    { repositories: [{ id: 3, ownerId: 2 }, { id: 3, ownerId: 2 }] },
+    { repositories: [{ id: "3", ownerId: 2 }, { id: 4, ownerId: 2 }] }, { repositories: null }, { repositories: undefined },
     { repository_selection: "all" }, { repository_selection: undefined },
     { permissions: {} }, { permissions: undefined }, { permissions: { metadata: "read", contents: "read" } },
     { permissions: { contents: "write" } }, { permissions: { metadata: "write", contents: "write" } },
@@ -137,6 +143,10 @@ describe("issuance scope verification (synthetic fixtures, not real GitHub evide
   ])("rejects excessive, insufficient or uncertain response %j", (changes) => {
     expect(verifyInstallationTokenScope(verified(scope), verified({ ...response, ...changes })))
       .toMatchObject({ status: "rejected" });
+  });
+
+  it('rejects an owner comparison target different from the Grant organization', () => {
+    expect(verifyScope(verified(scope), verified(response), { organizationId: 4 })).toMatchObject({ status: 'rejected' });
   });
 
   it("rejects metadata added to an organization-only Grant", () => {

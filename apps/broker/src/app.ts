@@ -1,3 +1,4 @@
+import { receiveGithubWebhook } from './github/webhook.js';
 import type { CliLoginLifetimes } from './config/cli-login.js';
 import { createCliLoginHandlers } from './http/cli-login.js';
 import { createConsoleCliLoginHandlers } from './http/console-cli-logins.js';
@@ -38,6 +39,8 @@ export interface BrokerDependencies {
   cliLogin?: CliLoginLifetimes;
   resolveGithubScope?: GithubScopeResolver;
   githubTargets?: GithubTargets;
+  githubWebhookSecret?: unknown;
+  githubEvents?: unknown;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
   fetch?: OidcFetch;
   now?: () => number;
@@ -70,6 +73,8 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
   const consoleCliLogin = cliDependencies && dependencies.database
     ? createConsoleCliLoginHandlers({ ...cliDependencies, humans: new ConsoleLoginStore(dependencies.database) }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'POST', pattern: '/v1/github/webhook', auth: 'public', handle: request =>
+      receiveGithubWebhook(request, dependencies.githubWebhookSecret, dependencies.githubEvents) },
     { method: 'GET', pattern: '/healthz', auth: 'public', handle: () =>
       Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } }) },
     { method: 'POST', pattern: '/v1/cli-logins', auth: 'public', handle: request => cliLogin?.create(request) ?? problem(503) },

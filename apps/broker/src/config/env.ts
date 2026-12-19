@@ -48,6 +48,8 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
     ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
     ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),
     githubApp: app,
+    githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
+    githubEvents: env.GITHUB_EVENTS,
     ...(targets ? { githubTargets: targets } : {}),
     resolveGithubScope: targets ? createGithubScopeResolver({ app, targets, fetch: globalThis.fetch, now }) : unavailableGithubScopeResolver,
     fetch: globalThis.fetch,

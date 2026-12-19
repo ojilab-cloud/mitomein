@@ -74,7 +74,7 @@ Console のコールバックで ID トークンの検証（所属ドメイン�
 
 | 接続先 | 考慮する差異 |
 | --- | --- |
-| [Google Workspace](https://developers.google.com/identity/openid-connect/openid-connect#hd-param) | 初期接続先。認証要求に hd=設定済み hostedDomain と prompt=select_account を指定する。署名検証済み ID トークンの hd を必須とし、設定値との完全一致を確認する。要求側の hd はアカウント選択のヒントにすぎない |
+| [Google Workspace](https://developers.google.com/identity/openid-connect/openid-connect) | 初期接続先。組織を限定する場合は検証済み ID トークンの所属ドメイン（hd）を照合する。ログイン時のドメイン指定だけでは所属を保証できない |
 | [Cloudflare Access for SaaS](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/saas-apps/generic-oidc-saas/) | OIDC の発行者として利用できる。グループ情報は上流 IdP と Access の設定に依存する |
 | [OJILab IdP](https://github.com/ojilab-cloud/idp/blob/main/docs/design/standards-compliance.md) | メールアドレスやグループを要求せずに利用できること、許可する署名方式が一致することを確認する |
 

@@ -49,8 +49,6 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
           redirect_uri: `${ctx.config.consoleOrigin}/v1/console/callback`,
           state, nonce, code_challenge: challenge, code_challenge_method: 'S256', hd: ctx.config.hostedDomain,
         })) location.searchParams.set(name, value);
-        // Account selection and hd are UI hints, never substitutes for signed hd verification.
-        if (google) location.searchParams.set('prompt', 'select_account');
         return response(302, { Location: location.href,
           'Set-Cookie': cookie(CONSOLE_LOGIN_COOKIE, binding, ctx.config.loginLifetimeSeconds, 'Lax') });
       } catch {

@@ -134,7 +134,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
   });
 
   it.each([
-    ['https://accounts.google.com', 'openid email', ['select_account']],
+    ['https://accounts.google.com', 'openid email', []],
     ['https://accounts.google.com/', 'openid', []],
     ['https://accounts.google.com.evil.example', 'openid', []],
     [issuer, 'openid', []],

@@ -2,7 +2,7 @@ import { s256CodeChallenge } from '@mitomein/pkce';
 import { validConsoleLoginConfig, type ConsoleLoginConfig } from '../config/oidc.js';
 import { OidcClient, type OidcFetch } from '../oidc/client.js';
 import { ConsoleLoginStore, hashCredential } from '../store/login.js';
-import { verifyIdToken, type HumanIdentity } from './oidc-rp.js';
+import { InvalidIdTokenError, verifyIdToken, type HumanIdentity, type IdTokenFailureStage } from './oidc-rp.js';
 import {
   CONSOLE_LOGIN_COOKIE, CONSOLE_SESSION_COOKIE, checkConsoleMutation, credentialCookie, readConsoleSession,
 } from './console-guard.js';
@@ -59,41 +59,58 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
       const ctx = context(request, 'GET');
       if (ctx instanceof Response) return ctx;
       const clear = cookie(CONSOLE_LOGIN_COOKIE, '', 0, 'Lax');
-      const failed = () => problem(401, { 'Set-Cookie': clear });
+      // Temporary first-login diagnosis. Remove after the real OP failure is resolved.
+      // Fixed stages only: never attach request, identity, token, or exception data.
+      let stage: CallbackStage = 'request';
+      const failed = (status = 401) => problem(status, {
+        'Set-Cookie': clear, 'X-Mitomein-Login-Stage': stage,
+      });
       let failureStatus = 503;
       try {
         const params = new URL(request.url).searchParams;
         const state = params.get('state');
         const binding = credentialCookie(request, CONSOLE_LOGIN_COOKIE);
         if (!state || !/^[A-Za-z0-9_-]{43}$/.test(state) || params.getAll('state').length !== 1 || !binding) return failed();
+        stage = 'state';
         const login = await deps.store.consume(await hashCredential(state), await hashCredential(binding), ctx.now);
         if (!login) return failed();
+        stage = 'response';
         // Consume even OP error responses; a code exchange can never be retried for this state.
         const code = params.get('code');
         if (params.has('error') || !code || code.length > 8192 || params.getAll('code').length !== 1 ||
           (params.has('iss') && (params.getAll('iss').length !== 1 || params.get('iss') !== ctx.config.issuer))) return failed();
         failureStatus = 401;
+        stage = 'discovery';
         const metadata = await ctx.client.discover();
+        stage = 'response';
         if (metadata.authorization_response_iss_parameter_supported && params.get('iss') !== ctx.config.issuer) return failed();
+        stage = 'exchange';
         const token = await ctx.client.exchange(metadata, code, login.codeVerifier,
           `${ctx.config.consoleOrigin}/v1/console/callback`);
-        const identity = await verifyIdToken(token, { ...ctx.config, keys: await ctx.client.keys(metadata) }, login.nonce, deps.now());
+        stage = 'keys';
+        const keys = await ctx.client.keys(metadata);
+        stage = 'verification';
+        const identity = await verifyIdToken(token, { ...ctx.config, keys }, login.nonce, deps.now());
         failureStatus = 503;
+        stage = 'human-lookup';
         const humanId = await deps.store.findHuman(identity);
+        stage = 'deadline';
         const completedAt = deps.now();
         // Recheck the original login deadline after potentially slow OP I/O.
         if (!Number.isSafeInteger(completedAt) || completedAt < ctx.now || completedAt >= login.expiresAt ||
           !Number.isSafeInteger(completedAt + ctx.config.sessionLifetimeSeconds)) return failed();
         if (!humanId) return unregistered(identity, clear);
+        stage = 'session';
         const sessionToken = randomCredential();
         await deps.store.createSession({ id: crypto.randomUUID(), humanId,
           expiresAt: completedAt + ctx.config.sessionLifetimeSeconds }, await hashCredential(sessionToken));
         const headers = new Headers({ Location: '/', 'Set-Cookie': clear });
         headers.append('Set-Cookie', cookie(CONSOLE_SESSION_COOKIE, sessionToken, ctx.config.sessionLifetimeSeconds, 'Strict'));
         return response(302, headers);
-      } catch {
+      } catch (error) {
         // Provider and database exception text can contain secrets. Never return or log it.
-        return problem(failureStatus, { 'Set-Cookie': clear });
+        if (stage === 'verification' && error instanceof InvalidIdTokenError) stage = error.stage;
+        return failed(failureStatus);
       }
     },
 
@@ -123,6 +140,9 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
     },
   };
 }
+
+type CallbackStage = IdTokenFailureStage | 'request' | 'state' | 'response' | 'discovery' | 'exchange' | 'keys' |
+  'verification' | 'human-lookup' | 'deadline' | 'session';
 
 function unregistered(identity: HumanIdentity, clear: string): Response {
   return response(403, {

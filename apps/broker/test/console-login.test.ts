@@ -139,6 +139,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
     const response = await f.callback(state, binding);
     expect(response.status).toBe(302);
     expect(response.headers.get('Location')).toBe('/');
+    expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
     expect(await response.text()).toBe('');
@@ -306,6 +307,59 @@ describe('Console login with an offline fake OP and real SQL', () => {
       expect(count(f.db, 'human_sessions')).toBe(0);
       expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
     });
+
+  it.each([
+    ['discovery', 401], ['exchange', 401], ['keys', 401],
+    ['human-lookup', 503], ['session', 503],
+  ] as const)('reports only a fixed temporary stage for a %s exception', async (stage, status) => {
+    const f = fixture();
+    const { state, binding } = await f.start();
+    const sensitive = `https://private.example/${state}?secret=${config.clientSecret}`;
+    const fail = async () => { throw new Error(sensitive); };
+    if (stage === 'discovery') vi.spyOn(OidcClient.prototype, 'discover').mockImplementation(fail);
+    if (stage === 'exchange') vi.spyOn(OidcClient.prototype, 'exchange').mockImplementation(fail);
+    if (stage === 'keys') vi.spyOn(OidcClient.prototype, 'keys').mockImplementation(fail);
+    if (stage === 'human-lookup') vi.spyOn(f.store, 'findHuman').mockImplementation(fail);
+    if (stage === 'session') vi.spyOn(f.store, 'createSession').mockImplementation(fail);
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const)
+      .map(method => vi.spyOn(console, method).mockImplementation(() => {}));
+    const response = await f.callback(state, binding);
+    expect(response.status).toBe(status);
+    expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Set-Cookie')).toContain('Max-Age=0');
+    expect(await response.json()).toEqual({ type: 'about:blank', status,
+      title: status === 401 ? 'Authentication failed' : 'Service unavailable' });
+    const headers = JSON.stringify([...response.headers]);
+    for (const secret of [sensitive, state, binding.split('=')[1]!, config.clientSecret, f.token()].filter(Boolean)) {
+      expect(headers).not.toContain(secret);
+    }
+    expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
+    expect(count(f.db, 'human_sessions')).toBe(0);
+    expect(f.db.prepare('SELECT consumed_at FROM oidc_logins').get()!['consumed_at']).toBe(now);
+    expect((await f.callback(state, binding)).headers.get('X-Mitomein-Login-Stage')).toBe('state');
+  });
+
+  it.each([
+    ['verification-identity', { nonce: 'incorrect' }],
+    ['verification-time', { exp: now }],
+    ['verification-signature', null],
+    ['deadline', null],
+    ['response', null],
+    ['request', null],
+  ] as const)('distinguishes %s without returning claims or token contents', async (stage, claims) => {
+    const f = fixture();
+    const { state, binding } = await f.start();
+    if (claims) f.controls.claims = claims;
+    if (stage === 'verification-signature') f.controls.keys = [{ ...publicJwk, kid: 'other-key' }];
+    if (stage === 'deadline') f.controls.slow = true;
+    const response = await f.callback(state, stage === 'request' ? undefined : binding,
+      stage === 'response' ? '&error=private-provider-error' : '');
+    expect(response.status).toBe(401);
+    expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
+    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
+    expect(count(f.db, 'human_sessions')).toBe(0);
+  });
 
   it('returns 503 with no I/O if configuration is absent', async () => {
     const f = fixture();

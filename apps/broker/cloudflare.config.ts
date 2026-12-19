@@ -45,7 +45,9 @@ export default defineConfig(({ mode }) => ({
     compatibilityFlags: ["webcrypto_modern_algorithms"],
     workersDev: false,
     previewUrls: false,
-    triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
+    triggers: [triggers.scheduled({ schedule: "*/5 * * * *" }),
+      ...(mode === "github-issuance" ? [triggers.queue({ name: required("MITOMEIN_GITHUB_EVENTS_QUEUE"),
+        maxBatchSize: 10, maxRetries: 5 })] : [])],
     assets: { notFoundHandling: "none" },
     ...(mode === "console-login" || mode === "cli-pairing" || mode === "github-issuance"
       ? {
@@ -65,7 +67,12 @@ export default defineConfig(({ mode }) => ({
               secretName: "MITOMEIN_OIDC_CLIENT_SECRET",
             }),
             ...(mode === "github-issuance"
-              ? { GITHUB_APP_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
+              ? { GITHUB_EVENTS: bindings.queue({ name: required("MITOMEIN_GITHUB_EVENTS_QUEUE") }),
+                GITHUB_WEBHOOK_SECRET_STORE: bindings.secretsStoreSecret({
+                  storeId: required("MITOMEIN_SECRETS_STORE_ID"),
+                  secretName: "MITOMEIN_GITHUB_WEBHOOK_SECRET",
+                }),
+                GITHUB_APP_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
                   storeId: required("MITOMEIN_SECRETS_STORE_ID"),
                   secretName: "MITOMEIN_GITHUB_APP_PRIVATE_KEY",
                 }) }

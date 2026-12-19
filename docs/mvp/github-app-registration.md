@@ -8,7 +8,7 @@
 
 現在の [GitHub 連携](github.md)は App JWT と Installation Access Token を使い、開発者個人の GitHub 権限を上限にしません。一方、[Issue #27](https://github.com/ojilab-cloud/mitomein/issues/27) は本人・App・申請の範囲を超えない Scoped User Access Token の実測です。登録だけで本人の認可が成立したり、現在の Broker が本人権限を強制したりするわけではありません。#27 の結果と Human の判断前に発行方式を置き換えません。
 
-GitHub 用の本人認可 callback、インストール後の Setup URL、Webhook 受信経路は未実装・未配布です。Console の `/v1/console/callback` は Google Workspace 用であり、GitHub の Callback URL に流用しません。D1 の installation 保存層があっても、自動検出・組織との連携・本人認可が稼働しているとは扱いません。
+GitHub 用の本人認可 callback とインストール後の Setup URL は未実装です。Webhook 受信と定期検出はローカル検証対象として実装されていますが、実配布は[Webhook 配布手順](github-webhook.md)に従って別に行います。Console の `/v1/console/callback` は Google Workspace 用であり、GitHub の Callback URL に流用しません。D1 の installation 保存層があっても、自動検出・組織との連携・本人認可が稼働しているとは扱いません。
 
 ## 1. Human が登録前に決める項目
 
@@ -93,7 +93,7 @@ App JWT を使った確認では Installation Access Token の発行は不要で
 
 Webhook が無効な間、アンインストール、停止、リポジトリ選択・権限の変更、本人認可の取り消しを受信済みとは扱いません。現在の Broker は申請時・発行時に installation を再確認しますが、名前と ID の対応は管理者の対応表を信頼し、発行応答でも照合します。イベントによる同期や Scoped User Access Token の失効保証を提供するものではありません。
 
-変更を行った管理者は、利用を止める必要がある範囲を判断し、担当者がインストール設定と対応表を手動で照合・更新します。改名・移管・再インストール後に古い ID を使い続けません。既存の発行済みトークンの失効結果は新規発行の停止と別に確認します。将来 Webhook を有効にする際は、受信経路、署名検証、秘密の保管、再送と重複処理を実装・配布してから URL・secret・購読を設定します。
+変更を行った管理者は、利用を止める必要がある範囲を判断し、担当者がインストール設定と対応表を手動で照合・更新します。改名・移管・再インストール後に古い ID を使い続けません。既存の発行済みトークンの失効結果は新規発行の停止と別に確認します。Webhook を有効にする際は、[配布手順](github-webhook.md)で受信経路、Queue、秘密の保管を準備してから URL と secret を設定します。追加のイベント購読は不要です。
 
 作業記録には実行環境、対象コミット、担当、Human が認めた設定、確認項目ごとの成功・拒否・未確認、後片付けと残課題を残します。環境固有の App 名・URL・各 ID・組織名・リポジトリ名を含む記録はアクセス制限先に保存し、公開 Issue・PR・Git には一般化した結果だけを書きます。秘密鍵、JWT、Client secret、認可コード、User/Installation/refresh token、Cookie、認証ヘッダー本体は、記録やスクリーンショットにも残しません。
 

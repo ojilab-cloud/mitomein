@@ -7,7 +7,7 @@ const record = (v: unknown): v is Record<string, unknown> => typeof v === 'objec
 const positiveId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 const listingUrl = (page: number) => `https://api.github.com/app/installations?per_page=100&page=${page}`;
 
-function observation(value: unknown, observedAt: number): GitHubInstallationObservation {
+export function installationObservation(value: unknown, observedAt: number): GitHubInstallationObservation {
   if (!record(value) || !positiveId(value.id) || !record(value.account) || !positiveId(value.account.id)
     || typeof value.account.login !== 'string' || !value.account.login.trim()
     || (value.account.type !== 'Organization' && value.account.type !== 'User')
@@ -61,7 +61,7 @@ export async function syncGithubInstallations(deps: {
           }, timeoutMs); }),
         ]);
         for (const value of result.body) {
-          const item = observation(value, observedAt);
+          const item = installationObservation(value, observedAt);
           // Duplicates can indicate a shifting pagination window; retry the whole listing later.
           if (observations.has(item.installationId)) throw new Error('Duplicate installation');
           observations.set(item.installationId, item);

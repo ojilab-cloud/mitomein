@@ -26,6 +26,14 @@ A successful listing updates current metadata, clears prior removal markers on o
 
 `installation-sync.test.ts` exercises initial detection, pagination, disappearance and restoration, invalid or incomplete reads, secret-safe failures, and cleanup before configuration failure. Its local workerd test uses real local D1 migrations and a synthetic Secrets Store key to invoke the production scheduled handler with intercepted GitHub requests. `maintenance.test.ts` also exercises production scheduled cleanup without App configuration, records intercepted outbound request URLs, and asserts successful scheduled outcomes and an empty URL list. These are offline checks, not live GitHub or Cloudflare validation.
 
+## Webhook-triggered installation detection
+
+`webhook.ts` verifies HMAC-SHA256 over at most 1 MiB of raw request bytes before interpreting JSON. Its public route only sends bounded metadata to `GITHUB_EVENTS`; it neither writes D1 nor creates bindings. Secrets come exclusively from `GITHUB_WEBHOOK_SECRET_STORE`. See the [deployment contract](../../../../docs/mvp/github-webhook.md) for responses and provisioning.
+
+`installation-events.ts` reads the current installation for each queue message with an App JWT and a fixed GitHub URL. The shared observation parser validates 200 responses, including matching the requested installation ID; 404 marks an existing observation removed. Each read has a 10-second deadline. Configuration, provider and storage failures retry only that message after 60 seconds. Successful persistence precedes ack. Invalid message versions or IDs are acknowledged without requests. Duplicate and reverse-order events never apply event deltas, and older reads cannot overwrite newer observations. The deployment allows five retries with no DLQ; scheduled detection recovers discarded or missing deliveries.
+
+`github-webhook.test.ts` checks the published GitHub HMAC vector, rejected requests, bounded bodies, queue send failures, duplicate/reverse-order events, stale reads, per-message retries and continued processing after failure. Its workerd test sends a signed webhook through a real local Queue consumer into migrated local D1 with synthetic Store secrets and intercepted GitHub responses.
+
 ## Deliberate fail-closed limits
 
 - `metadata`, `checks`, and `statuses` are explicit repository capabilities eligible for preapproval at read level only. Write requests are unsupported. Every request containing a repository permission must explicitly include `metadata: read`; missing metadata denies the entire request rather than being added by the Broker. Authority and Policy must cover it like every other capability.

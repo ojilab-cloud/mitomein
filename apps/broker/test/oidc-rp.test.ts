@@ -34,21 +34,12 @@ describe("OIDC RP verification against a fake OP", () => {
     expect(await verify(claims())).toEqual({ issuer: trust.issuer, subject: "stable-subject" });
   });
 
-  it('diagnoses the Google bare issuer without accepting it as an HTTPS issuer alias', async () => {
+  it('rejects the Google bare issuer rather than accepting it as an HTTPS issuer alias', async () => {
     const googleTrust = { ...trust, issuer: 'https://accounts.google.com' };
     await expect(verify({ ...claims(), iss: 'accounts.google.com' }, googleTrust))
-      .rejects.toMatchObject({ stage: 'verification-iss-google-bare' });
+      .rejects.toBeInstanceOf(InvalidIdTokenError);
     expect(await verify({ ...claims(), iss: googleTrust.issuer }, googleTrust))
       .toEqual({ issuer: googleTrust.issuer, subject: 'stable-subject' });
-  });
-
-  it.each([
-    ['iss', 'verification-iss'], ['sub', 'verification-sub'], ['aud', 'verification-aud'],
-    ['hd', 'verification-hd-missing'], ['nonce', 'verification-nonce'],
-  ])('diagnoses missing %s without disclosing values', async (claim, stage) => {
-    const payload: Record<string, unknown> = claims();
-    delete payload[claim!];
-    await expect(verify(payload)).rejects.toMatchObject({ stage });
   });
 
   it("accepts a singleton audience array and a matching authorized party", async () => {

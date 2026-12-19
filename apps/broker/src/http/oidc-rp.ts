@@ -20,16 +20,8 @@ export type HumanPrincipal = {
   readonly identity: HumanIdentity;
 };
 
-export type IdTokenFailureStage = 'verification-context' | 'verification-signature' |
-  'verification-iss' | 'verification-iss-google-bare' | 'verification-iss-google-https' |
-  'verification-sub' | 'verification-aud' | 'verification-azp' |
-  'verification-hd-missing' | 'verification-hd-mismatch' | 'verification-nonce' | 'verification-time';
-
 export class InvalidIdTokenError extends Error {
   override readonly name = "InvalidIdTokenError";
-  constructor(message: string, readonly stage: IdTokenFailureStage = 'verification-context') {
-    super(message);
-  }
 }
 
 /**
@@ -56,33 +48,31 @@ export async function verifyIdToken(
     claims = (await verifyJws(token, { keys: trust.keys, algorithms: trust.algorithms, typ: "JWT" })).payload;
   } catch {
     // Do not expose untrusted token contents or provider errors to logs/callers.
-    throw new InvalidIdTokenError("invalid ID token signature or encoding", 'verification-signature');
+    throw new InvalidIdTokenError("invalid ID token signature or encoding");
   }
   const audience = claims["aud"];
   const validAudience = audience === trust.clientId ||
     (Array.isArray(audience) && audience.length === 1 && audience[0] === trust.clientId);
   if (claims["iss"] !== trust.issuer) {
-    const stage = claims["iss"] === 'accounts.google.com' ? 'verification-iss-google-bare'
-      : claims["iss"] === 'https://accounts.google.com' ? 'verification-iss-google-https' : 'verification-iss';
-    throw new InvalidIdTokenError("ID token issuer does not match", stage);
+    throw new InvalidIdTokenError("ID token issuer does not match");
   }
   if (!nonempty(claims["sub"])) {
-    throw new InvalidIdTokenError("ID token subject is invalid", 'verification-sub');
+    throw new InvalidIdTokenError("ID token subject is invalid");
   }
   if (!validAudience) {
-    throw new InvalidIdTokenError("ID token audience does not match", 'verification-aud');
+    throw new InvalidIdTokenError("ID token audience does not match");
   }
   if (Object.hasOwn(claims, "azp") && claims["azp"] !== trust.clientId) {
-    throw new InvalidIdTokenError("ID token authorized party does not match", 'verification-azp');
+    throw new InvalidIdTokenError("ID token authorized party does not match");
   }
   if (!Object.hasOwn(claims, "hd")) {
-    throw new InvalidIdTokenError("ID token hosted domain is missing", 'verification-hd-missing');
+    throw new InvalidIdTokenError("ID token hosted domain is missing");
   }
   if (claims["hd"] !== trust.hostedDomain) {
-    throw new InvalidIdTokenError("ID token hosted domain does not match", 'verification-hd-mismatch');
+    throw new InvalidIdTokenError("ID token hosted domain does not match");
   }
   if (claims["nonce"] !== expectedNonce) {
-    throw new InvalidIdTokenError("ID token nonce does not match", 'verification-nonce');
+    throw new InvalidIdTokenError("ID token nonce does not match");
   }
   const exp = claims["exp"];
   const iat = claims["iat"];
@@ -91,7 +81,7 @@ export async function verifyIdToken(
     !numericDate(exp) || !numericDate(iat) || exp <= now || iat > now || iat >= exp ||
     (Object.hasOwn(claims, "nbf") && (!numericDate(nbf) || nbf > now || nbf >= exp))
   ) {
-    throw new InvalidIdTokenError("ID token time claims are invalid", 'verification-time');
+    throw new InvalidIdTokenError("ID token time claims are invalid");
   }
   return { issuer: trust.issuer, subject: claims["sub"] };
 }

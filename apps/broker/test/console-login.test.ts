@@ -150,17 +150,20 @@ describe('Console login with an offline fake OP and real SQL', () => {
   });
 
   it.each([
-    [{ hd: undefined }, 401, 'verification-hd-missing'],
-    [{ hd: 'other.example' }, 401, 'verification-hd-mismatch'],
-    [{ hd: 'WORKSPACE.EXAMPLE' }, 401, 'verification-hd-mismatch'],
-    [{ hd: config.hostedDomain }, 302, null],
-  ] as const)('requires exact signed Google hd regardless of verified email: %j', async (claims, status, stage) => {
+    [{ hd: undefined }, 401],
+    [{ hd: 'other.example' }, 401],
+    [{ hd: 'WORKSPACE.EXAMPLE' }, 401],
+    [{ hd: config.hostedDomain }, 302],
+  ] as const)('requires exact signed Google hd regardless of verified email: %j', async (claims, status) => {
     const f = fixture({ ...config, issuer: 'https://accounts.google.com' });
     f.controls.claims = { ...claims, email: 'not-stored@workspace.example', email_verified: true };
     const { state, binding } = await f.start();
     const response = await f.callback(state, binding);
     expect(response.status).toBe(status);
-    expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
+    expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
+    if (status === 401) {
+      expect(await response.clone().json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
+    }
     expect(count(f.db, 'human_sessions')).toBe(status === 302 ? 1 : 0);
     const dump = JSON.stringify(['humans', 'oidc_logins', 'human_sessions']
       .flatMap(table => f.db.prepare(`SELECT * FROM ${table}`).all()));
@@ -240,6 +243,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
       const response = await f.callback(state, binding);
       expect(response.status).toBe(403);
       expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
+      expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
       expect(response.headers.get('Cache-Control')).toBe('no-store');
       expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
       const csp = response.headers.get('Content-Security-Policy')!.split(';').map(value => value.trim());
@@ -269,7 +273,8 @@ describe('Console login with an offline fake OP and real SQL', () => {
       expect(count(f.db, 'human_sessions')).toBe(0);
       const replay = await f.callback(state, binding);
       expect(replay.status).toBe(401);
-      expect(await replay.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed', code: 'state' });
+      expect(replay.headers.has('X-Mitomein-Login-Stage')).toBe(false);
+      expect(await replay.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
       expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
     } finally {
       for (const spy of spies) spy.mockRestore();
@@ -318,8 +323,8 @@ describe('Console login with an offline fake OP and real SQL', () => {
     expect((await f.callback(state, binding)).status).toBe(401);
     expect(f.db.prepare('SELECT consumed_at FROM oidc_logins').get()!['consumed_at']).toBe(now);
     expect(response.headers.get('Content-Type')).toBe('application/problem+json');
-    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed',
-      code: response.headers.get('X-Mitomein-Login-Stage') });
+    expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
+    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
   });
 
   it('rejects an actually absent hd claim', async () => {
@@ -346,8 +351,8 @@ describe('Console login with an offline fake OP and real SQL', () => {
       const response = await f.callback(state, binding, extra);
       expect(response.status).toBe(401);
       expect(response.headers.get('Content-Type')).toBe('application/problem+json');
-      expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed',
-        code: response.headers.get('X-Mitomein-Login-Stage') });
+      expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
+      expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
       expect((await f.callback(state, binding)).status).toBe(401);
       expect(count(f.db, 'human_sessions')).toBe(0);
       expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
@@ -356,7 +361,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
   it.each([
     ['discovery', 401], ['exchange', 401], ['keys', 401],
     ['human-lookup', 503], ['session', 503],
-  ] as const)('reports only a fixed temporary stage for a %s exception', async (stage, status) => {
+  ] as const)('returns a generic problem for a %s exception without diagnostics or secrets', async (stage, status) => {
     const f = fixture();
     const { state, binding } = await f.start();
     const sensitive = `https://private.example/${state}?secret=${config.clientSecret}`;
@@ -370,11 +375,10 @@ describe('Console login with an offline fake OP and real SQL', () => {
       .map(method => vi.spyOn(console, method).mockImplementation(() => {}));
     const response = await f.callback(state, binding);
     expect(response.status).toBe(status);
-    expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
+    expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(response.headers.get('Set-Cookie')).toContain('Max-Age=0');
     expect(await response.json()).toEqual({ type: 'about:blank', status,
-      ...(status === 401 ? { code: stage } : {}),
       title: status === 401 ? 'Authentication failed' : 'Service unavailable' });
     const headers = JSON.stringify([...response.headers]);
     for (const secret of [sensitive, state, binding.split('=')[1]!, config.clientSecret, f.token()].filter(Boolean)) {
@@ -383,7 +387,10 @@ describe('Console login with an offline fake OP and real SQL', () => {
     expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
     expect(count(f.db, 'human_sessions')).toBe(0);
     expect(f.db.prepare('SELECT consumed_at FROM oidc_logins').get()!['consumed_at']).toBe(now);
-    expect((await f.callback(state, binding)).headers.get('X-Mitomein-Login-Stage')).toBe('state');
+    const replay = await f.callback(state, binding);
+    expect(replay.status).toBe(401);
+    expect(replay.headers.has('X-Mitomein-Login-Stage')).toBe(false);
+    expect(await replay.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
   });
 
   it.each([
@@ -402,7 +409,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
     ['deadline', null],
     ['response', null],
     ['request', null],
-  ] as const)('distinguishes %s without returning claims or token contents', async (stage, claims) => {
+  ] as const)('returns the same generic problem for %s without diagnostics, claims or token contents', async (stage, claims) => {
     const f = fixture();
     const { state, binding } = await f.start();
     if (claims) f.controls.claims = claims;
@@ -411,8 +418,8 @@ describe('Console login with an offline fake OP and real SQL', () => {
     const response = await f.callback(state, stage === 'request' ? undefined : binding,
       stage === 'response' ? '&error=private-provider-error' : '');
     expect(response.status).toBe(401);
-    expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
-    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed', code: stage });
+    expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
+    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
     expect(count(f.db, 'human_sessions')).toBe(0);
   });
 

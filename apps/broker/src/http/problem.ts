@@ -12,23 +12,8 @@ export function problem(status: number, title = titles[status] ?? 'Request Faile
   return Response.json({ status, title } satisfies ProblemDetails, { status, headers: safeHeaders });
 }
 
-// Temporary first-login diagnostics. Keep this allowlist explicit: error bodies and
-// arbitrary header values must never become public problem extensions.
-const loginStages = new Set([
-  'request', 'state', 'response', 'discovery', 'exchange', 'keys', 'verification',
-  'human-lookup', 'deadline', 'session', 'verification-context', 'verification-signature',
-  'verification-iss', 'verification-iss-google-bare', 'verification-iss-google-https',
-  'verification-sub', 'verification-aud', 'verification-azp', 'verification-hd-missing',
-  'verification-hd-mismatch', 'verification-nonce', 'verification-time',
-]);
-
 /** Normalize internal handlers at the public boundary without exposing their error bodies. */
 export function normalizeProblem(response: Response): Response {
-  if (response.headers.get('Content-Type')?.split(';')[0] !== PROBLEM_JSON_MEDIA_TYPE) return response;
-  const normalized = problem(response.status, undefined, response.headers);
-  const stage = response.headers.get('X-Mitomein-Login-Stage');
-  if (response.status !== 401 || !stage || !loginStages.has(stage)) return normalized;
-  return Response.json({ status: response.status, title: titles[response.status], code: stage }, {
-    status: response.status, headers: normalized.headers,
-  });
+  return response.headers.get('Content-Type')?.split(';')[0] === PROBLEM_JSON_MEDIA_TYPE
+    ? problem(response.status, undefined, response.headers) : response;
 }

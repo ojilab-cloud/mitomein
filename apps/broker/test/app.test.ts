@@ -67,11 +67,12 @@ describe('Composed production boundary', () => {
     expect(callback.status).toBe(401);
     expect(callback.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(callback.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(await callback.json()).toEqual({ status: 401, title: 'Unauthorized', code: 'request' });
+    expect(callback.headers.has('X-Mitomein-Login-Stage')).toBe(false);
+    expect(await callback.json()).toEqual({ status: 401, title: 'Unauthorized' });
   });
 
   it.each(['request', 'state', 'response', 'discovery'] as const)(
-    'preserves only the fixed %s diagnostic through the production fetch entry', async stage => {
+    'returns no login diagnostics for %s failures through the production fetch entry', async stage => {
       const database = migratedSqlite();
       const secret = 'private-provider-error-token';
       const discovery = vi.spyOn(OidcClient.prototype, 'discover').mockRejectedValue(new Error(secret));
@@ -89,12 +90,12 @@ describe('Composed production boundary', () => {
           stage === 'request' ? undefined : { Cookie: `__Host-mitomein-login=${binding}` }),
         { ...configured, DB: adapter });
         expect(response.status).toBe(401);
-        expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
+        expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
         expect(response.headers.get('Content-Type')).toBe('application/problem+json');
         expect(response.headers.get('Cache-Control')).toBe('no-store');
         expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
         expect(response.headers.get('Set-Cookie')).toContain('Max-Age=0');
-        expect(await response.json()).toEqual({ status: 401, title: 'Unauthorized', code: stage });
+        expect(await response.json()).toEqual({ status: 401, title: 'Unauthorized' });
         expect(database.prepare('SELECT COUNT(*) AS n FROM human_sessions').get()!['n']).toBe(0);
         expect(discovery).toHaveBeenCalledTimes(stage === 'discovery' ? 1 : 0);
       } finally { discovery.mockRestore(); database.close(); }

@@ -1,5 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <path fill="#b6382b" d="M5 1h54a4 4 0 0 1 4 4v54a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z"/>
+  <defs>
+    <mask id="ink" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <path fill="#fff" d="M0 0h64v64H0Z"/>
+      <path fill="#000" d="m10 .6 2.8.1-.6.6-1.1-.1-.5.4-.8-.2Zm3.9.3 1.2.1-.4.5-.7-.1ZM.6 18l.8.3.3 1.2-.5.5.2 1.7-.8.4Zm.1 5 1 .3-.2.8-.6.3ZM62.5 42l1-.4.3 4.1-1-.7.2-1.1-.6-.6ZM46.8 62.6l1.4-.5 1 .5 2.2-.2.8 1.1-5.4.2Z"/>
+      <path fill="#000" fill-opacity=".26" d="m8.3 8.5 1.1-.2q.7.1.3.4l-.5.2-.9-.2Zm1.4 1.7.6-.2q.5.3-.4.5ZM28.7 13.2q.3-.9.6-.7l.1.5-.2 1-.4.2Zm26.8 16.4.7-.3q.5.5.1 1.3l-.4-.4Zm-.8 2.2.5-.1q.4.5-.3.6ZM8 40.3q.5-1.2.8-.5l-.2 1.4-.4.3Zm20.6 15.3 1.4-.4q1 .2.2.6l-1.2.1ZM51.8 57l1-.3q.7.2.2.5l-.8.3Z"/>
+    </mask>
+  </defs>
+  <path fill="#b6382b" mask="url(#ink)" d="M5 1h54a4 4 0 0 1 4 4v54a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z"/>
   <g fill="none" stroke="#fffaf1" stroke-linecap="round" stroke-linejoin="round">
     <path stroke-width="1.8" d="M8 5h48a3 3 0 0 1 3 3v48a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/>
     <g stroke-width="3.2">

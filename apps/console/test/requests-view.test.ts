@@ -57,6 +57,8 @@ it("separates verified authority, self reports, impacts and all three deadlines 
   expect(article.text).toContain("github:workflows:write");
   expect(article.text).not.toContain("retry-key-not-for-display");
   expect(article.text).not.toContain("[object Object]");
+  expect(article.text).toContain("発行済みトークンの早期失効保証なし");
+  expect(article.text).toContain("利用先の鍵やアクセス権は残存し得る");
 });
 
 it("opens a valid fragment only after authentication and fetches the approval target from Broker", async () => {
@@ -89,7 +91,7 @@ it("does not fetch a fragment target while unauthenticated or display a failed t
   const app = mountConsole(root as unknown as HTMLElement, broker);
   await app.start();
   expect(broker.detail).not.toHaveBeenCalled();
-  expect(root.text).toContain("ログインしてください");
+  expect(root.text).toContain("未ログイン");
   vi.mocked(broker.session).mockResolvedValue(true);
   vi.mocked(broker.detail).mockRejectedValue(new Error("not found"));
   await app.start();
@@ -104,11 +106,14 @@ it("refetches on 409, uses only the displayed hash and ignores double-clicks", a
   const app = mountConsole(root as unknown as HTMLElement, broker);
   await app.start();
   root.find("request-1").click(); await settle();
+  expect(root.text).not.toContain("この申請全体について判断します");
+  expect(root.text).not.toContain("最新の申請を取得しました");
+  expect(root.children.some(child => child.tagName === "p" && child.text === "")).toBe(false);
   const approve = root.find("この内容を承認");
   approve.click(); approve.click(); await settle();
   expect(broker.decide).toHaveBeenCalledExactlyOnceWith("request-1", "approve", fixture().contentHash);
   expect(broker.detail).toHaveBeenCalledTimes(2);
-  expect(root.text).toContain("申請の状態が変わった");
+  expect(root.text).toContain("申請の状態が変わりました");
 });
 
 it("removes the old approval target after a lost response, without retrying on recovery", async () => {
@@ -119,7 +124,7 @@ it("removes the old approval target after a lost response, without retrying on r
   root.find("request-1").click(); await settle();
   const approve = root.find("この内容を承認");
   approve.click(); await settle();
-  expect(root.text).toContain("判断は自動再送しません");
+  expect(root.text).toContain("最新の状態を確認できません");
   expect(() => root.find("この内容を承認")).toThrow();
   approve.click();
   root.find("最新の一覧を取得").click(); await settle();
@@ -160,7 +165,7 @@ it("loads history separately and clears authority when logged out", async () => 
   expect(broker.list).toHaveBeenLastCalledWith("resolved");
   root.find("ログアウト").click(); await settle();
   expect(broker.logout).toHaveBeenCalledTimes(1);
-  expect(root.text).toContain("Console にログインしてください");
+  expect(root.text).toContain("未ログイン");
   expect(root.text).not.toContain("request-1");
 });
 
@@ -267,17 +272,23 @@ it("renders only Broker CLI details, sends the normalized code once and shows fi
   expect(root.text).toContain("ssh-host");
   expect(root.text).toContain("自己申告・未検証");
   expect(root.text).toContain("192.0.2.1");
-  expect(root.text).toContain("追加の確認なし");
   expect(root.text).toContain("3600 秒");
-  expect(root.text).toContain("mitomein login または mitomein run");
-  expect(root.text).toContain("端末の同じアカウントで動くプロセス");
+  expect(root.text).toContain("Workload Session の有効期間");
+  expect(root.text).toContain("JP");
+  expect(root.text).toContain("開始時刻");
+  expect(root.text).toContain("ログイン手続きの期限");
+  expect(root.text).not.toContain("承認しないでください");
+  expect(root.text).not.toContain("追加の確認なし");
+  expect(root.text).not.toContain("端末の同じアカウントで動くプロセス");
   expect(root.text).not.toContain(id);
   const article = root.children.find(child => child.tagName === "article")!;
-  const input = article.children.find(child => child.tagName === "label")!.children[0]!;
+  const label = article.children.find(child => child.tagName === "label")!;
+  expect(label.textContent).toBe("CLI 確認コード");
+  const input = label.children[0]!;
   const approve = root.find("CLI ログインを承認");
   approve.click(); await settle();
   expect(broker.decideCliLogin).not.toHaveBeenCalled();
-  expect(root.text).toContain("8 文字の確認コード");
+  expect(root.text).toContain("確認コードが不正です（8 文字）");
   expect(input.attributes.autocapitalize).toBe("characters");
   input.value = " abcd-1234 ";
   vi.mocked(broker.cliLogin).mockRejectedValue(new ApiError(404));
@@ -285,7 +296,7 @@ it("renders only Broker CLI details, sends the normalized code once and shows fi
   expect(broker.decideCliLogin).toHaveBeenCalledExactlyOnceWith(id, { decision: "approve", confirmationCode: "ABCD-1234" });
   expect(broker.cliLogin).toHaveBeenCalledTimes(1);
   expect(input.value).toBe("");
-  expect(root.children[0]!.text).toBe("CLI ログインを承認しました。CLI に戻って結果を確認してください。");
+  expect(root.children[0]!.text).toBe("CLI ログインを承認しました。");
   expect(root.text).not.toContain("利用できません");
   expect(() => root.find("CLI ログインを承認")).toThrow();
   expect(() => root.find("CLI ログインを拒否")).toThrow();
@@ -332,7 +343,7 @@ it("does not resend a CLI decision after a lost response", async () => {
   const deny = root.find("CLI ログインを拒否");
   deny.click(); await settle(); deny.click();
   expect(broker.decideCliLogin).toHaveBeenCalledTimes(1);
-  expect(root.text).toContain("判断は自動再送しません");
+  expect(root.text).toContain("最新の状態を確認できません");
   expect(root.text).not.toContain("ssh-host");
 });
 
@@ -370,7 +381,7 @@ it("preserves only the current CLI target if the session expires while opening i
   vi.mocked(broker.cliLogin).mockRejectedValue(new ApiError(401));
   await mountConsole(root as unknown as HTMLElement, broker).start();
   expect([...store.values.values()]).toEqual([`#cli-login=${id}`]);
-  expect(root.text).toContain("ログインしてください");
+  expect(root.text).toContain("未ログイン");
 });
 
 it.each(["incorrect", "stale"] as const)("shows the unavailable message when %s is followed by a 404", async result => {
@@ -382,7 +393,7 @@ it.each(["incorrect", "stale"] as const)("shows the unavailable message when %s 
   root.find("CLI ログインを拒否").click(); await settle();
   expect(root.text).toContain("このログイン手続きは利用できません");
   expect(root.text).toContain(result === "incorrect" ? "確認コードが一致しません" : "別の判断が先に確定しました");
-  if (result === "incorrect") expect(root.text).toContain("確認コードの誤入力が 5 回に達した場合も、この手続きは利用できなくなります。CLI でやり直してください。");
+  expect(root.text).not.toContain("誤入力が 5 回");
   expect(() => root.find("CLI ログインを承認")).toThrow();
 });
 
@@ -402,7 +413,7 @@ it("does not offer decisions for locally expired CLI targets", async () => {
   const broker = api();
   vi.mocked(broker.cliLogin).mockResolvedValue({ ...cliDetail(), expiresAt: 200 });
   await mountConsole(root as unknown as HTMLElement, broker).start();
-  expect(root.text).toContain("ログイン手続きの期限を過ぎています");
+  expect(root.text).toContain("ログイン手続きの期限切れ");
   expect(() => root.find("CLI ログインを承認")).toThrow();
   expect(() => root.find("CLI ログインを拒否")).toThrow();
 });
@@ -421,7 +432,7 @@ it.each([
   if (expected === null) {
     expect(broker.decideCliLogin).not.toHaveBeenCalled();
     expect(broker.cliLogin).toHaveBeenCalledTimes(1);
-    expect(root.text).toContain("使用できる文字と長さを確認してください");
+    expect(root.text).toContain("確認コードが不正です（8 文字）");
   } else expect(broker.decideCliLogin).toHaveBeenCalledExactlyOnceWith(id, { decision: "approve", confirmationCode: expected });
 });
 
@@ -446,6 +457,15 @@ it("continues to open the CLI locator when a sandbox forbids fragment removal", 
   await mountConsole(root as unknown as HTMLElement, broker).start();
   expect(broker.cliLogin).toHaveBeenCalledExactlyOnceWith(id);
   expect(root.text).toContain("ssh-host");
+});
+
+it("keeps the page shell free of introductory and offline explanations", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  expect(html).not.toContain("<footer>");
+  expect(html).not.toContain("<p>");
+  expect(html).toContain('<html lang="ja">');
+  expect(html).toContain('<div id="console" aria-busy="false"></div>');
+  expect(html).toContain("<noscript>JavaScript が無効です。</noscript>");
 });
 
 it("keeps source free from markup sinks, persistent content storage and background resending", () => {

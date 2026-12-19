@@ -20,20 +20,20 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
     generation++;
     const status = element(document, "p", message);
     status.setAttribute("role", "status");
-    root.replaceChildren(status);
+    root.replaceChildren(...(message === "" ? [] : [status]));
     return generation;
   }
   function login(): void {
     storage("save");
     locator = null;
-    clear("Console にログインしてください。ログインだけでは申請は承認されません。");
+    clear("未ログイン");
     const link = element(document, "a", "ログイン");
     link.href = "/v1/console/login";
     append(root, link);
   }
   function failure(error: unknown): void {
     if (error instanceof ApiError && error.status === 401) { login(); return; }
-    clear("最新の状態を確認できません。判断は自動再送しません。結果が不明な場合も再取得して確認してください。");
+    clear("最新の状態を確認できません。");
     append(root, button(document, "最新の一覧を取得", () => void start()));
   }
   function navigation(): void {
@@ -74,14 +74,14 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
     try {
       const detail = await api.detail(id);
       if (token !== generation) return;
-      clear(notice ?? "最新の申請を取得しました。");
+      clear(notice ?? "");
       navigation();
       const article = renderDetail(document, detail);
       append(root, article);
       if (detail.state !== "pending") return;
       // A local clock is not an authorization source; Broker still checks all bases.
       if (detail.content.approvalExpiresAt <= Math.floor(Date.now() / 1000)) {
-        append(article, element(document, "p", "表示された承認期限を過ぎています。最新の一覧を取得してください。"));
+        append(article, element(document, "p", "承認期限切れ"));
         return;
       }
       const displayedGeneration = generation;
@@ -94,29 +94,28 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
           const result = await api.decide(id, action, detail.contentHash);
           if (sending !== generation) return;
           await open(id, result === "stale"
-            ? "申請の状態が変わったため判断は確定しませんでした。再取得した内容を確認してください。"
-            : "送信後の状態を再取得しました。下の結果を確認してください。");
+            ? "申請の状態が変わりました。判断は未確定です。"
+            : "状態を更新しました。");
         } catch (error) { if (sending === generation) failure(error); }
       };
-      append(article, element(document, "p", "この申請全体について判断します。権限の一部だけを承認することはできません。"),
-        button(document, "この内容を承認", () => void send("approve")), button(document, "拒否", () => void send("reject")));
+      append(article, button(document, "この内容を承認", () => void send("approve")), button(document, "拒否", () => void send("reject")));
     } catch (error) { if (token === generation) failure(error); }
   }
-  async function openCliLogin(id: string, notice?: string, incorrect = false): Promise<void> {
+  async function openCliLogin(id: string, notice?: string): Promise<void> {
     locator = `#cli-login=${id}`;
     const token = clear("CLI ログインを再取得中…");
     try {
       const detail = await api.cliLogin(id);
       if (token !== generation) return;
-      clear(notice ?? "開始元と承認の効果を確認してください。");
+      clear(notice ?? "");
       navigation();
       const article = renderCliLogin(document, detail);
       append(root, article);
       if (detail.expiresAt <= Math.floor(Date.now() / 1000)) {
-        append(article, element(document, "p", "ログイン手続きの期限を過ぎています。CLI でやり直してください。"));
+        append(article, element(document, "p", "ログイン手続きの期限切れ"));
         return;
       }
-      const label = element(document, "label", "CLI に表示された確認コードを入力してください。");
+      const label = element(document, "label", "CLI 確認コード");
       const code = element(document, "input");
       code.type = "text";
       code.autocomplete = "off";
@@ -134,7 +133,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
         if (decision.decision === "approve") {
           const normalized = normalizeConfirmationCode(decision.confirmationCode);
           if (normalized === null) {
-            validation.textContent = "CLI に表示された 8 文字の確認コードを入力してください。使用できる文字と長さを確認してください。";
+            validation.textContent = "確認コードが不正です（8 文字）。";
             return;
           }
           decision = { decision: "approve", confirmationCode: normalized };
@@ -148,13 +147,13 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
           if (result === "approved" || result === "denied") {
             locator = null;
             clear(result === "approved"
-              ? "CLI ログインを承認しました。CLI に戻って結果を確認してください。"
+              ? "CLI ログインを承認しました。"
               : "CLI ログインを拒否しました。");
             navigation();
           } else {
             await openCliLogin(id, result === "incorrect"
-              ? "確認コードが一致しません。CLI の表示を確認してください。"
-              : "別の判断が先に確定しました。状態を再取得しました。", result === "incorrect");
+              ? "確認コードが一致しません。"
+              : "別の判断が先に確定しました。");
           }
         } catch (error) { if (sending === generation) failure(error); }
       };
@@ -164,9 +163,8 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
       if (token !== generation) return;
       if (error instanceof ApiError && error.status === 404) {
         locator = null;
-        clear("このログイン手続きは利用できません。終了・期限切れなどの状態は区別できません。CLI の結果を確認してください。");
+        clear("このログイン手続きは利用できません。");
         if (notice !== undefined) append(root, element(document, "p", notice));
-        if (incorrect) append(root, element(document, "p", "確認コードの誤入力が 5 回に達した場合も、この手続きは利用できなくなります。CLI でやり直してください。"));
         navigation();
       } else failure(error);
     }
@@ -202,5 +200,5 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
       else await list("pending");
     } catch (error) { if (token === generation) failure(error); }
   }
-  return { start, invalidate: () => { clear("画面の内容を破棄しました。最新の申請を取得してください。"); append(root, button(document, "最新の一覧を取得", () => void start())); } };
+  return { start, invalidate: () => { clear("画面の内容を破棄しました。"); append(root, button(document, "最新の一覧を取得", () => void start())); } };
 }

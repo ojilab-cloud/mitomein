@@ -4,7 +4,7 @@ import { fakeGithub } from './support/fake-github.js';
 import { startWorkerd } from './support/workerd.js';
 
 it('uses unbound native workerd fetch for issuance and revocation without following redirects', async () => {
-  const request = { installationId: 17, body: { repository_ids: [31, 37], permissions: { contents: 'read' as const } } };
+  const request = { installationId: 17, body: { repository_ids: [31, 37], permissions: { metadata: 'read' as const, contents: 'read' as const } } };
   const fake = fakeGithub(request, 1_800_000_000, 'synthetic-client');
   const calls: { url: string; method: string }[] = [];
   let redirectStatus: number | undefined;
@@ -15,7 +15,7 @@ it('uses unbound native workerd fetch for issuance and revocation without follow
         status: redirectStatus, headers: { Location: 'https://attacker.invalid/credential-sink' },
       });
       if (request.method === 'GET') return MiniflareResponse.json({ id: 17,
-        account: { id: 29, type: 'Organization' }, suspended_at: null, permissions: { contents: 'read' } });
+        account: { id: 29, type: 'Organization' }, suspended_at: null, permissions: { metadata: 'read', contents: 'read' } });
       // The synthetic responder also independently verifies the native request's JWT.
       const response = await fake.fetch(request.url, { method: request.method,
         headers: Object.fromEntries(request.headers),

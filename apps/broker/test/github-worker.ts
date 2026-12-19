@@ -10,7 +10,7 @@ export default {
     const { pem } = await request.json() as { pem: string };
     const now = 1_800_000_000;
     const prepared = prepareInstallationTokenRequest({ status: 'verified', value: {
-      installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { contents: 'read' },
+      installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' },
     } });
     if (prepared.status !== 'prepared') throw new Error('Invalid test scope');
     const key = await importGithubAppKey(pem);
@@ -20,7 +20,7 @@ export default {
       targets: githubTargets(JSON.stringify([{ installationId: 17, organizationId: 29, organizationLogin: 'org',
         repositories: [{ id: 31, name: 'repo-31' }, { id: 37, name: 'repo-37' }] }]))!,
       fetch: globalThis.fetch, now: () => now,
-    })({ installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { contents: 'read' } });
+    })({ installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' } });
     const issued = await createInstallationToken(prepared.request, deps);
     // Redirect scenarios have no returned token; use only a known synthetic fixture.
     const revoked = await revokeInstallationToken(issued.status === 'issued'

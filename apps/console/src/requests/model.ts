@@ -62,6 +62,7 @@ function array<T>(value: unknown, parse: (item: unknown) => T, max = Infinity): 
 // Mirrors the wire contract, not Broker authorization. Producer/consumer tests cover
 // every supported permission to detect drift without importing server code into the UI.
 const permissionTargets = {
+  metadata: 'repository', checks: 'repository', statuses: 'repository',
   contents: 'repository', pull_requests: 'repository', issues: 'repository', actions: 'repository',
   workflows: 'repository', administration: 'repository', secrets: 'repository', repository_hooks: 'repository',
   organization_administration: 'organization', members: 'organization', organization_secrets: 'organization',
@@ -74,7 +75,8 @@ function githubScope(value: unknown, verified: boolean): GithubScope {
   for (const [name, level] of Object.entries(record(github.permissions))) {
     text(name, 100);
     if ((level !== "read" && level !== "write") || (verified && (!Object.hasOwn(permissionTargets, name)
-      || (name === 'workflows' && level !== 'write')))) throw new Error("Invalid permission");
+      || (name === 'workflows' && level !== 'write')
+      || (['metadata', 'checks', 'statuses'].includes(name) && level !== 'read')))) throw new Error("Invalid permission");
     permissions[name] = level;
   }
   const repositoryIds = array(github.repositoryIds, integer);

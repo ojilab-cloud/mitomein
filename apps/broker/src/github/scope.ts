@@ -3,6 +3,9 @@ import type { Capability, Evidence } from "../domain/policy.js";
 
 /** This table classifies policy, not verified GitHub command compatibility. */
 const permissionPolicy = {
+  metadata: ["repository", "preapproved"],
+  checks: ["repository", "preapproved"],
+  statuses: ["repository", "preapproved"],
   contents: ["repository", "preapproved"],
   pull_requests: ["repository", "preapproved"],
   issues: ["repository", "preapproved"],
@@ -58,13 +61,19 @@ const validId = (id: unknown): id is number => typeof id === "number" && Number.
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Supported provider levels are shared by preparation and response sanitization. */
+export function isSupportedPermissionLevel(name: string, level: unknown): level is PermissionLevel {
+  if (classifyPermission(name) === "unsupported") return false;
+  if (name === "metadata" || name === "checks" || name === "statuses") return level === "read";
+  if (name === "workflows") return level === "write";
+  return level === "read" || level === "write";
+}
+
 function permissions(value: unknown): Record<string, PermissionLevel> | null {
   if (!record(value) || Object.keys(value).length === 0) return null;
   const result: Record<string, PermissionLevel> = {};
   for (const [name, level] of Object.entries(value)) {
-    if (classifyPermission(name) === "unsupported" || (level !== "read" && level !== "write")) return null;
-    // The installation API exposes Workflows as write, not a read permission.
-    if (name === "workflows" && level !== "write") return null;
+    if (!isSupportedPermissionLevel(name, level)) return null;
     result[name] = level;
   }
   return result;
@@ -83,6 +92,8 @@ export function prepareInstallationTokenRequest(scope: Evidence<ResolvedScope>):
     return reject("invalid-target");
   }
   if (levels === null) return reject("unsupported-or-empty-permissions");
+  if (Object.keys(levels).some((name) => permissionPolicy[name as Permission][0] === "repository")
+    && levels.metadata !== "read") return reject("missing-metadata-read");
   const capabilities: Capability[] = [];
   const mandatory: Capability[] = [];
   for (const [name, level] of Object.entries(levels)) {

@@ -82,7 +82,7 @@ try {
   const db = await runtime.getD1Database('DB');
   await applyD1Migrations(db);
   await db.prepare('INSERT INTO humans VALUES (?, ?, ?)').bind('human', consoleConfig.issuer, 'stable-subject').run();
-  const capabilities = ['contents', 'workflows'].map(name => ({ resource: 'github:repository:3', operation: `github:${name}:write` }));
+  const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
   await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
     .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now + 1000).run();
   await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
@@ -246,7 +246,7 @@ try {
   };
   const submission = (key, workflow = false, denied = false) => ({ idempotencyKey: key, intent: 'synthetic CLI workerd', environment: 'offline',
     github: { installationId: 1, organizationId: 2, repositoryIds: [denied ? 4 : 3],
-      permissions: workflow ? { contents: 'write', workflows: 'write' } : { contents: 'write' } }, grantDurationSeconds: 240 });
+      permissions: workflow ? { metadata: 'read', contents: 'write', workflows: 'write' } : { metadata: 'read', contents: 'write' } }, grantDurationSeconds: 240 });
   const logoutSession = async () => {
     const signed = await logoutSigner.sign(now, { method: 'POST', url: origin + '/v1/session/logout',
       body: '{}', nonce: 'logout' });

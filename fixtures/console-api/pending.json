@@ -11,10 +11,11 @@
       "installationId": 1,
       "organizationId": 2,
       "repositoryIds": [3],
-      "permissions": { "contents": "write", "workflows": "write" }
+      "permissions": { "contents": "write", "metadata": "read", "workflows": "write" }
     },
     "capabilities": [
       { "resource": "github:repository:3", "operation": "github:contents:write" },
+      { "resource": "github:repository:3", "operation": "github:metadata:read" },
       { "resource": "github:repository:3", "operation": "github:workflows:write" }
     ],
     "approvalExpiresAt": 100,
@@ -29,16 +30,17 @@
         "installationId": 1,
         "organizationId": 2,
         "repositoryIds": [3],
-        "permissions": { "contents": "write", "workflows": "write" }
+        "permissions": { "contents": "write", "metadata": "read", "workflows": "write" }
       },
       "grantDurationSeconds": 190
     }
   },
-  "contentHash": "o5pV-hYir_7q2GN1PjkYdL4D7V-UnYfS7NL8D1os4Ow",
+  "contentHash": "UFO5kAJ0WjIhHDqLojFtNe4Td8DkOs5wHYFakoz-eYw",
   "state": "pending",
   "decision": "require_approval",
   "impacts": [
     "Contents: ファイルの更新・削除、参照先の変更、Push・マージ、リリースの作成・更新が可能です。既存 Workflow が実行するコードも変更でき、ジョブが利用する権限に影響します。",
+    "Metadata: リポジトリの基本情報を参照できます。",
     "Workflows: Workflow ファイルの作成・変更・削除が可能です。Git 経由の編集には Contents の書き込みも必要です。将来のジョブが Secrets、外部サービスの権限、Runner の環境を利用する実行経路を変更できます。このトークン自体に Secrets 管理や Runner 登録の権限が付くことを意味しません。特定の差分や一回の Push に用途を限定する保証はありません。"
   ],
   "resolvedAt": null

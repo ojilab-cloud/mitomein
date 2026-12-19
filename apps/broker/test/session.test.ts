@@ -27,7 +27,7 @@ async function fixture() {
     db.prepare("INSERT INTO workload_sessions VALUES (?, ?, ?, ?, 'ml-dsa-65', 1000, NULL)")
       .run(id, humanSession, JSON.stringify(key.publicJwk), key.keyId);
   }
-  const capabilities = ['contents', 'workflows'].map(name => ({ resource: 'github:repository:3', operation: `github:${name}:write` }));
+  const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
   db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
     .run('dp', 'human', JSON.stringify({ capabilities }), 'admin');
   db.prepare("INSERT INTO policy_versions VALUES ('pv-full', 'policy-full', 1, ?, 1000, NULL)")
@@ -50,7 +50,7 @@ async function fixture() {
   const send = async (path: string, method = 'GET', body?: string, key = signer) => broker.fetch(await signedRequest(path, method, body, key));
   const create = async (key: string, workflow = false) => {
     const response = await send('/v1/requests', 'POST', JSON.stringify({ idempotencyKey: key, intent: 'test', environment: 'offline',
-      github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: workflow ? { workflows: 'write' } : { contents: 'write' } },
+      github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: workflow ? { metadata: 'read', workflows: 'write' } : { metadata: 'read', contents: 'write' } },
       grantDurationSeconds: 240 }));
     expect(response.status).toBe(201);
     return await response.json() as { requestId: string; contentHash: string; grantId: string | null };
@@ -78,7 +78,7 @@ describe('signed CLI logout', () => {
     ]) expect((await send(path!, method!, body)).status).toBe(401);
     expect((await send('/v1/session', 'GET', undefined, other)).status).toBe(200);
     expect((await send('/v1/requests', 'POST', JSON.stringify({ idempotencyKey: 'other-session', intent: 'test', environment: 'offline',
-      github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' } },
+      github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } },
       grantDurationSeconds: 240 }), other)).status).toBe(201);
     expect(db.prepare("SELECT id FROM human_sessions WHERE revoked_at IS NULL ORDER BY id").all())
       .toEqual([{ id: 'cli2' }, { id: 'console' }]);

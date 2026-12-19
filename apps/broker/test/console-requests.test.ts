@@ -340,23 +340,25 @@ describe('Console individual decision boundary', () => {
 
 describe('GitHub impact display', () => {
   it('covers every supported permission and both levels, rejects unknowns', () => {
-    const names = ['contents', 'pull_requests', 'issues', 'actions', 'workflows', 'administration',
+    const names = ['metadata', 'checks', 'statuses', 'contents', 'pull_requests', 'issues', 'actions', 'workflows', 'administration',
       'organization_administration', 'members', 'secrets', 'organization_secrets', 'repository_hooks',
       'organization_hooks', 'organization_self_hosted_runners'];
     for (const name of names) {
       expect(classifyPermission(name)).not.toBe('unsupported');
-      for (const level of name === 'workflows' ? ['write'] as const : ['read', 'write'] as const) {
+      for (const level of name === 'workflows' ? ['write'] as const
+        : ['metadata', 'checks', 'statuses'].includes(name) ? ['read'] as const : ['read', 'write'] as const) {
         expect(githubImpacts({ [name]: level }).length).toBeGreaterThan(0);
       }
     }
     expect(() => githubImpacts({ unknown: 'write' })).toThrow();
     expect(() => githubImpacts({ workflows: 'read' })).toThrow();
+    for (const name of ['metadata', 'checks', 'statuses']) expect(() => githubImpacts({ [name]: 'write' })).toThrow();
   });
   it('distinguishes read access and exposes deletion, persistence, Workflow and organization scope consequences', () => {
     expect(githubImpacts({ administration: 'read' }).join()).not.toContain('削除');
     expect(githubImpacts({ administration: 'write' }).join()).toMatch(/削除.*Deploy Key.*Collaborator.*T14/);
     expect(githubImpacts({ actions: 'write' }).join()).toMatch(/無効化.*成果物の削除.*初回/);
     expect(githubImpacts({ organization_administration: 'write' }).join()).toMatch(/組織の削除.*限定されません/);
-    expect(githubImpacts({ contents: 'write', workflows: 'write' })).toEqual(pending.impacts);
+    expect(githubImpacts({ contents: 'write', metadata: 'read', workflows: 'write' })).toEqual(pending.impacts);
   });
 });

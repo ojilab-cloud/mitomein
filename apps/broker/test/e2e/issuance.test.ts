@@ -9,7 +9,7 @@ import { consoleConfig } from './worker.js';
 
 const origin = consoleConfig.consoleOrigin;
 const now = 1800000000;
-const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' } };
+const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } };
 interface Grant { requestId: string; contentHash: string; decision: string; state: string; grantId: string | null }
 interface Delivery { issuanceId: string; token: string; expiresAt: number; revocation: { target: string } }
 
@@ -58,7 +58,7 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
       const body = await request.json() as { repository_ids: number[]; permissions: Record<string, string> };
       providerBodies.push(body);
       expect(body).toEqual({ repository_ids: [3], permissions: providerBodies.length === 1
-        ? { contents: 'write' } : { contents: 'write', workflows: 'write' } });
+        ? github.permissions : { ...github.permissions, workflows: 'write' } });
       const token = `synthetic-workerd-token-${providerBodies.length}`;
       tokens.push(token);
       return RuntimeResponse.json({ token, expires_at: new Date((now + 3600) * 1000).toISOString().replace('.000Z', 'Z'),
@@ -75,7 +75,7 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
       .bind(now + 1000).run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
-    const capabilities = ['contents', 'workflows'].map(name => ({ resource: 'github:repository:3', operation: `github:${name}:write` }));
+    const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
     await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
       .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now + 1000).run();
     await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
@@ -97,7 +97,7 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
     };
     const create = async (idempotencyKey: string, workflow = false) => {
       const response = await signed('/v1/requests', { idempotencyKey, intent: 'synthetic development', environment: 'offline issuance e2e',
-        github: { ...github, permissions: workflow ? { contents: 'write', workflows: 'write' } : github.permissions }, grantDurationSeconds: 240 });
+        github: { ...github, permissions: workflow ? { ...github.permissions, workflows: 'write' } : github.permissions }, grantDurationSeconds: 240 });
       expect(response.status).toBe(201);
       return await response.json() as Grant;
     };

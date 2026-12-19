@@ -1,7 +1,10 @@
-import { classifyPermission, type PermissionLevel } from './scope.js';
+import { isSupportedPermissionLevel, type PermissionLevel } from './scope.js';
 
 /** Display-only consequences, never authorization evidence or part of the content hash. */
-const impacts: Readonly<Record<string, { read: string; write: string }>> = {
+const impacts: Readonly<Record<string, { read: string; write?: string }>> = {
+  metadata: { read: 'Metadata: リポジトリの基本情報を参照できます。' },
+  checks: { read: 'Checks: チェックの実行と結果を参照できます。' },
+  statuses: { read: 'Commit statuses: コミットの状態を参照できます。' },
   contents: {
     read: 'Contents: コードとファイルを参照できます。',
     write: 'Contents: ファイルの更新・削除、参照先の変更、Push・マージ、リリースの作成・更新が可能です。既存 Workflow が実行するコードも変更でき、ジョブが利用する権限に影響します。',
@@ -33,11 +36,10 @@ export function githubImpacts(permissions: Readonly<Record<string, PermissionLev
   const result: string[] = [];
   for (const name of Object.keys(permissions).sort()) {
     const level = permissions[name];
-    if (classifyPermission(name) === 'unsupported' || !Object.hasOwn(impacts, name)
-      || (level !== 'read' && level !== 'write') || (name === 'workflows' && level !== 'write')) {
+    if (!isSupportedPermissionLevel(name, level) || !Object.hasOwn(impacts, name) || !impacts[name]![level]) {
       throw new Error('Unsupported permission in approval content');
     }
-    result.push(impacts[name]![level]);
+    result.push(impacts[name]![level]!);
     if (name.startsWith('organization_') || name === 'members') {
       result.push(`${name}: 組織権限の効力は、指定したリポジトリだけには限定されません。`);
     }

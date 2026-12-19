@@ -8,8 +8,8 @@ import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 import { fakeGithub } from './support/fake-github.js';
 
 const row = { organizationId: 2, organizationLogin: 'Org', installationId: 1, repositories: [{ id: 3, name: 'Repo' }] };
-const scope = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'read' as const } };
-const installation = { id: 1, account: { type: 'Organization', id: 2 }, suspended_at: null, permissions: { contents: 'write' } };
+const scope = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read' as const, contents: 'read' as const } };
+const installation = { id: 1, account: { type: 'Organization', id: 2 }, suspended_at: null, permissions: { metadata: 'read', contents: 'write', checks: 'read', statuses: 'read' } };
 
 describe('operator target trust root', () => {
   it('looks up exact IDs without changing the input and bounds requests to ten repositories', () => {
@@ -67,6 +67,16 @@ describe('JWT-only GitHub resolution', () => {
     const f = await fixture();
     expect(await f.resolve(scope)).toEqual({ status: 'verified', value: scope });
     expect(f.calls).toEqual(['https://api.github.com/repos/Org/Repo/installation']);
+  });
+  it('resolves explicit metadata, checks and statuses read without exempting implicit rights', async () => {
+    const f = await fixture();
+    const explicit = { ...scope, permissions: { metadata: 'read' as const, checks: 'read' as const, statuses: 'read' as const } };
+    expect(await f.resolve(explicit)).toEqual({ status: 'verified', value: explicit });
+    for (const permissions of [{ checks: 'read' as const }, { metadata: 'write' as const },
+      { metadata: 'read' as const, checks: 'write' as const }, { metadata: 'read' as const, statuses: 'write' as const }]) {
+      expect((await f.resolve({ ...scope, permissions })).status).toBe('unavailable');
+    }
+    expect(f.calls).toHaveLength(1);
   });
   it('records unmapped requests as failed without approval, Grant or provider calls', async () => {
     const f = await fixture();

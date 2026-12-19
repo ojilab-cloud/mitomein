@@ -23,7 +23,7 @@ export function fakeGithub(request: InstallationTokenRequest, now: number, clien
     }
     expect(init?.method).toBe('POST');
     expect(url).toBe(`https://api.github.com/app/installations/${request.installationId}/access_tokens`);
-    expect(init?.body).toBe(JSON.stringify(request.body));
+    expect(JSON.parse(String(init?.body))).toEqual(request.body);
     const jwt = headers.get('Authorization')!.replace(/^Bearer /, '');
     const [header, payload, signature] = jwt.split('.');
     expect(verify('RSA-SHA256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature!, 'base64url'))).toBe(true);

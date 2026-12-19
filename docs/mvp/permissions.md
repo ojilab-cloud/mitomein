@@ -16,10 +16,15 @@ Broker が取得するのは、組織にインストールした Mitomein 用 Gi
 
 | GitHub App の権限 | 対象となる作業 | 承認範囲を決めるときの注意点 |
 | --- | --- | --- |
+| Metadata（metadata、read のみ） | リポジトリの基本情報の参照 | リポジトリ権限を含む申請には明示的に含め、委譲権限と Policy の対象にもする |
+| Checks（checks、read のみ） | チェック実行・結果の参照 | チェックの作成・更新は未対応 |
+| Commit statuses（statuses、read のみ） | コミットの状態の参照 | 状態の作成・更新は未対応 |
 | Contents（contents） | コードの参照、Push、マージ | 書き込みを許可するとファイルの更新・削除や参照先の変更も可能になる |
 | Pull requests（pull_requests） | PR の参照・作成・更新、レビュー | [PR の作成とマージ](https://docs.github.com/en/rest/pulls/pulls)には異なる権限が必要。マージには Contents の書き込みが必要 |
 | Issues（issues） | Issue の参照・作成・更新、コメント | ラベルや担当者などの変更も権限の範囲に含まれる |
 | Actions（actions） | [既存の Workflow の実行](https://docs.github.com/en/rest/actions/workflows)、再実行、成果物の管理 | 起動するジョブが利用できる権限や、呼び出せる処理の範囲を事前に確認する |
+
+Metadata、Checks、Commit statuses は読み取りだけを扱い、write を含む申請は全体を Deny にします。リポジトリ権限を含む申請で metadata:read が欠けている場合も Deny にし、Broker が補いません。発行応答は metadata を含めて Grant と完全一致で照合し、未申請の追加権限があれば引き渡さず失効を試みます。組織権限だけの申請に metadata を自動追加することもありません。これらの分類は実 GitHub の応答や各 gh コマンドの最小権限を検証した結果ではありません。
 
 管理者は対象リポジトリごとに必要な権限を選び、読み取りで足りる場合は読み取りだけを認めます。通常の Push や既存の Workflow を実行するために発行するトークンには、Workflows の書き込み権限を付けません。
 

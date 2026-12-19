@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も、`github-issuance` モードはさらに申請・発行用 vars と GitHub App の Secret 宣言も読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は管理者の対応表と App 設定が有効な場合に接続されます。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も、`github-issuance` モードはさらに申請・発行用 vars と GitHub App の Secrets Store バインディングも読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は管理者の対応表と App 設定が有効な場合に接続されます。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -43,7 +43,7 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 ## 3. vars と Secrets の準備
 
-[設定解析](../../apps/broker/src/config/env.ts)には既定値も試験用の値もありません。非秘密の文字列は cf の Worker `env` に text バインディングとして設定し、秘密は secret バインディングとして宣言します。従来の Wrangler 用の設定を追加せず、cf の設定形式を使います。
+[設定解析](../../apps/broker/src/config/env.ts)には既定値も試験用の値もありません。非秘密の文字列は cf の Worker `env` に text バインディングとして設定し、秘密は Secrets Store バインディングとして宣言します。従来の Wrangler 用の設定を追加せず、cf の設定形式を使います。
 
 | 設定 | 用途と形式 |
 | --- | --- |
@@ -52,13 +52,13 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 | `SIGNATURE_CLOCK_SKEW_SECONDS`、`SIGNATURE_MAX_VALIDITY_SECONDS` | Human が決める時刻許容差（0 以上）と署名最大有効期間（正数） |
 | `APPROVAL_DURATION_SECONDS`、`MAX_GRANT_DURATION_SECONDS`、`PERMIT_MAX_ISSUANCES` | 承認期間、Grant 期間の上限、Permit の発行上限。全て正数 |
 | `OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_HOSTED_DOMAIN` | 信頼する HTTPS issuer、クライアント、許可ドメイン |
-| `OIDC_CLIENT_SECRET` | Secret として渡す空でないクライアント秘密 |
+| `OIDC_CLIENT_SECRET_STORE` | Store の `MITOMEIN_OIDC_CLIENT_SECRET`。空でないクライアント秘密 |
 | `OIDC_ALGORITHMS` | 許可する `RS256`、`Ed25519` のカンマ区切り。空白、重複、未知の方式は不可 |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
 | `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き（設計判断により `600` 秒）、CLI Human Session、Workload Session の期限。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要 |
 | `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。対象解決と Credential 取得に必要 |
 | `GITHUB_TARGETS` | 非秘密の JSON テキスト変数。組織 ID・組織名・installation ID・リポジトリ ID と名前の管理者対応表。対象解決と引き渡し前の照合に必要 |
-| `GITHUB_APP_PRIVATE_KEY` | Secret として渡す PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
+| `GITHUB_APP_PRIVATE_KEY_STORE` | Store の `MITOMEIN_GITHUB_APP_PRIVATE_KEY`。PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
 
 整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。GitHub App 設定または対応表が不正・欠落なら対象解決は利用不可です。対応表との不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
 
@@ -66,7 +66,11 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
 
-反映担当だけが JSON または .env 形式の Secrets ファイルを用意し、後述の deploy の `--secrets-file` で渡します。ファイルはチェックアウト外のアクセス制限した一時領域に置き、作業後に削除します。秘密をコマンド引数の値、ビルド環境、Git、成果物、作業ログへ転記しません。dry run に実秘密を渡すこともしません。
+反映担当は `pnpm exec cf secrets-store stores list` で承認済みアカウントの Store ID を確認します。Store がなければ、Human の承認後にダッシュボードの Secrets Store ページで作成します。配布と秘密の登録には Account Secrets Store Edit が必要です。この権限を持つ者は同じアカウントの秘密を変更し、別 Worker にバインドできるため、秘密の受領者の範囲と権限付与を Human が認めてから進めます。
+
+秘密は上表の固定名と `workers` scope で登録します。反映担当だけが name、value、scopes、comment を持つ JSON 配列を、チェックアウト外のメモリ上の一時ファイルに作り、`pnpm exec cf secrets-store secrets create <Store ID> --body @<ファイルのパス>` で渡します。umask 077 と終了時の削除を徹底し、秘密を argv、ビルド環境、Git、成果物、ログに転記しません。**secrets create の dry run は値を平文表示するため、実秘密で実行しません。** 登録後は `pnpm exec cf secrets-store secrets list --store-id <Store ID> --search MITOMEIN_` で名前と scope だけを確認します。
+
+GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocrypt -in <入力ファイル> -out <出力ファイル>` で PKCS#8 に変換します。両ファイルを同じ制限付き一時領域に置き、作業後に削除します。Worker はリクエストごとに Store から値を取得し、キャッシュも旧 Worker secret へのフォールバックもしません。取得失敗や不正な値では該当設定群だけが利用不可となり、対応経路が 503 を返します。
 
 ### Console ログインだけを配布するモード
 
@@ -76,17 +80,18 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | ルート成果物の対象アカウント |
 | `MITOMEIN_D1_ID` | `DB` の承認済み UUID |
+| `MITOMEIN_SECRETS_STORE_ID` | 承認済み Store ID（非秘密）。全 3 モードで必須 |
 | `PUBLIC_ORIGIN`、`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_HOSTED_DOMAIN`、`OIDC_ALGORITHMS` | 同名の text バインディング |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Human が決めた期限の text バインディング |
 
-一つでも空、未設定、前後の空白付きならビルドは失敗します。値の意味や有効範囲は Broker が起動時に検証します。`OIDC_CLIENT_SECRET` は宣言だけを作り、ビルド環境から値を読みません。署名・CLI・発行用の変数は、このモードでは環境にあっても取り込みません。そのため CLI ペアリングの 4 経路は 503 のままです。
+一つでも空、未設定、前後の空白付きならビルドは失敗します。値の意味や有効範囲は Broker が起動時に検証します。`OIDC_CLIENT_SECRET_STORE` は Store ID と固定の秘密名だけを宣言し、ビルド環境から秘密の値を読みません。署名・CLI・発行用の変数は、このモードでは環境にあっても取り込みません。そのため CLI ペアリングの 4 経路は 503 のままです。
 
 1. ルートで `pnpm run check` を成功させ、Console の静的成果物も作ります。
 2. 上表の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode console-login` を実行します。
 3. `pnpm run check:deploy --mode console-login` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode console-login` を実行します。実秘密や Secrets ファイルは渡しません。
-4. `apps/broker/.cloudflare/output/v0/config.json` の accountId と mode、同じ階層の `workers/default/worker.config.json` の D1 UUID、text vars、Secret 宣言、cron、無効な workers.dev と preview を確認します。署名・CLI 用 vars と公開 HTTP 経路がないことも確認し、この成果物と SHA を反映担当へ渡します。
+4. `apps/broker/.cloudflare/output/v0/config.json` の accountId と mode、同じ階層の `workers/default/worker.config.json` の D1 UUID、text vars、Secrets Store 宣言、cron、無効な workers.dev と preview を確認します。署名・CLI 用 vars と公開 HTTP 経路がないことも確認し、この成果物と SHA を反映担当へ渡します。
 
-その後に通常モードのビルドや `pnpm run check` を実行すると、成果物はバインディングなしのものに置き換わります。反映前に成果物を再確認します。反映担当は第 5 節の prebuilt deploy に `--mode console-login` を加え、Secret を別に渡します。Human の登録と実 OP でのログイン成功は、このローカル検査とは別に確認します。
+その後に通常モードのビルドや `pnpm run check` を実行すると、成果物はバインディングなしのものに置き換わります。反映前に成果物を再確認します。反映担当は第 3 節で Store へ登録した後、第 5 節の prebuilt deploy に `--mode console-login` を加えます。Human の登録と実 OP でのログイン成功は、このローカル検査とは別に確認します。
 
 ### CLI ペアリングも配布するモード
 
@@ -99,13 +104,13 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 
 1. `pnpm run check` を成功させ、Console 用と追加の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode cli-pairing` を実行します。
 2. `pnpm run check:deploy --mode cli-pairing` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode cli-pairing` を実行します。ローカル検査は合成値だけを使い、実秘密や Secrets ファイルは渡しません。
-3. 前節と同じ成果物を確認します。text vars は計 12 個で、`DB`、`OIDC_CLIENT_SECRET` の宣言、cron があり、申請・発行用の `APPROVAL_*`、`MAX_GRANT_*`、`PERMIT_*`、`GITHUB_*` と公開 HTTP 経路がないことを確かめます。
+3. 前節と同じ成果物を確認します。text vars は計 12 個で、`DB`、`OIDC_CLIENT_SECRET_STORE` の宣言、cron があり、申請・発行用の `APPROVAL_*`、`MAX_GRANT_*`、`PERMIT_*`、`GITHUB_*` と公開 HTTP 経路がないことを確かめます。
 
 このモードは申請・発行用設定を取り込まず、有効な署名で認証した申請・発行経路も 503 のままです。CLI ペアリングには別途、適用済みスキーマと有効な本人・委譲権限が必要です。ビルドはそれらを作成・変更しません。反映担当は第 5 節の prebuilt deploy に `--mode cli-pairing` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 
 ### GitHub の申請・発行設定も配布するモード
 
-`github-issuance` は `cli-pairing` の全設定に、次の 5 変数の同名 text バインディングと `GITHUB_APP_PRIVATE_KEY` の Secret 宣言を加えます。5 変数は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
+`github-issuance` は `cli-pairing` の全設定に、次の 5 変数の同名 text バインディングと `GITHUB_APP_PRIVATE_KEY_STORE` の Secrets Store 宣言を加えます。5 変数は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
 
 | 追加の環境変数 | 用途 |
 | --- | --- |
@@ -115,11 +120,11 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 
 1. `pnpm run check` を成功させ、`cli-pairing` 用と上表の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode github-issuance` を実行します。
 2. `pnpm run check:deploy --mode github-issuance` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-issuance` を実行します。ローカル検査には合成値だけを使い、実秘密や Secrets ファイルは渡しません。
-3. 前節と同じ成果物を確認します。text vars は計 17 個、Secret 宣言は `OIDC_CLIENT_SECRET` と `GITHUB_APP_PRIVATE_KEY` の 2 個で、`DB` と cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
+3. 前節と同じ成果物を確認します。text vars は計 17 個、Secrets Store 宣言は `OIDC_CLIENT_SECRET_STORE` と `GITHUB_APP_PRIVATE_KEY_STORE` の 2 個で、`DB` と cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
 
 `GITHUB_TARGETS` はこのモードだけで取り込みます。対応表の変更は信頼の起点を変えるため、Human の判断と反映記録を必要とし、ビルド時に推測値や既定値を補いません。JSON の構造と対象の照合は Broker 側の責務です。
 
-両 Secret はビルド環境から読みません。反映担当だけが第 3 節の Secrets ファイルに両方の値を用意し、第 5 節の prebuilt deploy に `--mode github-issuance` を加えて渡します。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
+両方の秘密の値はビルド環境から読みません。反映担当だけが第 3 節で Store へ両方を登録し、第 5 節の prebuilt deploy に `--mode github-issuance` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 
 このモードは設定の宣言だけを追加し、GitHub App の作成・インストール、権限の変更、対象解決器の接続、委譲権限・Policy・承認の登録は行いません。実発行の開始には、それぞれの実装と Human が認めた設定・検証が別途必要です。モードを選んだことだけで実環境の完了条件を満たしたとは判定しません。
 
@@ -137,7 +142,15 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 
 反映担当は、成果物が承認済み UUID の `DB`、非秘密の設定、公開経路、互換性日付と `webcrypto_modern_algorithms` を含むことを確認します。[定期メンテナンス](../design/storage.md#定期メンテナンス)の scheduled trigger `*/5 * * * *` も含めます。HTTP 経路を追加するときに scheduled trigger を置き換えて消さないようにします。
 
-反映担当は `apps/broker` を作業ディレクトリにして、`pnpm exec cf deploy --prebuilt --no-provision --secrets-file <Secretsファイルのパス>` を実行します。`--no-provision` で意図しないリソースの自動作成を避け、ビルドし直さず検証済み成果物を反映します。成果物、反映された版、実行者と権限、時刻を記録し、秘密そのものは記録しません。
+反映担当は `apps/broker` を作業ディレクトリにして、`pnpm exec cf deploy --prebuilt --no-provision --mode <採用したモード>` を実行します。`--no-provision` で意図しないリソースの自動作成を避け、ビルドし直さず検証済み成果物を反映します。成果物、反映された版、実行者と権限、時刻を記録し、秘密そのものは記録しません。
+
+### 旧 Worker secret からの移行
+
+1. 第 3 節で Store に秘密を登録します。旧 Worker secret はまだ削除しません。
+2. 配布スクリプトから Secrets ファイルの生成と `--secrets-file` を除き、`MITOMEIN_SECRETS_STORE_ID` を渡して採用モードの build と dry run を行い、検証済み成果物を反映します。Store の参照や権限の検証で deploy が失敗したら、旧版を維持して原因を確認します。
+3. `pnpm exec cf workers versions get latest --worker-id mitomein-broker` で新しい `*_STORE` バインディングが `secrets_store_secret` であることを確認します。Google への 302 だけでは秘密を使うトークン交換を検証できないため、Human が実ログインしてコールバックの成功を確認します。GitHub 発行は承認済みの範囲で別途確認します。
+4. cf 1.0.0-beta.21 の deploy は既存の Worker secret を保持します。確認完了までは旧成果物を `--secrets-file` なしで再 deploy して戻せます。旧 secret の削除後はこの戻し方を使えません。
+5. Human が削除時期を認めた後、`pnpm exec cf workers secrets delete OIDC_CLIENT_SECRET --worker mitomein-broker --force` で旧 secret を削除し、`pnpm exec cf workers secrets list --worker mitomein-broker` で確認します。旧 `GITHUB_APP_PRIVATE_KEY` がある環境では、その発行確認後に同様に削除します。
 
 ## 6. 反映後の確認
 
@@ -158,6 +171,10 @@ Worker のコードだけを戻しても D1、Secrets、経路、cron の設定�
 D1 の過去時点への復元は、取り消した根拠や使用済み nonce まで過去に戻すおそれがあります。単なるコードの切り戻しとは分け、失効・再送防止の整合を回復する判断と手順を Human が認めるまで行いません。Secrets の交換と公開経路の戻し方も、実環境で別途確認します。
 
 ## オフラインで確認した範囲
+
+2026-12-19 に Secrets Store 移行を Linux x64、Node.js 26.12.1、pnpm 11.25.0、cf 1.0.0-beta.21 で検証しました。全 3 モードの build と prebuilt dry run が合成値だけで成功し、成果物の Store バインディングは順に 1、1、2 個、旧 secret 宣言は 0 個で、秘密のダミー値を含みませんでした。Miniflare/workerd では未登録・削除・不正 PEM の拒否、登録後の有効化、旧値の不使用を確認しました。`pnpm run check` も成功しましたが、指定 Node.js 24.24.0 との差は残ります。
+
+この検証では実秘密の取得、リモートの登録・反映・旧 secret 削除を行っていません。実アカウントの権限、Store の参照、実ログイン・GitHub 発行、移行時の切り戻しは Human が認めた実環境で別途確認します。
 
 2026-12-13 に基点 `ff40850a540e980c53312975719a263d912debb9475a29939c9a052d39f75d16` 上で確認しました。環境は Linux x64、Node.js 26.12.1、pnpm 11.25.0、`pnpm exec cf --version` の結果は 1.0.0-beta.21 です。次のヘルプを実行し、本文で使うサブコマンドとオプションを確認しました。
 

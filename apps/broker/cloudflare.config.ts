@@ -22,8 +22,11 @@ const githubIssuanceVariables = [
   "APPROVAL_DURATION_SECONDS",
   "MAX_GRANT_DURATION_SECONDS",
   "PERMIT_MAX_ISSUANCES",
-  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_APP_SLUG",
 ] as const;
+
+const githubLinkVariables = ["GITHUB_APP_CLIENT_ID"] as const;
+const configuredModes = ["console-login", "cli-pairing", "github-link", "github-issuance"];
 
 function required(name: string): string {
   const value = process.env[name];
@@ -34,7 +37,7 @@ function required(name: string): string {
 }
 
 export default defineConfig(({ mode }) => ({
-  ...(mode === "console-login" || mode === "cli-pairing" || mode === "github-issuance"
+  ...(configuredModes.includes(mode ?? "")
     ? { accountId: required("CLOUDFLARE_ACCOUNT_ID") }
     : {}),
   worker: {
@@ -48,7 +51,7 @@ export default defineConfig(({ mode }) => ({
       ...(mode === "github-issuance" ? [triggers.queue({ name: required("MITOMEIN_GITHUB_EVENTS_QUEUE"),
         maxBatchSize: 10, maxRetries: 5 })] : [])],
     assets: { notFoundHandling: "none" },
-    ...(mode === "console-login" || mode === "cli-pairing" || mode === "github-issuance"
+    ...(configuredModes.includes(mode ?? "")
       ? {
           env: {
             DB: bindings.d1({ id: required("MITOMEIN_D1_ID") }),
@@ -58,6 +61,7 @@ export default defineConfig(({ mode }) => ({
                 ...(mode === "cli-pairing" || mode === "github-issuance"
                   ? cliPairingVariables
                   : []),
+                ...(mode === "github-link" || mode === "github-issuance" ? githubLinkVariables : []),
                 ...(mode === "github-issuance" ? githubIssuanceVariables : []),
               ].map((name) => [name, bindings.text(required(name))]),
             ),
@@ -65,6 +69,12 @@ export default defineConfig(({ mode }) => ({
               storeId: required("MITOMEIN_SECRETS_STORE_ID"),
               secretName: "MITOMEIN_OIDC_CLIENT_SECRET",
             }),
+            ...(mode === "github-link" || mode === "github-issuance"
+              ? { GITHUB_APP_CLIENT_SECRET_STORE: bindings.secretsStoreSecret({
+                  storeId: required("MITOMEIN_SECRETS_STORE_ID"),
+                  secretName: "MITOMEIN_GITHUB_APP_CLIENT_SECRET",
+                }) }
+              : {}),
             ...(mode === "github-issuance"
               ? { GITHUB_EVENTS: bindings.queue({ name: required("MITOMEIN_GITHUB_EVENTS_QUEUE") }),
                 GITHUB_WEBHOOK_SECRET_STORE: bindings.secretsStoreSecret({

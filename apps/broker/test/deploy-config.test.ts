@@ -11,15 +11,18 @@ const cliVariables = [
   'CLI_LOGIN_LIFETIME_SECONDS', 'CLI_SESSION_LIFETIME_SECONDS', 'WORKLOAD_SESSION_LIFETIME_SECONDS',
 ];
 const issuanceVariables = [
-  'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_CLIENT_ID',
+  'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_SLUG',
 ];
-const requiredVariables = ['MITOMEIN_GITHUB_EVENTS_QUEUE', 'CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
+const githubLinkVariables = ['GITHUB_APP_CLIENT_ID'];
+const requiredVariables = [...githubLinkVariables, 'MITOMEIN_GITHUB_EVENTS_QUEUE', 'CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
 const config = (mode: string) => deploymentConfig({ mode, isPreview: false });
 
 beforeEach(() => {
   for (const name of requiredVariables) vi.stubEnv(name, `synthetic-${name}`);
   vi.stubEnv('OIDC_CLIENT_SECRET', 'must-not-be-copied');
   vi.stubEnv('GITHUB_APP_PRIVATE_KEY', 'must-not-be-copied');
+  vi.stubEnv('GITHUB_APP_CLIENT_SECRET', 'must-not-be-copied');
+  vi.stubEnv('GITHUB_WEBHOOK_SECRET', 'must-not-be-copied');
   vi.stubEnv('GITHUB_TARGETS', 'retired-target-table-must-not-be-copied');
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -28,7 +31,8 @@ describe('deployment modes', () => {
   it.each([
     ['console-login', consoleVariables, ['OIDC_CLIENT_SECRET']],
     ['cli-pairing', [...consoleVariables, ...cliVariables], ['OIDC_CLIENT_SECRET']],
-    ['github-issuance', [...consoleVariables, ...cliVariables, ...issuanceVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET']],
+    ['github-link', [...consoleVariables, ...githubLinkVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_CLIENT_SECRET']],
+    ['github-issuance', [...consoleVariables, ...cliVariables, ...githubLinkVariables, ...issuanceVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET']],
   ] as const)('%s declares only its explicit bindings', (mode, variables, secrets) => {
     const result = config(mode);
     expect(result.accountId).toBe('synthetic-CLOUDFLARE_ACCOUNT_ID');
@@ -64,7 +68,7 @@ describe('deployment modes', () => {
     expect(() => config('github-issuance')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
   });
 
-  it.each(['console-login', 'cli-pairing', 'github-issuance'])('requires a Store ID in %s', (mode) => {
+  it.each(['console-login', 'cli-pairing', 'github-link', 'github-issuance'])('requires a Store ID in %s', (mode) => {
     vi.stubEnv('MITOMEIN_SECRETS_STORE_ID', undefined);
     expect(() => config(mode)).toThrow('Missing or invalid deployment environment variable: MITOMEIN_SECRETS_STORE_ID');
   });
@@ -72,9 +76,14 @@ describe('deployment modes', () => {
   it('does not require secrets in the build environment', () => {
     vi.stubEnv('OIDC_CLIENT_SECRET', undefined);
     vi.stubEnv('GITHUB_APP_PRIVATE_KEY', undefined);
+    vi.stubEnv('GITHUB_APP_CLIENT_SECRET', undefined);
+    vi.stubEnv('GITHUB_WEBHOOK_SECRET', undefined);
     expect(config('github-issuance').worker.env).toMatchObject({
       OIDC_CLIENT_SECRET_STORE: bindings.secretsStoreSecret({
         storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: 'MITOMEIN_OIDC_CLIENT_SECRET',
+      }),
+      GITHUB_APP_CLIENT_SECRET_STORE: bindings.secretsStoreSecret({
+        storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: 'MITOMEIN_GITHUB_APP_CLIENT_SECRET',
       }),
       GITHUB_APP_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
         storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: 'MITOMEIN_GITHUB_APP_PRIVATE_KEY',
@@ -82,8 +91,24 @@ describe('deployment modes', () => {
     });
   });
 
+  it.each(
+    ['CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...githubLinkVariables]
+      .flatMap((name) => [undefined, '', ' ', ' leading', 'trailing ', '\tvalue\n'].map((value) => ({ name, value }))),
+  )('rejects invalid github-link setting $name: $value', ({ name, value }) => {
+    vi.stubEnv(name, value);
+    expect(() => config('github-link')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
+  });
+
+  it('does not require CLI, issuance, key or Queue settings for github-link', () => {
+    for (const name of [...cliVariables, ...issuanceVariables, 'MITOMEIN_GITHUB_EVENTS_QUEUE']) vi.stubEnv(name, undefined);
+    expect(() => config('github-link')).not.toThrow();
+    expect(config('github-link').worker.env).not.toHaveProperty('GITHUB_APP_PRIVATE_KEY_STORE');
+    expect(config('github-link').worker.env).not.toHaveProperty('GITHUB_EVENTS');
+    expect(config('github-link').worker.env).not.toHaveProperty('GITHUB_WEBHOOK_SECRET_STORE');
+  });
+
   it('ignores issuance settings in existing modes and CLI settings in console-login', () => {
-    for (const name of issuanceVariables) vi.stubEnv(name, undefined);
+    for (const name of [...issuanceVariables, ...githubLinkVariables]) vi.stubEnv(name, undefined);
     expect(() => config('cli-pairing')).not.toThrow();
     for (const name of cliVariables) vi.stubEnv(name, undefined);
     expect(() => config('console-login')).not.toThrow();

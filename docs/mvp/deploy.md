@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も、`github-issuance` モードはさらに申請・発行用 vars と GitHub App の Secrets Store バインディングも読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は D1 の明示的な組織連携と有効な App 設定を使います。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も読み込みます。`github-link` は Console に GitHub 本人連携用の Client ID と Client secret の Store 宣言だけを加え、`github-issuance` は CLI・本人連携・組織連携・申請・発行・Webhook 用の設定を読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は D1 の明示的な組織連携と有効な App 設定を使います。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -25,7 +25,7 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 反映担当は承認されたアカウントを選び、リポジトリのルートで `pnpm exec cf d1 create --name <承認された名前> --read-replication-mode disabled` を実行します。[保存層の設計](../design/storage.md#保存の責務)に従い、読み取りレプリカは使用しません。配置を指定する場合の `--jurisdiction` または `--primary-location-hint` は、対象環境の判断に従って指定します。配置を省略すると CLI が実行者に近い場所を選ぶため、省略の可否も先に確認します。
 
-返された UUID とアカウントの対応を確認します。後述の `console-login`、`cli-pairing`、`github-issuance` モードでは、`MITOMEIN_D1_ID` にその UUID を渡します。それ以外の構成は `apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。いずれも cf の `bindings.d1` の `id` に UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
+返された UUID とアカウントの対応を確認します。後述の `console-login`、`cli-pairing`、`github-link`、`github-issuance` モードでは、`MITOMEIN_D1_ID` にその UUID を渡します。それ以外の構成は `apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。いずれも cf の `bindings.d1` の `id` に UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
 
 `DB` が欠けた認証・申請経路は 503 になります。scheduled ハンドラーも DB 欠落時は保存処理を行わず失敗します。空の DB や不一致のスキーマによる SQL 例外を、設定欠落の 503 と同一視せず、次の適用が成功するまで公開しません。
 
@@ -56,12 +56,14 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 | `OIDC_ALGORITHMS` | 許可する `RS256`、`Ed25519` のカンマ区切り。空白、重複、未知の方式は不可 |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
 | `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き（設計判断により `600` 秒）、CLI Human Session、Workload Session の期限。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要 |
-| `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。対象解決と Credential 取得に必要 |
+| `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。本人連携、組織連携・解除、対象解決と Credential 取得に必要 |
+| `GITHUB_APP_CLIENT_SECRET_STORE` | Store の `MITOMEIN_GITHUB_APP_CLIENT_SECRET`。本人連携と組織の連携・解除に使う。発行された User Access Token は保存せず、その場で個別失効を試みる |
+| `GITHUB_APP_SLUG` | App の URL 上の slug。英数字とハイフンのみ。Console のインストール先 URL を作る |
 | `GITHUB_APP_PRIVATE_KEY_STORE` | Store の `MITOMEIN_GITHUB_APP_PRIVATE_KEY`。PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
 
 整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。GitHub App 設定または D1 の未解除の連携が利用不可なら対象解決は失敗します。組織・installation ID の不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
 
-対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断し、現在は反映担当が根拠と担当 Human を明記した SQL で登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
+対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断します。Console では本人連携済みの Human が操作のたびに GitHub OAuth で本人 ID と対象組織の admin を示し、callback 成功時にだけ連携を変更します。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、管理者が期待する本人 ID を先に登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
 
 CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
 
@@ -79,7 +81,7 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | ルート成果物の対象アカウント |
 | `MITOMEIN_D1_ID` | `DB` の承認済み UUID |
-| `MITOMEIN_SECRETS_STORE_ID` | 承認済み Store ID（非秘密）。全 3 モードで必須 |
+| `MITOMEIN_SECRETS_STORE_ID` | 承認済み Store ID（非秘密）。全 4 モードで必須 |
 | `PUBLIC_ORIGIN`、`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_HOSTED_DOMAIN`、`OIDC_ALGORITHMS` | 同名の text バインディング |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Human が決めた期限の text バインディング |
 
@@ -107,18 +109,28 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 
 このモードは申請・発行用設定を取り込まず、有効な署名で認証した申請・発行経路も 503 のままです。CLI ペアリングには別途、適用済みスキーマと有効な本人・委譲権限が必要です。ビルドはそれらを作成・変更しません。反映担当は第 5 節の prebuilt deploy に `--mode cli-pairing` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 
+### GitHub 本人連携を配布するモード
+
+`github-link` は `console-login` の全設定に必須の `GITHUB_APP_CLIENT_ID` と `GITHUB_APP_CLIENT_SECRET_STORE` を加えます。CLI 用 vars、App 秘密鍵、Webhook Secret、Queue は取り込みません。`console-login` と `cli-pairing` の設定は変わりません。
+
+1. `pnpm run check` を成功させ、Console 用の変数と Client ID を渡して `pnpm --filter @mitomein/broker exec cf build --mode github-link` を実行します。Client secret 本体は渡しません。
+2. `pnpm run check:deploy --mode github-link` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-link` を合成値だけで実行します。
+3. 成果物の text vars が計 8 個、Store 宣言が OIDC と GitHub Client secret の 2 個で、`DB` と cron があり、App 秘密鍵・Queue・公開 HTTP 経路がないことを確認します。反映担当は第 5 節の prebuilt deploy に `--mode github-link` を加えます。
+
+Callback URL、Client secret の登録と期待する GitHub user ID の設定は[App 登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従います。実認可は本人と反映担当が別途確認し、ビルドだけで連携済みとは扱いません。
+
 ### GitHub の申請・発行設定も配布するモード
 
-`github-issuance` は `cli-pairing` の全設定に、次の 4 変数の同名 text バインディング、App 秘密鍵と Webhook Secret の Store 宣言、Queue producer・consumer を加えます。[Webhook 配布手順](github-webhook.md)に従い、承認済み Queue 名を `MITOMEIN_GITHUB_EVENTS_QUEUE` に渡します。4 変数と Queue 名は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
+`github-issuance` は `cli-pairing` の全設定に、次の 5 変数の同名 text バインディング、Client secret・App 秘密鍵・Webhook Secret の Store 宣言、Queue producer・consumer を加えます。[Webhook 配布手順](github-webhook.md)に従い、承認済み Queue 名を `MITOMEIN_GITHUB_EVENTS_QUEUE` に渡します。5 変数と Queue 名は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
 
 | 追加の環境変数 | 用途 |
 | --- | --- |
 | `APPROVAL_DURATION_SECONDS`、`MAX_GRANT_DURATION_SECONDS`、`PERMIT_MAX_ISSUANCES` | Human が決めた承認期間、Grant 期間の上限、Permit の発行上限 |
-| `GITHUB_APP_CLIENT_ID` | Human が選んだ GitHub App の Client ID |
+| `GITHUB_APP_CLIENT_ID`、`GITHUB_APP_SLUG` | Human が選んだ GitHub App の Client ID と URL 上の slug |
 
 1. `pnpm run check` を成功させ、`cli-pairing` 用と上表の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode github-issuance` を実行します。
 2. `pnpm run check:deploy --mode github-issuance` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-issuance` を実行します。ローカル検査には合成値だけを使い、実秘密や Secrets ファイルは渡しません。
-3. 前節と同じ成果物を確認します。text vars は計 16 個、Secrets Store 宣言は `OIDC_CLIENT_SECRET_STORE`、`GITHUB_APP_PRIVATE_KEY_STORE`、`GITHUB_WEBHOOK_SECRET_STORE` の 3 個で、`DB`、Queue producer・consumer、cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
+3. 前節と同じ成果物を確認します。text vars は計 17 個、Secrets Store 宣言は `OIDC_CLIENT_SECRET_STORE`、`GITHUB_APP_CLIENT_SECRET_STORE`、`GITHUB_APP_PRIVATE_KEY_STORE`、`GITHUB_WEBHOOK_SECRET_STORE` の 4 個で、`DB`、Queue producer・consumer、cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
 
 `GITHUB_TARGETS` は廃止され、ビルドにも Broker にも取り込みません。反映前に既存 Worker の vars に残っていないことを確認します。使っていた環境では、Human が同じ組織・installation の組を承認し、根拠を付けて連携表へ登録してから反映します。未解除の連携と GitHub の実時間の確認は Broker の責務です。
 
@@ -128,9 +140,9 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 
 ## 4. PUBLIC_ORIGIN と公開経路
 
-反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger または別の管理元が所有する Worker のカスタムドメインとして設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。CLI の送信先も同じオリジンです。
+反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger または別の管理元が所有する Worker のカスタムドメインとして設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。Google OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。GitHub の 2 本の Callback URL と Setup URL は[App 登録手順](github-app-registration.md)に従います。CLI の送信先も同じオリジンです。
 
-`console-login`、`cli-pairing`、`github-issuance` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
+`console-login`、`cli-pairing`、`github-link`、`github-issuance` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
 
 `PUBLIC_ORIGIN` の変数だけでは DNS、証明書、Worker の経路は作られません。選んだ経路と対象ゾーンの権限、静的アセットと API の振り分け、Cookie・Origin の条件を確認します。HSTS はドメイン全体に影響するため、Human が判断するまで追加しません。
 
@@ -157,7 +169,7 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 - 同じ HTTPS オリジンの `/`、`/manifest.webmanifest`、`/healthz` に到達できること。healthz の 200 だけでは設定、DB、認証の正常性は分かりません。
 - Console の静的応答に CSP と残り三つの[配信ヘッダー](engineering.md#console-の配信ヘッダーの検査)が付き、意図しない公開経路がないこと。
 - 設定欠落時（CLI 用の 3 有効期間を含む）の 503、未認証・署名不正の拒否、解決失敗時の Decision failed と Grant 非作成を、それぞれの前提を揃えて区別すること。
-- D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除後、GitHub 設定があれば Installation の全件同期も行います。
+- D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除後、GitHub App 秘密鍵の Store 宣言があれば Installation の全件同期も行います。本人連携だけの `github-link` は同期しません。
 - [完了条件](acceptance.md)に沿い、実行環境、対象 SHA、クライアントの版、権限の前提、結果と未確認範囲を残すこと。秘密、Cookie、認証ヘッダー、トークン本体は記録しません。
 
 ## ロールバックと再適用
@@ -170,19 +182,11 @@ D1 の過去時点への復元は、取り消した根拠や使用済み nonce �
 
 ## オフラインで確認した範囲
 
-2026-12-19 に Secrets Store 移行を Linux x64、Node.js 26.12.1、pnpm 11.25.0、cf 1.0.0-beta.21 で検証しました。全 3 モードの build と prebuilt dry run が合成値だけで成功し、成果物の Store バインディングは順に 1、1、2 個、旧 secret 宣言は 0 個で、秘密のダミー値を含みませんでした。Miniflare/workerd では未登録・削除・不正 PEM の拒否、登録後の有効化、旧値の不使用を確認しました。`pnpm run check` も成功しましたが、指定 Node.js 24.24.0 との差は残ります。
+2026-12-19 に Secrets Store 移行を Linux x64、Node.js 26.12.1、pnpm 11.25.0、cf 1.0.0-beta.21 で検証しました。当時の 3 モードの build と prebuilt dry run が合成値だけで成功し、成果物の Store バインディングは順に 1、1、2 個、旧 secret 宣言は 0 個で、秘密のダミー値を含みませんでした。Miniflare/workerd では未登録・削除・不正 PEM の拒否、登録後の有効化、旧値の不使用を確認しました。`pnpm run check` も成功しましたが、指定 Node.js 24.24.0 との差は残ります。
 
-この検証では実秘密の取得、リモートの登録・反映・旧 secret 削除を行っていません。実アカウントの権限、Store の参照、実ログイン・GitHub 発行、移行時の切り戻しは Human が認めた実環境で別途確認します。
+同日の `65d4641a64e7956a354c5cc9df2ecb09bdc27bcd` のレビューでは、cf 1.0.0-beta.21 のローカル検査で合成値だけを使い、`console-login`、`cli-pairing`、`github-link`、`github-issuance` の build と prebuilt dry run が成功しました。成果物の Store 宣言は順に 1、1、2、4 個で、秘密のダミー値を含みませんでした。この検証では実秘密の取得、リモートの登録・反映・旧 secret 削除を行っていません。実アカウントの権限、Store の参照、実ログイン・GitHub 発行、移行時の切り戻しは Human が認めた実環境で別途確認します。
 
-2026-12-13 に基点 `ff40850a540e980c53312975719a263d912debb9475a29939c9a052d39f75d16` 上で確認しました。環境は Linux x64、Node.js 26.12.1、pnpm 11.25.0、`pnpm exec cf --version` の結果は 1.0.0-beta.21 です。次のヘルプを実行し、本文で使うサブコマンドとオプションを確認しました。
-
-| 実行したヘルプ | 確認した引数・オプション |
-| --- | --- |
-| `pnpm exec cf d1 create --help` | `--name`、`--jurisdiction`、`--primary-location-hint`、`--read-replication-mode` |
-| `pnpm exec cf d1 migrations list --help` | UUID、`--dir`、`--table`、`--local`、`--persist-to` |
-| `pnpm exec cf d1 migrations apply --help` | UUID、`--dir`、`--table`、`--local`、`--persist-to` |
-| `pnpm exec cf d1 raw --help` | UUID、`--sql`、`--local`、`--persist-to` |
-| `pnpm exec cf deploy --help` | `--prebuilt`、`--dry-run`、`--secrets-file`、boolean の `--provision`（無効化は `--no-provision`） |
+2026-12-13 に基点 `ff40850a540e980c53312975719a263d912debb9475a29939c9a052d39f75d16` 上で確認しました。環境は Linux x64、Node.js 26.12.1、pnpm 11.25.0、cf 1.0.0-beta.21 です。D1 の create・migrations list/apply・raw と prebuilt deploy のヘルプで、本文の引数・オプションを確認しました。
 
 ルートから `pnpm exec cf d1 migrations apply <合成UUID> --dir apps/broker/src/store/migrations --local --persist-to .cf/runbook-state` を実行し、0001〜0005 の全五件が成功しました。同じ引数の `migrations list` は空、再度の `migrations apply` も空で、再適用されませんでした。この状態は本番と分離した使い捨てデータです。
 

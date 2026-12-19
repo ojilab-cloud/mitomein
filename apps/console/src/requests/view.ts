@@ -28,15 +28,13 @@ function section(document: Document, parent: HTMLElement, title: string, rows: [
 
 export function renderCliLogin(document: Document, detail: CliLoginDetail): HTMLElement {
   const article = element(document, "article");
-  append(article, element(document, "h2", "CLI ログインの確認"),
-    element(document, "p", "自分で mitomein login または mitomein run を実行していない場合は承認しないでください。URL と確認コードを他人から受け取った場合も承認しないでください。"),
-    element(document, "p", "mitomein login で保存するセッションは、期限まで端末の同じアカウントで動くプロセスからも使われる可能性があります。"));
+  append(article, element(document, "h2", "CLI ログインの確認"));
   section(document, article, "開始元の情報", [
     ["端末名（自己申告・未検証）", detail.label],
     ["開始元 IP", detail.initiatorIp ?? "情報なし"], ["開始元の国", detail.initiatorCountry ?? "情報なし"],
     ["開始時刻", time(detail.createdAt)], ["ログイン手続きの期限", time(detail.expiresAt)],
+    ["Workload Session の有効期間", `${detail.sessionLifetimeSeconds} 秒`],
   ]);
-  append(article, element(document, "p", `承認すると、この端末は事前承認の範囲で、追加の確認なしに GitHub のトークンを取得できるようになります。CLI で利用する Workload Session の有効期間は確立から ${detail.sessionLifetimeSeconds} 秒です。ログインだけではトークンは発行されません。`));
   return article;
 }
 
@@ -65,7 +63,7 @@ export function renderDetail(document: Document, detail: RequestDetail): HTMLEle
     ["認証情報を取得できる期間の上限（Grant 期限）", time(c.grantExpiresAt)],
     ["取得後のトークン自体の最長有効期間", `${c.providerMaxDurationSeconds} 秒（Provider の上限）`],
     ["発行回数の上限", String(c.maxIssuances)],
-    ["失効の限界", "Grant の終了だけでは発行済みトークンの早期失効を保証しません。利用先に作られた鍵やアクセス権が残る場合があります。"],
+    ["失効の限界", "発行済みトークンの早期失効保証なし・利用先の鍵やアクセス権は残存し得る"],
   ]);
   if (detail.resolvedAt !== null) append(article, element(document, "p", `判断・終了日時: ${time(detail.resolvedAt)}`));
   append(article, element(document, "p", `表示内容のハッシュ: ${detail.contentHash}`));

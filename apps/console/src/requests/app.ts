@@ -1,5 +1,5 @@
 import { createGithubApi, type GithubApi } from "../github/api.js";
-import { renderGithubIdentity } from "../github/view.js";
+import { renderGithubIdentity, renderGithubInstallations } from "../github/view.js";
 import { ApiError, type ConsoleApi } from "./api.js";
 import { normalizeConfirmationCode, parseLocator, stateLabels, type CliLoginDecision } from "./model.js";
 import { append, button, element, renderCliLogin, renderDetail } from "./view.js";
@@ -185,19 +185,29 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     try {
       const identity = await githubApi.identity();
       if (token !== generation) return;
+      const installations = await githubApi.installations();
+      if (token !== generation) return;
       clear("");
       navigation();
       const article = renderGithubIdentity(document, identity);
       append(root, article);
       const displayedGeneration = generation;
       let submitted = false;
-      append(article, button(document, "連携", () => {
+      const send = async (operation: () => Promise<string>): Promise<void> => {
         if (submitted || displayedGeneration !== generation) return;
         submitted = true;
-        const sending = clear("連携中…");
-        void githubApi.link().then(url => {
-          if (sending === generation) navigate(url);
-        }).catch(error => { if (sending === generation) githubFailure(error); });
+        const sending = clear("更新中…");
+        try {
+          const url = await operation();
+          if (sending !== generation) return;
+          navigate(url);
+        } catch (error) { if (sending === generation) githubFailure(error); }
+      };
+      append(article, button(document, "連携", () => void send(() => githubApi.link())));
+      append(root, renderGithubInstallations(document, installations, identity.linked !== null, {
+        install(url) { if (!submitted && displayedGeneration === generation) { submitted = true; navigate(url); } },
+        bind(id) { void send(() => githubApi.bind(id)); },
+        unbind(id) { void send(() => githubApi.unbind(id)); },
       }));
     } catch (error) { if (token === generation) githubFailure(error); }
   }

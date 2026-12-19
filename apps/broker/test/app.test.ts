@@ -88,7 +88,7 @@ describe('Composed production boundary', () => {
           ...(stage === 'response' ? { error: secret } : {}) });
         const response = await production.fetch(request('GET', `/v1/console/callback?${query}`,
           stage === 'request' ? undefined : { Cookie: `__Host-mitomein-login=${binding}` }),
-        { ...configured, DB: adapter });
+        { ...configured, DB: adapter, OIDC_CLIENT_SECRET_STORE: { get: async () => 'test-only' } });
         expect(response.status).toBe(401);
         expect(response.headers.has('X-Mitomein-Login-Stage')).toBe(false);
         expect(response.headers.get('Content-Type')).toBe('application/problem+json');

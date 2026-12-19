@@ -13,7 +13,7 @@ const cliVariables = [
 const issuanceVariables = [
   'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_CLIENT_ID', 'GITHUB_TARGETS',
 ];
-const requiredVariables = ['CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
+const requiredVariables = ['CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
 const config = (mode: string) => deploymentConfig({ mode, isPreview: false });
 
 beforeEach(() => {
@@ -34,8 +34,14 @@ describe('deployment modes', () => {
     expect(result.worker.env).toEqual({
       DB: bindings.d1({ id: 'synthetic-MITOMEIN_D1_ID' }),
       ...Object.fromEntries(variables.map((name) => [name, bindings.text(`synthetic-${name}`)])),
-      ...Object.fromEntries(secrets.map((name) => [name, bindings.secret()])),
+      ...Object.fromEntries(secrets.map((name) => [`${name}_STORE`, bindings.secretsStoreSecret({
+        storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: `MITOMEIN_${name}`,
+      })])),
     });
+    const serialized = JSON.stringify(result.worker.env);
+    expect(serialized).not.toContain('must-not-be-copied');
+    expect(serialized).not.toContain('"type":"secret"');
+    expect(serialized.match(/"type":"secrets-store-secret"/g)).toHaveLength(secrets.length);
     expect(result.worker.triggers).toEqual([triggers.scheduled({ schedule: '*/5 * * * *' })]);
     expect(result.worker.workersDev).toBe(false);
     expect(result.worker.previewUrls).toBe(false);
@@ -54,11 +60,21 @@ describe('deployment modes', () => {
     expect(() => config('github-issuance')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
   });
 
+  it.each(['console-login', 'cli-pairing', 'github-issuance'])('requires a Store ID in %s', (mode) => {
+    vi.stubEnv('MITOMEIN_SECRETS_STORE_ID', undefined);
+    expect(() => config(mode)).toThrow('Missing or invalid deployment environment variable: MITOMEIN_SECRETS_STORE_ID');
+  });
+
   it('does not require secrets in the build environment', () => {
     vi.stubEnv('OIDC_CLIENT_SECRET', undefined);
     vi.stubEnv('GITHUB_APP_PRIVATE_KEY', undefined);
     expect(config('github-issuance').worker.env).toMatchObject({
-      OIDC_CLIENT_SECRET: bindings.secret(), GITHUB_APP_PRIVATE_KEY: bindings.secret(),
+      OIDC_CLIENT_SECRET_STORE: bindings.secretsStoreSecret({
+        storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: 'MITOMEIN_OIDC_CLIENT_SECRET',
+      }),
+      GITHUB_APP_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
+        storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: 'MITOMEIN_GITHUB_APP_PRIVATE_KEY',
+      }),
     });
   });
 

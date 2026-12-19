@@ -60,9 +60,15 @@ export default defineConfig(({ mode }) => ({
                 ...(mode === "github-issuance" ? githubIssuanceVariables : []),
               ].map((name) => [name, bindings.text(required(name))]),
             ),
-            OIDC_CLIENT_SECRET: bindings.secret(),
+            OIDC_CLIENT_SECRET_STORE: bindings.secretsStoreSecret({
+              storeId: required("MITOMEIN_SECRETS_STORE_ID"),
+              secretName: "MITOMEIN_OIDC_CLIENT_SECRET",
+            }),
             ...(mode === "github-issuance"
-              ? { GITHUB_APP_PRIVATE_KEY: bindings.secret() }
+              ? { GITHUB_APP_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
+                  storeId: required("MITOMEIN_SECRETS_STORE_ID"),
+                  secretName: "MITOMEIN_GITHUB_APP_PRIVATE_KEY",
+                }) }
               : {}),
           },
         }

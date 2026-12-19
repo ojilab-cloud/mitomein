@@ -14,6 +14,8 @@ it('uses unbound native workerd fetch for issuance and revocation without follow
       if (redirectStatus !== undefined) return new MiniflareResponse(null, {
         status: redirectStatus, headers: { Location: 'https://attacker.invalid/credential-sink' },
       });
+      if (request.method === 'GET') return MiniflareResponse.json({ id: 17,
+        account: { id: 29, type: 'Organization' }, suspended_at: null, permissions: { contents: 'read' } });
       // The synthetic responder also independently verifies the native request's JWT.
       const response = await fake.fetch(request.url, { method: request.method,
         headers: Object.fromEntries(request.headers),
@@ -31,7 +33,7 @@ it('uses unbound native workerd fetch for issuance and revocation without follow
       expect(response.status).toBe(200);
       const text = await response.text();
       expect(text).not.toContain(fake.token);
-      return JSON.parse(text) as { issued: { status: string }; revoked: string };
+      return JSON.parse(text) as { resolved: { status: string }; issued: { status: string }; revoked: string };
     };
     const expectedCalls = [
       { url: 'https://api.github.com/app/installations/17/access_tokens', method: 'POST' },
@@ -40,7 +42,11 @@ it('uses unbound native workerd fetch for issuance and revocation without follow
     const success = await dispatch();
     expect(success.issued.status).toBe('issued');
     expect(success.revoked).toBe('confirmed');
-    expect(calls).toEqual(expectedCalls);
+    expect(success.resolved.status).toBe('verified');
+    expect(calls).toEqual([
+      { url: 'https://api.github.com/repos/org/repo-31/installation', method: 'GET' },
+      { url: 'https://api.github.com/repos/org/repo-37/installation', method: 'GET' }, ...expectedCalls,
+    ]);
     expect(fake.calls).toEqual(expectedCalls);
     for (const status of [301, 302, 303, 307, 308]) {
       redirectStatus = status;
@@ -49,7 +55,8 @@ it('uses unbound native workerd fetch for issuance and revocation without follow
       expect(redirected.issued.status).toBe('unknown');
       expect(redirected.revoked).toBe('unknown');
       // Only the original POST and DELETE occur. No request can reach Location.
-      expect(calls).toEqual(expectedCalls);
+      expect(redirected.resolved.status).toBe('unavailable');
+      expect(calls).toEqual([{ url: 'https://api.github.com/repos/org/repo-31/installation', method: 'GET' }, ...expectedCalls]);
     }
   } finally {
     await runtime.dispose();

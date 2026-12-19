@@ -30,7 +30,7 @@ export function fakeGithub(request: InstallationTokenRequest, now: number, clien
     expect(JSON.parse(Buffer.from(header!, 'base64url').toString())).toEqual({ alg: 'RS256', kid: 'github-app', typ: 'JWT' });
     expect(JSON.parse(Buffer.from(payload!, 'base64url').toString())).toEqual({ iss: clientId, iat: now - 60, exp: now + 540 });
     return Response.json({ token, expires_at: new Date((now + 3600) * 1000).toISOString().replace('.000Z', 'Z'),
-      repository_selection: 'selected', repositories: request.body.repository_ids.map(id => ({ id })), permissions: request.body.permissions,
+      repository_selection: 'selected', repositories: request.body.repository_ids.map(id => ({ id, name: `repo-${id}`, owner: { id: 2 } })), permissions: request.body.permissions,
       ignored_secret: token,
     }, { status: 201 });
   };

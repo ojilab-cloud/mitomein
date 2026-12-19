@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は管理者の対応表と App 設定が有効な場合に接続されますが、これらの配布モードは `GITHUB_*` を取り込みません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -19,7 +19,7 @@
 | GitHub App と秘密鍵、対象解決で信頼する根拠、失効の担当 | [GitHub での委譲](github.md)、[Credential の管理](../design/credentials.md) |
 | 監査記録・開始元 IP と国の保存期間、期限切れ CLI ログイン手続きの掃除、改変対策と復旧時の扱い | [運用](README.md#実装前に詰める判断)、[保存層](../design/storage.md) |
 
-Broker への CLI ペアリング経路は登録済みですが、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）と CLI 用の 3 つの有効期間など必須設定群が揃うまでは 4 経路とも 503 を返します。CLI 側の単独 `mitomein login` と `$XDG_RUNTIME_DIR/mitomein` への seed 保存は実装・オフライン検証済みですが、同一 UID からの読み取り受け入れ可否と本番有効期間の判断、管理手段、GitHub の対象解決には未決・未接続の部分が残ります。デプロイ完了と [MVP の完了](acceptance.md)は別に判定します。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補いません。
+Broker への CLI ペアリング経路は登録済みですが、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）と CLI 用の 3 つの有効期間など必須設定群が揃うまでは 4 経路とも 503 を返します。CLI 側の単独 `mitomein login` と `$XDG_RUNTIME_DIR/mitomein` への seed 保存は実装・オフライン検証済みですが、同一 UID からの読み取り受け入れ可否と本番有効期間の判断、管理手段と GitHub の実環境検証には未完了の部分が残ります。デプロイ完了と [MVP の完了](acceptance.md)は別に判定します。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補いません。
 
 ## 1. D1 の作成とバインディング
 
@@ -56,10 +56,13 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 | `OIDC_ALGORITHMS` | 許可する `RS256`、`Ed25519` のカンマ区切り。空白、重複、未知の方式は不可 |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
 | `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き（設計判断により `600` 秒）、CLI Human Session、Workload Session の期限。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要 |
-| `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。Credential 取得だけに必要 |
+| `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。対象解決と Credential 取得に必要 |
+| `GITHUB_TARGETS` | 非秘密の JSON テキスト変数。組織 ID・組織名・installation ID・リポジトリ ID と名前の管理者対応表。対象解決と引き渡し前の照合に必要 |
 | `GITHUB_APP_PRIVATE_KEY` | Secret として渡す PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
 
-整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。設定が正しくても、未接続の GitHub 解決器を通る申請は実効権限を確定できず Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
+整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。GitHub App 設定または対応表が不正・欠落なら対象解決は利用不可です。対応表との不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
+
+`GITHUB_TARGETS` は組織ごとの行の配列で、各行に `organizationId`、`organizationLogin`、`installationId`、`repositories` を指定します。`repositories` は `id` と `name` の組の空でない配列です。ID は正の安全な整数、名前は GitHub の文字種で正規の大文字小文字を使います。キーの過不足、ID・名前の重複、不正な値は対応表全体を無効にします。1 申請は同じ行の最大 10 リポジトリです。対応表の変更は信頼の起点を変えるため、Human が判断し、反映担当が記録します。発行前は ID と名前の対応をこの設定に任せ、発行応答で初めて GitHub と照合します。選択外の private repository の応答と発行応答の名前・所有者 ID は実環境で別途確認します。
 
 CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
 

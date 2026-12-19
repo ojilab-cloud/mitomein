@@ -62,7 +62,7 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
       const token = `synthetic-workerd-token-${providerBodies.length}`;
       tokens.push(token);
       return RuntimeResponse.json({ token, expires_at: new Date((now + 3600) * 1000).toISOString().replace('.000Z', 'Z'),
-        repository_selection: 'selected', repositories: [{ id: 3 }], permissions: body.permissions }, { status: 201 });
+        repository_selection: 'selected', repositories: [{ id: 3, name: 'repo-3', owner: { id: 2 } }], permissions: body.permissions }, { status: 201 });
     } },
   });
   try {

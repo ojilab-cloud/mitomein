@@ -1,14 +1,20 @@
 # GitHub scope checks and offline-tested client
 
-`scope.ts` implements the classification in `docs/mvp/permissions.md`, request preparation, and exact issuance-scope comparison. It performs no network requests. `app-auth.ts` and `installation-token.ts` provide injectable App authentication, issuance, and revocation components; they are not connected to a Broker route.
+`scope.ts` implements permission classification, request preparation, and exact issuance-scope comparison. `resolver.ts` verifies operator-selected targets with App JWT GETs. Production configuration connects resolution to request and credential routes, and `installation-token.ts` provides issuance and revocation.
 
 ## Caller obligations
 
-A trusted target resolver must bind the installation, organization, and repository IDs before supplying verified scope evidence. Repository IDs must include any incidental repository access for organization permissions. Organization permissions are represented as organization capabilities; selecting repositories does not restrict their organization-wide effect.
+`GITHUB_TARGETS` is an operator-owned JSON text variable. Each row contains organizationId, organizationLogin, installationId, and a nonempty repositories array of id/name pairs. Unknown/missing keys, invalid IDs or GitHub names, and duplicate IDs or case-insensitive names disable the whole table. There are no defaults. Each request selects 1–10 unique repository IDs within one row.
+
+At request time and again before issuance, the resolver matches the submitted IDs to this table and calls `GET https://api.github.com/repos/{organizationLogin}/{name}/installation` with an App JWT for each selected repository. It requires 200, the expected installation and Organization account ID, no suspension, and sufficient installation permission levels. Redirects, timeouts, exceptions, malformed data and insufficient evidence return unavailable, without retry. A single 10-second deadline covers the entire resolution. Resolution never creates installation tokens, including before approval.
+
+Before issuance, the ID/name correspondence is trusted operator configuration, not GitHub-verified repository identity. After authorized issuance, the credential route compares every repository's ID, exact canonical name and owner ID against the selected table entries before delivery. Missing names or owner IDs also withhold the token and trigger revocation. Rename, transfer or configuration changes require an updated operator table and, when existing Grant IDs no longer match, a new request.
+
+The trusted resolver binds the installation, organization, and repository IDs using that explicit trust root. Repository IDs must include any incidental repository access for organization permissions. Organization permissions are represented as organization capabilities; selecting repositories does not restrict their organization-wide effect.
 
 Preparation is not authorization. The caller must submit **all** returned capabilities and `mandatoryApproval` to the policy evaluator, preserve the evaluated scope in the Grant, and obtain any required individual approval. A rejected preparation denies the entire request, not just its unsupported permissions. Existing Grant validity, issuance limits, recipient binding, expiry, and revocation checks remain outside this module.
 
-The issuance verifier must receive that exact Grant scope and a complete, trusted response from the corresponding issuance attempt. It compares selected repository IDs and permission levels exactly. It does not infer omitted fields from the request, union partially successful results, or return token values. Callers must withhold a mismatched token and arrange revocation separately.
+The issuance verifier must receive that exact Grant scope and a complete, trusted response from the corresponding issuance attempt. It compares selected repository IDs and permission levels exactly; the credential route also supplies the expected repository names and owner IDs. It does not infer omitted fields from the request, union partially successful results, or return token values. Callers must withhold a mismatched token and arrange revocation separately.
 
 ## Deliberate fail-closed limits
 

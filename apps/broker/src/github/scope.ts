@@ -1,3 +1,4 @@
+import type { GithubRepositoryTarget } from '../config/github-targets.js';
 import type { Capability, Evidence } from "../domain/policy.js";
 
 /** This table classifies policy, not verified GitHub command compatibility. */
@@ -108,7 +109,7 @@ export function prepareInstallationTokenRequest(scope: Evidence<ResolvedScope>):
  * No token value is returned or included in diagnostics. Additional implicit rights
  * (including metadata) must not be silently exempted from the Grant comparison.
  */
-export function verifyInstallationTokenScope(grant: Evidence<ResolvedScope>, response: Evidence<unknown>):
+export function verifyInstallationTokenScope(grant: Evidence<ResolvedScope>, response: Evidence<unknown>, targets?: readonly GithubRepositoryTarget[]):
   { readonly status: "matched" } | Rejection {
   const prepared = prepareInstallationTokenRequest(grant);
   if (prepared.status === "rejected") return prepared;
@@ -118,6 +119,10 @@ export function verifyInstallationTokenScope(grant: Evidence<ResolvedScope>, res
   const ids: number[] = [];
   for (const repository of value.repositories) {
     if (!record(repository) || !validId(repository.id)) return reject("uncertain-repositories");
+    if (targets) {
+      const target = targets.find(t => t.id === repository.id);
+      if (!target || repository.name !== target.name || repository.ownerId !== target.ownerId) return reject("repository-scope-mismatch");
+    }
     ids.push(repository.id);
   }
   const expected = prepared.request.body;

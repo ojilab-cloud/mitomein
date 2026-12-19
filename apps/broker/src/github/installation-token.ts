@@ -32,10 +32,14 @@ const record = (v: unknown): v is Record<string, unknown> => typeof v === 'objec
 function scopeEvidence(value: Record<string, unknown>): Evidence<unknown> {
   const unavailable = { status: 'unavailable', reason: 'invalid-provider-scope' } as const;
   if (value.repository_selection !== 'selected' || !Array.isArray(value.repositories) || !record(value.permissions)) return unavailable;
-  const repositories: { id: number }[] = [];
+  const repositories: { id: number; name?: string; ownerId?: number }[] = [];
   for (const repository of value.repositories) {
     if (!record(repository) || typeof repository.id !== 'number' || !Number.isSafeInteger(repository.id) || repository.id <= 0) return unavailable;
-    repositories.push({ id: repository.id });
+    repositories.push({ id: repository.id,
+      ...(typeof repository.name === 'string' ? { name: repository.name } : {}),
+      ...(record(repository.owner) && typeof repository.owner.id === 'number' && Number.isSafeInteger(repository.owner.id)
+        && repository.owner.id > 0 ? { ownerId: repository.owner.id } : {}),
+    });
   }
   const permissions: Record<string, 'read' | 'write'> = {};
   for (const [name, level] of Object.entries(value.permissions)) {

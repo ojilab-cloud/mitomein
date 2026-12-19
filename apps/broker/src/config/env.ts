@@ -1,5 +1,6 @@
 import type { BrokerDependencies } from '../app.js';
-import { unavailableGithubScopeResolver } from '../github/resolver.js';
+import { githubTargets } from './github-targets.js';
+import { createGithubScopeResolver, unavailableGithubScopeResolver } from '../github/resolver.js';
 import type { StoreDatabase } from '../store/index.js';
 import { validCliLoginLifetimes } from './cli-login.js';
 import { githubAppConfig } from './github.js';
@@ -37,15 +38,19 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
     cliSessionLifetimeSeconds: integer(env.CLI_SESSION_LIFETIME_SECONDS),
     workloadSessionLifetimeSeconds: integer(env.WORKLOAD_SESSION_LIFETIME_SECONDS) };
   const db = database(env.DB);
+  const app = githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY });
+  const targets = githubTargets(env.GITHUB_TARGETS);
+  const now = () => Math.floor(Date.now() / 1000);
   return {
     ...(db ? { database: db } : {}),
     ...(signature ? { signature } : {}),
     ...(validRequestLimits(limits) ? { limits } : {}),
     ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
     ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),
-    githubApp: githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY }),
-    resolveGithubScope: unavailableGithubScopeResolver,
+    githubApp: app,
+    ...(targets ? { githubTargets: targets } : {}),
+    resolveGithubScope: targets ? createGithubScopeResolver({ app, targets, fetch: globalThis.fetch, now }) : unavailableGithubScopeResolver,
     fetch: globalThis.fetch,
-    now: () => Math.floor(Date.now() / 1000),
+    now,
   };
 }

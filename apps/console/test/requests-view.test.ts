@@ -52,7 +52,8 @@ it.each([
 ])("shows GitHub identity and follows only the POST response URL: %j", async identity => {
   const { root } = dom();
   const authorizeUrl = "https://github.com/login/oauth/authorize?client_id=test&state=opaque";
-  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(identity)).mockResolvedValueOnce(Response.json({ authorizeUrl }));
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(identity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] })).mockResolvedValueOnce(Response.json({ authorizeUrl }));
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
   expect(transport).not.toHaveBeenCalled();
@@ -68,9 +69,9 @@ it.each([
   expect(navigate).not.toHaveBeenCalled();
   const link = root.find("連携");
   link.click(); link.click(); await settle();
-  expect(transport).toHaveBeenCalledTimes(2);
+  expect(transport).toHaveBeenCalledTimes(3);
   expect(transport).toHaveBeenNthCalledWith(1, "/v1/console/github", expect.objectContaining({ method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error" }));
-  expect(transport).toHaveBeenNthCalledWith(2, "/v1/console/github/link", expect.objectContaining({ method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json" } }));
+  expect(transport).toHaveBeenNthCalledWith(3, "/v1/console/github/link", expect.objectContaining({ method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json" } }));
   expect(navigate).toHaveBeenCalledExactlyOnceWith(authorizeUrl);
 });
 
@@ -78,8 +79,10 @@ it("shows GitHub fetch failure without response details, and refetches without P
   const { root } = dom();
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("private upstream message", { status: 503 }))
     .mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }))
     .mockRejectedValueOnce(new Error("private transport error"))
-    .mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }));
+    .mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }));
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
   root.find("GitHub").click(); await settle();
@@ -98,6 +101,7 @@ it("ignores retained GitHub buttons and late link responses after invalidation",
   const { root } = dom();
   let resolve!: (value: Response) => void;
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }))
     .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
   const navigate = vi.fn();
   const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate });
@@ -109,7 +113,7 @@ it("ignores retained GitHub buttons and late link responses after invalidation",
   resolve(Response.json({ authorizeUrl: "https://github.com/login/oauth/authorize?state=test" }));
   await settle(); link.click();
   expect(navigate).not.toHaveBeenCalled();
-  expect(transport).toHaveBeenCalledTimes(2);
+  expect(transport).toHaveBeenCalledTimes(3);
 });
 
 it("discards GitHub identity on expired sessions", async () => {
@@ -119,6 +123,113 @@ it("discards GitHub identity on expired sessions", async () => {
   root.find("GitHub").click(); await settle();
   expect(root.text).toContain("未ログイン");
   expect(() => root.find("連携")).toThrow();
+});
+
+const githubLinkedIdentity = { expectedUserId: 123, linked: { userId: 123, login: "octocat", linkedAt: 1700000000 } };
+const githubOrganization = { installationId: 77, accountId: 88, accountLogin: '<img src=x onerror="alert(1)">', suspended: false, removed: false, binding: null };
+const githubBinding = { id: "b".repeat(43), boundAt: 1700000000 };
+function organizationArticle(root: Node): Node {
+  const article = root.children.find(child => child.tagName === "article" && child.children[0]?.text === "組織");
+  if (!article) throw new Error("Missing organizations");
+  return article;
+}
+it.each([
+  { linked: true, suspended: false, removed: false, bound: false, canBind: true },
+  { linked: false, suspended: false, removed: false, bound: false, canBind: false },
+  { linked: true, suspended: true, removed: false, bound: false, canBind: false },
+  { linked: true, suspended: false, removed: true, bound: false, canBind: false },
+  { linked: true, suspended: false, removed: false, bound: true, canBind: false },
+  { linked: false, suspended: true, removed: true, bound: true, canBind: false },
+])("renders organization states and only eligible binding actions without explanations: %j", async state => {
+  const { root } = dom();
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(state.linked ? githubLinkedIdentity : { expectedUserId: 123, linked: null }))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...githubOrganization, suspended: state.suspended, removed: state.removed, binding: state.bound ? githubBinding : null }] }));
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
+  root.find("GitHub").click(); await settle();
+  const article = organizationArticle(root);
+  const expected = ["組織", githubOrganization.accountLogin, "組織 ID", "88", "Installation ID", "77"];
+  if (state.suspended) expected.push("停止");
+  if (state.removed) expected.push("削除済み");
+  if (state.bound) expected.push("連携済み", "解除");
+  if (state.canBind) expected.push("連携");
+  expect(article.text.split("\n").filter(Boolean)).toEqual(expected);
+  if (!state.canBind) expect(() => article.find("連携")).toThrow();
+  expect(() => article.find("インストール")).toThrow();
+});
+it("uses the installation URL rather than Setup URL query parameters", async () => {
+  const { root, document } = dom();
+  document.defaultView!.location.search = "?installation_id=999";
+  const installUrl = "https://github.com/apps/mitomein/installations/new";
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl, installations: [] }));
+  const navigate = vi.fn();
+  const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate });
+  await app.start(); root.find("GitHub").click(); await settle();
+  const install = root.find("インストール");
+  install.click(); install.click();
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(installUrl);
+  expect(transport).toHaveBeenCalledTimes(2);
+  app.invalidate(); install.click();
+  expect(navigate).toHaveBeenCalledTimes(1);
+});
+it.each(["bind", "unbind"] as const)("starts %s once and ignores late authorization after invalidation", async action => {
+  const { root } = dom();
+  let resolve!: (value: Response) => void;
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...githubOrganization, binding: action === "unbind" ? githubBinding : null }] }))
+    .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  const navigate = vi.fn();
+  const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate });
+  await app.start(); root.find("GitHub").click(); await settle();
+  const bind = organizationArticle(root).find(action === "bind" ? "連携" : "解除");
+  bind.click(); bind.click(); await settle();
+  expect(transport).toHaveBeenNthCalledWith(3, action === "bind" ? "/v1/console/github/bindings" : "/v1/console/github/bindings/unbind",
+    expect.objectContaining({ body: JSON.stringify(action === "bind" ? { installationId: 77 } : { bindingId: githubBinding.id }) }));
+  app.invalidate();
+  resolve(Response.json({ authorizeUrl: "https://github.com/login/oauth/authorize?state=opaque" }));
+  await settle(); bind.click();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(transport).toHaveBeenCalledTimes(3);
+});
+it("navigates to the binding authorization URL", async () => {
+  const { root } = dom();
+  const authorizeUrl = "https://github.com/login/oauth/authorize?state=binding";
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [githubOrganization] }))
+    .mockResolvedValueOnce(Response.json({ authorizeUrl }));
+  const navigate = vi.fn();
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
+  root.find("GitHub").click(); await settle(); organizationArticle(root).find("連携").click(); await settle();
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(authorizeUrl);
+});
+it("starts unbinding once and navigates to OAuth without locally treating the binding as removed", async () => {
+  const { root } = dom();
+  const authorizeUrl = "https://github.com/login/oauth/authorize?state=unbind";
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...githubOrganization, binding: githubBinding }] }))
+    .mockResolvedValueOnce(Response.json({ authorizeUrl }));
+  const navigate = vi.fn();
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
+  root.find("GitHub").click(); await settle();
+  const unbind = root.find("解除"); unbind.click(); unbind.click(); await settle();
+  expect(transport).toHaveBeenNthCalledWith(3, "/v1/console/github/bindings/unbind", expect.objectContaining({ body: JSON.stringify({ bindingId: githubBinding.id }) }));
+  expect(transport).toHaveBeenCalledTimes(3);
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(authorizeUrl);
+  expect(() => root.find("連携")).toThrow();
+  unbind.click(); expect(transport).toHaveBeenCalledTimes(3);
+});
+it.each(["bind", "unbind"] as const)("discards organizations on %s conflicts without automatic mutation retries", async action => {
+  const { root } = dom();
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...githubOrganization, binding: action === "unbind" ? githubBinding : null }] }))
+    .mockResolvedValueOnce(new Response("private upstream detail", { status: 409 }));
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
+  root.find("GitHub").click(); await settle();
+  organizationArticle(root).find(action === "bind" ? "連携" : "解除").click(); await settle();
+  expect(root.text).toContain("取得失敗");
+  expect(root.text).not.toContain(githubOrganization.accountLogin);
+  expect(root.text).not.toContain("private");
+  expect(transport).toHaveBeenCalledTimes(3);
 });
 
 it("separates verified authority, self reports, impacts and all three deadlines using text nodes", () => {

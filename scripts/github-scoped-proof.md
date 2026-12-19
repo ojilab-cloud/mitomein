@@ -13,6 +13,10 @@ root. The tests launch dummy gh and Git executables, including a real shell
 execution of the credential helper. They need no credentials or network.
 This standalone test is not part of the existing `pnpm run check` pipeline.
 
+For the Device Flow orchestrator that issues, checks and individually revokes
+Contents-read tokens, see [the live command guide](github-scoped-live.md).
+It invokes this harness as a child, treating push dry run as diagnostic for read-only scope.
+
 ## Live invocation, in a separately approved task
 
 Run `scripts/prove-github-scoped.mjs` with Node **inside** the command executed

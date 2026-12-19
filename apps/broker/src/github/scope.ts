@@ -20,6 +20,8 @@ const permissionPolicy = {
   organization_self_hosted_runners: ["organization", "mandatory"],
 } as const;
 
+export const maxGithubRepositories = 10;
+
 type Permission = keyof typeof permissionPolicy;
 export type PermissionLevel = "read" | "write";
 export type PermissionClassification = "preapproved" | "mandatory" | "unsupported";
@@ -86,7 +88,7 @@ export function prepareInstallationTokenRequest(scope: Evidence<ResolvedScope>):
   const value = scope.value;
   const levels = permissions(value.permissions);
   if (!validId(value.installationId) || !validId(value.organizationId)
-    || !Array.isArray(value.repositoryIds) || value.repositoryIds.length === 0 || value.repositoryIds.length > 10
+    || !Array.isArray(value.repositoryIds) || value.repositoryIds.length === 0 || value.repositoryIds.length > maxGithubRepositories
     || !value.repositoryIds.every(validId) || new Set(value.repositoryIds).size !== value.repositoryIds.length) {
     return reject("invalid-target");
   }

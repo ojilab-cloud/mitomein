@@ -21,7 +21,9 @@ export type HumanPrincipal = {
 };
 
 export type IdTokenFailureStage = 'verification-context' | 'verification-signature' |
-  'verification-identity' | 'verification-time';
+  'verification-iss' | 'verification-iss-google-bare' | 'verification-iss-google-https' |
+  'verification-sub' | 'verification-aud' | 'verification-azp' |
+  'verification-hd-missing' | 'verification-hd-mismatch' | 'verification-nonce' | 'verification-time';
 
 export class InvalidIdTokenError extends Error {
   override readonly name = "InvalidIdTokenError";
@@ -59,15 +61,28 @@ export async function verifyIdToken(
   const audience = claims["aud"];
   const validAudience = audience === trust.clientId ||
     (Array.isArray(audience) && audience.length === 1 && audience[0] === trust.clientId);
-  if (
-    claims["iss"] !== trust.issuer ||
-    !nonempty(claims["sub"]) ||
-    !validAudience ||
-    (Object.hasOwn(claims, "azp") && claims["azp"] !== trust.clientId) ||
-    claims["hd"] !== trust.hostedDomain ||
-    claims["nonce"] !== expectedNonce
-  ) {
-    throw new InvalidIdTokenError("ID token identity or login context does not match", 'verification-identity');
+  if (claims["iss"] !== trust.issuer) {
+    const stage = claims["iss"] === 'accounts.google.com' ? 'verification-iss-google-bare'
+      : claims["iss"] === 'https://accounts.google.com' ? 'verification-iss-google-https' : 'verification-iss';
+    throw new InvalidIdTokenError("ID token issuer does not match", stage);
+  }
+  if (!nonempty(claims["sub"])) {
+    throw new InvalidIdTokenError("ID token subject is invalid", 'verification-sub');
+  }
+  if (!validAudience) {
+    throw new InvalidIdTokenError("ID token audience does not match", 'verification-aud');
+  }
+  if (Object.hasOwn(claims, "azp") && claims["azp"] !== trust.clientId) {
+    throw new InvalidIdTokenError("ID token authorized party does not match", 'verification-azp');
+  }
+  if (!Object.hasOwn(claims, "hd")) {
+    throw new InvalidIdTokenError("ID token hosted domain is missing", 'verification-hd-missing');
+  }
+  if (claims["hd"] !== trust.hostedDomain) {
+    throw new InvalidIdTokenError("ID token hosted domain does not match", 'verification-hd-mismatch');
+  }
+  if (claims["nonce"] !== expectedNonce) {
+    throw new InvalidIdTokenError("ID token nonce does not match", 'verification-nonce');
   }
   const exp = claims["exp"];
   const iat = claims["iat"];

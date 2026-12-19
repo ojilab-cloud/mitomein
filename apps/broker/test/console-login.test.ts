@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { JwsSigningKey } from '@mitomein/jws';
 import { createFakeOp, createOpKey } from './support/fake-op.js';
 import { s256CodeChallenge } from '@mitomein/pkce';
@@ -23,7 +23,10 @@ const databases: DatabaseSync[] = [];
 beforeAll(async () => {
   ({ signingKey, publicJwk } = await createOpKey('ephemeral-op-key'));
 });
-afterEach(() => { for (const db of databases.splice(0)) db.close(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const db of databases.splice(0)) db.close();
+});
 
 function fixture(settings: ConsoleLoginConfig | undefined = config) {
   const db = migratedSqlite();
@@ -174,6 +177,61 @@ describe('Console login with an offline fake OP and real SQL', () => {
     }
   });
 
+  it.each([
+    ['unregistered subject', 'unknown'],
+    ['same email, different subject', 'different-subject'],
+    ['HTML-sensitive subject', '<img src="https://untrusted.example/" onerror=\'alert(1)\'>&'],
+  ])('shows only the verified identity for %s without registering or granting authority', async (_label, subject) => {
+    const f = fixture();
+    f.controls.claims = { sub: subject, email: 'same@workspace.example', name: 'not-for-display' };
+    const { state, binding } = await f.start();
+    const tables = f.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .all().map(row => row['name'] as string);
+    const counts = tables.map(table => count(f.db, table));
+    const changes = () => f.db.prepare('SELECT total_changes() AS n').get()!['n'] as number;
+    const before = changes();
+    const logs = ['log', 'info', 'warn', 'error', 'debug'] as const;
+    const spies = logs.map(method => vi.spyOn(console, method).mockImplementation(() => {}));
+    try {
+      const response = await f.callback(state, binding);
+      expect(response.status).toBe(403);
+      expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+      const csp = response.headers.get('Content-Security-Policy')!.split(';').map(value => value.trim());
+      expect(csp).toEqual(["default-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", 'sandbox']);
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(response.headers.get('X-Frame-Options')).toBe('DENY');
+      expect(response.headers.get('Location')).toBeNull();
+      expect(response.headers.getSetCookie()).toEqual([
+        `${CONSOLE_LOGIN_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
+      ]);
+      const body = await response.text();
+      expect(body).toContain('<h1>未登録</h1>');
+      expect(body).toContain(`<dt>iss</dt><dd>${issuer}</dd>`);
+      const escaped = subject === 'unknown' || subject === 'different-subject' ? subject
+        : '&lt;img src=&quot;https://untrusted.example/&quot; onerror=&#39;alert(1)&#39;&gt;&amp;';
+      expect(body).toContain(`<dt>sub</dt><dd>${escaped}</dd>`);
+      expect(body).not.toContain('<img');
+      const output = JSON.stringify({ body, headers: [...response.headers] });
+      for (const secret of [state, binding.split('=')[1]!, 'synthetic-code', f.token(), config.clientSecret,
+        'ignored-access-token', 'ignored-refresh-token', 'same@workspace.example', 'not-for-display']) {
+        expect(output).not.toContain(secret);
+      }
+      expect(tables.map(table => count(f.db, table))).toEqual(counts);
+      // The only DB write is the mandatory one-time consumption of the existing login.
+      expect(changes()).toBe(before + 1);
+      expect(f.db.prepare('SELECT consumed_at FROM oidc_logins').get()!['consumed_at']).toBe(now);
+      expect(count(f.db, 'human_sessions')).toBe(0);
+      const replay = await f.callback(state, binding);
+      expect(replay.status).toBe(401);
+      expect(await replay.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
+      expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
   it.each(['state', 'missing-binding', 'wrong-binding', 'expired', 'duplicate-binding', 'duplicate-state'])(
     'rejects %s without exchanging any code', async scenario => {
       const f = fixture();
@@ -204,19 +262,19 @@ describe('Console login with an offline fake OP and real SQL', () => {
   it.each([
     ['audience', { aud: 'other-client' }], ['domain', { hd: 'other.example' }],
     ['missing domain', { hd: null }], ['nonce', { nonce: 'another-login' }],
-    ['issuer', { iss: 'https://another-op.example' }], ['unregistered subject', { sub: 'unknown' }],
-    ['same email, different subject', { sub: 'different-subject', email: 'same@workspace.example' }],
+    ['issuer', { iss: 'https://another-op.example' }],
     ['expiry', { exp: now }], ['future issuance', { iat: now + 1 }],
   ])('rejects token with %s and permanently consumes login', async (_label, claims) => {
     const f = fixture();
-    f.controls.claims = claims as Record<string, unknown>;
+    f.controls.claims = { sub: 'unregistered', ...claims } as Record<string, unknown>;
     const { state, binding } = await f.start();
     const response = await f.callback(state, binding);
     expect(response.status).toBe(401);
     expect(count(f.db, 'human_sessions')).toBe(0);
     expect((await f.callback(state, binding)).status).toBe(401);
     expect(f.db.prepare('SELECT consumed_at FROM oidc_logins').get()!['consumed_at']).toBe(now);
-    expect(await response.text()).not.toContain('synthetic-code');
+    expect(response.headers.get('Content-Type')).toBe('application/problem+json');
+    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
   });
 
   it('rejects an actually absent hd claim', async () => {
@@ -229,6 +287,9 @@ describe('Console login with an offline fake OP and real SQL', () => {
   it.each(['token-error', 'invalid-json', 'no-keys', 'wrong-key', 'slow-op', 'duplicate-code', 'op-error', 'wrong-response-issuer'])(
     'fails closed for %s and never retries a consumed login', async scenario => {
       const f = fixture();
+      f.controls.claims = { sub: 'unregistered' };
+      const spies = (['log', 'info', 'warn', 'error', 'debug'] as const)
+        .map(method => vi.spyOn(console, method).mockImplementation(() => {}));
       if (scenario === 'token-error') f.controls.failToken = true;
       if (scenario === 'invalid-json') f.controls.invalidJson = true;
       if (scenario === 'no-keys') f.controls.keys = [];
@@ -237,9 +298,13 @@ describe('Console login with an offline fake OP and real SQL', () => {
       const { state, binding } = await f.start();
       const extra = scenario === 'duplicate-code' ? '&code=another-code' : scenario === 'op-error' ? '&error=access_denied'
         : scenario === 'wrong-response-issuer' ? '&iss=https://other.example' : '';
-      expect((await f.callback(state, binding, extra)).status).toBe(401);
+      const response = await f.callback(state, binding, extra);
+      expect(response.status).toBe(401);
+      expect(response.headers.get('Content-Type')).toBe('application/problem+json');
+      expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
       expect((await f.callback(state, binding)).status).toBe(401);
       expect(count(f.db, 'human_sessions')).toBe(0);
+      expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
     });
 
   it('returns 503 with no I/O if configuration is absent', async () => {

@@ -2,7 +2,7 @@ import { s256CodeChallenge } from '@mitomein/pkce';
 import { validConsoleLoginConfig, type ConsoleLoginConfig } from '../config/oidc.js';
 import { OidcClient, type OidcFetch } from '../oidc/client.js';
 import { ConsoleLoginStore, hashCredential } from '../store/login.js';
-import { verifyIdToken } from './oidc-rp.js';
+import { verifyIdToken, type HumanIdentity } from './oidc-rp.js';
 import {
   CONSOLE_LOGIN_COOKIE, CONSOLE_SESSION_COOKIE, checkConsoleMutation, credentialCookie, readConsoleSession,
 } from './console-guard.js';
@@ -80,12 +80,12 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
         const identity = await verifyIdToken(token, { ...ctx.config, keys: await ctx.client.keys(metadata) }, login.nonce, deps.now());
         failureStatus = 503;
         const humanId = await deps.store.findHuman(identity);
-        if (!humanId) return failed();
-        const sessionToken = randomCredential();
         const completedAt = deps.now();
         // Recheck the original login deadline after potentially slow OP I/O.
         if (!Number.isSafeInteger(completedAt) || completedAt < ctx.now || completedAt >= login.expiresAt ||
           !Number.isSafeInteger(completedAt + ctx.config.sessionLifetimeSeconds)) return failed();
+        if (!humanId) return unregistered(identity, clear);
+        const sessionToken = randomCredential();
         await deps.store.createSession({ id: crypto.randomUUID(), humanId,
           expiresAt: completedAt + ctx.config.sessionLifetimeSeconds }, await hashCredential(sessionToken));
         const headers = new Headers({ Location: '/', 'Set-Cookie': clear });
@@ -122,6 +122,23 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
       }
     },
   };
+}
+
+function unregistered(identity: HumanIdentity, clear: string): Response {
+  return response(403, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox",
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Set-Cookie': clear,
+  }, '<!doctype html><html lang="ja"><meta charset="utf-8"><title>未登録</title>' +
+    '<h1>未登録</h1><dl><dt>iss</dt><dd>' + escapeHtml(identity.issuer) +
+    '</dd><dt>sub</dt><dd>' + escapeHtml(identity.subject) + '</dd></dl></html>');
+}
+
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 function randomCredential(): string {

@@ -159,7 +159,7 @@ export async function createCliHttpsHarness() {
         github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } }, grantDurationSeconds: 240 }));
       return { path, home, runConfig, configPath, requestPath };
     }
-    async function command(scope, { command = 'run', session, decision, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker' } = {}) {
+    async function command(scope, { command = 'run', session, decision, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker', childArgv } = {}) {
       const runConfig = { ...scope.runConfig };
       changeConfig(runConfig);
       // A unique config permits parallel invocations in the same runtime store.
@@ -167,8 +167,8 @@ export async function createCliHttpsHarness() {
       writeFileSync(configPath, JSON.stringify(runConfig));
       const marker = join(scope.path, markerName);
       const args = [command, '--config', configPath, ...(session ? ['--session', session] : [])];
-      if (command === 'run') args.push('--request', scope.requestPath, '--', 'sh', '-c',
-        'test "$GH_TOKEN" = "$1" && : > "$2"', 'synthetic-child', token, marker);
+      if (command === 'run') args.push('--request', scope.requestPath, '--', ...(childArgv ?? ['sh', '-c',
+        'test "$GH_TOKEN" = "$1" && : > "$2"', 'synthetic-child', token, marker]));
       const child = spawn(executable, args, {
         env: { PATH: process.env.PATH, HOME: scope.home, ...(runtimeDir === null ? {} : { XDG_RUNTIME_DIR: runtimeDir }),
           XDG_CONFIG_HOME: scope.home, TMPDIR: scope.home },

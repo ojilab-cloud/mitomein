@@ -8,7 +8,7 @@ import { startWorkerd } from '../support/workerd.js';
 import { consoleConfig } from './worker.js';
 import { githubUserConfig, identityTime as now } from '../support/github-identity-config.js';
 
-it('runs OP login, identity, active-admin binding, signed request and token issuance offline in workerd/D1', async () => {
+it('runs OP login, identity, active-admin binding, issuance and post-unbind issuance rejection offline in workerd/D1', async () => {
   const origin = consoleConfig.consoleOrigin;
   const op = createFakeOp(consoleConfig, now, await createOpKey('binding-e2e'), [`${origin}/v1/console/callback`]);
   op.controls.metadata = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
@@ -103,6 +103,13 @@ it('runs OP login, identity, active-admin binding, signed request and token issu
     expect(await credential.text()).toContain(fake.token);
     expect((await complete('bindings/unbind', { bindingId: binding!.id })).status).toBe(302);
     expect(await db.prepare('SELECT unbound_by FROM github_installation_bindings').first()).toMatchObject({ unbound_by: 'human' });
+    const callsBeforeRetry = calls.length;
+    const issuanceCount = await db.prepare('SELECT count(*) AS n FROM issuances').first();
+    const deniedCredential = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'after-unbind' });
+    expect(deniedCredential.status).toBe(409);
+    expect(await deniedCredential.text()).not.toContain(fake.token);
+    expect(calls).toHaveLength(callsBeforeRetry);
+    expect(await db.prepare('SELECT count(*) AS n FROM issuances').first()).toEqual(issuanceCount);
     expect(calls.filter(call => call.startsWith('DELETE '))).toEqual(Array(3).fill(`DELETE https://api.github.com/applications/${githubUserConfig.clientId}/token`));
     const tables = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB '_cf_*'").all<{ name: string }>();
     const snapshot = JSON.stringify(await Promise.all(tables.results.map(row => db.prepare(`SELECT * FROM "${row.name}"`).all())));

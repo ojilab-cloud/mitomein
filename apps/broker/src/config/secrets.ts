@@ -1,6 +1,6 @@
 import type { ProductionEnvironment } from './env.js';
 
-const secretNames = ['OIDC_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_CLIENT_SECRET'] as const;
+const secretNames = ['OIDC_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_WEBHOOK_SECRET'] as const;
 
 /** Only Store bindings supply secrets, including while legacy Worker secrets remain deployed. */
 export async function withSecretValues(env: ProductionEnvironment): Promise<ProductionEnvironment> {

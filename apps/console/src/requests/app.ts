@@ -1,9 +1,13 @@
+import { createGithubApi, type GithubApi } from "../github/api.js";
+import { renderGithubIdentity } from "../github/view.js";
 import { ApiError, type ConsoleApi } from "./api.js";
 import { normalizeConfirmationCode, parseLocator, stateLabels, type CliLoginDecision } from "./model.js";
 import { append, button, element, renderCliLogin, renderDetail } from "./view.js";
 
-export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Promise<void>; invalidate(): void } {
+export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { githubApi?: GithubApi; navigate?: (url: string) => void } = {}): { start(): Promise<void>; invalidate(): void } {
   const document = root.ownerDocument;
+  const githubApi = options.githubApi ?? createGithubApi();
+  const navigate = options.navigate ?? ((url: string) => document.defaultView?.location.assign(url));
   let generation = 0;
   let locator: string | null = null;
   const returnKey = "mitomein.console.return-fragment";
@@ -38,8 +42,8 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
   }
   function navigation(): void {
     const nav = element(document, "nav");
-    nav.setAttribute("aria-label", "申請の表示");
-    append(nav, button(document, "承認待ち", () => void list("pending")), button(document, "判断の履歴", () => void list("resolved")), button(document, "ログアウト", () => void logout()));
+    nav.setAttribute("aria-label", "Console の表示");
+    append(nav, button(document, "承認待ち", () => void list("pending")), button(document, "判断の履歴", () => void list("resolved")), button(document, "GitHub", () => void github()), button(document, "ログアウト", () => void logout()));
     append(root, nav);
   }
   async function list(state: "pending" | "resolved", cursor?: string): Promise<void> {
@@ -168,6 +172,34 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi): { start(): Pro
         navigation();
       } else failure(error);
     }
+  }
+  function githubFailure(error: unknown): void {
+    if (error instanceof ApiError && error.status === 401) { login(); return; }
+    clear("取得失敗");
+    navigation();
+    append(root, button(document, "再取得", () => void github()));
+  }
+  async function github(): Promise<void> {
+    locator = null;
+    const token = clear("取得中…");
+    try {
+      const identity = await githubApi.identity();
+      if (token !== generation) return;
+      clear("");
+      navigation();
+      const article = renderGithubIdentity(document, identity);
+      append(root, article);
+      const displayedGeneration = generation;
+      let submitted = false;
+      append(article, button(document, "連携", () => {
+        if (submitted || displayedGeneration !== generation) return;
+        submitted = true;
+        const sending = clear("連携中…");
+        void githubApi.link().then(url => {
+          if (sending === generation) navigate(url);
+        }).catch(error => { if (sending === generation) githubFailure(error); });
+      }));
+    } catch (error) { if (token === generation) githubFailure(error); }
   }
   async function logout(): Promise<void> {
     locator = null;

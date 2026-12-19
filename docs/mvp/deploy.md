@@ -110,7 +110,7 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 
 ### GitHub の申請・発行設定も配布するモード
 
-`github-issuance` は `cli-pairing` の全設定に、次の 5 変数の同名 text バインディングと `GITHUB_APP_PRIVATE_KEY_STORE` の Secrets Store 宣言を加えます。5 変数は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
+`github-issuance` は `cli-pairing` の全設定に、次の 5 変数の同名 text バインディング、App 秘密鍵と Webhook Secret の Store 宣言、Queue producer・consumer を加えます。[Webhook 配布手順](github-webhook.md)に従い、承認済み Queue 名を `MITOMEIN_GITHUB_EVENTS_QUEUE` に渡します。5 変数と Queue 名は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
 
 | 追加の環境変数 | 用途 |
 | --- | --- |
@@ -120,11 +120,11 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 
 1. `pnpm run check` を成功させ、`cli-pairing` 用と上表の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode github-issuance` を実行します。
 2. `pnpm run check:deploy --mode github-issuance` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-issuance` を実行します。ローカル検査には合成値だけを使い、実秘密や Secrets ファイルは渡しません。
-3. 前節と同じ成果物を確認します。text vars は計 17 個、Secrets Store 宣言は `OIDC_CLIENT_SECRET_STORE` と `GITHUB_APP_PRIVATE_KEY_STORE` の 2 個で、`DB` と cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
+3. 前節と同じ成果物を確認します。text vars は計 17 個、Secrets Store 宣言は `OIDC_CLIENT_SECRET_STORE`、`GITHUB_APP_PRIVATE_KEY_STORE`、`GITHUB_WEBHOOK_SECRET_STORE` の 3 個で、`DB`、Queue producer・consumer、cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
 
 `GITHUB_TARGETS` はこのモードだけで取り込みます。対応表の変更は信頼の起点を変えるため、Human の判断と反映記録を必要とし、ビルド時に推測値や既定値を補いません。JSON の構造と対象の照合は Broker 側の責務です。
 
-両方の秘密の値はビルド環境から読みません。反映担当だけが第 3 節で Store へ両方を登録し、第 5 節の prebuilt deploy に `--mode github-issuance` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
+秘密の値はビルド環境から読みません。反映担当だけが第 3 節と Webhook 配布手順で Store へ登録し、第 5 節の prebuilt deploy に `--mode github-issuance` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 
 このモードは設定の宣言だけを追加し、GitHub App の作成・インストール、権限の変更、対象解決器の接続、委譲権限・Policy・承認の登録は行いません。実発行の開始には、それぞれの実装と Human が認めた設定・検証が別途必要です。モードを選んだことだけで実環境の完了条件を満たしたとは判定しません。
 
@@ -159,7 +159,7 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 - 同じ HTTPS オリジンの `/`、`/manifest.webmanifest`、`/healthz` に到達できること。healthz の 200 だけでは設定、DB、認証の正常性は分かりません。
 - Console の静的応答に CSP と残り三つの[配信ヘッダー](engineering.md#console-の配信ヘッダーの検査)が付き、意図しない公開経路がないこと。
 - 設定欠落時（CLI 用の 3 有効期間を含む）の 503、未認証・署名不正の拒否、解決失敗時の Decision failed と Grant 非作成を、それぞれの前提を揃えて区別すること。
-- D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除だけを行います。
+- D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除後、GitHub 設定があれば Installation の全件同期も行います。
 - [完了条件](acceptance.md)に沿い、実行環境、対象 SHA、クライアントの版、権限の前提、結果と未確認範囲を残すこと。秘密、Cookie、認証ヘッダー、トークン本体は記録しません。
 
 ## ロールバックと再適用

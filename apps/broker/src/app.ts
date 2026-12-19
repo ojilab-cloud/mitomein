@@ -1,6 +1,7 @@
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleGithubHandlers } from './http/console-github.js';
 import { GithubIdentityStore } from './store/github-identity.js';
+import { receiveGithubWebhook } from './github/webhook.js';
 import type { CliLoginLifetimes } from './config/cli-login.js';
 import { createCliLoginHandlers } from './http/cli-login.js';
 import { createConsoleCliLoginHandlers } from './http/console-cli-logins.js';
@@ -42,6 +43,8 @@ export interface BrokerDependencies {
   githubUser?: GithubUserConfig;
   resolveGithubScope?: GithubScopeResolver;
   githubTargets?: GithubTargets;
+  githubWebhookSecret?: unknown;
+  githubEvents?: unknown;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
   fetch?: OidcFetch;
   now?: () => number;
@@ -82,6 +85,8 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     { method: 'GET', pattern: '/v1/console/github', auth: 'cookie', handle: request => consoleGithub?.status(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/github/link', auth: 'cookie', handle: request => consoleGithub?.link(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github/callback', auth: 'public', handle: request => consoleGithub?.callback(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/github/webhook', auth: 'public', handle: request =>
+      receiveGithubWebhook(request, dependencies.githubWebhookSecret, dependencies.githubEvents) },
     { method: 'GET', pattern: '/healthz', auth: 'public', handle: () =>
       Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } }) },
     { method: 'POST', pattern: '/v1/cli-logins', auth: 'public', handle: request => cliLogin?.create(request) ?? problem(503) },

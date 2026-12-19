@@ -13,7 +13,7 @@ const cliVariables = [
 const issuanceVariables = [
   'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_CLIENT_ID', 'GITHUB_TARGETS',
 ];
-const requiredVariables = ['CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
+const requiredVariables = ['MITOMEIN_GITHUB_EVENTS_QUEUE', 'CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
 const config = (mode: string) => deploymentConfig({ mode, isPreview: false });
 
 beforeEach(() => {
@@ -27,12 +27,13 @@ describe('deployment modes', () => {
   it.each([
     ['console-login', consoleVariables, ['OIDC_CLIENT_SECRET']],
     ['cli-pairing', [...consoleVariables, ...cliVariables], ['OIDC_CLIENT_SECRET']],
-    ['github-issuance', [...consoleVariables, ...cliVariables, ...issuanceVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY']],
+    ['github-issuance', [...consoleVariables, ...cliVariables, ...issuanceVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET']],
   ] as const)('%s declares only its explicit bindings', (mode, variables, secrets) => {
     const result = config(mode);
     expect(result.accountId).toBe('synthetic-CLOUDFLARE_ACCOUNT_ID');
     expect(result.worker.env).toEqual({
       DB: bindings.d1({ id: 'synthetic-MITOMEIN_D1_ID' }),
+      ...(mode === 'github-issuance' ? { GITHUB_EVENTS: bindings.queue({ name: 'synthetic-MITOMEIN_GITHUB_EVENTS_QUEUE' }) } : {}),
       ...Object.fromEntries(variables.map((name) => [name, bindings.text(`synthetic-${name}`)])),
       ...Object.fromEntries(secrets.map((name) => [`${name}_STORE`, bindings.secretsStoreSecret({
         storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: `MITOMEIN_${name}`,
@@ -42,7 +43,8 @@ describe('deployment modes', () => {
     expect(serialized).not.toContain('must-not-be-copied');
     expect(serialized).not.toContain('"type":"secret"');
     expect(serialized.match(/"type":"secrets-store-secret"/g)).toHaveLength(secrets.length);
-    expect(result.worker.triggers).toEqual([triggers.scheduled({ schedule: '*/5 * * * *' })]);
+    expect(result.worker.triggers).toEqual([triggers.scheduled({ schedule: '*/5 * * * *' }),
+      ...(mode === 'github-issuance' ? [triggers.queue({ name: 'synthetic-MITOMEIN_GITHUB_EVENTS_QUEUE', maxBatchSize: 10, maxRetries: 5 })] : [])]);
     expect(result.worker.workersDev).toBe(false);
     expect(result.worker.previewUrls).toBe(false);
     expect(result.worker).not.toHaveProperty('domains');

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createGithubApi } from '../../console/src/github/api.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { createBroker } from '../src/app.js';
 import { GithubUserOAuth } from '../src/github/user-oauth.js';
@@ -141,6 +142,26 @@ it.each(['user-error', 'user-throw', 'invalid-id', 'exchange-error', 'exchange-r
     expect(f.calls.filter(c => c.method === 'DELETE')).toHaveLength(kind.startsWith('exchange-') || kind === 'wrong-token' || kind === 'oauth-error' ? 0 : 1);
     expect(await response.text()).not.toContain(token);
   });
+
+it('serves identity and link responses accepted by the actual Console API consumer', async () => {
+  const f = await fixture();
+  let binding: string | undefined;
+  const api = createGithubApi(async (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set('Cookie', f.sessionCookie);
+    if (init?.method === 'POST') headers.set('Origin', origin);
+    const response = await f.dispatch(String(input), { ...init, headers });
+    if (response.headers.has('set-cookie')) binding = response.headers.get('set-cookie')!.split(';')[0]!;
+    return response;
+  });
+  expect(await api.identity()).toEqual({ expectedUserId: 42, linked: null });
+  const authorizeUrl = new URL(await api.link());
+  expect((await f.callback(authorizeUrl.searchParams.get('state')!, binding)).status).toBe(302);
+  expect(await api.identity()).toEqual({ expectedUserId: 42,
+    linked: { userId: 42, login: 'person', linkedAt: now } });
+  // The public webhook remains a separate recognized route, unavailable without its own configuration.
+  expect((await f.dispatch('/v1/github/webhook', { method: 'POST' })).status).toBe(503);
+});
 
 it('enforces account and attempt immutability in SQL and cleans expired transient state', async () => {
   const f = await fixture(); const { state, binding } = await f.start();

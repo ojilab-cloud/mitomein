@@ -34,6 +34,14 @@ The Console handlers bind each attempt to its initiating Human session and a sep
 
 `console-github.test.ts` covers protocol rejection, replay, concurrency, session revocation, identity matching, individual revocation, transient-state cleanup and secret retention with real SQLite. `e2e/github-identity.test.ts` runs the real handlers with local workerd/D1 and intercepted OP/GitHub services, including an eight-callback race. These checks use synthetic values and do not establish live GitHub acceptance or token lifetime. Deployment mode and operator-facing setup are tracked separately.
 
+## Webhook-triggered installation detection
+
+`webhook.ts` verifies HMAC-SHA256 over at most 1 MiB of raw request bytes before interpreting JSON. Its public route only sends bounded metadata to `GITHUB_EVENTS`; it neither writes D1 nor creates bindings. Secrets come exclusively from `GITHUB_WEBHOOK_SECRET_STORE`. See the [deployment contract](../../../../docs/mvp/github-webhook.md) for responses and provisioning.
+
+`installation-events.ts` reads the current installation for each queue message with an App JWT and a fixed GitHub URL. The shared observation parser validates 200 responses, including matching the requested installation ID; 404 marks an existing observation removed. Each read has a 10-second deadline. Configuration, provider and storage failures retry only that message after 60 seconds. Successful persistence precedes ack. Invalid message versions or IDs are acknowledged without requests. Duplicate and reverse-order events never apply event deltas, and older reads cannot overwrite newer observations. The deployment allows five retries with no DLQ; scheduled detection recovers discarded or missing deliveries.
+
+`github-webhook.test.ts` checks the published GitHub HMAC vector, rejected requests, bounded bodies, queue send failures, duplicate/reverse-order events, stale reads, per-message retries and continued processing after failure. Its workerd test sends a signed webhook through a real local Queue consumer into migrated local D1 with synthetic Store secrets and intercepted GitHub responses.
+
 ## Deliberate fail-closed limits
 
 - `metadata`, `checks`, and `statuses` are explicit repository capabilities eligible for preapproval at read level only. Write requests are unsupported. Every request containing a repository permission must explicitly include `metadata: read`; missing metadata denies the entire request rather than being added by the Broker. Authority and Policy must cover it like every other capability.

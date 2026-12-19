@@ -5,10 +5,12 @@ import worker from '../src/index.js';
 it.each([undefined, null, 'text', {}, { get: 'not-callable' }, { get: () => 42 },
   { get: () => { throw new Error('synthetic failure'); } },
   { get: async () => { throw new Error('synthetic failure'); } }])('does not fall back for an invalid Store binding %j', async (binding) => {
-  const env = { OIDC_CLIENT_SECRET: 'legacy', GITHUB_APP_PRIVATE_KEY: 'legacy', OIDC_CLIENT_SECRET_STORE: binding };
+  const env = { OIDC_CLIENT_SECRET: 'legacy', GITHUB_APP_PRIVATE_KEY: 'legacy', GITHUB_WEBHOOK_SECRET: 'legacy',
+    OIDC_CLIENT_SECRET_STORE: binding, GITHUB_WEBHOOK_SECRET_STORE: binding };
   const resolved = await withSecretValues(env);
   expect(resolved).not.toHaveProperty('OIDC_CLIENT_SECRET');
   expect(resolved).not.toHaveProperty('GITHUB_APP_PRIVATE_KEY');
+  expect(resolved).not.toHaveProperty('GITHUB_WEBHOOK_SECRET');
   expect(env.OIDC_CLIENT_SECRET).toBe('legacy');
 });
 

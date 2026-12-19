@@ -1,0 +1,71 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bindings, triggers } from 'cf/config';
+import deploymentConfig from '../cloudflare.config.js';
+
+const consoleVariables = [
+  'PUBLIC_ORIGIN', 'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_HOSTED_DOMAIN',
+  'OIDC_ALGORITHMS', 'CONSOLE_SESSION_LIFETIME_SECONDS', 'CONSOLE_LOGIN_LIFETIME_SECONDS',
+];
+const cliVariables = [
+  'SIGNATURE_CLOCK_SKEW_SECONDS', 'SIGNATURE_MAX_VALIDITY_SECONDS',
+  'CLI_LOGIN_LIFETIME_SECONDS', 'CLI_SESSION_LIFETIME_SECONDS', 'WORKLOAD_SESSION_LIFETIME_SECONDS',
+];
+const issuanceVariables = [
+  'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_CLIENT_ID', 'GITHUB_TARGETS',
+];
+const requiredVariables = ['CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
+const config = (mode: string) => deploymentConfig({ mode, isPreview: false });
+
+beforeEach(() => {
+  for (const name of requiredVariables) vi.stubEnv(name, `synthetic-${name}`);
+  vi.stubEnv('OIDC_CLIENT_SECRET', 'must-not-be-copied');
+  vi.stubEnv('GITHUB_APP_PRIVATE_KEY', 'must-not-be-copied');
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('deployment modes', () => {
+  it.each([
+    ['console-login', consoleVariables, ['OIDC_CLIENT_SECRET']],
+    ['cli-pairing', [...consoleVariables, ...cliVariables], ['OIDC_CLIENT_SECRET']],
+    ['github-issuance', [...consoleVariables, ...cliVariables, ...issuanceVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY']],
+  ] as const)('%s declares only its explicit bindings', (mode, variables, secrets) => {
+    const result = config(mode);
+    expect(result.accountId).toBe('synthetic-CLOUDFLARE_ACCOUNT_ID');
+    expect(result.worker.env).toEqual({
+      DB: bindings.d1({ id: 'synthetic-MITOMEIN_D1_ID' }),
+      ...Object.fromEntries(variables.map((name) => [name, bindings.text(`synthetic-${name}`)])),
+      ...Object.fromEntries(secrets.map((name) => [name, bindings.secret()])),
+    });
+    expect(result.worker.triggers).toEqual([triggers.scheduled({ schedule: '*/5 * * * *' })]);
+    expect(result.worker.workersDev).toBe(false);
+    expect(result.worker.previewUrls).toBe(false);
+    expect(result.worker).not.toHaveProperty('domains');
+  });
+
+  it.each(['', 'other'])('keeps %s mode unbound even with environment values', (mode) => {
+    expect(config(mode)).not.toHaveProperty('accountId');
+    expect(config(mode).worker).not.toHaveProperty('env');
+  });
+
+  it.each(requiredVariables.flatMap((name) =>
+    [undefined, '', ' ', ' leading', 'trailing ', '\tvalue\n'].map((value) => ({ name, value })),
+  ))('rejects invalid github-issuance setting $name: $value', ({ name, value }) => {
+    vi.stubEnv(name, value);
+    expect(() => config('github-issuance')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
+  });
+
+  it('does not require secrets in the build environment', () => {
+    vi.stubEnv('OIDC_CLIENT_SECRET', undefined);
+    vi.stubEnv('GITHUB_APP_PRIVATE_KEY', undefined);
+    expect(config('github-issuance').worker.env).toMatchObject({
+      OIDC_CLIENT_SECRET: bindings.secret(), GITHUB_APP_PRIVATE_KEY: bindings.secret(),
+    });
+  });
+
+  it('ignores issuance settings in existing modes and CLI settings in console-login', () => {
+    for (const name of issuanceVariables) vi.stubEnv(name, undefined);
+    expect(() => config('cli-pairing')).not.toThrow();
+    for (const name of cliVariables) vi.stubEnv(name, undefined);
+    expect(() => config('console-login')).not.toThrow();
+  });
+});

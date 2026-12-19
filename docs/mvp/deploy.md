@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も、`github-issuance` モードはさらに申請・発行用 vars と GitHub App の Secret 宣言も読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決器も未接続のため、設定を揃えてデプロイしても実発行は開始できません。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -25,7 +25,7 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 反映担当は承認されたアカウントを選び、リポジトリのルートで `pnpm exec cf d1 create --name <承認された名前> --read-replication-mode disabled` を実行します。[保存層の設計](../design/storage.md#保存の責務)に従い、読み取りレプリカは使用しません。配置を指定する場合の `--jurisdiction` または `--primary-location-hint` は、対象環境の判断に従って指定します。配置を省略すると CLI が実行者に近い場所を選ぶため、省略の可否も先に確認します。
 
-返された UUID とアカウントの対応を確認します。Console ログインだけを配布する場合は、後述の `console-login` モードの `MITOMEIN_D1_ID` にその UUID を渡します。それ以外の構成は `apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。いずれも cf の `bindings.d1` の `id` に UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
+返された UUID とアカウントの対応を確認します。後述の `console-login`、`cli-pairing`、`github-issuance` モードでは、`MITOMEIN_D1_ID` にその UUID を渡します。それ以外の構成は `apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。いずれも cf の `bindings.d1` の `id` に UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
 
 `DB` が欠けた認証・申請経路は 503 になります。scheduled ハンドラーも DB 欠落時は保存処理を行わず失敗します。空の DB や不一致のスキーマによる SQL 例外を、設定欠落の 503 と同一視せず、次の適用が成功するまで公開しません。
 
@@ -100,11 +100,31 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 
 このモードは申請・発行用設定を取り込まず、有効な署名で認証した申請・発行経路も 503 のままです。CLI ペアリングには別途、適用済みスキーマと有効な本人・委譲権限が必要です。ビルドはそれらを作成・変更しません。反映担当は第 5 節の prebuilt deploy に `--mode cli-pairing` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 
+### GitHub の申請・発行設定も配布するモード
+
+`github-issuance` は `cli-pairing` の全設定に、次の 5 変数の同名 text バインディングと `GITHUB_APP_PRIVATE_KEY` の Secret 宣言を加えます。5 変数は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
+
+| 追加の環境変数 | 用途 |
+| --- | --- |
+| `APPROVAL_DURATION_SECONDS`、`MAX_GRANT_DURATION_SECONDS`、`PERMIT_MAX_ISSUANCES` | Human が決めた承認期間、Grant 期間の上限、Permit の発行上限 |
+| `GITHUB_APP_CLIENT_ID` | Human が選んだ GitHub App の Client ID |
+| `GITHUB_TARGETS` | 管理者が信頼の起点として定めた組織・installation・リポジトリの ID と名前の対応表（JSON） |
+
+1. `pnpm run check` を成功させ、`cli-pairing` 用と上表の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode github-issuance` を実行します。
+2. `pnpm run check:deploy --mode github-issuance` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-issuance` を実行します。ローカル検査には合成値だけを使い、実秘密や Secrets ファイルは渡しません。
+3. 前節と同じ成果物を確認します。text vars は計 17 個、Secret 宣言は `OIDC_CLIENT_SECRET` と `GITHUB_APP_PRIVATE_KEY` の 2 個で、`DB` と cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
+
+`GITHUB_TARGETS` はこのモードだけで取り込みます。対応表の変更は信頼の起点を変えるため、Human の判断と反映記録を必要とし、ビルド時に推測値や既定値を補いません。JSON の構造と対象の照合は Broker 側の責務です。
+
+両 Secret はビルド環境から読みません。反映担当だけが第 3 節の Secrets ファイルに両方の値を用意し、第 5 節の prebuilt deploy に `--mode github-issuance` を加えて渡します。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
+
+このモードは設定の宣言だけを追加し、GitHub App の作成・インストール、権限の変更、対象解決器の接続、委譲権限・Policy・承認の登録は行いません。実発行の開始には、それぞれの実装と Human が認めた設定・検証が別途必要です。モードを選んだことだけで実環境の完了条件を満たしたとは判定しません。
+
 ## 4. PUBLIC_ORIGIN と公開経路
 
 反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger または別の管理元が所有する Worker のカスタムドメインとして設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。CLI の送信先も同じオリジンです。
 
-`console-login` と `cli-pairing` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
+`console-login`、`cli-pairing`、`github-issuance` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
 
 `PUBLIC_ORIGIN` の変数だけでは DNS、証明書、Worker の経路は作られません。選んだ経路と対象ゾーンの権限、静的アセットと API の振り分け、Cookie・Origin の条件を確認します。HSTS はドメイン全体に影響するため、Human が判断するまで追加しません。
 

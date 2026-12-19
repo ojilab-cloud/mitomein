@@ -1,5 +1,5 @@
 import type { Evidence } from '../domain/policy.js';
-import { classifyPermission, type InstallationTokenRequest } from './scope.js';
+import { isSupportedPermissionLevel, type InstallationTokenRequest } from './scope.js';
 
 /** Explicit reveal is reserved for delivery serialization and the revocation request. */
 export class ProviderToken {
@@ -39,7 +39,7 @@ function scopeEvidence(value: Record<string, unknown>): Evidence<unknown> {
   }
   const permissions: Record<string, 'read' | 'write'> = {};
   for (const [name, level] of Object.entries(value.permissions)) {
-    if (classifyPermission(name) === 'unsupported' || (level !== 'read' && level !== 'write')) return unavailable;
+    if (!isSupportedPermissionLevel(name, level)) return unavailable;
     permissions[name] = level;
   }
   return { status: 'verified', value: { repository_selection: 'selected', repositories, permissions } };

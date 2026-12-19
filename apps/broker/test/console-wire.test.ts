@@ -19,7 +19,7 @@ const origin = 'https://broker.test';
 const token = 'a'.repeat(43);
 const scope = (count: number, permissions: ResolvedScope['permissions']): ResolvedScope => ({
   installationId: 1, organizationId: 2,
-  repositoryIds: Array.from({ length: count }, (_, i) => i + 1), permissions,
+  repositoryIds: Array.from({ length: count }, (_, i) => i + 1), permissions: { metadata: 'read', ...permissions },
 });
 
 /** Real producer, scope expansion, policy evaluation, persistence, Console handler and consumer. */
@@ -84,7 +84,7 @@ describe('producer-to-Console field contract', () => {
     const { create, api, transport } = await fixture(scope(count, { contents: 'write', workflows: 'write', issues: 'write' }));
     const result = await create();
     const detail = await api.detail(result.requestId);
-    expect(detail.content.capabilities).toHaveLength(count * 3);
+    expect(detail.content.capabilities).toHaveLength(count * 4);
     expect(detail.content.github.repositoryIds).toHaveLength(count);
     expect(detail.content.submission.github.repositoryIds).toHaveLength(count);
     expect(await hash(canonicalJson(detail.content))).toBe(result.contentHash);
@@ -95,15 +95,16 @@ describe('producer-to-Console field contract', () => {
     expect(parseRequest(await (await transport(`/v1/console/requests/${result.requestId}`)).json())).toEqual(detail);
     expect(parseList(await (await transport('/v1/console/requests?state=pending')).json()).requests).toEqual([detail]);
   });
-  const repositoryPermissions = ['contents', 'pull_requests', 'issues', 'actions', 'workflows', 'administration', 'secrets', 'repository_hooks'];
+  const repositoryPermissions = ['metadata', 'checks', 'statuses', 'contents', 'pull_requests', 'issues', 'actions', 'workflows', 'administration', 'secrets', 'repository_hooks'];
   const organizationPermissions = ['organization_administration', 'members', 'organization_secrets', 'organization_hooks', 'organization_self_hosted_runners'];
   it.each([...repositoryPermissions, ...organizationPermissions])('matches scope expansion and levels for %s', async name => {
-    for (const level of name === 'workflows' ? ['write'] as const : ['read', 'write'] as const) {
+    for (const level of name === 'workflows' ? ['write'] as const
+      : ['metadata', 'checks', 'statuses'].includes(name) ? ['read'] as const : ['read', 'write'] as const) {
       const { create, api, prepared } = await fixture(scope(2, { [name]: level }));
       const result = await create();
       const detail = await api.detail(result.requestId);
       expect(detail.content.capabilities).toEqual(prepared.capabilities);
-      expect(detail.content.capabilities).toHaveLength(repositoryPermissions.includes(name) ? 2 : 1);
+      expect(detail.content.capabilities).toHaveLength(name === 'metadata' ? 2 : repositoryPermissions.includes(name) ? 4 : 3);
       expect(await hash(canonicalJson(detail.content))).toBe(result.contentHash);
     }
   });

@@ -105,7 +105,7 @@ export async function createCliHttpsHarness() {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
     await db.prepare('INSERT INTO humans VALUES (?, ?, ?)').bind('human', config.issuer, 'stable-subject').run();
-    const capabilities = [{ resource: 'github:repository:3', operation: 'github:contents:write' }];
+    const capabilities = ['metadata:read', 'contents:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
     await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
       .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now() + 1000).run();
     await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
@@ -153,7 +153,7 @@ export async function createCliHttpsHarness() {
       const requestPath = join(path, 'request.json');
       writeFileSync(configPath, JSON.stringify(runConfig));
       writeFileSync(requestPath, JSON.stringify({ intent: 'offline HTTPS CLI', environment: 'offline',
-        github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' } }, grantDurationSeconds: 240 }));
+        github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } }, grantDurationSeconds: 240 }));
       return { path, home, runConfig, configPath, requestPath };
     }
     async function command(scope, { command = 'run', session, decision, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker' } = {}) {

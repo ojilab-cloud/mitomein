@@ -1,3 +1,6 @@
+import type { GithubUserConfig } from './config/github-user.js';
+import { createConsoleGithubHandlers } from './http/console-github.js';
+import { GithubIdentityStore } from './store/github-identity.js';
 import { receiveGithubWebhook } from './github/webhook.js';
 import type { CliLoginLifetimes } from './config/cli-login.js';
 import { createCliLoginHandlers } from './http/cli-login.js';
@@ -37,6 +40,7 @@ export interface BrokerDependencies {
   limits?: RequestLimits;
   consoleLogin?: ConsoleLoginConfig;
   cliLogin?: CliLoginLifetimes;
+  githubUser?: GithubUserConfig;
   resolveGithubScope?: GithubScopeResolver;
   githubTargets?: GithubTargets;
   githubWebhookSecret?: unknown;
@@ -72,7 +76,15 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
   const cliLogin = cliDependencies ? createCliLoginHandlers(cliDependencies) : undefined;
   const consoleCliLogin = cliDependencies && dependencies.database
     ? createConsoleCliLoginHandlers({ ...cliDependencies, humans: new ConsoleLoginStore(dependencies.database) }) : undefined;
+  const consoleGithub = dependencies.database ? createConsoleGithubHandlers({
+    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}),
+    ...(dependencies.githubUser ? { github: dependencies.githubUser } : {}),
+    store: new GithubIdentityStore(dependencies.database), humans: new ConsoleLoginStore(dependencies.database),
+    fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/github', auth: 'cookie', handle: request => consoleGithub?.status(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/github/link', auth: 'cookie', handle: request => consoleGithub?.link(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/github/callback', auth: 'public', handle: request => consoleGithub?.callback(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/github/webhook', auth: 'public', handle: request =>
       receiveGithubWebhook(request, dependencies.githubWebhookSecret, dependencies.githubEvents) },
     { method: 'GET', pattern: '/healthz', auth: 'public', handle: () =>

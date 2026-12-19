@@ -18,13 +18,21 @@ The issuance verifier must receive that exact Grant scope and a complete, truste
 
 ## Scheduled installation detection
 
-After bounded storage cleanup, the production scheduled handler loads the App key from its Secrets Store binding and lists `GET /app/installations?per_page=100&page=N` with App JWTs. Modes with neither an App client ID nor an App key Store binding skip detection without outbound requests. Partially configured or unavailable App credentials fail the scheduled invocation after cleanup; legacy Worker secrets are never used.
+After bounded storage cleanup, the production scheduled handler loads the App key from its Secrets Store binding and lists `GET /app/installations?per_page=100&page=N` with App JWTs. Modes without an App key Store binding skip detection without outbound requests, including identity-only configurations with a client ID and client secret. Partially configured or unavailable App credentials fail the scheduled invocation after cleanup; legacy Worker secrets are never used.
 
 `installation-sync.ts` buffers and validates every page before writing observations through `GitHubInstallationStore`. Full pages trigger another page even without Link; a next Link must identify the next GitHub page but is never used as the fetch destination. Each page has a 10-second deadline covering authentication, fetch and body reading. The listing is bounded to 1,000 pages; hitting that bound fails without writing. Redirects, failed requests, malformed observations, duplicate IDs, and timeouts also fail without changing the previous snapshot or marking missing rows removed.
 
 A successful listing updates current metadata, clears prior removal markers on observed IDs, and marks absent IDs removed. Conditional writes use the listing's start time rather than its completion time, so older listings cannot overwrite newer observations. A storage error fails the invocation; successfully written observations may remain, but removal marking runs only after every observation write succeeds. Detection never creates or removes Human bindings, creates installation tokens, or participates in authorization.
 
 `installation-sync.test.ts` exercises initial detection, pagination, disappearance and restoration, invalid or incomplete reads, secret-safe failures, and cleanup before configuration failure. Its local workerd test uses real local D1 migrations and a synthetic Secrets Store key to invoke the production scheduled handler with intercepted GitHub requests. `maintenance.test.ts` also exercises production scheduled cleanup without App configuration, records intercepted outbound request URLs, and asserts successful scheduled outcomes and an empty URL list. These are offline checks, not live GitHub or Cloudflare validation.
+
+## Console GitHub identity linking
+
+`user-oauth.ts` implements GitHub App web authorization with state and PKCE S256, code exchange, `GET /user`, and one individual-token revocation attempt. It requests no scope or offline access. Fixed destinations use manual redirects and 30-second timeouts; tokens, authorization codes, client secrets and provider errors are never persisted or logged. Only a 204 confirms revocation; other outcomes remain unknown without retry or grant deletion.
+
+The Console handlers bind each attempt to its initiating Human session and a separate Lax browser cookie. Callback atomically consumes the attempt and clears its verifier before exchanging the code, rechecks the saved session, and compares GitHub's immutable numeric user ID with the operator-owned expected ID. Missing or mismatched expected IDs produce a protected discovery page and rejection audit event. Matching IDs update identity observations only: linking never grants permissions or changes Installation Token issuance. Revocation remains best effort and unknown revocation does not invalidate an otherwise verified identity.
+
+`console-github.test.ts` covers protocol rejection, replay, concurrency, session revocation, identity matching, individual revocation, transient-state cleanup and secret retention with real SQLite. `e2e/github-identity.test.ts` runs the real handlers with local workerd/D1 and intercepted OP/GitHub services, including an eight-callback race. These checks use synthetic values and do not establish live GitHub acceptance or token lifetime. Deployment mode and operator-facing setup are tracked separately.
 
 ## Webhook-triggered installation detection
 

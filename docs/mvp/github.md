@@ -17,7 +17,17 @@ MVP では Organization にインストールした GitHub App を利用しま�
 
 Google Workspace の認証を必須にできるのは Mitomein 経由の委譲です。GitHub の Web UI、個人のトークン、SSH 鍵を使った直接アクセスには GitHub 側の設定が適用されます。
 
-## 二つの認証情報
+## 本人連携と組織連携
+
+Console の GitHub 本人連携は、Google Workspace で確認した Human と、管理者が登録した期待する GitHub user ID を対応付けます。Broker は GitHub App の Web 認可で取得した `/user` の不変 ID と照合し、一致した場合だけ連携済みにします。App のインストールは不要です。この連携だけで個人の GitHub 権限を委譲したとは扱いません。
+
+組織の連携と解除は、本人連携とは別の判断です。本人連携済みの Human が Console で操作し、その都度新しい GitHub OAuth 認可で本人 ID の一致と対象組織の active な admin membership を示します。解除も callback の成功前には確定しません。App の Members 権限は追加しません。取得した User Access Token は保存せず、各認可で個別失効を一度だけ試み、失効結果を判断の結果と別に記録します。
+
+新規インストールと既存 Installation は同じ一覧から連携します。検出は Webhook と定期同期に任せ、Setup URL の `installation_id` は使いません。検出しただけでは信頼の起点にならず、連携しても委譲権限・Policy・Grant は作られません。解除後は新規の申請・発行を止めますが、発行済みトークンは別途失効するか期限に達するまで残り得ます。
+
+本人連携だけの配布は `github-link`、組織連携・発行を含む配布は `github-issuance` を使います。[App 登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に Callback URL、秘密、期待 ID と実環境の確認手順をまとめています。本人連携は組織の連携・解除の操作者に必要であり、既に連携された組織への通常の権限申請者には必須にしません。
+
+## 発行用の二つの認証情報
 
 | 認証情報 | 用途 | 保持する主体 |
 | --- | --- | --- |

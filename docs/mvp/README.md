@@ -15,7 +15,7 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [Delegation Policy](../design/delegation-policy.md) | 事前承認の範囲、個別承認を求める条件、禁止事項、変更と失効 |
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |
 | [GitHub での委譲](github.md) | 管理者が定めた委譲範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
-| [GitHub App の登録と接続確認](github-app-registration.md) | ブラウザの入力値、最小権限、本人認可との区別、手動インストールと接続試験 |
+| [GitHub App の登録と接続確認](github-app-registration.md) | ブラウザの入力値、最小権限、本人連携と組織の OAuth 連携・解除、インストールと接続試験 |
 | [GitHub Webhook と Queue](github-webhook.md) | 検出用 Queue と秘密の配布、受信・再試行・欠落の回復、ローカル検査の範囲 |
 | [MVP の完了条件](acceptance.md) | 同じ作業中に事前承認、個別承認、拒否、再発行、失効を検証する方法 |
 | [導入効果の評価](../threat-model/evaluation.md) | 既存の認証経路、同じセッションから得られる権限、下流の処理を含めて影響範囲を比較する方法 |

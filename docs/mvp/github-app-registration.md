@@ -1,0 +1,100 @@
+# GitHub App の登録と接続確認
+
+[MVP](README.md) · [GitHub での委譲](github.md) · [配布設定](deploy.md) · [完了条件](acceptance.md)
+
+この手順は [Issue #26](https://github.com/ojilab-cloud/mitomein/issues/26) の登録準備用です。Human が所有者、公開範囲、権限、秘密の受領者と操作時期を認めてから、担当者がブラウザで登録します。この文書の追加では App の登録、秘密の生成・登録、インストール、配布、実通信を行っていません。
+
+## 現在の実装と本人認可の区別
+
+現在の [GitHub 連携](github.md)は App JWT と Installation Access Token を使い、開発者個人の GitHub 権限を上限にしません。一方、[Issue #27](https://github.com/ojilab-cloud/mitomein/issues/27) は本人・App・申請の範囲を超えない Scoped User Access Token の実測です。登録だけで本人の認可が成立したり、現在の Broker が本人権限を強制したりするわけではありません。#27 の結果と Human の判断前に発行方式を置き換えません。
+
+GitHub 用の本人認可 callback、インストール後の Setup URL、Webhook 受信経路は未実装・未配布です。Console の `/v1/console/callback` は Google Workspace 用であり、GitHub の Callback URL に流用しません。D1 の installation 保存層があっても、自動検出・組織との連携・本人認可が稼働しているとは扱いません。
+
+## 1. Human が登録前に決める項目
+
+| 判断 | 記入欄と条件 |
+| --- | --- |
+| App の所有者 | 〈管理する Organization〉。組織の owner または App 管理権限を持つ担当者が操作する |
+| 最初のインストール先 | 〈管理下のテスト用 Organization〉。所有者と同じかを確認する |
+| 公開範囲 | 〈Only on this account / Any account〉。下記の条件から選ぶ |
+| テスト対象 | 〈選択する private repository〉と〈選択外の比較用 private repository〉。秘密のない検証用データを使う |
+| 権限上限 | 〈検証する操作と必要な権限〉。最初は次節の読み取り構成を候補とし、追加は別途承認する |
+| 秘密と接続確認 | 〈鍵の生成・保管・失効の担当〉、〈Secrets Store の受領者〉、〈確認環境と実施時期〉 |
+
+[公開範囲の仕様](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private)では、`Only on this account` は所有アカウントにしかインストールできません。同一 Organization 内だけの試験ならこの範囲にできます。所有者と別のテスト組織や将来の複数組織へ同じ App を入れるには `Any account` が必要です。これは公開 App となる判断なので、将来の予定だけで自動的に選びません。Marketplace への掲載は不要です。
+
+公開 App を第三者がインストールしても Mitomein の許可にはなりません。組織ごとの明示的な連携判断と、管理者が認めた `GITHUB_TARGETS` が必要です。App の所有者、インストール先、Mitomein が信頼する組織を区別します。
+
+## 2. ブラウザの登録フォーム用テンプレート
+
+[公式の登録手順](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)に従い、所有 Organization の Settings → Developer settings → GitHub Apps → New GitHub App を開きます。以下の山括弧は未決の入力欄であり、そのまま登録する値ではありません。
+
+| フォームの項目 | 入力値・設定 |
+| --- | --- |
+| GitHub App name | 〈Human が選んだ識別名〉。GitHub 全体で一意、34 文字以内。試験用と分かる名前にする |
+| Description | `Mitomein の GitHub 権限委譲を検証するための App。` |
+| Homepage URL | `https://github.com/ojilab-cloud/mitomein`。公開リポジトリを使い、未配布の Console URL を稼働済みとして登録しない |
+| Callback URL | 空欄。GitHub の Web 本人認可はまだ開始しない |
+| Expire user authorization tokens | 表示される場合は有効のままにする。無期限化しない |
+| Request user authorization (OAuth) during installation | 無効。インストールと本人認可を分ける |
+| Enable Device Flow | 初期登録では無効。#27 で Device Flow の利用を Human が認めた場合だけ有効化する |
+| Setup URL | 空欄。インストール後の手動確認は第 4 節に従う |
+| Redirect on update | 無効 |
+| Webhook — Active | 無効。架空の Webhook URL は登録しない |
+| Webhook URL / Webhook secret | 空欄。Webhook 用の秘密もこの段階では生成しない |
+| Subscribe to events | 追加購読なし。Webhook 無効のためイベント受信を前提にしない |
+| Where can this GitHub App be installed? | 第 1 節で Human が選んだ値 |
+
+### 最初の接続確認に使う権限
+
+[権限の選び方](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)と [REST API の権限表](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)を照合します。登録権限は App 全体の上限であり、申請ごとに渡す権限ではありません。
+
+| 権限分類 | 初期候補 |
+| --- | --- |
+| Repository permissions — Metadata | Read-only（GitHub が必須とする基本情報） |
+| Repository permissions — Contents | Read-only。private repository のコード参照・Git HTTPS の読み取りを試す場合に限る |
+| その他の Repository permissions | No access |
+| Organization permissions | すべて No access |
+| Account permissions | すべて No access。本人認可のためだけにメールやプロフィールの追加権限を付けない |
+
+App JWT で installation を確認するだけなら Contents の権限は不要です。#27 の Git HTTPS・gh での参照試験を同じ App で行う場合は、Contents: Read-only を Human が認めてから選びます。Push 等の書き込み試験は追加承認まで行いません。
+
+[権限ごとの承認方針](permissions.md)に載っている全権限を一括で有効化しません。通常の Push・マージなら Contents、PR 操作なら Pull requests、Issue 操作なら Issues、既存 Workflow の実行なら Actions の必要レベルを個別に確認します。Checks・Commit statuses は読み取りのみです。Workflows の書き込み、Administration、Members、Secrets、Webhooks、Runner 管理は初期構成に含めません。必要になったら付随する操作も審査し、権限変更とインストール先の承認を行います。
+
+作成前に表の設定と実画面を照合し、Human の決定と異なる場合は中止します。`Create GitHub App` 後も編集画面で保存された設定を再確認します。
+
+## 3. #27 の本人認可へ進む条件
+
+[User Access Token の公式仕様](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)では、利用範囲は本人と App の両方が持つ権限・対象の共通部分です。インストールした組織管理者一人の認可で他の利用者全員を認可したとは扱いません。
+
+#27 の担当者は検証用クライアントと認可方式を Human に確認します。Device Flow を選ぶ場合は `Enable Device Flow` だけを変更し、本人が GitHub の確認画面で認可します。親となる User Access Token の取得だけなら、この方式では Callback URL と Client secret は不要です。Web フローを選ぶ場合は、認可応答を安全に処理する検証用クライアントを用意し、その実在する Callback URL と Client secret の保管先を承認してから登録します。Broker に存在しない URL は入力しません。
+
+Scoped User Access Token の発行は別の [Create a scoped access token API](https://docs.github.com/en/rest/apps/apps#create-a-scoped-access-token)です。非 scoped の親 User Access Token に加え、Client ID と Client secret による Basic 認証を必要とします。Device Flow を選んでも、この段階には Client secret が必要です。#27 の実施前に Human が秘密の受領者と保管先を認め、担当者が App 設定で生成します。現在の Broker の Store 名やバインディングへ流用せず、検証用の安全な保管方法を決めるまで発行を始めません。対象の組織 ID、リポジトリ ID の一覧、権限を明示し、応答と実操作の双方で制限を確認します。
+
+`Expire user authorization tokens` は有効に保ちます。通常の User Access Token は既定 8 時間、refresh token は 6 か月ですが、Scoped User Access Token の期限・更新・個別失効を同じものと推定せず、#27 で実測します。通常の発行における `repository_id` は、本人または App がアクセスできない対象を指定すると無視される仕様です。パラメーターの指定だけで対象制限が成立したと判断しません。
+
+検証では本人・App・申請のいずれかで許されない操作、選択外の private repository、同名再作成、権限剥奪、親トークン更新と個別失効を確認します。既存の Git credential helper、SSH 鍵、`gh auth login` の保存情報を参照しない環境を使います。この実測が済むまで、既存の認証の撤去や本番への方式採用には進みません。
+
+## 4. 手動インストールと接続確認
+
+以下は承認後に担当者が行う実環境の操作です。ブラウザ操作だけで完結する部分と、秘密を扱う接続試験を分けます。
+
+1. App 設定の Install App から承認済みのテスト組織を選びます。[インストールの公式手順](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)に従い、`Only select repositories` でテスト対象だけを指定します。`All repositories` は選びません。提示された権限と所有者を照合してインストールします。
+2. 組織の Installed GitHub Apps で選択リポジトリと権限を再確認します。Setup URL による完了通知はありません。管理者が組織 ID・正式な組織名・installation ID・リポジトリ ID と正式名を別のアクセス制限された作業記録に控えます。名前から ID を推測しません。
+3. 秘密の受領者の承認後、App 設定で秘密鍵を生成します。[配布手順の Secrets 節](deploy.md#3-vars-と-secrets-の準備)に従い、制限された一時領域で PKCS#1 から PKCS#8 PEM に変換し、`MITOMEIN_GITHUB_APP_PRIVATE_KEY` として Secrets Store に登録します。Broker は RSA 2048 ビット以上を要求します。鍵のダウンロード、変換前後のファイル、不要鍵の削除は担当者が管理します。
+4. App の Client ID を `GITHUB_APP_CLIENT_ID` に対応付けます。App ID・Client secret・installation ID と取り違えません。現在の Broker には GitHub の Client secret バインディングはなく、App JWT のためには生成しません。
+5. [App JWT の公式仕様](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)に従った認証で、[installation 一覧](https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app)と `GET /repos/{owner}/{repo}/installation` の応答を確認します。期待する組織の ID・種別 Organization、installation ID、停止状態、権限と選択範囲を照合します。既存 Broker と同じ JWT ヘッダー・時刻条件でも GitHub が受理するかを別途確かめ、互換性を未検証のまま完了にしません。
+6. 選択外の private repository にも installation 確認を行い、アクセス可能な対象として受理しないことを確認します。認証エラー、リダイレクト、不一致、通信失敗を成功扱いせず、追加トークンの発行や個人資格情報へのフォールバックで回避しません。
+7. 確認結果を基に、Human が [GITHUB_TARGETS の対応表](deploy.md#3-vars-と-secrets-の準備)を承認します。インストールを検出しただけで組織との連携や委譲を許可しません。現在の発行方式の配布を行う場合も、[配布手順](deploy.md)の入口・設定・失効担当の承認を別途満たします。
+
+App JWT を使った確認では Installation Access Token の発行は不要です。発行・引き渡し・失効の確認へ進む場合は、別に承認された範囲でトークンを発行し、実効権限、対象 ID と名前、期限を照合します。#26 の接続確認と、#27 の本人権限の検証結果を混同しません。
+
+## 5. Webhook がない間の変更対応と記録
+
+Webhook が無効な間、アンインストール、停止、リポジトリ選択・権限の変更、本人認可の取り消しを受信済みとは扱いません。現在の Broker は申請時・発行時に installation を再確認しますが、名前と ID の対応は管理者の対応表を信頼し、発行応答でも照合します。イベントによる同期や Scoped User Access Token の失効保証を提供するものではありません。
+
+変更を行った管理者は、利用を止める必要がある範囲を判断し、担当者がインストール設定と対応表を手動で照合・更新します。改名・移管・再インストール後に古い ID を使い続けません。既存の発行済みトークンの失効結果は新規発行の停止と別に確認します。将来 Webhook を有効にする際は、受信経路、署名検証、秘密の保管、再送と重複処理を実装・配布してから URL・secret・購読を設定します。
+
+作業記録には実行環境、対象コミット、担当、Human が認めた設定、確認項目ごとの成功・拒否・未確認、後片付けと残課題を残します。環境固有の App 名・URL・各 ID・組織名・リポジトリ名を含む記録はアクセス制限先に保存し、公開 Issue・PR・Git には一般化した結果だけを書きます。秘密鍵、JWT、Client secret、認可コード、User/Installation/refresh token、Cookie、認証ヘッダー本体は、記録やスクリーンショットにも残しません。
+
+この手順で対応する受け入れ条件は、[完了条件](acceptance.md)の「管理者の対応表にない対象から発行しない」「委譲していないリポジトリと権限を拒否する」「秘密情報を記録しない」です。文書と設定の検査だけでは実環境の条件を達成したことにしません。

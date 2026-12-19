@@ -1,6 +1,6 @@
 # GitHub での委譲
 
-[MVP](README.md) · [権限ごとの承認方針](permissions.md) · [Credential の管理](../design/credentials.md) · [完了条件](acceptance.md)
+[MVP](README.md) · [App の登録手順](github-app-registration.md) · [権限ごとの承認方針](permissions.md) · [Credential の管理](../design/credentials.md) · [完了条件](acceptance.md)
 
 MVP では Organization にインストールした GitHub App を利用します。[GitHub が認証する操作主体](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)は App の Bot です。Mitomein は、実行した Workload、セッションを開始した人、申請ごとの委譲の根拠を記録します。
 

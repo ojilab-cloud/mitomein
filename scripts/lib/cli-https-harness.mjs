@@ -96,7 +96,7 @@ export async function createCliHttpsHarness() {
           const body = await request.json();
           assert.deepEqual(body.repository_ids, [3]);
           return RuntimeResponse.json({ token, expires_at: new Date((now() + 3600) * 1000).toISOString().replace('.000Z', 'Z'),
-            repository_selection: 'selected', repositories: [{ id: 3 }], permissions: body.permissions }, { status: 201 });
+            repository_selection: 'selected', repositories: [{ id: 3, name: 'repo-3', owner: { id: 2 } }], permissions: body.permissions }, { status: 201 });
         }
         outbound.push(request.url);
         throw new Error('External communication forbidden');

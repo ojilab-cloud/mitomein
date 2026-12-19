@@ -18,11 +18,11 @@ CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル
 
 ## Broker の本番設定
 
-設定の一覧、Human が決める事項、D1 の作成とマイグレーション、Secrets、公開経路、cron、反映と復旧時の注意は [Broker の本番設定とデプロイ手順](deploy.md)にまとめています。設定欠落は対応経路で 503、未接続の GitHub 解決器による評価は Decision failed となり、Grant を作りません。
+設定の一覧、Human が決める事項、D1 の作成とマイグレーション、Secrets、公開経路、cron、反映と復旧時の注意は [Broker の本番設定とデプロイ手順](deploy.md)にまとめています。設定欠落は対応経路で 503、GitHub App 設定または管理者の対応表が利用不可の場合、対象解決による評価は Decision failed となり、Grant を作りません。
 
 ## Credential 経路のオフライン検査
 
-`GET /v1/grants/:id`、`POST /v1/grants/:id/credentials`、`POST /v1/issuances/:id/revocation` は申請元の署名付きセッションに限定します。取得には acquisitionId を指定し、同じ ID の再送にはトークンを返しません。GitHub 設定と信頼できる時刻の欠落は claim 前に 503、実効権限の再確認失敗は 409 です。本番の解決器は未接続のままで、設定だけを追加しても実発行を開始しません。
+`GET /v1/grants/:id`、`POST /v1/grants/:id/credentials`、`POST /v1/issuances/:id/revocation` は申請元の署名付きセッションに限定します。取得には acquisitionId を指定し、同じ ID の再送にはトークンを返しません。GitHub 設定と信頼できる時刻の欠落は claim 前に 503、実効権限の再確認失敗は 409 です。本番の解決器は有効な App 設定と `GITHUB_TARGETS` で接続されます。申請時・発行時の JWT GET と発行応答の名前・所有者 ID の照合はオフライン検査の対象であり、実 GitHub との互換性は別途確認します。
 
 `pnpm exec vitest run apps/broker/test/credentials.test.ts apps/broker/test/app.test.ts` は、生成した RSA 鍵で JWT を検証する偽 GitHub と node:sqlite を使います。同じ acquisitionId の並行 8 件で発行が一回となること、個別承認の二回目拒否、結果不明からの再発行拒否、範囲・期限の不一致と根拠取り消し時の保留・失効、受領者の報告と Broker 確認の区別を検査します。トークンを返すのは引き渡しを確定した 201 本文だけです。
 

@@ -1,5 +1,6 @@
 import { createBroker } from '../../src/app.js';
 import { productionDependencies } from '../../src/config/env.js';
+import { githubTargets } from '../../src/config/github-targets.js';
 import { githubAppConfig } from '../../src/config/github.js';
 import type { ConsoleLoginConfig } from '../../src/config/oidc.js';
 import type { Evidence } from '../../src/domain/policy.js';
@@ -42,6 +43,8 @@ export default {
       cliLogin: { loginLifetimeSeconds: 120, cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000 },
       limits: { approvalDurationSeconds: 120, maxGrantDurationSeconds: 300, permitMaxIssuances: 3 },
       consoleLogin: config, fetch: globalThis.fetch,
+      githubTargets: githubTargets(JSON.stringify([{ organizationId: 2, organizationLogin: 'org', installationId: 1,
+        repositories: [{ id: 3, name: 'repo-3' }] }]))!,
       githubApp: githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY }),
       resolveGithubScope: async input => (await (await env.GITHUB.fetch(new Request('https://github.test/resolve', {
         method: 'POST', body: JSON.stringify(input),

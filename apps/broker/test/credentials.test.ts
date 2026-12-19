@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { githubTargets } from '../src/config/github-targets.js';
 import { githubAppConfig } from '../src/config/github.js';
 import { createCredentialHandlers } from '../src/http/credentials.js';
 import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
@@ -14,7 +15,7 @@ const other = { ...caller, workloadSessionId: 'ws2', humanSessionId: 'cli2' };
 const now = 100;
 const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read' as const, contents: 'write' as const } };
 const post = (value: unknown = { acquisitionId: 'acquire' }) => new Request('https://broker.test', { method: 'POST', body: JSON.stringify(value) });
-type Mode = 'normal' | 'extra-permission' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
+type Mode = 'normal' | 'name' | 'owner' | 'missing-name' | 'extra-permission' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
 async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: boolean; approval?: boolean; revoke?: boolean; storageOutage?: boolean;
   resolve?: 'unavailable' | 'changed' | 'throws'; revocation?: number } = {}) {
   const db = migratedSqlite();
@@ -56,6 +57,9 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     if (mode === '5xx') return new Response(fake.token, { status: 503 });
     if (mode === 'broken') return new Response('{', { status: 201 });
     const body = await response.json() as Record<string, unknown>;
+    if (mode === 'name') body.repositories = [{ id: 3, name: 'other', owner: { id: 2 } }];
+    if (mode === 'owner') body.repositories = [{ id: 3, name: 'repo-3', owner: { id: 4 } }];
+    if (mode === 'missing-name') body.repositories = [{ id: 3, owner: { id: 2 } }];
     if (mode === 'extra-permission') body.permissions = { ...github.permissions, checks: 'read' };
     if (mode === 'repositories') body.repositories = [{ id: 4 }];
     if (mode === 'past' || mode === 'long') body.expires_at = new Date((now + (mode === 'past' ? 0 : 3661)) * 1000).toISOString().replace('.000Z', 'Z');
@@ -63,6 +67,8 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
   };
   const app = options.missing ? undefined : githubAppConfig({ clientId: 'synthetic-client', privateKeyPem: options.invalid ? '-----BEGIN RSA PRIVATE KEY-----\ninvalid' : fake.pem });
   const handlers = createCredentialHandlers({ database: adapter, now: () => clock, fetch,
+    githubTargets: githubTargets(JSON.stringify([{ organizationId: 2, organizationLogin: 'org', installationId: 1,
+      repositories: [{ id: 3, name: 'repo-3' }] }]))!,
     ...(app ? { githubApp: app } : {}), resolveGithubScope: async input => {
       if (options.resolve === 'throws') throw new Error(fake.token);
       if (options.resolve === 'unavailable') return { status: 'unavailable', reason: 'test' };
@@ -147,14 +153,14 @@ describe('offline credential issuance, delivery and revocation', () => {
       expect((await f.status())?.claimCount).toBe(2);
     }
   });
-  it.each(['extra-permission', 'repositories', 'past', 'long'] as const)('withholds %s and revokes exactly once', async mode => {
+  it.each(['name', 'owner', 'missing-name', 'extra-permission', 'repositories', 'past', 'long'] as const)('withholds %s and revokes exactly once', async mode => {
     const f = await fixture({ mode });
     const response = await f.acquire();
     expect(response.status).toBe(409);
     expect(await response.text()).not.toContain(f.fake.token);
     expect(f.fake.calls.map(c => c.method)).toEqual(['POST', 'DELETE']);
     expect((await f.status())?.issuances[0]).toMatchObject({ state: 'issued',
-      withheldReason: mode === 'extra-permission' || mode === 'repositories' ? 'scope-mismatch' : 'expiry-out-of-range',
+      withheldReason: mode !== 'past' && mode !== 'long' ? 'scope-mismatch' : 'expiry-out-of-range',
       revocation: { state: 'confirmed', actor: 'broker' } });
     expect((await f.acquire()).status).toBe(409);
     expect(f.fake.calls).toHaveLength(2);

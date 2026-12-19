@@ -64,7 +64,7 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
       let stage: CallbackStage = 'request';
       const failed = (status = 401) => problem(status, {
         'Set-Cookie': clear, 'X-Mitomein-Login-Stage': stage,
-      });
+      }, status === 401 ? stage : undefined);
       let failureStatus = 503;
       try {
         const params = new URL(request.url).searchParams;
@@ -177,9 +177,10 @@ function response(status: number, headers?: HeadersInit, body: string | null = n
   return new Response(body, { status, headers: safeHeaders });
 }
 
-function problem(status: number, headers?: HeadersInit): Response {
+function problem(status: number, headers?: HeadersInit, code?: CallbackStage): Response {
   const safeHeaders = new Headers(headers);
   safeHeaders.set('Content-Type', 'application/problem+json');
   return response(status, safeHeaders, JSON.stringify({ type: 'about:blank', status,
+    ...(code ? { code } : {}),
     title: ({ 401: 'Authentication failed', 403: 'Forbidden', 405: 'Method not allowed', 503: 'Service unavailable' })[status] }));
 }

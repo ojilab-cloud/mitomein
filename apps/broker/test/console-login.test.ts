@@ -115,7 +115,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
       .toEqual([`${config.consoleOrigin}/v1/console/callback`]);
   });
 
-  it('uses only openid, S256 and a domain hint; hashes state and browser binding', async () => {
+  it('uses only openid for other issuers, S256 and a domain hint; hashes state and browser binding', async () => {
     const f = fixture();
     const { response, location, binding, state } = await f.start();
     expect(location.origin).toBe(issuer);
@@ -133,8 +133,21 @@ describe('Console login with an offline fake OP and real SQL', () => {
     expect(count(f.db, 'human_sessions')).toBe(0);
   });
 
+  it.each([
+    ['https://accounts.google.com', 'openid'],
+    ['https://accounts.google.com/', 'openid'],
+    ['https://accounts.google.com.evil.example', 'openid'],
+  ])('requests the exact scope for issuer %s', async (googleIssuer, scope) => {
+    const f = fixture({ ...config, issuer: googleIssuer });
+    const metadata = await new OidcClient(config, f.fetcher).discover();
+    vi.spyOn(OidcClient.prototype, 'discover').mockResolvedValue({ ...metadata, issuer: googleIssuer });
+    const { location } = await f.start();
+    expect(location.searchParams.getAll('scope')).toEqual([scope]);
+  });
+
   it('creates only a Console session, returns no OP tokens and leaves other authority untouched', async () => {
     const f = fixture();
+    f.controls.claims = { email: 'not-stored@workspace.example', email_verified: false };
     const { state, binding } = await f.start();
     const response = await f.callback(state, binding);
     expect(response.status).toBe(302);
@@ -160,7 +173,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
     expect(count(f.db, 'humans')).toBe(1);
     const dump = JSON.stringify(['oidc_logins', 'human_sessions'].flatMap(table => f.db.prepare(`SELECT * FROM ${table}`).all()));
     for (const secret of [token, binding.split('=')[1]!, state, 'synthetic-code', f.token(),
-      config.clientSecret, 'ignored-access-token', 'ignored-refresh-token']) {
+      config.clientSecret, 'ignored-access-token', 'ignored-refresh-token', 'not-stored@workspace.example']) {
       expect(dump).not.toContain(secret);
       expect(response.headers.get('Location')).not.toContain(secret);
     }
@@ -226,7 +239,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
       expect(count(f.db, 'human_sessions')).toBe(0);
       const replay = await f.callback(state, binding);
       expect(replay.status).toBe(401);
-      expect(await replay.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
+      expect(await replay.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed', code: 'state' });
       expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
     } finally {
       for (const spy of spies) spy.mockRestore();
@@ -275,7 +288,8 @@ describe('Console login with an offline fake OP and real SQL', () => {
     expect((await f.callback(state, binding)).status).toBe(401);
     expect(f.db.prepare('SELECT consumed_at FROM oidc_logins').get()!['consumed_at']).toBe(now);
     expect(response.headers.get('Content-Type')).toBe('application/problem+json');
-    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
+    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed',
+      code: response.headers.get('X-Mitomein-Login-Stage') });
   });
 
   it('rejects an actually absent hd claim', async () => {
@@ -302,7 +316,8 @@ describe('Console login with an offline fake OP and real SQL', () => {
       const response = await f.callback(state, binding, extra);
       expect(response.status).toBe(401);
       expect(response.headers.get('Content-Type')).toBe('application/problem+json');
-      expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
+      expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed',
+        code: response.headers.get('X-Mitomein-Login-Stage') });
       expect((await f.callback(state, binding)).status).toBe(401);
       expect(count(f.db, 'human_sessions')).toBe(0);
       expect(spies.flatMap(spy => spy.mock.calls)).toEqual([]);
@@ -329,6 +344,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(response.headers.get('Set-Cookie')).toContain('Max-Age=0');
     expect(await response.json()).toEqual({ type: 'about:blank', status,
+      ...(status === 401 ? { code: stage } : {}),
       title: status === 401 ? 'Authentication failed' : 'Service unavailable' });
     const headers = JSON.stringify([...response.headers]);
     for (const secret of [sensitive, state, binding.split('=')[1]!, config.clientSecret, f.token()].filter(Boolean)) {
@@ -341,7 +357,16 @@ describe('Console login with an offline fake OP and real SQL', () => {
   });
 
   it.each([
-    ['verification-identity', { nonce: 'incorrect' }],
+    ['verification-iss', { iss: 'https://wrong-issuer.example' }],
+    ['verification-iss-google-bare', { iss: 'accounts.google.com' }],
+    ['verification-iss-google-https', { iss: 'https://accounts.google.com' }],
+    ['verification-sub', { sub: '' }],
+    ['verification-aud', { aud: 'wrong-client' }],
+    ['verification-azp', { azp: 'wrong-client' }],
+    ['verification-hd-missing', { hd: undefined }],
+    ['verification-hd-mismatch', { hd: 'other.example' }],
+    ['verification-hd-mismatch', { hd: null }],
+    ['verification-nonce', { nonce: 'incorrect' }],
     ['verification-time', { exp: now }],
     ['verification-signature', null],
     ['deadline', null],
@@ -357,7 +382,7 @@ describe('Console login with an offline fake OP and real SQL', () => {
       stage === 'response' ? '&error=private-provider-error' : '');
     expect(response.status).toBe(401);
     expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
-    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed' });
+    expect(await response.json()).toEqual({ type: 'about:blank', status: 401, title: 'Authentication failed', code: stage });
     expect(count(f.db, 'human_sessions')).toBe(0);
   });
 

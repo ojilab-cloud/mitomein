@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import production from '../src/index.js';
+import { OidcClient } from '../src/oidc/client.js';
 import { createBroker } from '../src/app.js';
 import { productionDependencies, type ProductionEnvironment } from '../src/config/env.js';
 import { BrokerStore, type StoreDatabase } from '../src/store/index.js';
 import { canonicalJson, hash, type RequestContent } from '../src/domain/request-content.js';
-import { hashCredential } from '../src/store/login.js';
+import { ConsoleLoginStore, hashCredential } from '../src/store/login.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 import { createSigner } from './support/signer.js';
 import { parseList, parseRequest } from '../../console/src/requests/model.js';
@@ -65,8 +67,38 @@ describe('Composed production boundary', () => {
     expect(callback.status).toBe(401);
     expect(callback.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(callback.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(await callback.json()).toEqual({ status: 401, title: 'Unauthorized' });
+    expect(await callback.json()).toEqual({ status: 401, title: 'Unauthorized', code: 'request' });
   });
+
+  it.each(['request', 'state', 'response', 'discovery'] as const)(
+    'preserves only the fixed %s diagnostic through the production fetch entry', async stage => {
+      const database = migratedSqlite();
+      const secret = 'private-provider-error-token';
+      const discovery = vi.spyOn(OidcClient.prototype, 'discover').mockRejectedValue(new Error(secret));
+      try {
+        const adapter = sqliteAdapter(database);
+        const state = 's'.repeat(43), binding = 'b'.repeat(43);
+        if (stage === 'response' || stage === 'discovery') {
+          await new ConsoleLoginStore(adapter).begin({ stateHash: await hashCredential(state),
+            browserBindingHash: await hashCredential(binding), nonce: secret, codeVerifier: secret,
+            expiresAt: Math.floor(Date.now() / 1000) + 300 });
+        }
+        const query = new URLSearchParams({ state, code: secret,
+          ...(stage === 'response' ? { error: secret } : {}) });
+        const response = await production.fetch(request('GET', `/v1/console/callback?${query}`,
+          stage === 'request' ? undefined : { Cookie: `__Host-mitomein-login=${binding}` }),
+        { ...configured, DB: adapter });
+        expect(response.status).toBe(401);
+        expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
+        expect(response.headers.get('Content-Type')).toBe('application/problem+json');
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+        expect(response.headers.get('Set-Cookie')).toContain('Max-Age=0');
+        expect(await response.json()).toEqual({ status: 401, title: 'Unauthorized', code: stage });
+        expect(database.prepare('SELECT COUNT(*) AS n FROM human_sessions').get()!['n']).toBe(0);
+        expect(discovery).toHaveBeenCalledTimes(stage === 'discovery' ? 1 : 0);
+      } finally { discovery.mockRestore(); database.close(); }
+    });
 
   it('dispatches all credential routes only after authenticating and consuming the signature nonce', async () => {
     const database = migratedSqlite();

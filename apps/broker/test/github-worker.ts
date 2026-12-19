@@ -1,4 +1,4 @@
-import { githubTargets } from '../src/config/github-targets.js';
+import { GitHubInstallationStore } from '../src/store/github-installations.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { createInstallationToken, ProviderToken, revokeInstallationToken } from '../src/github/installation-token.js';
@@ -6,7 +6,7 @@ import { prepareInstallationTokenRequest } from '../src/github/scope.js';
 
 /** Test-only entry point. Native fetch must be injected unbound, like production. */
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
     const { pem } = await request.json() as { pem: string };
     const now = 1_800_000_000;
     const prepared = prepareInstallationTokenRequest({ status: 'verified', value: {
@@ -17,8 +17,7 @@ export default {
     const deps = { fetch: globalThis.fetch, now: () => now,
       jwt: () => githubAppJwt(key, 'synthetic-client', now) };
     const resolved = await createGithubScopeResolver({ app: { key, clientId: 'synthetic-client' },
-      targets: githubTargets(JSON.stringify([{ installationId: 17, organizationId: 29, organizationLogin: 'org',
-        repositories: [{ id: 31, name: 'repo-31' }, { id: 37, name: 'repo-37' }] }]))!,
+      store: new GitHubInstallationStore(env.DB),
       fetch: globalThis.fetch, now: () => now,
     })({ installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' } });
     const issued = await createInstallationToken(prepared.request, deps);

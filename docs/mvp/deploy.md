@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も、`github-issuance` モードはさらに申請・発行用 vars と GitHub App の Secrets Store バインディングも読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は管理者の対応表と App 設定が有効な場合に接続されます。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も、`github-issuance` モードはさらに申請・発行用 vars と GitHub App の Secrets Store バインディングも読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は D1 の明示的な組織連携と有効な App 設定を使います。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -57,12 +57,11 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
 | `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き（設計判断により `600` 秒）、CLI Human Session、Workload Session の期限。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要 |
 | `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。対象解決と Credential 取得に必要 |
-| `GITHUB_TARGETS` | 非秘密の JSON テキスト変数。組織 ID・組織名・installation ID・リポジトリ ID と名前の管理者対応表。対象解決と引き渡し前の照合に必要 |
 | `GITHUB_APP_PRIVATE_KEY_STORE` | Store の `MITOMEIN_GITHUB_APP_PRIVATE_KEY`。PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
 
-整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。GitHub App 設定または対応表が不正・欠落なら対象解決は利用不可です。対応表との不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
+整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。GitHub App 設定または D1 の未解除の連携が利用不可なら対象解決は失敗します。組織・installation ID の不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
 
-`GITHUB_TARGETS` は組織ごとの行の配列で、各行に `organizationId`、`organizationLogin`、`installationId`、`repositories` を指定します。`repositories` は `id` と `name` の組の空でない配列です。ID は正の安全な整数、名前は GitHub の文字種で正規の大文字小文字を使います。キーの過不足、ID・名前の重複、不正な値は対応表全体を無効にします。1 申請は同じ行の最大 10 リポジトリです。対応表の変更は信頼の起点を変えるため、Human が判断し、反映担当が記録します。発行前は ID と名前の対応をこの設定に任せ、発行応答で初めて GitHub と照合します。選択外の private repository の応答と発行応答の名前・所有者 ID は実環境で別途確認します。
+対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断し、現在は反映担当が根拠と担当 Human を明記した SQL で登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
 
 CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
 
@@ -110,19 +109,18 @@ GitHub が配布する PKCS#1 鍵は、登録前に `openssl pkcs8 -topk8 -nocry
 
 ### GitHub の申請・発行設定も配布するモード
 
-`github-issuance` は `cli-pairing` の全設定に、次の 5 変数の同名 text バインディング、App 秘密鍵と Webhook Secret の Store 宣言、Queue producer・consumer を加えます。[Webhook 配布手順](github-webhook.md)に従い、承認済み Queue 名を `MITOMEIN_GITHUB_EVENTS_QUEUE` に渡します。5 変数と Queue 名は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
+`github-issuance` は `cli-pairing` の全設定に、次の 4 変数の同名 text バインディング、App 秘密鍵と Webhook Secret の Store 宣言、Queue producer・consumer を加えます。[Webhook 配布手順](github-webhook.md)に従い、承認済み Queue 名を `MITOMEIN_GITHUB_EVENTS_QUEUE` に渡します。4 変数と Queue 名は必須で、空、未設定、前後の空白付きならビルドは失敗します。値の意味と有効範囲は Broker が検証します。
 
 | 追加の環境変数 | 用途 |
 | --- | --- |
 | `APPROVAL_DURATION_SECONDS`、`MAX_GRANT_DURATION_SECONDS`、`PERMIT_MAX_ISSUANCES` | Human が決めた承認期間、Grant 期間の上限、Permit の発行上限 |
 | `GITHUB_APP_CLIENT_ID` | Human が選んだ GitHub App の Client ID |
-| `GITHUB_TARGETS` | 管理者が信頼の起点として定めた組織・installation・リポジトリの ID と名前の対応表（JSON） |
 
 1. `pnpm run check` を成功させ、`cli-pairing` 用と上表の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode github-issuance` を実行します。
 2. `pnpm run check:deploy --mode github-issuance` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-issuance` を実行します。ローカル検査には合成値だけを使い、実秘密や Secrets ファイルは渡しません。
-3. 前節と同じ成果物を確認します。text vars は計 17 個、Secrets Store 宣言は `OIDC_CLIENT_SECRET_STORE`、`GITHUB_APP_PRIVATE_KEY_STORE`、`GITHUB_WEBHOOK_SECRET_STORE` の 3 個で、`DB`、Queue producer・consumer、cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
+3. 前節と同じ成果物を確認します。text vars は計 16 個、Secrets Store 宣言は `OIDC_CLIENT_SECRET_STORE`、`GITHUB_APP_PRIVATE_KEY_STORE`、`GITHUB_WEBHOOK_SECRET_STORE` の 3 個で、`DB`、Queue producer・consumer、cron があり、公開 HTTP 経路がないことを確かめます。秘密の値が成果物に含まれないことも確認します。
 
-`GITHUB_TARGETS` はこのモードだけで取り込みます。対応表の変更は信頼の起点を変えるため、Human の判断と反映記録を必要とし、ビルド時に推測値や既定値を補いません。JSON の構造と対象の照合は Broker 側の責務です。
+`GITHUB_TARGETS` は廃止され、ビルドにも Broker にも取り込みません。反映前に既存 Worker の vars に残っていないことを確認します。使っていた環境では、Human が同じ組織・installation の組を承認し、根拠を付けて連携表へ登録してから反映します。未解除の連携と GitHub の実時間の確認は Broker の責務です。
 
 秘密の値はビルド環境から読みません。反映担当だけが第 3 節と Webhook 配布手順で Store へ登録し、第 5 節の prebuilt deploy に `--mode github-issuance` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 

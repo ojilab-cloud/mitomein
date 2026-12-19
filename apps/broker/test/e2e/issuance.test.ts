@@ -71,6 +71,9 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
     // H1/H3/H6 provisioning is outside this scenario; seed only trusted identities and authority.
     const signer = await createSigner();
     await db.prepare('INSERT INTO humans VALUES (?, ?, ?)').bind('human', consoleConfig.issuer, 'stable-subject').run();
+    await db.prepare(`INSERT INTO github_installation_bindings
+      (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+      VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 1)`).run();
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ?)")
       .bind(now + 1000).run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")

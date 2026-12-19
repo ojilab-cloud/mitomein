@@ -6,7 +6,6 @@ import type { CliLoginLifetimes } from './config/cli-login.js';
 import { createCliLoginHandlers } from './http/cli-login.js';
 import { createConsoleCliLoginHandlers } from './http/console-cli-logins.js';
 import { CliLoginStore } from './store/cli-login.js';
-import type { GithubTargets } from './config/github-targets.js';
 import type { GithubAppConfig } from './config/github.js';
 import { createCredentialHandlers } from './http/credentials.js';
 import type { RequestLimits } from './config/limits.js';
@@ -42,7 +41,6 @@ export interface BrokerDependencies {
   cliLogin?: CliLoginLifetimes;
   githubUser?: GithubUserConfig;
   resolveGithubScope?: GithubScopeResolver;
-  githubTargets?: GithubTargets;
   githubWebhookSecret?: unknown;
   githubEvents?: unknown;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;

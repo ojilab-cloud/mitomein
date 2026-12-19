@@ -1,4 +1,3 @@
-import type { GithubTargets } from '../config/github-targets.js';
 import type { GithubAppConfig } from '../config/github.js';
 import { canonicalJson, exactKeys, isObject, type RequestContent } from '../domain/request-content.js';
 import { githubAppJwt } from '../github/app-auth.js';
@@ -15,7 +14,6 @@ export interface CredentialDependencies {
   database: StoreDatabase;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
   resolveGithubScope?: GithubScopeResolver;
-  githubTargets?: GithubTargets;
   fetch?: OidcFetch;
   now: () => number;
 }
@@ -72,8 +70,6 @@ export function createCredentialHandlers(deps: CredentialDependencies) {
         const resolved = await (deps.resolveGithubScope ?? unavailableGithubScopeResolver)(content.github)
           .catch(() => ({ status: 'unavailable' as const, reason: 'resolution-failed' }));
         if (resolved.status !== 'verified' || canonicalJson(resolved.value) !== canonicalJson(content.github)) return problem(409);
-        const target = deps.githubTargets?.lookup(content.github);
-        if (!target) return problem(409);
         const prepared = prepareInstallationTokenRequest({ status: 'verified', value: content.github });
         if (prepared.status !== 'prepared') return problem(409);
         now = deps.now();
@@ -95,7 +91,7 @@ export function createCredentialHandlers(deps: CredentialDependencies) {
         }
         if (result.status !== 'issued') return await statusResponse(id, sessionId, issuanceId, 502);
         let reason: WithheldReason | undefined;
-        if (verifyInstallationTokenScope({ status: 'verified', value: content.github }, result.response, target.repositories).status !== 'matched') reason = 'scope-mismatch';
+        if (verifyInstallationTokenScope({ status: 'verified', value: content.github }, result.response, { organizationId: content.github.organizationId }).status !== 'matched') reason = 'scope-mismatch';
         else if (result.expiresAt <= now || result.expiresAt > now + 3660) reason = 'expiry-out-of-range';
         const deliveryAt = deps.now();
         if (!trustedTime(deliveryAt)) throw new Error('Unavailable clock');

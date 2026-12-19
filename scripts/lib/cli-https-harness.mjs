@@ -105,6 +105,9 @@ export async function createCliHttpsHarness() {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
     await db.prepare('INSERT INTO humans VALUES (?, ?, ?)').bind('human', config.issuer, 'stable-subject').run();
+    await db.prepare(`INSERT INTO github_installation_bindings
+      (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+      VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 1)`).run();
     const capabilities = ['metadata:read', 'contents:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
     await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
       .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now() + 1000).run();

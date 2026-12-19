@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
 import { createConsoleRequestHandlers } from '../src/http/console-requests.js';
 import { canonicalJson, hash } from '../src/domain/request-content.js';
-import { prepareInstallationTokenRequest, type ResolvedScope } from '../src/github/scope.js';
+import { maxGithubRepositories, prepareInstallationTokenRequest, type ResolvedScope } from '../src/github/scope.js';
 import { hashCredential } from '../src/store/login.js';
 import type { StoreDatabase, StoreStatement } from '../src/store/index.js';
 import { createConsoleApi } from '../../console/src/requests/api.js';
@@ -80,7 +80,7 @@ async function fixture(resolved: ResolvedScope, options: { longIds?: boolean; no
 }
 
 describe('producer-to-Console field contract', () => {
-  it.each([334, 1001])('preserves all expanded capabilities and repository IDs for %i repositories in detail and list', async count => {
+  it.each([maxGithubRepositories])('preserves all expanded capabilities and repository IDs for the maximum %i repositories in detail and list', async count => {
     const { create, api, transport } = await fixture(scope(count, { contents: 'write', workflows: 'write', issues: 'write' }));
     const result = await create();
     const detail = await api.detail(result.requestId);
@@ -94,6 +94,12 @@ describe('producer-to-Console field contract', () => {
     // Exercise the exported parsers on the real handler bodies, not just the API wrapper.
     expect(parseRequest(await (await transport(`/v1/console/requests/${result.requestId}`)).json())).toEqual(detail);
     expect(parseList(await (await transport('/v1/console/requests?state=pending')).json()).requests).toEqual([detail]);
+  });
+  it('rejects a verified scope exceeding the repository limit before creating a Console request', async () => {
+    const resolved = scope(maxGithubRepositories + 1, { contents: 'write', workflows: 'write', issues: 'write' });
+    expect(prepareInstallationTokenRequest({ status: 'verified', value: resolved }))
+      .toEqual({ status: 'rejected', decision: 'Deny', reason: 'invalid-target' });
+    await expect(fixture(resolved)).rejects.toThrow('Invalid test scope');
   });
   const repositoryPermissions = ['metadata', 'checks', 'statuses', 'contents', 'pull_requests', 'issues', 'actions', 'workflows', 'administration', 'secrets', 'repository_hooks'];
   const organizationPermissions = ['organization_administration', 'members', 'organization_secrets', 'organization_hooks', 'organization_self_hosted_runners'];

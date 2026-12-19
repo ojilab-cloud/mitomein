@@ -11,7 +11,7 @@ const cliVariables = [
   'CLI_LOGIN_LIFETIME_SECONDS', 'CLI_SESSION_LIFETIME_SECONDS', 'WORKLOAD_SESSION_LIFETIME_SECONDS',
 ];
 const issuanceVariables = [
-  'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_CLIENT_ID', 'GITHUB_TARGETS',
+  'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_CLIENT_ID',
 ];
 const requiredVariables = ['MITOMEIN_GITHUB_EVENTS_QUEUE', 'CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
 const config = (mode: string) => deploymentConfig({ mode, isPreview: false });
@@ -20,6 +20,7 @@ beforeEach(() => {
   for (const name of requiredVariables) vi.stubEnv(name, `synthetic-${name}`);
   vi.stubEnv('OIDC_CLIENT_SECRET', 'must-not-be-copied');
   vi.stubEnv('GITHUB_APP_PRIVATE_KEY', 'must-not-be-copied');
+  vi.stubEnv('GITHUB_TARGETS', 'retired-target-table-must-not-be-copied');
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -41,6 +42,7 @@ describe('deployment modes', () => {
     });
     const serialized = JSON.stringify(result.worker.env);
     expect(serialized).not.toContain('must-not-be-copied');
+    expect(result.worker.env).not.toHaveProperty('GITHUB_TARGETS');
     expect(serialized).not.toContain('"type":"secret"');
     expect(serialized.match(/"type":"secrets-store-secret"/g)).toHaveLength(secrets.length);
     expect(result.worker.triggers).toEqual([triggers.scheduled({ schedule: '*/5 * * * *' }),

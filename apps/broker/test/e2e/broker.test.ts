@@ -8,7 +8,7 @@ import { startWorkerd } from '../support/workerd.js';
 import { consoleConfig } from './worker.js';
 
 const origin = consoleConfig.consoleOrigin;
-const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' } };
+const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } };
 interface Result { requestId: string; contentHash: string; decision: string; state: string; grantId: string | null }
 
 it('runs login, signed requests, Console decisions and rejection races offline in real workerd/D1', async () => {
@@ -79,7 +79,7 @@ it('runs login, signed requests, Console decisions and rejection races offline i
       .bind(now + 1000).run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
-    const capabilities = ['contents', 'workflows'].map(name => ({ resource: 'github:repository:3', operation: `github:${name}:write` }));
+    const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
     for (const human of ['human', 'other']) {
       await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
         .bind('dp-' + human, human, JSON.stringify({ capabilities }), 'shared-admin-authority', now + 1000).run();
@@ -100,7 +100,7 @@ it('runs login, signed requests, Console decisions and rejection races offline i
     const signed = async (path: string, body?: unknown) => send(await signedRequest(path, body));
     const create = async (idempotencyKey: string, workflow = true) => {
       const response = await signed('/v1/requests', { idempotencyKey, intent: 'synthetic development', environment: 'offline e2e',
-        github: { ...github, permissions: workflow ? { contents: 'write', workflows: 'write' } : github.permissions }, grantDurationSeconds: 240 });
+        github: { ...github, permissions: workflow ? { ...github.permissions, workflows: 'write' } : github.permissions }, grantDurationSeconds: 240 });
       expect(response.status).toBe(201);
       return await response.json() as Result;
     };

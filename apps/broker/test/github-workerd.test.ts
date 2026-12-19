@@ -4,7 +4,7 @@ import { fakeGithub } from './support/fake-github.js';
 import { startWorkerd } from './support/workerd.js';
 
 it('uses unbound native workerd fetch for issuance and revocation without following redirects', async () => {
-  const request = { installationId: 17, body: { repository_ids: [31, 37], permissions: { contents: 'read' as const } } };
+  const request = { installationId: 17, body: { repository_ids: [31, 37], permissions: { metadata: 'read' as const, contents: 'read' as const } } };
   const fake = fakeGithub(request, 1_800_000_000, 'synthetic-client');
   const calls: { url: string; method: string }[] = [];
   let redirectStatus: number | undefined;

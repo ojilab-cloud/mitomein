@@ -8,7 +8,7 @@ import { prepareInstallationTokenRequest, verifyInstallationTokenScope } from '.
 import { fakeGithub } from './support/fake-github.js';
 
 const now = 1_800_000_000;
-const scope = { status: 'verified', value: { installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { contents: 'read' } } } as const;
+const scope = { status: 'verified', value: { installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' } } } as const;
 const prepared = prepareInstallationTokenRequest(scope);
 if (prepared.status !== 'prepared') throw new Error('Invalid test scope');
 const request = prepared.request;
@@ -110,14 +110,35 @@ describe('offline GitHub App client', () => {
   it('does not preserve arbitrary provider data, even inside scope fields', async () => {
     for (const extra of [ { unexpected: secret }, { permissions: { [secret]: 'read' } },
       { repositories: [{ id: secret }] }, { repository_selection: secret }, { permissions: { contents: secret } },
-      { permissions: { contents: 'read', metadata: 'read' } }, { repositories: [{ id: 31, nested: secret }, { id: 37 }] }]) {
+      { permissions: { contents: 'read', metadata: 'write' } },
+      { permissions: { contents: 'read', metadata: 'read', checks: 'read' } },
+      { repositories: [{ id: 31, nested: secret }, { id: 37 }] }]) {
       const result = await createInstallationToken(request, { ...deps, fetch: transport(() => Response.json({
         token: secret, expires_at: '2027-01-01T00:00:00Z', repository_selection: 'selected',
-        repositories: [{ id: 31 }, { id: 37 }], permissions: { contents: 'read' }, ...extra,
+        repositories: [{ id: 31 }, { id: 37 }], permissions: scope.value.permissions, ...extra,
       }, { status: 201 })) });
       expect(result.status).toBe('issued'); redacted(result);
       if (result.status === 'issued' && ('permissions' in extra || 'repository_selection' in extra || extra.repositories?.[0]?.id === secret)) {
         expect(verifyInstallationTokenScope(scope, result.response).status).toBe('rejected');
+      }
+    }
+  });
+
+  it('sanitizes explicit read-only permissions and preserves exact comparison for added rights', async () => {
+    for (const name of ['metadata', 'checks', 'statuses']) {
+      for (const level of ['read', 'write']) {
+        const permissions = { ...scope.value.permissions, [name]: level };
+        const result = await createInstallationToken(request, { ...deps, fetch: transport(() => Response.json({
+          token: secret, expires_at: '2027-01-01T00:00:00Z', repository_selection: 'selected',
+          repositories: [{ id: 31 }, { id: 37 }], permissions,
+        }, { status: 201 })) });
+        expect(result.status).toBe('issued'); redacted(result);
+        if (result.status !== 'issued') throw new Error('Expected issuance');
+        expect(result.response.status).toBe(level === 'read' ? 'verified' : 'unavailable');
+        const expected = { ...scope, value: { ...scope.value, permissions: { ...scope.value.permissions, [name]: 'read' as const } } };
+        expect(verifyInstallationTokenScope(expected, result.response).status).toBe(level === 'read' ? 'matched' : 'rejected');
+        expect(verifyInstallationTokenScope(scope, result.response).status)
+          .toBe(name === 'metadata' && level === 'read' ? 'matched' : 'rejected');
       }
     }
   });

@@ -12,9 +12,9 @@ afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 const caller: VerifiedCaller = { workloadSessionId: 'ws', humanSessionId: 'cli', humanId: 'human', keyThumbprint: 'thumb', sessionExpiresAt: 1100, nonce: 'nonce' };
 const other = { ...caller, workloadSessionId: 'ws2', humanSessionId: 'cli2' };
 const now = 100;
-const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' as const } };
+const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read' as const, contents: 'write' as const } };
 const post = (value: unknown = { acquisitionId: 'acquire' }) => new Request('https://broker.test', { method: 'POST', body: JSON.stringify(value) });
-type Mode = 'normal' | 'metadata' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
+type Mode = 'normal' | 'extra-permission' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
 async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: boolean; approval?: boolean; revoke?: boolean; storageOutage?: boolean;
   resolve?: 'unavailable' | 'changed' | 'throws'; revocation?: number } = {}) {
   const db = migratedSqlite();
@@ -25,11 +25,12 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000, NULL),
       ('ws2', 'cli2', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);`);
   const capability = { resource: 'github:repository:3', operation: 'github:contents:write' };
+  const metadata = { resource: 'github:repository:3', operation: 'github:metadata:read' };
   db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
-    .run('dp', 'human', JSON.stringify({ capabilities: [capability] }), 'admin');
+    .run('dp', 'human', JSON.stringify({ capabilities: [metadata, capability] }), 'admin');
   db.prepare('INSERT INTO policy_versions VALUES (?, ?, 1, ?, 1000, NULL)').run('pv', 'policy', JSON.stringify({
     delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0, maxGrantDuration: 100,
-    rules: [{ ...capability, effect: options.approval ? 'RequireApproval' : 'Permit' }],
+    rules: [metadata, capability].map(c => ({ ...c, effect: options.approval ? 'RequireApproval' : 'Permit' })),
   }));
   db.exec("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', 0, 1000, NULL)");
   let clock = now;
@@ -55,7 +56,7 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     if (mode === '5xx') return new Response(fake.token, { status: 503 });
     if (mode === 'broken') return new Response('{', { status: 201 });
     const body = await response.json() as Record<string, unknown>;
-    if (mode === 'metadata') body.permissions = { contents: 'write', metadata: 'read' };
+    if (mode === 'extra-permission') body.permissions = { ...github.permissions, checks: 'read' };
     if (mode === 'repositories') body.repositories = [{ id: 4 }];
     if (mode === 'past' || mode === 'long') body.expires_at = new Date((now + (mode === 'past' ? 0 : 3661)) * 1000).toISOString().replace('.000Z', 'Z');
     return Response.json(body, { status: 201 });
@@ -146,20 +147,20 @@ describe('offline credential issuance, delivery and revocation', () => {
       expect((await f.status())?.claimCount).toBe(2);
     }
   });
-  it.each(['metadata', 'repositories', 'past', 'long'] as const)('withholds %s and revokes exactly once', async mode => {
+  it.each(['extra-permission', 'repositories', 'past', 'long'] as const)('withholds %s and revokes exactly once', async mode => {
     const f = await fixture({ mode });
     const response = await f.acquire();
     expect(response.status).toBe(409);
     expect(await response.text()).not.toContain(f.fake.token);
     expect(f.fake.calls.map(c => c.method)).toEqual(['POST', 'DELETE']);
     expect((await f.status())?.issuances[0]).toMatchObject({ state: 'issued',
-      withheldReason: mode === 'metadata' || mode === 'repositories' ? 'scope-mismatch' : 'expiry-out-of-range',
+      withheldReason: mode === 'extra-permission' || mode === 'repositories' ? 'scope-mismatch' : 'expiry-out-of-range',
       revocation: { state: 'confirmed', actor: 'broker' } });
     expect((await f.acquire()).status).toBe(409);
     expect(f.fake.calls).toHaveLength(2);
   });
   it.each([401, 503])('does not present a failed/unknown broker revocation %s as confirmed', async revocation => {
-    const f = await fixture({ mode: 'metadata', revocation });
+    const f = await fixture({ mode: 'extra-permission', revocation });
     const response = await f.acquire();
     expect(response.status).toBe(409);
     expect(await response.text()).not.toContain(f.fake.token);
@@ -212,7 +213,7 @@ describe('offline credential issuance, delivery and revocation', () => {
     expect((await f.status())?.issuances[0]?.revocation.state).toBe('not_requested');
   });
   it('rejects recipient reports for withheld/claimed tokens and malformed reports', async () => {
-    const f = await fixture({ mode: 'metadata' });
+    const f = await fixture({ mode: 'extra-permission' });
     await f.acquire();
     const id = (await f.status())!.issuances[0]!.issuanceId;
     expect((await f.handlers.report(post({ result: 'confirmed' }), id, caller)).status).toBe(409);

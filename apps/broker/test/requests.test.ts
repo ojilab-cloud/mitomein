@@ -8,8 +8,9 @@ const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 const caller: VerifiedCaller = { workloadSessionId: 'ws', humanSessionId: 'cli', humanId: 'human', keyThumbprint: 'thumb', sessionExpiresAt: 1100, nonce: 'nonce' };
 const other = { ...caller, workloadSessionId: 'ws2', humanSessionId: 'cli2' };
-const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { contents: 'write' } };
+const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } };
 const body = { idempotencyKey: 'key', intent: 'test intent', environment: 'test environment', github, grantDurationSeconds: 40 };
+const metadata = { resource: 'github:repository:3', operation: 'github:metadata:read' };
 const capability = { resource: 'github:repository:3', operation: 'github:contents:write' };
 const workflow = { resource: 'github:repository:3', operation: 'github:workflows:write' };
 const limits = { approvalDurationSeconds: 30, maxGrantDurationSeconds: 50, permitMaxIssuances: 3 };
@@ -24,10 +25,10 @@ function fixture(options: { unresolved?: boolean; missingLimits?: boolean; revok
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000, NULL),
       ('ws2', 'cli2', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);`);
   db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
-    .run('dp', 'human', JSON.stringify({ capabilities: [capability, workflow] }), 'admin');
+    .run('dp', 'human', JSON.stringify({ capabilities: [metadata, capability, workflow] }), 'admin');
   db.prepare('INSERT INTO policy_versions VALUES (?, ?, 1, ?, 1000, NULL)').run('pv', 'policy', JSON.stringify({
     delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0, maxGrantDuration: 100,
-    rules: [capability, workflow].map(c => ({ ...c, effect: 'Permit' })),
+    rules: [metadata, capability, workflow].map(c => ({ ...c, effect: 'Permit' })),
   }));
   db.exec("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', 0, 1000, NULL)");
   let now = 10;
@@ -68,7 +69,7 @@ describe('signed request orchestration with offline providers', () => {
   });
   it('locates an individual approval through the Console fragment on create and get', async () => {
     const { handlers, count } = fixture();
-    const submission = { ...body, github: { ...github, permissions: { contents: 'write', workflows: 'write' } } };
+    const submission = { ...body, github: { ...github, permissions: { ...github.permissions, workflows: 'write' } } };
     const id = await requestId(caller.workloadSessionId, submission.idempotencyKey);
     const expected = { requestId: id, decision: 'require_approval', approvalPath: '/#request=' + id, grantId: null };
     expect(await (await handlers.create(post(submission), caller)).json()).toMatchObject(expected);
@@ -77,7 +78,7 @@ describe('signed request orchestration with offline providers', () => {
   });
   it.each([40, 41])('persists expiry on get at time %i, exactly once across eight concurrent reads', async now => {
     const { handlers, db, setNow, count } = fixture();
-    const submission = { ...body, github: { ...github, permissions: { workflows: 'write' } } };
+    const submission = { ...body, github: { ...github, permissions: { metadata: 'read', workflows: 'write' } } };
     const { requestId: id } = await (await handlers.create(post(submission), caller)).json() as { requestId: string };
     setNow(39);
     expect(await (await handlers.get(id, caller)).json()).toMatchObject({ state: 'pending' });
@@ -97,7 +98,7 @@ describe('signed request orchestration with offline providers', () => {
   });
   it('persists expiry before cancel even without a preceding get, and hides it from another session', async () => {
     const { handlers, setNow, count } = fixture();
-    const submission = { ...body, github: { ...github, permissions: { workflows: 'write' } } };
+    const submission = { ...body, github: { ...github, permissions: { metadata: 'read', workflows: 'write' } } };
     const { requestId: id } = await (await handlers.create(post(submission), caller)).json() as { requestId: string };
     setNow(40);
     expect((await handlers.get(id, other)).status).toBe(404);
@@ -177,7 +178,7 @@ describe('signed request orchestration with offline providers', () => {
   });
   it('requires approval for workflows despite an explicit Permit rule', async () => {
     const { handlers, count } = fixture();
-    expect(await (await handlers.create(post({ ...body, github: { ...github, permissions: { workflows: 'write' } } }), caller)).json())
+    expect(await (await handlers.create(post({ ...body, github: { ...github, permissions: { metadata: 'read', workflows: 'write' } } }), caller)).json())
       .toMatchObject({ decision: 'require_approval', grantId: null });
     expect(count('grants')).toBe(0);
     expect(count('request_approvals')).toBe(0);
@@ -189,7 +190,7 @@ describe('signed request orchestration with offline providers', () => {
   });
   it('hides GET and cancel from another session, including the same Human', async () => {
     const { handlers, count } = fixture();
-    const result = await (await handlers.create(post({ ...body, github: { ...github, permissions: { workflows: 'write' } } }), caller)).json() as { requestId: string };
+    const result = await (await handlers.create(post({ ...body, github: { ...github, permissions: { metadata: 'read', workflows: 'write' } } }), caller)).json() as { requestId: string };
     expect((await handlers.get(result.requestId, other)).status).toBe(404);
     expect((await handlers.cancel(result.requestId, other)).status).toBe(404);
     expect((await handlers.get(result.requestId, caller)).status).toBe(200);

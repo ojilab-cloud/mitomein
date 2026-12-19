@@ -8,7 +8,7 @@ export default {
     const { pem } = await request.json() as { pem: string };
     const now = 1_800_000_000;
     const prepared = prepareInstallationTokenRequest({ status: 'verified', value: {
-      installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { contents: 'read' },
+      installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' },
     } });
     if (prepared.status !== 'prepared') throw new Error('Invalid test scope');
     const key = await importGithubAppKey(pem);

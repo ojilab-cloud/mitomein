@@ -8,14 +8,14 @@ tokens in logs and persistent authentication files.
 
 ## Offline checks
 
-Run `node --test scripts/check-github-scoped-proof.test.mjs` from the repository
-root. The tests launch dummy gh and Git executables, including a real shell
-execution of the credential helper. They need no credentials or network.
-This standalone test is not part of the existing `pnpm run check` pipeline.
+Run `pnpm run test:scoped-proof` from the repository root. The tests launch dummy
+gh and Git executables, including a real shell execution of the credential helper.
+They need no credentials or network and also run in `pnpm run check` and CI.
 
 For the Device Flow orchestrator that issues, checks and individually revokes
 Contents-read tokens, see [the live command guide](github-scoped-live.md).
 It invokes this harness as a child, treating push dry run as diagnostic for read-only scope.
+Its offline tests also run in `pnpm run test:scoped-proof`.
 
 ## Live invocation, in a separately approved task
 
@@ -66,9 +66,10 @@ the token into it. This is process configuration isolation, not an OS sandbox
 against a malicious executable or another process running as the same UID.
 
 Negative controls run without GH_TOKEN: gh auth status, gh api user, and Git
-ls-remote of the allowed private repository must fail. Authenticated probes check
+ls-remote of the allowed private repository must fail; gh api user must also
+report HTTP 401. Authenticated probes check
 the user-token prefix, GH_TOKEN source in gh auth status, exact user ID, allowed
-gh API success, out-of-Grant gh API HTTP 404, allowed Git access, out-of-Grant Git
+gh API HTTP 200, out-of-Grant gh API HTTP 404, allowed Git access, out-of-Grant Git
 failure, bare clone, and push dry run to the chosen branch.
 
 ## Interpretation limits

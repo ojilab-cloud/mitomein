@@ -53,7 +53,7 @@ export function runScopedProof(options) {
     const version = result => result.ok ? /\b\d+\.\d+(?:\.\d+)?\b/.exec(result.stdout)?.[0] ?? 'unknown' : 'unavailable';
     const versions = { gh: version(ghVersion), git: version(gitVersion) };
     check('no-token.gh-auth', command(gh, ['auth', 'status', '--hostname', 'github.com']), r => !r.ok);
-    check('no-token.gh-user', api('user', false), r => !r.ok);
+    check('no-token.gh-user', api('user', false), r => !r.ok && status(r) === '401');
     check('no-token.git-allowed-private', command(git, [...gitConfig, 'ls-remote', url(allowed)]), r => !r.ok);
     const prefix = typeof token === 'string' && /^ghu_[A-Za-z0-9_]+$/.test(token);
     results.push({ name: 'scoped.user-token-prefix', met: prefix, outcome: prefix ? 'match' : 'absent-or-wrong-type' });

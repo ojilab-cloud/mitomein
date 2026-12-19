@@ -188,7 +188,7 @@ assert.ok(!token || token === ${JSON.stringify(scoped)});
 for (const key of ['GITHUB_TOKEN', 'MITOMEIN_CLIENT_SECRET', 'NODE_OPTIONS', 'GIT_TRACE']) assert.equal(process.env[key], undefined);
 if (args.includes('--version')) { console.log('version 2.3.4'); process.exit(0); }
 if (args[0] === 'auth') { console.log('GH_TOKEN'); process.exit(token ? 0 : 1); }
-if (!token) process.exit(1);
+if (!token) { console.log('HTTP/2.0 401 Unauthorized'); process.exit(1); }
 if (args.includes('--jq')) { console.log('123'); process.exit(0); }
 if (args.includes('push')) { assert.ok(args.includes('--dry-run')); process.exit(1); }
 if (args.includes('clone')) mkdirSync(args.at(-1));

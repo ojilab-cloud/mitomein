@@ -37,7 +37,10 @@ assert.equal(existsSync(join(process.cwd(), '.git')), false);
 assert.equal(args.join(' ').includes(env.GH_TOKEN || 'NO_SUCH_SENTINEL'), false);
 const authenticated = !!env.GH_TOKEN;
 if (args.includes('--version')) { console.log('tool version 2.3.4'); process.exit(0); }
-if (args.includes('credential.helper=')) {
+if (process.argv[1].endsWith('/git.mjs') || process.argv[1].endsWith('/git')) {
+  assert.ok(args.includes('credential.helper='));
+  assert.ok(args.includes('credential.useHttpPath=true'));
+  assert.ok(args.includes('http.followRedirects=false'));
   const helper = args.find(a => a.startsWith('credential.helper=!')).slice('credential.helper=!'.length);
   const reply = spawnSync('/bin/sh', ['-c', helper + ' get'], { env, encoding: 'utf8' });
   assert.equal(reply.status, 0);
@@ -60,7 +63,7 @@ if (args[0] === 'auth') {
   console.error(env.GH_TOKEN || 'no token');
   process.exit(authenticated ? 0 : 1);
 }
-if (!authenticated) process.exit(1);
+if (!authenticated) { console.log('HTTP/2.0 401 Unauthorized'); process.exit(1); }
 if (args.includes('--jq')) { console.log('123'); process.exit(0); }
 const denied = args.some(a => a.includes('/denied'));
 console.log('HTTP/2.0 ' + (denied ? '404 Not Found' : '200 OK'));
@@ -134,6 +137,25 @@ test('unexpected success, wrong identity, non-404 failure, and execution errors 
     assert.equal(report.passed, false, fault);
     assert.equal(JSON.stringify(report).includes(token), false);
     if (fault === 'clone-failure') assert.equal(report.results.some(r => r.name === 'scoped.git-push-dry-run'), false);
+  }
+}));
+
+test('API probes require explicit HTTP status evidence, not just exit codes', () => fixture(({ options }) => {
+  for (const fault of ['no-token-no-status', 'no-token-403', 'allowed-no-status', 'allowed-201']) {
+    const name = fault.startsWith('no-token') ? 'no-token.gh-user' : 'scoped.gh-allowed';
+    const report = runScopedProof({ ...options, execute(tool, args, opts) {
+      if ((name === 'no-token.gh-user' && !opts.env.GH_TOKEN && args[0] === 'api' && args.includes('user'))
+        || (name === 'scoped.gh-allowed' && args.includes('repos/fixture/allowed'))) {
+        return { status: name === 'no-token.gh-user' ? 1 : 0,
+          stdout: fault === 'no-token-403' ? 'HTTP/2.0 403 Forbidden'
+            : fault === 'allowed-201' ? 'HTTP/2.0 201 Created' : '', stderr: token };
+      }
+      return options.execute(tool, args, opts);
+    } });
+    assert.equal(report.passed, false, fault);
+    assert.equal(report.results.find(r => r.name === name).met, false, fault);
+    assert.ok(report.results.filter(r => r.name !== name).every(r => r.met), fault);
+    assert.equal(JSON.stringify(report).includes(token), false);
   }
 }));
 

@@ -82,7 +82,8 @@ Neither a successful nor a failed dry run proves enforcement of write permission
 Finally, the script deletes the scoped token and the base token individually
 with the App's Basic authentication, even after validation or child failure.
 For each, it also requires token-check HTTP 404 and `/user` HTTP 401. A 204 alone
-is not reported as confirmed rejection. SIGINT/SIGTERM abort normal work but
+is not reported as confirmed rejection. Git access is not retried after revocation;
+these rejection checks observe the token-check and REST user endpoints only. SIGINT/SIGTERM abort normal work but
 leave cleanup requests a separate timeout. No grant-wide deletion is used, so
 other authorizations are not deliberately revoked.
 
@@ -109,12 +110,12 @@ versions, stage outcomes, proof outcomes and revocation checks, not secrets.
 
 ## Offline verification
 
-Run `node --test scripts/check-github-scoped-live.test.mjs scripts/check-github-scoped-proof.test.mjs`.
+Run `pnpm run test:scoped-proof` to check both the live orchestrator and the proof harness.
 The tests use synthetic tokens, a fake GitHub transport, and real dummy gh/Git
 children. They check polling, exact scope, metadata mismatches, private targets,
 identity, ID/name/owner mismatches, unknown issuance, child failure, cleanup
 failure, secret-free reports, isolated child credentials and read-only dry-run
-interpretation. These standalone tests are not in `pnpm run check` at this base.
+interpretation. Both test files also run in `pnpm run check` and CI.
 No real authorization or remote environment change is performed by these tests.
 
 ## Official references

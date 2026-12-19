@@ -43,8 +43,9 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
         await deps.store.begin({ stateHash: await hashCredential(state), nonce, codeVerifier,
           browserBindingHash: await hashCredential(binding), expiresAt: ctx.now + ctx.config.loginLifetimeSeconds });
         const location = new URL(metadata.authorization_endpoint);
+        const google = ctx.config.issuer === 'https://accounts.google.com';
         for (const [name, value] of Object.entries({
-          response_type: 'code', client_id: ctx.config.clientId, scope: 'openid',
+          response_type: 'code', client_id: ctx.config.clientId, scope: google ? 'openid email' : 'openid',
           redirect_uri: `${ctx.config.consoleOrigin}/v1/console/callback`,
           state, nonce, code_challenge: challenge, code_challenge_method: 'S256', hd: ctx.config.hostedDomain,
         })) location.searchParams.set(name, value);

@@ -31,10 +31,10 @@ afterEach(() => {
 function fixture(settings: ConsoleLoginConfig | undefined = config) {
   const db = migratedSqlite();
   databases.push(db);
-  db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('human', issuer, 'stable-subject');
+  db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('human', settings?.issuer ?? issuer, 'stable-subject');
   const adapter = sqliteAdapter(db);
   const store = new ConsoleLoginStore(adapter);
-  const op = createFakeOp({ ...config, syntheticCode: 'synthetic-code' }, now, { signingKey, publicJwk });
+  const op = createFakeOp({ ...config, issuer: settings?.issuer ?? issuer, syntheticCode: 'synthetic-code' }, now, { signingKey, publicJwk });
   const { controls, calls, fetch: fetcher } = op;
   const handlers = createConsoleLoginHandlers({ ...(settings ? { config: settings } : {}),
     store, fetch: fetcher, now: () => controls.time });
@@ -134,19 +134,49 @@ describe('Console login with an offline fake OP and real SQL', () => {
   });
 
   it.each([
-    ['https://accounts.google.com', 'openid'],
-    ['https://accounts.google.com/', 'openid'],
-    ['https://accounts.google.com.evil.example', 'openid'],
-  ])('requests the exact scope for issuer %s', async (googleIssuer, scope) => {
-    const f = fixture({ ...config, issuer: googleIssuer });
-    const metadata = await new OidcClient(config, f.fetcher).discover();
-    vi.spyOn(OidcClient.prototype, 'discover').mockResolvedValue({ ...metadata, issuer: googleIssuer });
+    ['https://accounts.google.com', 'openid email', []],
+    ['https://accounts.google.com/', 'openid', []],
+    ['https://accounts.google.com.evil.example', 'openid', []],
+    [issuer, 'openid', []],
+  ])('requests the exact scope and account prompt for issuer %s', async (opIssuer, scope, prompt) => {
+    const base = fixture();
+    const metadata = await new OidcClient(config, base.fetcher).discover();
+    vi.spyOn(OidcClient.prototype, 'discover').mockResolvedValue({ ...metadata, issuer: opIssuer });
+    const f = fixture({ ...config, issuer: opIssuer });
     const { location } = await f.start();
     expect(location.searchParams.getAll('scope')).toEqual([scope]);
+    expect(location.searchParams.getAll('prompt')).toEqual(prompt);
+    expect(location.searchParams.getAll('hd')).toEqual([config.hostedDomain]);
   });
 
-  it('creates only a Console session, returns no OP tokens and leaves other authority untouched', async () => {
-    const f = fixture();
+  it.each([
+    [{ hd: undefined }, 401, 'verification-hd-missing'],
+    [{ hd: 'other.example' }, 401, 'verification-hd-mismatch'],
+    [{ hd: 'WORKSPACE.EXAMPLE' }, 401, 'verification-hd-mismatch'],
+    [{ hd: config.hostedDomain }, 302, null],
+  ] as const)('requires exact signed Google hd regardless of verified email: %j', async (claims, status, stage) => {
+    const f = fixture({ ...config, issuer: 'https://accounts.google.com' });
+    f.controls.claims = { ...claims, email: 'not-stored@workspace.example', email_verified: true };
+    const { state, binding } = await f.start();
+    const response = await f.callback(state, binding);
+    expect(response.status).toBe(status);
+    expect(response.headers.get('X-Mitomein-Login-Stage')).toBe(stage);
+    expect(count(f.db, 'human_sessions')).toBe(status === 302 ? 1 : 0);
+    const dump = JSON.stringify(['humans', 'oidc_logins', 'human_sessions']
+      .flatMap(table => f.db.prepare(`SELECT * FROM ${table}`).all()));
+    expect(dump).not.toContain('not-stored@workspace.example');
+    expect(await response.text()).not.toContain('not-stored@workspace.example');
+  });
+
+  it('accepts Google identity without email claims when the signed hd matches', async () => {
+    const f = fixture({ ...config, issuer: 'https://accounts.google.com' });
+    const { state, binding } = await f.start();
+    expect((await f.callback(state, binding)).status).toBe(302);
+  });
+
+  it.each([issuer, 'https://accounts.google.com'])(
+    'creates only a Console session for %s, returns no OP tokens and leaves other authority untouched', async opIssuer => {
+    const f = fixture({ ...config, issuer: opIssuer });
     f.controls.claims = { email: 'not-stored@workspace.example', email_verified: false };
     const { state, binding } = await f.start();
     const response = await f.callback(state, binding);

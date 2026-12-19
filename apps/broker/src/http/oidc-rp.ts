@@ -20,8 +20,14 @@ export type HumanPrincipal = {
   readonly identity: HumanIdentity;
 };
 
+export type IdTokenFailureStage = 'verification-context' | 'verification-signature' |
+  'verification-identity' | 'verification-time';
+
 export class InvalidIdTokenError extends Error {
   override readonly name = "InvalidIdTokenError";
+  constructor(message: string, readonly stage: IdTokenFailureStage = 'verification-context') {
+    super(message);
+  }
 }
 
 /**
@@ -48,7 +54,7 @@ export async function verifyIdToken(
     claims = (await verifyJws(token, { keys: trust.keys, algorithms: trust.algorithms, typ: "JWT" })).payload;
   } catch {
     // Do not expose untrusted token contents or provider errors to logs/callers.
-    throw new InvalidIdTokenError("invalid ID token signature or encoding");
+    throw new InvalidIdTokenError("invalid ID token signature or encoding", 'verification-signature');
   }
   const audience = claims["aud"];
   const validAudience = audience === trust.clientId ||
@@ -61,7 +67,7 @@ export async function verifyIdToken(
     claims["hd"] !== trust.hostedDomain ||
     claims["nonce"] !== expectedNonce
   ) {
-    throw new InvalidIdTokenError("ID token identity or login context does not match");
+    throw new InvalidIdTokenError("ID token identity or login context does not match", 'verification-identity');
   }
   const exp = claims["exp"];
   const iat = claims["iat"];
@@ -70,7 +76,7 @@ export async function verifyIdToken(
     !numericDate(exp) || !numericDate(iat) || exp <= now || iat > now || iat >= exp ||
     (Object.hasOwn(claims, "nbf") && (!numericDate(nbf) || nbf > now || nbf >= exp))
   ) {
-    throw new InvalidIdTokenError("ID token time claims are invalid");
+    throw new InvalidIdTokenError("ID token time claims are invalid", 'verification-time');
   }
   return { issuer: trust.issuer, subject: claims["sub"] };
 }

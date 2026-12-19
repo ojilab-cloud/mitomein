@@ -60,7 +60,7 @@ Broker を OpenID Connect の Relying Party（RP）とし、デプロイ時に�
 - Authorization Code Flow と PKCE の S256 を使い、認証要求と応答を同じブラウザのログイン処理に結び付けます。応答の取り違えと再利用を防ぎます。
 - Discovery が返す発行者を設定済みの発行者と照合します。署名検証に使う鍵はその発行者の信頼済み鍵集合から選びます。
 - ID トークンの署名、発行者、対象クライアント、有効期限、発行時刻、認証要求に結び付く nonce を検証します。許可する署名方式は接続先ごとに限定します。
-- 必須スコープは openid のみです。表示名、メールアドレス、プロフィール画像を取得できない場合にも本人を識別できるようにします。
+- 共通の必須スコープは openid のみです。Google の設定済み発行者（https://accounts.google.com）には openid email を要求しますが、メールアドレスの値は本人照合や認可に利用せず、保存もしません。表示名、メールアドレス、プロフィール画像を取得できない場合にも本人を識別できるようにします。
 
 [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html) に従い、外部 Identity の識別には発行者（iss）と主体識別子（sub）の組を使います。異なる OP のアカウントをメールアドレスの一致だけで同じ Human に紐付けると、承認権限が別人に移り得ます。OP の移行時には本人の対応を明示的に確認します。
 
@@ -74,7 +74,7 @@ Console のコールバックで ID トークンの検証（所属ドメイン�
 
 | 接続先 | 考慮する差異 |
 | --- | --- |
-| [Google Workspace](https://developers.google.com/identity/openid-connect/openid-connect) | 初期接続先。組織を限定する場合は検証済み ID トークンの所属ドメイン（hd）を照合する。ログイン時のドメイン指定だけでは所属を保証できない |
+| [Google Workspace](https://developers.google.com/identity/openid-connect/openid-connect#hd-param) | 初期接続先。認証要求に hd=設定済み hostedDomain と prompt=select_account を指定する。署名検証済み ID トークンの hd を必須とし、設定値との完全一致を確認する。要求側の hd はアカウント選択のヒントにすぎない |
 | [Cloudflare Access for SaaS](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/saas-apps/generic-oidc-saas/) | OIDC の発行者として利用できる。グループ情報は上流 IdP と Access の設定に依存する |
 | [OJILab IdP](https://github.com/ojilab-cloud/idp/blob/main/docs/design/standards-compliance.md) | メールアドレスやグループを要求せずに利用できること、許可する署名方式が一致することを確認する |
 

@@ -36,7 +36,7 @@ The Console handlers bind each attempt to its initiating Human session and a sep
 
 ## Console organization bindings
 
-`GET /v1/console/github/installations` lists Organization observations and live SQL-provisioned bindings missing from detection. Undetected bindings have `accountLogin: null`; observation flags do not imply live availability. The optional validated `GITHUB_APP_SLUG` produces a fixed GitHub installation URL. Setup URL parameters never authorize a binding.
+`GET /v1/console/github/installations` lists Organization observations and live SQL-provisioned bindings missing from detection. Undetected bindings use the decimal organization ID as the nonempty `accountLogin` display fallback accepted by the Console; observation flags do not imply live availability. The optional validated `GITHUB_APP_SLUG` produces a fixed GitHub installation URL. Setup URL parameters never authorize a binding.
 
 Both `POST /v1/console/github/bindings` (`{ installationId }`) and `POST /v1/console/github/bindings/unbind` (`{ bindingId }`) require an authenticated same-origin JSON mutation and an already linked GitHub identity. Both return `200 { authorizeUrl }` and set a separate Lax binding cookie. Unbinding is not an immediate 204 operation. A one-use attempt binds the operation, initiating Human session, installation, organization, and, for unbinding, the exact existing binding ID.
 

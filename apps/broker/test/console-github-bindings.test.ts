@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
+import { parseGithubInstallations } from '../../console/src/github/model.js';
 import { createBroker } from '../src/app.js';
 import { githubAppConfig } from '../src/config/github.js';
 import { productionDependencies } from '../src/config/env.js';
@@ -227,9 +228,12 @@ it('lists suspended, removed and undetected SQL bindings without treating observ
   const f = await fixture(); f.seedBinding(); f.seedBinding('undetected', 11, 21);
   f.db.exec('UPDATE github_installations SET removed_at=1, suspended_at=1');
   const response = await f.dispatch('/v1/console/github/installations', { headers: { Cookie: f.sessionCookie } });
-  expect(await response.json()).toMatchObject({ installations: [
-    { installationId: 10, suspended: true, removed: true, binding: { id: 'legacy-binding' } },
-    { installationId: 11, accountId: 21, accountLogin: null, binding: { id: 'undetected' } }] });
+  expect(response.status).toBe(200);
+  const payload = await response.json();
+  expect(payload).toMatchObject({ installations: [
+    { installationId: 10, accountLogin: 'org', suspended: true, removed: true, binding: { id: 'legacy-binding' } },
+    { installationId: 11, accountId: 21, accountLogin: '21', binding: { id: 'undetected' } }] });
+  expect(parseGithubInstallations(payload)).toEqual(payload);
 });
 
 it.each([{}, { installationId: '10' }, { installationId: 0 }, { installationId: 10, extra: true }, { bindingId: 3 }])('rejects malformed start body %j', async body => {

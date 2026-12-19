@@ -9,7 +9,7 @@ export interface BindingAttempt {
 export type BindingOutcome = 'bound' | 'unbound' | 'identity-mismatch' | 'not-admin' |
   'installation-unavailable' | 'conflict' | 'failed';
 export interface InstallationCandidate {
-  installationId: number; accountId: number; accountLogin: string | null;
+  installationId: number; accountId: number; accountLogin: string;
   suspended: boolean; removed: boolean; binding: { id: string; boundAt: number } | null;
 }
 
@@ -28,7 +28,7 @@ export class GithubBindingStore {
       ORDER BY installationId`).all<{ installationId: number; accountId: number; accountLogin: string | null;
         suspendedAt: number | null; removedAt: number | null; bindingId: string | null; boundAt: number | null }>();
     return results.map(row => ({ installationId: row.installationId, accountId: row.accountId,
-      accountLogin: row.accountLogin, suspended: row.suspendedAt !== null, removed: row.removedAt !== null,
+      accountLogin: row.accountLogin ?? String(row.accountId), suspended: row.suspendedAt !== null, removed: row.removedAt !== null,
       binding: row.bindingId === null ? null : { id: row.bindingId, boundAt: row.boundAt! } }));
   }
 

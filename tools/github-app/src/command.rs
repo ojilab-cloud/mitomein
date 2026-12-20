@@ -8,6 +8,7 @@ pub enum Command {
     GithubCreate(CreateOptions),
     GithubInstall { app: String },
     GithubStatus(StatusOptions),
+    GithubAdmin(AdminOptions),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubConnection {
@@ -29,6 +30,19 @@ pub struct StatusOptions {
     pub connection: GithubConnection,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminAction {
+    Plan,
+    Apply,
+    Approval,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminOptions {
+    pub action: AdminAction,
+    pub status: StatusOptions,
+    pub manifest: PathBuf,
+    pub wait_seconds: u64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UsageError;
 
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageError> {
@@ -43,7 +57,8 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
             Command::Version
         });
     }
-    if action != "create" && action != "install-url" && action != "status" {
+    let admin = action == "plan" || action == "apply" || action == "approval";
+    if action != "create" && action != "install-url" && action != "status" && !admin {
         return Err(UsageError);
     }
     let mut flags = std::collections::BTreeMap::new();
@@ -51,8 +66,10 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         let name = flag.to_str().ok_or(UsageError)?;
         let allowed = match name {
             "--org" | "--trust-anchors" | "--github-api-origin" => action != "install-url",
-            "--manifest" | "--port" | "--wait-seconds" => action == "create",
-            "--client-id" => action == "status",
+            "--manifest" => action == "create" || admin,
+            "--port" => action == "create",
+            "--wait-seconds" => action == "create" || action == "apply" || action == "approval",
+            "--client-id" => action == "status" || admin,
             "--app" => action == "install-url",
             _ => false,
         };
@@ -123,6 +140,31 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
             .is_none()
     {
         return Err(UsageError);
+    }
+    if admin {
+        return Ok(Command::GithubAdmin(AdminOptions {
+            action: if action == "plan" {
+                AdminAction::Plan
+            } else if action == "apply" {
+                AdminAction::Apply
+            } else {
+                AdminAction::Approval
+            },
+            status: StatusOptions {
+                org,
+                client_id: if flags.contains_key("--client-id") {
+                    Some(text("--client-id")?)
+                } else {
+                    None
+                },
+                connection,
+            },
+            manifest: flags
+                .get("--manifest")
+                .map(PathBuf::from)
+                .ok_or(UsageError)?,
+            wait_seconds,
+        }));
     }
     Ok(Command::GithubCreate(CreateOptions {
         org,

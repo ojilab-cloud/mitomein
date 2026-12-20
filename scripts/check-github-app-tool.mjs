@@ -29,13 +29,17 @@ const manifestPath = join(directory, 'manifest.json');
 writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
 const app = { id: 42, slug: 'synthetic-offline-app', name: manifest.name, node_id: 'synthetic-node',
   client_id: 'synthetic-client-id', html_url: 'https://github.com/apps/synthetic-offline-app',
-  owner: { id: 9, login: 'ExampleOrg' }, permissions: manifest.default_permissions, events: [], created_at: '2026-01-01T00:00:00Z' };
+  owner: { id: 9, login: 'ExampleOrg', type: 'Organization' }, permissions: manifest.default_permissions, events: [], created_at: '2026-01-01T00:00:00Z' };
 const installation = { id: 7, account: { id: 9, login: 'EXAMPLEORG' }, repository_selection: 'selected',
+  html_url: 'https://github.com/organizations/EXAMPLEORG/settings/installations/7',
   permissions: manifest.default_permissions, events: [], suspended_at: null,
   created_at: app.created_at, updated_at: app.created_at };
 const requests = [];
 const serverErrors = [];
 let mode = 'success';
+let appReads = 0;
+let installationReads = 0;
+const desiredPermissions = { ...manifest.default_permissions, members: 'read' };
 const tls = createHttpsServer({ key: readFileSync('fixtures/tls/server-key.pem'), cert: readFileSync('fixtures/tls/server.pem') }, async (request, response) => {
   try {
     const chunks = [];
@@ -70,8 +74,16 @@ const tls = createHttpsServer({ key: readFileSync('fixtures/tls/server-key.pem')
       return;
     }
     let value;
-    if (request.url === '/app') value = app;
-    else {
+    if (request.url === '/app') {
+      appReads++;
+      const updated = mode === 'admin-approved' || mode === 'admin-approval' || mode === 'admin-bad-url' || (mode === 'admin-apply' && appReads >= 2);
+      value = { ...app, ...(updated ? { permissions: desiredPermissions } : {}) };
+    } else if (request.url === '/app/installations/7') {
+      installationReads++;
+      value = { ...installation,
+        ...(mode === 'admin-approved' || (mode === 'admin-approval' && installationReads >= 2) ? { permissions: desiredPermissions } : {}),
+        ...(mode === 'admin-bad-url' ? { html_url: 'https://evil.invalid/secret' } : {}) };
+    } else {
       assert.equal(request.url, '/app/installations?per_page=100&page=1', 'unexpected API request (token issuance is forbidden)');
       value = mode === 'not-installed' ? [] : [installation];
     }
@@ -244,6 +256,62 @@ try {
   const install = await run(['install-url', '--app', app.slug]);
   assert.equal(install.code, 0);
   assert.deepEqual(jsonLine(install.stdout), { version: 1, installUrl: value.installUrl });
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, default_permissions: desiredPermissions }));
+  const adminArgs = (action, wait = '8') => [action, '--org', 'exampleorg', '--manifest', manifestPath,
+    ...(action === 'plan' ? [] : ['--wait-seconds', wait]), ...common];
+  const admin = async (action, scenario, wait) => {
+    mode = scenario; appReads = 0; installationReads = 0;
+    const result = await run(adminArgs(action, wait), { input: created.stdout });
+    for (const secret of [...secrets, pkcs8]) assert.equal(result.stdout.includes(secret), false, 'admin leaked secret');
+    return result;
+  };
+  const diff = await admin('plan', 'admin-diff');
+  assert.equal(diff.code, 4, diff.stderr);
+  assert.deepEqual(jsonLine(diff.stdout).registration.diff.permissions.members, { desired: 'read', actual: null });
+  const equal = await admin('plan', 'admin-approved');
+  assert.equal(equal.code, 0, equal.stderr);
+  assert.equal(jsonLine(equal.stdout).installation.pending, false);
+  const applied = await admin('apply', 'admin-apply');
+  assert.equal(applied.code, 0, applied.stderr);
+  assert.ok(appReads >= 2, 'apply must re-query after manual settings guidance');
+  assert.ok(applied.stderr.includes('https://github.com/organizations/ExampleOrg/settings/apps/synthetic-offline-app/permissions'));
+  assert.ok(applied.stderr.includes(`App: ${app.html_url}`));
+  assert.ok(applied.stderr.includes(`Approve: ${installation.html_url}`));
+  assert.equal(jsonLine(applied.stdout).registration.matches, true);
+  assert.equal(jsonLine(applied.stdout).installation.pending, true, 'apply must not claim organization approval');
+  const approved = await admin('approval', 'admin-approval');
+  assert.equal(approved.code, 0, approved.stderr);
+  assert.ok(installationReads >= 2, 'approval must re-query the installation');
+  assert.equal(jsonLine(approved.stdout).installation.pending, false);
+  const prerequisite = await admin('approval', 'admin-diff');
+  assert.equal(prerequisite.code, 4);
+  assert.equal(appReads, 1, 'registration mismatch must not wait');
+  assert.ok(prerequisite.stderr.includes('Run apply'));
+  const timeout = await admin('apply', 'admin-diff', '1');
+  assert.equal(timeout.code, 4, timeout.stderr);
+  assert.equal(jsonLine(timeout.stdout).registration.matches, false);
+  const approvalTimeout = await admin('approval', 'admin-approval', '1');
+  assert.equal(approvalTimeout.code, 4, approvalTimeout.stderr);
+  assert.equal(jsonLine(approvalTimeout.stdout).installation.pending, true);
+  assert.equal(installationReads, 1, 'deadline shorter than five seconds must not accelerate polling');
+  const badUrl = await admin('approval', 'admin-bad-url');
+  assert.equal(badUrl.code, 3);
+  assert.equal(badUrl.stdout, '');
+  assert.equal(badUrl.stderr.includes('evil.invalid'), false);
+  const failed = await admin('plan', 'unauthorized');
+  assert.equal(failed.code, 3);
+  assert.equal(failed.stdout, '');
+  const notInstalled = await admin('approval', 'not-installed');
+  assert.equal(notInstalled.code, 4);
+  assert.ok(notInstalled.stderr.includes('Install:'));
+  for (const action of ['plan', 'apply', 'approval']) {
+    const before = requests.length;
+    const refused = await run(adminArgs(action), { pty: true });
+    assert.equal(refused.code, 2, refused.stdout + refused.stderr);
+    assert.equal(requests.length, before, 'terminal stdin must be refused before API calls');
+  }
+  mode = 'success';
+  writeFileSync(manifestPath, JSON.stringify(manifest));
   const beforePty = requests.length;
   const pty = await run(await createArgs(), { pty: true });
   assert.equal(pty.code, 2, pty.stdout + pty.stderr);
@@ -268,7 +336,7 @@ try {
     { method: 'GET', path: '/app' },
     { method: 'GET', path: '/app/installations?per_page=100&page=1' },
   ]);
-  console.log('Real GitHub App tool acceptance passed: loopback form/callback, TLS conversion, JSON/PKCS#8, JWT status, PEM/JSON stdin, install URL, owner/auth/TLS rejection, PTY/closed/null stdout guards, no persisted credentials. Synthetic services only.');
+  console.log('Real GitHub App tool acceptance passed: loopback form/callback, TLS conversion, JSON/PKCS#8, JWT status, PEM/JSON stdin, install URL, plan diffs, manual apply and separate approval rechecks, registration/approval deadlines and prerequisites, URL/auth/TLS rejection, PTY/closed/null stdout guards, no persisted credentials. Synthetic services only.');
 } finally {
   const exits = [...children].map(child => once(child, 'close'));
   for (const child of children) child.kill();

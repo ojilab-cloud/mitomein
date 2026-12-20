@@ -11,10 +11,12 @@ Usage: mitomein-github-app --help | --version
        mitomein-github-app create --org <org> --manifest <path> [--port <n>] [--wait-seconds <n>]
        mitomein-github-app install-url --app <slug>
        mitomein-github-app status --org <org> [--client-id <id>] < <PEM or create JSON>
+       mitomein-github-app plan|apply|approval --org <org> --manifest <path> [--client-id <id>] < <PEM or create JSON>
+       apply/approval: [--wait-seconds <n>]
 
-Create/status: [--trust-anchors <path>] [--github-api-origin <https origin> (testing only)]
+Create/status/plan/apply/approval: [--trust-anchors <path>] [--github-api-origin <https origin> (testing only)]
 Defaults: port 47823, wait 900 seconds, /etc/ssl/certs/ca-certificates.crt, https://api.github.com.
-Create requires non-terminal stdout. Status requires non-terminal stdin.";
+Create requires non-terminal stdout. Status/plan/apply/approval require non-terminal stdin.";
 
 fn github_command(command: &Command) -> u8 {
     use mitomein::broker::BrokerOrigin;
@@ -73,15 +75,21 @@ fn github_command(command: &Command) -> u8 {
     let (connection, org) = match command {
         Command::GithubCreate(options) => (&options.connection, &options.org),
         Command::GithubStatus(options) => (&options.connection, &options.org),
+        Command::GithubAdmin(options) => (&options.status.connection, &options.status.org),
         _ => unreachable!("GitHub commands only"),
     };
     let Ok(org) = OrgLogin::parse(org) else {
         return fail(&mut stderr);
     };
-    let manifest = if let Command::GithubCreate(options) = command {
+    let manifest_path = match command {
+        Command::GithubCreate(options) => Some(&options.manifest),
+        Command::GithubAdmin(options) => Some(&options.manifest),
+        _ => None,
+    };
+    let manifest = if let Some(path) = manifest_path {
         let read = || {
             let mut bytes = Vec::new();
-            fs::File::open(&options.manifest)
+            fs::File::open(path)
                 .map_err(|_| ())?
                 .take(65537)
                 .read_to_end(&mut bytes)
@@ -95,7 +103,12 @@ fn github_command(command: &Command) -> u8 {
     } else {
         None
     };
-    let credentials = if let Command::GithubStatus(options) = command {
+    let status_options = match command {
+        Command::GithubStatus(options) => Some(options),
+        Command::GithubAdmin(options) => Some(&options.status),
+        _ => None,
+    };
+    let credentials = if let Some(options) = status_options {
         match StatusCredentials::read(
             &mut stdin.lock(),
             stdin.is_terminal(),
@@ -166,6 +179,20 @@ fn github_command(command: &Command) -> u8 {
                 &mut stderr,
             )
         }
+        Command::GithubAdmin(options) => github_app::admin::AdminSession {
+            action: options.action,
+            org: &org,
+            manifest: manifest.as_ref().expect("validated"),
+            credentials: credentials.as_ref().expect("validated"),
+            wait_seconds: options.wait_seconds,
+        }
+        .run(
+            &mut api,
+            &SystemClock,
+            &mut github_app::admin::SystemWait::default(),
+            &mut stdout.lock(),
+            &mut stderr,
+        ),
         Command::GithubStatus(_) => credentials.expect("validated").run(
             &org,
             SystemClock.now(),

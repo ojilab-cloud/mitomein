@@ -73,6 +73,41 @@ pub(super) fn app(value: &Value) -> Result<App, ApiError> {
         owner_login: string(owner, "login")?,
     })
 }
+pub(super) fn definition(value: &Value) -> Result<super::Definition, ApiError> {
+    let app = app(value)?;
+    crate::github_app::OrgLogin::parse(&app.owner_login).map_err(|_| ApiError::InvalidResponse)?;
+    let owner_is_org = match value.pointer("/owner/type").and_then(Value::as_str) {
+        Some("Organization") => true,
+        Some("User") => false,
+        _ => return Err(ApiError::InvalidResponse),
+    };
+    Ok(super::Definition {
+        app,
+        owner_is_org,
+        permissions: permissions(value)?,
+        events: strings(value, "events")?,
+    })
+}
+pub(super) fn approved_installation(
+    value: &Value,
+) -> Result<super::ApprovedInstallation, ApiError> {
+    let installation = installation(value)?;
+    crate::github_app::OrgLogin::parse(&installation.account_login)
+        .map_err(|_| ApiError::InvalidResponse)?;
+    let html_url = string(value, "html_url")?;
+    if html_url
+        != format!(
+            "https://github.com/organizations/{}/settings/installations/{}",
+            installation.account_login, installation.id
+        )
+    {
+        return Err(ApiError::InvalidResponse);
+    }
+    Ok(super::ApprovedInstallation {
+        installation,
+        html_url,
+    })
+}
 fn secret(value: &mut Value, key: &str) -> Result<Zeroizing<String>, ApiError> {
     match value.get_mut(key).map(Value::take) {
         Some(Value::String(s)) if !s.is_empty() => Ok(Zeroizing::new(s)),

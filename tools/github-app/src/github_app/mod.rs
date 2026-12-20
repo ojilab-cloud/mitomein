@@ -1,4 +1,5 @@
 //! GitHub App manifest input and local browser callback boundaries.
+pub mod admin;
 pub mod create;
 pub mod loopback;
 pub mod manifest;

@@ -90,6 +90,19 @@ impl Manifest {
         Value::Object(object).to_string()
     }
 
+    pub fn default_events(&self) -> Vec<String> {
+        self.object
+            .get("default_events")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| item.as_str().expect("validated").to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn default_permissions(&self) -> &Map<String, Value> {
         &self.permissions
     }

@@ -77,6 +77,12 @@ impl StatusCredentials {
             client_id: client_id.into(),
         })
     }
+    pub(crate) fn jwt(&self, now: u64) -> Result<Zeroizing<String>, crate::github_api::ApiError> {
+        self.key.jwt(&self.client_id, now)
+    }
+    pub(crate) fn matches_client(&self, app: &crate::github_api::App) -> bool {
+        app.client_id == self.client_id
+    }
     pub fn run<T: Transport, S: Sleep>(
         self,
         org: &OrgLogin,

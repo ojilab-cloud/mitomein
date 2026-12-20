@@ -10,13 +10,13 @@ import { join, resolve } from 'node:path';
 
 // Only loopback listeners and synthetic credentials are used. No GitHub, Broker,
 // password manager, or user configuration is contacted by this acceptance test.
-const build = spawnSync('cargo', ['build', '--offline', '--locked', '-p', 'mitomein'], { stdio: 'inherit' });
-assert.equal(build.status, 0, 'CLI build failed');
+const build = spawnSync('cargo', ['build', '--offline', '--locked', '-p', 'mitomein-github-app'], { stdio: 'inherit' });
+assert.equal(build.status, 0, 'GitHub App tool build failed');
 const metadata = spawnSync('cargo', ['metadata', '--offline', '--locked', '--no-deps', '--format-version', '1'], { encoding: 'utf8' });
 assert.equal(metadata.status, 0);
-const executable = join(JSON.parse(metadata.stdout).target_directory, 'debug/mitomein');
+const executable = join(JSON.parse(metadata.stdout).target_directory, 'debug/mitomein-github-app');
 assert.equal(spawnSync('script', ['--version'], { encoding: 'utf8' }).status, 0, 'util-linux script is required (PTY tests are not skipped)');
-const directory = mkdtempSync(resolve('.cli-github-app-'));
+const directory = mkdtempSync(resolve('.github-app-tool-'));
 const home = join(directory, 'home');
 mkdirSync(home, { mode: 0o700 });
 const env = { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, XDG_RUNTIME_DIR: home, TMPDIR: home };
@@ -176,9 +176,9 @@ try {
   await once(tls, 'listening');
   const origin = `https://localhost:${tls.address().port}`;
   const common = ['--github-api-origin', origin, '--trust-anchors', resolve('fixtures/tls/ca.pem')];
-  const createArgs = async () => ['github', 'app', 'create', '--org', 'ExampleOrg', '--manifest', manifestPath,
+  const createArgs = async () => ['create', '--org', 'ExampleOrg', '--manifest', manifestPath,
     '--port', String(await unusedPort()), '--wait-seconds', '5', ...common];
-  const statusArgs = ['github', 'app', 'status', '--org', 'exampleorg', ...common];
+  const statusArgs = ['status', '--org', 'exampleorg', ...common];
   const created = await run(await createArgs(), { onOpen: browser });
   assert.equal(created.code, 0, created.stderr);
   const value = jsonLine(created.stdout);
@@ -241,7 +241,7 @@ try {
   assert.equal(untrusted.stdout, '');
   assert.equal(requests.length, beforeTls, 'untrusted TLS delivered an API request');
 
-  const install = await run(['github', 'app', 'install', '--app', app.slug]);
+  const install = await run(['install-url', '--app', app.slug]);
   assert.equal(install.code, 0);
   assert.deepEqual(jsonLine(install.stdout), { version: 1, installUrl: value.installUrl });
   const beforePty = requests.length;
@@ -268,7 +268,7 @@ try {
     { method: 'GET', path: '/app' },
     { method: 'GET', path: '/app/installations?per_page=100&page=1' },
   ]);
-  console.log('Real GitHub App CLI acceptance passed: loopback form/callback, TLS conversion, JSON/PKCS#8, JWT status, PEM/JSON stdin, install URL, owner/auth/TLS rejection, PTY/closed/null stdout guards, no persisted credentials. Synthetic services only.');
+  console.log('Real GitHub App tool acceptance passed: loopback form/callback, TLS conversion, JSON/PKCS#8, JWT status, PEM/JSON stdin, install URL, owner/auth/TLS rejection, PTY/closed/null stdout guards, no persisted credentials. Synthetic services only.');
 } finally {
   const exits = [...children].map(child => once(child, 'close'));
   for (const child of children) child.kill();

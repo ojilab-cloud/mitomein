@@ -3,7 +3,7 @@ mod key;
 mod wire;
 pub use key::AppKey;
 
-use crate::broker::{
+use mitomein::broker::{
     BrokerOrigin, MAX_RESPONSE_BYTES,
     transport::{HttpRequest, HttpResponse, Method, Sleep, Transport, TransportError},
 };

@@ -384,12 +384,23 @@ dependencies = [
  "getrandom 0.4.4",
  "log",
  "mitomein-httpsig",
- "ring",
  "rustix",
  "rustls",
  "serde_json",
  "sha2",
  "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "mitomein-github-app"
+version = "0.1.0-dev"
+dependencies = [
+ "mitomein",
+ "ring",
+ "rustix",
+ "rustls",
+ "serde_json",
  "zeroize",
 ]
 

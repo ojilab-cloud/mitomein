@@ -1,4 +1,4 @@
-use mitomein::github_app::{Manifest, OrgLogin};
+use mitomein_github_app::github_app::{Manifest, OrgLogin};
 use serde_json::{Value, json};
 
 fn parse(value: Value) -> bool {

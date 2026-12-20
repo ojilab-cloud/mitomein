@@ -1,0 +1,17 @@
+[package]
+name = "mitomein-github-app"
+version = "0.1.0-dev"
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mitomein = { path = "../../apps/cli" }
+serde_json = "=1.0.157"
+zeroize = "=1.9.2"
+ring = "=0.17.14"
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustix = { version = "=1.1.4", features = ["fs"] }
+
+[lints]
+workspace = true

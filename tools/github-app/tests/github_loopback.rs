@@ -1,5 +1,5 @@
 use mitomein::broker::transport::{Entropy, EntropyError};
-use mitomein::github_app::{Loopback, Manifest, OrgLogin, WaitError};
+use mitomein_github_app::github_app::{Loopback, Manifest, OrgLogin, WaitError};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::sync::{Arc, mpsc};

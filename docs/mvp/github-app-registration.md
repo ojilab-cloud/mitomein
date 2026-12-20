@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [GitHub での委譲](github.md) · [配布設定](deploy.md) · [完了条件](acceptance.md)
 
-この手順は [Issue #26](https://github.com/ojilab-cloud/mitomein/issues/26) の登録準備用です。Human が所有者、公開範囲、権限、秘密の受領者と操作時期を認めてから、担当者がブラウザで登録します。この文書の追加では App の登録、秘密の生成・登録、インストール、配布、実通信を行っていません。
+この手順は [Issue #26](https://github.com/ojilab-cloud/mitomein/issues/26) の登録準備用です。Human が所有者、公開範囲、権限、秘密の受領者と操作時期を認めてから、担当者がブラウザ、または [manifest 対応 CLI](github-app-manifest.md) で登録します。この文書の追加では App の登録、秘密の生成・登録、インストール、配布、実通信を行っていません。
 
 ## 現在の実装と本人認可の区別
 
@@ -26,6 +26,8 @@ Console からの GitHub 本人連携と組織の連携・解除は実装済み�
 公開 App を第三者がインストールしても Mitomein の許可にはなりません。Human が認めた組織 ID と installation ID の明示的な連携を D1 に保存する必要があります。App の所有者、インストール先、Mitomein が信頼する組織を区別します。
 
 ## 2. ブラウザの登録フォーム用テンプレート
+
+manifest でも登録できます。[CLI による登録手順](github-app-manifest.md)の読み取り専用 JSON 例、SSH 転送、stdout の受領と復旧に従います。CLI は保存先に依存せず、秘密の保存は承認済みの後段操作で行います。以下の表はどちらの方法でも照合する設定です。
 
 [公式の登録手順](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)に従い、所有 Organization の Settings → Developer settings → GitHub Apps → New GitHub App を開きます。以下の山括弧は未決の入力欄であり、そのまま登録する値ではありません。
 
@@ -95,9 +97,9 @@ Scoped User Access Token の発行は別の [Create a scoped access token API](h
 
 1. App 設定の Install App から承認済みのテスト組織を選びます。[インストールの公式手順](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)に従い、`Only select repositories` でテスト対象だけを指定します。`All repositories` は選びません。提示された権限と所有者を照合してインストールします。
 2. 組織の Installed GitHub Apps で選択リポジトリと権限を再確認します。Setup URL への復帰だけでは検出・連携は完了しません。管理者が組織 ID・正式な組織名・installation ID・リポジトリ ID と正式名を別のアクセス制限された作業記録に控えます。名前から ID を推測しません。
-3. 秘密の受領者の承認後、App 設定で秘密鍵を生成します。[配布手順の Secrets 節](deploy.md#3-vars-と-secrets-の準備)に従い、制限された一時領域で PKCS#1 から PKCS#8 PEM に変換し、`MITOMEIN_GITHUB_APP_PRIVATE_KEY` として Secrets Store に登録します。Broker は RSA 2048 ビット以上を要求します。鍵のダウンロード、変換前後のファイル、不要鍵の削除は担当者が管理します。
+3. 秘密の受領者の承認後、App 設定で秘密鍵を生成します。manifest CLI で作成した場合は、受領 JSON の `credentials.privateKeyPkcs8Pem` をそのまま使えるため、別の鍵の生成・変換は不要です。手動で取得した PKCS#1 鍵は、[配布手順の Secrets 節](deploy.md#3-vars-と-secrets-の準備)に従って制限された一時領域で PKCS#8 PEM に変換します。いずれの方法でも `MITOMEIN_GITHUB_APP_PRIVATE_KEY` として Secrets Store に登録します。Broker は RSA 2048 ビット以上を要求します。鍵のダウンロード、変換前後のファイル、不要鍵の削除は担当者が管理します。
 4. App の Client ID を `GITHUB_APP_CLIENT_ID` に対応付けます。App ID・Client secret・installation ID と取り違えません。App JWT だけなら Client secret は不要です。Console の本人連携・組織の連携と解除では第 3 節の Client secret を使います。
-5. [App JWT の公式仕様](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)に従った認証で、[installation 一覧](https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app)と `GET /app/installations/{installationId}` の応答を確認します。期待する組織の ID・種別 Organization、installation ID、停止状態、権限と選択範囲を照合します。既存 Broker と同じ JWT ヘッダー・時刻条件でも GitHub が受理するかを別途確かめ、互換性を未検証のまま完了にしません。
+5. [CLI の `status`](github-app-manifest.md#4-インストールと読み取り専用の接続確認)は Broker と同じ JWT 条件で `GET /app` と installation 一覧を照会します。Installation Access Token は発行せず、リポジトリごとのアクセス可否も確定しません。[App JWT の公式仕様](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)に従った認証で、[installation 一覧](https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app)と `GET /app/installations/{installationId}` の応答を確認します。期待する組織の ID・種別 Organization、installation ID、停止状態、権限と選択範囲を照合します。既存 Broker と同じ JWT ヘッダー・時刻条件でも GitHub が受理するかを別途確かめ、互換性を未検証のまま完了にしません。
 6. Installation の確認だけではリポジトリごとのアクセス可否は確定しません。選択外の private repository ID の発行拒否は、別途承認された発行試験で確認します。認証エラー、リダイレクト、不一致、通信失敗を成功扱いせず、追加トークンの発行や個人資格情報へのフォールバックで回避しません。
 7. 確認結果を基に、本人連携済みの組織管理者が第 3 節の Console の連携操作を行います。[D1 の連携表](deploy.md#3-vars-と-secrets-の準備)はその判断を保存します。インストールを検出しただけで組織との連携や委譲を許可しません。現在の発行方式の配布を行う場合も、[配布手順](deploy.md)の入口・設定・失効担当の承認を別途満たします。
 

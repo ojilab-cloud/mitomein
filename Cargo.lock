@@ -384,6 +384,7 @@ dependencies = [
  "getrandom 0.4.4",
  "log",
  "mitomein-httpsig",
+ "ring",
  "rustix",
  "rustls",
  "serde_json",

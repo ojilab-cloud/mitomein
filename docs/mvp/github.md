@@ -21,6 +21,8 @@ Google Workspace の認証を必須にできるのは Mitomein 経由の委譲�
 
 Console の GitHub 本人連携は、Google Workspace で確認した Human と、管理者が登録した期待する GitHub user ID を対応付けます。Broker は GitHub App の Web 認可で取得した `/user` の不変 ID と照合し、一致した場合だけ連携済みにします。App のインストールは不要です。この連携だけで個人の GitHub 権限を委譲したとは扱いません。
 
+本人は Console の本人欄の「解除」で、GitHub で再認可せずに本人連携を解除でき、Broker は操作者と時刻を監査に残します。本人連携の解除は既存の組織連携・委譲・Grant を変更せず、組織の連携・解除の確定を止めるため、組織を後から操作するには新しい GitHub OAuth による本人連携が必要です。
+
 組織の連携と解除は、本人連携とは別の判断です。本人連携済みの Human が Console で操作し、その都度新しい GitHub OAuth 認可で本人 ID の一致と対象組織の active な admin membership を示します。解除も callback の成功前には確定しません。App の Members 権限は追加しません。取得した User Access Token は保存せず、各認可で個別失効を一度だけ試み、失効結果を判断の結果と別に記録します。
 
 新規インストールと既存 Installation は同じ一覧から連携します。検出は Webhook と定期同期に任せ、Setup URL の `installation_id` は使いません。検出しただけでは信頼の起点にならず、連携しても委譲権限・Policy・Grant は作られません。解除後は新規の申請・発行を止めますが、発行済みトークンは別途失効するか期限に達するまで残り得ます。

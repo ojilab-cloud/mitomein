@@ -194,11 +194,21 @@ describe('GitHub installation queue reconciliation', () => {
   });
 });
 
-it('delivers a signed webhook through a local workerd Queue to D1 using Store secrets', async () => {
+it('keeps CLI and issuance closed while github-org delivers webhooks through workerd Queue to D1', async () => {
   const urls: string[] = [];
   let status = 200;
   const runtime = await startWorkerd(new URL('../src/index.ts', import.meta.url), { env: {
     DB: { type: 'd1', id: 'webhook-test' },
+    PUBLIC_ORIGIN: { type: 'text', value: 'https://test.invalid' },
+    OIDC_ISSUER: { type: 'text', value: 'https://issuer.invalid' },
+    OIDC_CLIENT_ID: { type: 'text', value: 'synthetic-client' },
+    OIDC_HOSTED_DOMAIN: { type: 'text', value: 'example.invalid' },
+    OIDC_ALGORITHMS: { type: 'text', value: 'RS256' },
+    CONSOLE_SESSION_LIFETIME_SECONDS: { type: 'text', value: '600' },
+    CONSOLE_LOGIN_LIFETIME_SECONDS: { type: 'text', value: '300' },
+    OIDC_CLIENT_SECRET_STORE: { type: 'secrets-store-secret', storeId: 'synthetic-store', secretName: 'SYNTHETIC_OIDC' },
+    GITHUB_APP_CLIENT_SECRET_STORE: { type: 'secrets-store-secret', storeId: 'synthetic-store', secretName: 'SYNTHETIC_CLIENT_SECRET' },
+    GITHUB_APP_SLUG: { type: 'text', value: 'synthetic-app' },
     GITHUB_APP_CLIENT_ID: { type: 'text', value: 'synthetic-app' },
     GITHUB_APP_PRIVATE_KEY_STORE: { type: 'secrets-store-secret', storeId: 'synthetic-store', secretName: 'SYNTHETIC_KEY' },
     GITHUB_WEBHOOK_SECRET_STORE: { type: 'secrets-store-secret', storeId: 'synthetic-store', secretName: 'SYNTHETIC_WEBHOOK' },
@@ -213,6 +223,22 @@ it('delivers a signed webhook through a local workerd Queue to D1 using Store se
     await applyD1Migrations(db);
     await (await runtime.getSecretsStoreSecretAPI('GITHUB_APP_PRIVATE_KEY_STORE'))().create(pem);
     await (await runtime.getSecretsStoreSecretAPI('GITHUB_WEBHOOK_SECRET_STORE'))().create(secret);
+    await (await runtime.getSecretsStoreSecretAPI('OIDC_CLIENT_SECRET_STORE'))().create('synthetic-oidc-secret');
+    await (await runtime.getSecretsStoreSecretAPI('GITHUB_APP_CLIENT_SECRET_STORE'))().create('synthetic-client-secret');
+    const id = 'a'.repeat(43);
+    for (const [method, path] of [
+      ['POST', '/v1/cli-logins'], ['POST', `/v1/cli-logins/${id}/session`],
+      ['GET', `/v1/console/cli-logins/${id}`], ['POST', `/v1/console/cli-logins/${id}/decision`],
+      ['POST', '/v1/requests'], ['POST', `/v1/grants/${id}/credentials`],
+    ] as const) {
+      expect((await runtime.dispatchFetch(`https://test.invalid${path}`, { method })).status).toBe(503);
+    }
+    // Org handlers reach session authentication instead of failing their configuration gate.
+    for (const path of ['/v1/console/github/bindings', '/v1/console/github/bindings/unbind']) {
+      expect((await runtime.dispatchFetch(`https://test.invalid${path}`, {
+        method: 'POST', headers: { Origin: 'https://test.invalid', 'Content-Type': 'application/json' },
+      })).status).toBe(401);
+    }
     const req = request();
     expect((await runtime.dispatchFetch(req.url, { method: 'POST', headers: Object.fromEntries(req.headers), body: payload })).status).toBe(202);
     await vi.waitFor(async () => {

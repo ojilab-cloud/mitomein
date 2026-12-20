@@ -6,7 +6,7 @@ Webhook は Installation の検出を早めるために使います。受信や 
 
 ## 配布する資源
 
-`github-issuance` モードだけが、次の Webhook・Queue 用の宣言を追加します。他のモードには Queue と Webhook 用の秘密を追加しません。本人・組織連携用の Client secret を含む全設定は[デプロイ手順](deploy.md#github-の申請発行設定も配布するモード)で確認します。
+`github-org` と `github-issuance` モードが、次の Webhook・Queue 用の宣言を追加します。他のモードには Queue と Webhook 用の秘密を追加しません。CLI・申請・発行を含めない構成は[組織連携だけの配布](deploy-github-org.md)、発行も含む全設定は[デプロイ手順](deploy.md#github-の申請発行設定も配布するモード)で確認します。
 
 | 設定 | 内容 |
 | --- | --- |
@@ -17,7 +17,7 @@ Webhook は Installation の検出を早めるために使います。受信や 
 
 反映担当は Human が対象と時期を認めた後、`pnpm exec cf queues create --queue-name <承認された名前>` で Queue を準備し、その名前を `MITOMEIN_GITHUB_EVENTS_QUEUE` に設定します。Queue の自動作成には任せません。秘密は[Secrets Store の登録手順](deploy.md#3-vars-と-secrets-の準備)に従って `workers` scope で登録します。値はビルド環境に渡しません。旧 Worker secret の同名値は使いません。
 
-ビルドと `pnpm run check:deploy --mode github-issuance` の後、producer と consumer の Queue 名の一致、再試行回数、DLQ がないこと、4 個の Secrets Store 宣言（OIDC、GitHub Client secret、App 秘密鍵、Webhook Secret）、既存 cron を成果物で確認します。実配布は検証済み成果物と `--no-provision` を使います。
+採用モードのビルドと `pnpm run check:deploy --mode <github-org または github-issuance>` の後、producer と consumer の Queue 名の一致、再試行回数、DLQ がないこと、4 個の Secrets Store 宣言（OIDC、GitHub Client secret、App 秘密鍵、Webhook Secret）、既存 cron を成果物で確認します。実配布は検証済み成果物と `--no-provision` を使います。
 
 ## GitHub App 側の設定
 

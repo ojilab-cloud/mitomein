@@ -25,7 +25,7 @@ Console の GitHub 本人連携は、Google Workspace で確認した Human と�
 
 新規インストールと既存 Installation は同じ一覧から連携します。検出は Webhook と定期同期に任せ、Setup URL の `installation_id` は使いません。検出しただけでは信頼の起点にならず、連携しても委譲権限・Policy・Grant は作られません。解除後は新規の申請・発行を止めますが、発行済みトークンは別途失効するか期限に達するまで残り得ます。
 
-本人連携だけの配布は `github-link`、組織連携・発行を含む配布は `github-issuance` を使います。[App 登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に Callback URL、秘密、期待 ID と実環境の確認手順をまとめています。本人連携は組織の連携・解除の操作者に必要であり、既に連携された組織への通常の権限申請者には必須にしません。
+本人連携だけの配布は `github-link`、CLI・申請・発行を含めない組織連携と Queue 同期は [`github-org`](deploy-github-org.md)、発行を含む配布は `github-issuance` を使います。[App 登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に Callback URL、秘密、期待 ID と実環境の確認手順をまとめています。本人連携は組織の連携・解除の操作者に必要であり、既に連携された組織への通常の権限申請者には必須にしません。
 
 ## 発行用の二つの認証情報
 

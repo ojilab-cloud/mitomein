@@ -32,13 +32,14 @@ describe('deployment modes', () => {
     ['console-login', consoleVariables, ['OIDC_CLIENT_SECRET']],
     ['cli-pairing', [...consoleVariables, ...cliVariables], ['OIDC_CLIENT_SECRET']],
     ['github-link', [...consoleVariables, ...githubLinkVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_CLIENT_SECRET']],
+    ['github-org', [...consoleVariables, ...githubLinkVariables, 'GITHUB_APP_SLUG'], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET']],
     ['github-issuance', [...consoleVariables, ...cliVariables, ...githubLinkVariables, ...issuanceVariables], ['OIDC_CLIENT_SECRET', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET']],
   ] as const)('%s declares only its explicit bindings', (mode, variables, secrets) => {
     const result = config(mode);
     expect(result.accountId).toBe('synthetic-CLOUDFLARE_ACCOUNT_ID');
     expect(result.worker.env).toEqual({
       DB: bindings.d1({ id: 'synthetic-MITOMEIN_D1_ID' }),
-      ...(mode === 'github-issuance' ? { GITHUB_EVENTS: bindings.queue({ name: 'synthetic-MITOMEIN_GITHUB_EVENTS_QUEUE' }) } : {}),
+      ...(mode === 'github-org' || mode === 'github-issuance' ? { GITHUB_EVENTS: bindings.queue({ name: 'synthetic-MITOMEIN_GITHUB_EVENTS_QUEUE' }) } : {}),
       ...Object.fromEntries(variables.map((name) => [name, bindings.text(`synthetic-${name}`)])),
       ...Object.fromEntries(secrets.map((name) => [`${name}_STORE`, bindings.secretsStoreSecret({
         storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: `MITOMEIN_${name}`,
@@ -50,7 +51,7 @@ describe('deployment modes', () => {
     expect(serialized).not.toContain('"type":"secret"');
     expect(serialized.match(/"type":"secrets-store-secret"/g)).toHaveLength(secrets.length);
     expect(result.worker.triggers).toEqual([triggers.scheduled({ schedule: '*/5 * * * *' }),
-      ...(mode === 'github-issuance' ? [triggers.queue({ name: 'synthetic-MITOMEIN_GITHUB_EVENTS_QUEUE', maxBatchSize: 10, maxRetries: 5 })] : [])]);
+      ...(mode === 'github-org' || mode === 'github-issuance' ? [triggers.queue({ name: 'synthetic-MITOMEIN_GITHUB_EVENTS_QUEUE', maxBatchSize: 10, maxRetries: 5 })] : [])]);
     expect(result.worker.workersDev).toBe(false);
     expect(result.worker.previewUrls).toBe(false);
     expect(result.worker).not.toHaveProperty('domains');
@@ -68,7 +69,7 @@ describe('deployment modes', () => {
     expect(() => config('github-issuance')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
   });
 
-  it.each(['console-login', 'cli-pairing', 'github-link', 'github-issuance'])('requires a Store ID in %s', (mode) => {
+  it.each(['console-login', 'cli-pairing', 'github-link', 'github-org', 'github-issuance'])('requires a Store ID in %s', (mode) => {
     vi.stubEnv('MITOMEIN_SECRETS_STORE_ID', undefined);
     expect(() => config(mode)).toThrow('Missing or invalid deployment environment variable: MITOMEIN_SECRETS_STORE_ID');
   });
@@ -97,6 +98,23 @@ describe('deployment modes', () => {
   )('rejects invalid github-link setting $name: $value', ({ name, value }) => {
     vi.stubEnv(name, value);
     expect(() => config('github-link')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
+  });
+
+  it.each(
+    requiredVariables.filter((name) => ![...cliVariables, ...issuanceVariables.filter((item) => item !== 'GITHUB_APP_SLUG')].includes(name))
+      .flatMap((name) => [undefined, '', ' ', ' leading', 'trailing ', '\tvalue\n'].map((value) => ({ name, value }))),
+  )('rejects invalid github-org setting $name: $value', ({ name, value }) => {
+    vi.stubEnv(name, value);
+    expect(() => config('github-org')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
+  });
+
+  it('does not require CLI or issuance settings for github-org', () => {
+    for (const name of [...cliVariables, ...issuanceVariables.filter((item) => item !== 'GITHUB_APP_SLUG')]) vi.stubEnv(name, undefined);
+    expect(() => config('github-org')).not.toThrow();
+    const env = config('github-org').worker.env;
+    for (const name of [...cliVariables, 'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES']) {
+      expect(env).not.toHaveProperty(name);
+    }
   });
 
   it('does not require CLI, issuance, key or Queue settings for github-link', () => {

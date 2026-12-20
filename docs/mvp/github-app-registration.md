@@ -73,7 +73,7 @@ App JWT で installation を確認するだけなら Contents の権限は不要
 2. App 設定で Client secret を生成し、承認済みの受領者が[Secrets 登録手順](deploy.md#3-vars-と-secrets-の準備)に従って `MITOMEIN_GITHUB_APP_CLIENT_SECRET` として登録します。値をビルド環境や成果物へ渡しません。
 3. `GITHUB_APP_CLIENT_ID` を設定し、`github-link` モードでビルド・ローカル検査・反映を行います。Console の「GitHub」から「連携」で認可し、未登録ページに表示された `id` と `login` を本人が確認します。
 4. 管理者が Human と不変の GitHub user ID の対応を承認し、`github_accounts` の `human_id` と `expected_github_user_id` に登録します。再度認可し、Console の連携済み ID、`github_identity_linked` 監査、試行の `token_revocation = revoked` を確認します。不一致は拒否されることも確認します。
-5. 組織連携では App 秘密鍵、Webhook、Queue を準備し、`GITHUB_APP_SLUG` に App の URL 上の slug を設定して `github-issuance` モードを検査・反映します。「インストール」から承認済み組織に App を入れ、Console に戻って検出を待ちます。既存 Installation も同じ一覧に表示されます。
+5. 組織連携では App 秘密鍵、Webhook、Queue を準備し、`GITHUB_APP_SLUG` に App の URL 上の slug を設定して [`github-org`](deploy-github-org.md) モードを検査・反映します。CLI・申請・発行も有効にする場合だけ `github-issuance` を使います。「インストール」から承認済み組織に App を入れ、Console に戻って検出を待ちます。既存 Installation も同じ一覧に表示されます。
 6. 本人連携済みの Human が組織の「連携」を押して新たに GitHub で認可します。Broker は本人 ID の一致と対象組織の active な admin membership を確認します。App に Members 権限を追加する必要はありません。連携済み表示、`github_installation_bound` 監査、試行の失効結果を確認します。
 7. 「解除」も GitHub 認可へ遷移します。同じ本人 ID と対象組織の admin を改めて確認した callback が成功して初めて解除します。未認可・拒否時に連携が残ること、成功時に `github_installation_unbound` が記録され、以後の申請・発行が止まることを確認します。発行済みトークンの失効とは別の操作です。
 

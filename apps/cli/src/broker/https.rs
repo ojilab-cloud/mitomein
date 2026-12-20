@@ -146,13 +146,24 @@ impl Transport for HttpsTransport {
             builder = builder.header(name, value);
         }
         builder = builder.header("Accept-Encoding", "identity");
-        let body = request.body.as_deref().unwrap_or_default();
-        // Explicit length prevents chunking and preserves signed body bytes.
-        let request = builder
-            .header("Content-Length", body.len())
-            .body(body)
-            .map_err(|_| TransportError::NotSent)?;
-        let mut response = self.agent.run(request).map_err(|error| match error {
+        let response = match request.body.as_deref() {
+            Some(body) => {
+                // Explicit length prevents chunking and preserves signed body bytes,
+                // including an explicitly present empty body.
+                let request = builder
+                    .header("Content-Length", body.len())
+                    .body(body)
+                    .map_err(|_| TransportError::NotSent)?;
+                self.agent.run(request)
+            }
+            None => {
+                // An empty byte slice makes ureq send Content-Length: 0, which
+                // workerd distinguishes from an absent body in the signed profile.
+                let request = builder.body(()).map_err(|_| TransportError::NotSent)?;
+                self.agent.run(request)
+            }
+        };
+        let mut response = response.map_err(|error| match error {
             ureq::Error::ConnectionFailed
             | ureq::Error::HostNotFound
             | ureq::Error::Timeout(ureq::Timeout::Resolve) => TransportError::NotSent,

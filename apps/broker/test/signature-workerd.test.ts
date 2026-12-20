@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { expect, it } from "vitest";
 import { applyD1Migrations, schemaQuery } from "./support/migrations.js";
 import { migratedSqlite } from "./support/sqlite.js";
@@ -40,6 +41,36 @@ it("verifies Rust signatures at the Broker boundary in local workerd with real D
       expect((await dispatch(fixture)).status, fixture.name).toBe(fixture.valid ? 200 : 401);
     }
     const fixture = fixtures.cases.find(item => item.name === "get")!;
+    const address = await runtime.ready;
+    const target = new URL(fixture.targetUri);
+    // Use the HTTP socket, not dispatchFetch: undici removes Content-Length: 0
+    // from GETs, hiding workerd's distinction between absent and empty bodies.
+    const rawGet = (withEmptyBody: boolean) => new Promise<string>((resolve, reject) => {
+      const socket = connect(Number(address.port), address.hostname, () => {
+        socket.end([
+          `GET ${target.pathname}${target.search} HTTP/1.1`,
+          `Host: ${target.host}`,
+          `MF-Original-URL: ${fixture.targetUri}`,
+          `Signature-Input: ${fixture.signatureInput}`,
+          `Signature: ${fixture.signature}`,
+          ...(withEmptyBody ? ["Content-Length: 0"] : []),
+          "Connection: close", "", "",
+        ].join("\r\n"));
+      });
+      let response = "";
+      socket.setEncoding("utf8");
+      socket.setTimeout(5000, () => socket.destroy(new Error("Raw GET timed out")));
+      socket.on("data", chunk => { response += chunk; });
+      socket.on("error", reject);
+      socket.on("end", () => resolve(response.split("\r\n")[0]!));
+    });
+    await database.prepare("DELETE FROM used_nonces").run();
+    expect(await rawGet(true)).toBe("HTTP/1.1 401 Unauthorized");
+    expect((await database.prepare("SELECT count(*) AS n FROM used_nonces").first<{ n: number }>())!.n).toBe(0);
+    // Reusing the unchanged fixture proves the rejected framing did not consume
+    // its nonce, and that the signature is valid when the body stays absent.
+    expect(await rawGet(false)).toBe("HTTP/1.1 200 OK");
+    expect((await database.prepare("SELECT count(*) AS n FROM used_nonces").first<{ n: number }>())!.n).toBe(1);
     await database.prepare("DELETE FROM used_nonces").run();
     // An invalid signature using the original nonce must not preempt the genuine request.
     const invalid = { ...fixture, signature: `sig1=:${Buffer.alloc(3309).toString("base64")}:` };

@@ -38,6 +38,12 @@ export async function createCliHttpsHarness() {
       for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks);
       requests.push({ method: request.method, path: request.url, headers: request.headers, body: body.toString() });
+      // dispatchFetch/undici drops Content-Length: 0 from GETs before workerd
+      // sees them, so check the actual HTTPS headers before relaying.
+      if (request.method === 'GET') {
+        assert.equal(request.headers['content-length'], undefined, 'GET must have no body framing');
+        assert.equal(request.headers['transfer-encoding'], undefined, 'GET must have no body framing');
+      }
       const result = await runtime.dispatchFetch(origin + request.url, {
         method: request.method, headers: request.headers, redirect: 'manual', ...(body.length ? { body } : {}),
       });

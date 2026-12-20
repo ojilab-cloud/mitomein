@@ -8,7 +8,7 @@ GitHub App の管理は [独立した開発ツール](../../tools/README.md)と�
 
 ## 1. 読み取り構成の manifest
 
-以下は公開情報だけを持つ入力 JSON です。`name` は Human が選んだ一意の名前に置き換えます。非公開 App を所有 Organization 内だけに導入し、Contents の読み取りを試す場合の例であり、その権限の承認を代替しません。
+以下は公開情報だけを持つ入力 JSON です。`name` は Human が選んだ一意の名前に置き換えます。非公開 App を所有 Organization 内だけに導入し、Contents の読み取りと Console の組織連携を行う運用構成の例であり、その権限の承認を代替しません。
 
 ```json
 {
@@ -19,9 +19,11 @@ GitHub App の管理は [独立した開発ツール](../../tools/README.md)と�
   "request_oauth_on_install": false,
   "setup_on_update": false,
   "default_events": [],
-  "default_permissions": { "metadata": "read", "contents": "read" }
+  "default_permissions": { "metadata": "read", "contents": "read", "members": "read" }
 }
 ```
+
+`members: read` は[本番の組織連携の結果に基づく運用設定](github-app-registration.md#3-console-の本人連携と組織連携)であり、GitHub API 一般の必須要件を示しません。App JWT の接続確認と Contents の読み取りだけを試す場合は `members` を除きます。既存 App を変更する場合は、この宣言に合わせた App 定義の変更と導入先組織の追加権限承認を分け、[`plan`・`apply`・`approval`](../../tools/github-app/README.md#定義の差分適用承認確認)でそれぞれ照合します。
 
 この例は Webhook と OAuth callback を設定しません。[ブラウザ登録の初期構成](github-app-registration.md#2-ブラウザの登録フォーム用テンプレート)と同じく、Webhook を配布済みとは扱いません。本人連携・組織連携を有効にする前に実在する Console の 2 本の `callback_urls` と `setup_url` を追加します。Webhook の URL・有効化と秘密の受領者は[Webhook 配布手順](github-webhook.md)に従って別途決めます。作成後に `Expire user authorization tokens` が有効、`Enable Device Flow` が無効であることを App 設定画面で確認します。
 

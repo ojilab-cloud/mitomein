@@ -31,9 +31,19 @@ stdout は秘密を含まない単一行 JSON です。`registration.diff` は�
 
 新しい三コマンドの終了コードは、0 が対象状態の一致、2 が入力・使用法エラー、3 が API 失敗、4 が未到達（`plan` の差分、前提未成立、待機期限切れ）、5 が stdout の書き込み・flush 失敗です。既存の `create`・`install-url`・`status` の入出力・終了コードは変更しません。
 
+## 組織連携用の Members 読み取り設定
+
+Console の組織連携を行う運用構成では、Human の承認を得て manifest の `default_permissions` に `members: read` を含めます。[Manifest 例](../../docs/mvp/github-app-manifest.md#1-読み取り構成の-manifest)と[登録・組織連携手順](../../docs/mvp/github-app-registration.md#3-console-の本人連携と組織連携)に従い、既存の権限・イベントも宣言に残して、意図しない削除・縮小がないか確認します。
+
+1. `plan` で App 定義の差分と Installation の承認済み状態の差分を確認します。
+2. `apply` の案内に従い、App 所有者が Permissions & events で Organization permissions → Members を Read-only に設定します。App 定義の一致は導入先組織の承認完了を意味しません。
+3. `approval` の案内に従い、導入先組織の owner が追加権限を承認します。Installation の一致を確認してから Console の検出を待ち、本人連携済みの admin が組織の「連携」で新たに GitHub 認可を行います。ツールの成功だけでは Broker の組織連携は成立しません。
+
+本番では `members: read` がない状態で対象組織を検出できず、追加承認後に admin による連携が成功したと報告されています。これは運用上の設定根拠であり、GitHub API 一般でこの権限が必須であることや、上記三コマンドの実環境での成功を示すものではありません。組織が表示されない場合は、二層の権限と Webhook・同期の状態を確認します。権限の一致と admin membership の確認を混同しません。
+
 ## 対象外
 
-Webhook URL・secret の更新、秘密の保存、Installation Access Token の発行、Broker の権限設定・組織連携は行いません。App の作成や URL の取得だけでは、組織へのインストールや Mitomein の組織連携は成立しません。実環境の設定画面パス、保存直後の API 反映、組織承認後の反映と Console 組織連携の成功は未検証です。
+Webhook URL・secret の更新、秘密の保存、Installation Access Token の発行、Broker の権限設定・組織連携は行いません。App の作成や URL の取得だけでは、組織へのインストールや Mitomein の組織連携は成立しません。このツールを通した実環境の設定画面パス、保存直後の API 反映、組織承認後の反映と Console 組織連携の一連の動作は未検証です。上記の本番運用の報告と、ツール自身の実環境検証は区別します。
 
 ## ビルドと検査
 

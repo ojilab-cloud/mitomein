@@ -56,12 +56,13 @@ manifest でも登録できます。[開発ツールによる登録手順](githu
 | Repository permissions — Metadata | Read-only（GitHub が必須とする基本情報） |
 | Repository permissions — Contents | Read-only。private repository のコード参照・Git HTTPS の読み取りを試す場合に限る |
 | その他の Repository permissions | No access |
-| Organization permissions | すべて No access |
+| Organization permissions — Members | 組織連携を行う運用構成では Read-only（`members: read`）。App JWT だけの接続確認では No access |
+| その他の Organization permissions | No access |
 | Account permissions | すべて No access。本人認可のためだけにメールやプロフィールの追加権限を付けない |
 
 App JWT で installation を確認するだけなら Contents の権限は不要です。#27 の Git HTTPS・gh での参照試験を同じ App で行う場合は、Contents: Read-only を Human が認めてから選びます。Push 等の書き込み試験は追加承認まで行いません。
 
-[権限ごとの承認方針](permissions.md)に載っている全権限を一括で有効化しません。通常の Push・マージなら Contents、PR 操作なら Pull requests、Issue 操作なら Issues、既存 Workflow の実行なら Actions の必要レベルを個別に確認します。Checks・Commit statuses は読み取りのみです。Workflows の書き込み、Administration、Members、Secrets、Webhooks、Runner 管理は初期構成に含めません。必要になったら付随する操作も審査し、権限変更とインストール先の承認を行います。
+[権限ごとの承認方針](permissions.md)に載っている全権限を一括で有効化しません。通常の Push・マージなら Contents、PR 操作なら Pull requests、Issue 操作なら Issues、既存 Workflow の実行なら Actions の必要レベルを個別に確認します。Checks・Commit statuses は読み取りのみです。Workflows の書き込み、Administration、Members の書き込み、Secrets、Webhooks、Runner 管理は初期構成に含めません。必要になったら付随する操作も審査し、権限変更とインストール先の承認を行います。
 
 作成前に表の設定と実画面を照合し、Human の決定と異なる場合は中止します。`Create GitHub App` 後も編集画面で保存された設定を再確認します。
 
@@ -73,11 +74,13 @@ App JWT で installation を確認するだけなら Contents の権限は不要
 2. App 設定で Client secret を生成し、承認済みの受領者が[Secrets 登録手順](deploy.md#3-vars-と-secrets-の準備)に従って `MITOMEIN_GITHUB_APP_CLIENT_SECRET` として登録します。値をビルド環境や成果物へ渡しません。
 3. `GITHUB_APP_CLIENT_ID` を設定し、`github-link` モードでビルド・ローカル検査・反映を行います。Console の「GitHub」から「連携」で認可し、未登録ページに表示された `id` と `login` を本人が確認します。
 4. 管理者が Human と不変の GitHub user ID の対応を承認し、`github_accounts` の `human_id` と `expected_github_user_id` に登録します。再度認可し、Console の連携済み ID、`github_identity_linked` 監査、試行の `token_revocation = revoked` を確認します。不一致は拒否されることも確認します。
-5. 組織連携では App 秘密鍵、Webhook、Queue を準備し、`GITHUB_APP_SLUG` に App の URL 上の slug を設定して [`github-org`](deploy-github-org.md) モードを検査・反映します。CLI・申請・発行も有効にする場合だけ `github-issuance` を使います。「インストール」から承認済み組織に App を入れ、Console に戻って検出を待ちます。既存 Installation も同じ一覧に表示されます。
-6. 本人連携済みの Human が組織の「連携」を押して新たに GitHub で認可します。Broker は本人 ID の一致と対象組織の active な admin membership を確認します。App に Members 権限を追加する必要はありません。連携済み表示、`github_installation_bound` 監査、試行の失効結果を確認します。
-7. 組織の「解除」も GitHub 認可へ遷移します。同じ本人 ID と対象組織の admin を改めて確認した callback が成功して初めて解除します。未認可・拒否時に連携が残ること、成功時に `github_installation_unbound` が記録され、以後の申請・発行が止まることを確認します。発行済みトークンの失効とは別の操作です。
+5. 組織連携では、Human が `members: read` の追加を認めた上で、App 所有者が Permissions & events の Organization permissions → Members を Read-only に設定します。既存 Installation では導入先組織の owner が追加権限を承認し、App 定義と承認済み Installation の両方に反映されたことを確認します。[開発ツールの `plan`・`apply`・`approval`](../../tools/github-app/README.md#定義の差分適用承認確認)でも二層を照合できます。App 定義の保存だけで承認済みとは扱いません。
+6. App 秘密鍵、Webhook、Queue を準備し、`GITHUB_APP_SLUG` に App の URL 上の slug を設定して [`github-org`](deploy-github-org.md) モードを検査・反映します。CLI・申請・発行も有効にする場合だけ `github-issuance` を使います。「インストール」から承認済み組織に App を入れ、Console に戻って検出を待ちます。既存 Installation も同じ一覧に表示されます。
+7. 本人連携済みの Human が組織の「連携」を押して新たに GitHub で認可します。Broker は本人 ID の一致と対象組織の active な admin membership を確認します。Members の読み取り権限を追加しても、操作者の admin 確認は省略しません。連携済み表示、`github_installation_bound` 監査、試行の失効結果を確認します。
+8. 組織の「解除」も GitHub 認可へ遷移します。同じ本人 ID と対象組織の admin を改めて確認した callback が成功して初めて解除します。未認可・拒否時に連携が残ること、成功時に `github_installation_unbound` が記録され、以後の申請・発行が止まることを確認します。発行済みトークンの失効とは別の操作です。
+9. 本人連携も解除する場合は、組織の解除を先に済ませてから、本人欄の「解除」を押します。GitHub 認可へ遷移せず未連携になり、`github_identity_unlinked` と操作者・時刻が記録されることを確認します。既存の組織連携・委譲・Grant は変わりません。再連携には本人欄の「連携」から新しい GitHub OAuth で期待 ID の一致を確認します。
 
-8. 本人連携も解除する場合は、組織の解除を先に済ませてから、本人欄の「解除」を押します。GitHub 認可へ遷移せず未連携になり、`github_identity_unlinked` と操作者・時刻が記録されることを確認します。既存の組織連携・委譲・Grant は変わりません。再連携には本人欄の「連携」から新しい GitHub OAuth で期待 ID の一致を確認します。
+本番運用では、`members: read` がない状態で対象組織を検出できず、追加権限の承認後に admin による組織連携が成功したと報告されています。上記はこの結果に基づく運用上の設定であり、GitHub API 一般で Members 権限が必須だと断定するものではありません。検出と本人の admin 確認は別に確認し、対象が表示されない場合は App 定義、Installation の承認済み権限、[Webhook と同期](github-webhook.md)の状態を照合します。表示や設定の一致だけで連携成功とは扱いません。
 
 新規インストールと既存 Installation の連携方法は同じです。検出は Webhook と 5 分ごとの同期に任せ、インストールや Setup URL への復帰だけで連携を成立させません。本人連携・組織連携は委譲権限、Policy、Grant を作りません。失効結果が `unknown` なら失効済みと扱わず、各結果と実環境で未確認の範囲を記録します。
 

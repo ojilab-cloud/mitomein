@@ -39,11 +39,16 @@ export class GithubBindingStore {
     return results[0];
   }
 
-  async target(id: string): Promise<{ installationId: number; organizationId: number } | undefined> {
-    const { results } = await this.db.prepare(`SELECT installation_id AS installationId, organization_id AS organizationId
-      FROM github_installation_bindings WHERE id = ? AND unbound_at IS NULL`).bind(id)
-      .all<{ installationId: number; organizationId: number }>();
-    return results[0];
+  /** Compare the exact binding and its creator at the mutation, together with the current
+   * Console session. The existing trigger records the audit in the same statement.
+   */
+  async unbindOwn(id: string, humanId: string, sessionId: string, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE github_installation_bindings
+      SET unbound_by = ?, unbound_at = ? WHERE id = ? AND bound_by = ? AND unbound_at IS NULL AND bound_at <= ?
+      AND EXISTS (SELECT 1 FROM human_sessions WHERE id = ? AND human_id = ? AND kind = 'console'
+        AND revoked_at IS NULL AND expires_at > ?) RETURNING id`)
+      .bind(humanId, now, id, humanId, now, sessionId, humanId, now).all();
+    return results.length === 1;
   }
 
   async conflict(installationId: number, organizationId: number): Promise<boolean> {

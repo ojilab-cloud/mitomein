@@ -215,7 +215,14 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
       append(root, renderGithubInstallations(document, installations, identity.linked !== null, {
         install(url) { if (!submitted && displayedGeneration === generation) { submitted = true; navigate(url); } },
         bind(id) { void send(() => githubApi.bind(id)); },
-        unbind(id) { void send(() => githubApi.unbind(id)); },
+        unbind(id) {
+          if (submitted || displayedGeneration !== generation) return;
+          submitted = true;
+          const sending = clear("更新中…");
+          void githubApi.unbind(id).then(async () => {
+            if (sending === generation) await github();
+          }).catch((error: unknown) => { if (sending === generation) githubFailure(error); });
+        },
       }));
     } catch (error) { if (token === generation) githubFailure(error); }
   }

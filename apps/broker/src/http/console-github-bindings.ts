@@ -31,7 +31,7 @@ export function createConsoleGithubBindingHandlers(deps: Dependencies) {
     const live = await readGithubInstallation({ app, fetch: deps.fetch, now }, installationId);
     return live !== null && live.accountType === 'Organization' && live.accountId === organizationId && live.suspendedAt === null;
   }
-  async function start(request: Request, operation: 'bind' | 'unbind'): Promise<Response> {
+  async function start(request: Request): Promise<Response> {
     const ctx = await context(request);
     if (ctx instanceof Response) return ctx;
     if (!checkConsoleMutation(request, ctx.config.consoleOrigin)) return reply(problem(403));
@@ -41,37 +41,44 @@ export function createConsoleGithubBindingHandlers(deps: Dependencies) {
       if (!(await deps.identities.status(session.humanId)).linked) return reply(problem(409));
       let body: unknown;
       try { body = await request.json(); } catch { return reply(problem(400)); }
-      const field = operation === 'bind' ? 'installationId' : 'bindingId';
+      const field = 'installationId';
       if (typeof body !== 'object' || body === null || Array.isArray(body) || Object.keys(body).length !== 1 || !(field in body)) return reply(problem(400));
       const value = (body as Record<string, unknown>)[field];
-      let installationId: number, organizationId: number, bindingId: string | null = null;
-      if (operation === 'bind') {
-        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return reply(problem(400));
-        installationId = value;
-        const detected = await deps.store.detected(installationId);
-        if (!detected) return reply(problem(409));
-        organizationId = detected.organizationId;
-        if (!await available(ctx.app, installationId, organizationId, ctx.now)) return reply(problem(409));
-        if (await deps.store.conflict(installationId, organizationId)) return reply(problem(409));
-      } else {
-        // Legacy SQL-provisioned binding IDs are not necessarily 43-character credentials.
-        if (typeof value !== 'string' || value.length === 0 || value.length > 8192) return reply(problem(400));
-        bindingId = value;
-        const target = await deps.store.target(bindingId);
-        if (!target) return reply(problem(404));
-        ({ installationId, organizationId } = target);
-      }
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return reply(problem(400));
+      const installationId = value;
+      const detected = await deps.store.detected(installationId);
+      if (!detected) return reply(problem(409));
+      const organizationId = detected.organizationId;
+      if (!await available(ctx.app, installationId, organizationId, ctx.now)) return reply(problem(409));
+      if (await deps.store.conflict(installationId, organizationId)) return reply(problem(409));
       const state = randomCredential(), binding = randomCredential(), verifier = randomCredential();
       const authorizeUrl = await ctx.client.authorizeUrl(ctx.redirectUri, state, verifier);
-      await deps.store.begin({ id: randomCredential(), stateHash: await hashCredential(state), operation,
-        humanId: session.humanId, humanSessionId: session.id, installationId, organizationId, bindingId,
+      await deps.store.begin({ id: randomCredential(), stateHash: await hashCredential(state), operation: 'bind',
+        humanId: session.humanId, humanSessionId: session.id, installationId, organizationId, bindingId: null,
         codeVerifier: verifier, browserBindingHash: await hashCredential(binding), expiresAt: ctx.now + ctx.config.loginLifetimeSeconds });
       return reply(Response.json({ authorizeUrl }), cookie(binding, ctx.config.loginLifetimeSeconds));
     } catch { return reply(problem(503)); }
   }
   return {
-    bind: (request: Request) => start(request, 'bind'),
-    unbind: (request: Request) => start(request, 'unbind'),
+    bind: (request: Request) => start(request),
+    async unbind(request: Request): Promise<Response> {
+      if (!validConsoleLoginConfig(deps.config)) return reply(problem(503));
+      if (!checkConsoleMutation(request, deps.config.consoleOrigin)) return reply(problem(403));
+      const now = deps.now();
+      if (!Number.isSafeInteger(now) || now < 0) return reply(problem(503));
+      try {
+        const session = await readConsoleSession(request, deps.humans, now);
+        if (!session) return reply(problem(401));
+        let body: unknown;
+        try { body = await request.json(); } catch { return reply(problem(400)); }
+        if (typeof body !== 'object' || body === null || Array.isArray(body) || Object.keys(body).length !== 1 ||
+          !('bindingId' in body) || typeof body.bindingId !== 'string' || body.bindingId.length === 0 || body.bindingId.length > 8192) {
+          return reply(problem(400));
+        }
+        if (!await deps.store.unbindOwn(body.bindingId, session.humanId, session.id, now)) return reply(problem(409));
+        return reply(new Response(null, { status: 204 }));
+      } catch { return reply(problem(503)); }
+    },
     async installations(request: Request): Promise<Response> {
       if (!validConsoleLoginConfig(deps.config)) return reply(problem(503));
       if (new URL(request.url).origin !== deps.config.consoleOrigin) return reply(problem(403));
@@ -97,7 +104,10 @@ export function createConsoleGithubBindingHandlers(deps: Dependencies) {
         if (!attempt) return failed();
         const finish = (outcome: Parameters<GithubBindingStore['finish']>[1]) => deps.store.finish(attempt!, outcome,
           identity?.userId, membership?.role ?? 'none', revocation);
-        if (!await deps.identities.sessionValid(attempt, ctx.now)) { await finish('failed'); return failed(); }
+        // Pending OAuth unbind attempts from older versions are no longer authority.
+        if (attempt.operation !== 'bind' || !await deps.identities.sessionValid(attempt, ctx.now)) {
+          await finish('failed'); return failed();
+        }
         const code = params.get('code');
         if (params.has('error') || !code || code.length > 8192 || params.getAll('code').length !== 1) {
           await finish('failed'); return failed();

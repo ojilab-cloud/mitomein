@@ -21,15 +21,17 @@ Google Workspace の認証を必須にできるのは Mitomein 経由の委譲�
 
 Console の GitHub 本人連携は、Google Workspace で確認した Human と、管理者が登録した期待する GitHub user ID を対応付けます。Broker は GitHub App の Web 認可で取得した `/user` の不変 ID と照合し、一致した場合だけ連携済みにします。App のインストールは不要です。この連携だけで個人の GitHub 権限を委譲したとは扱いません。
 
-本人は Console の本人欄の「解除」で、GitHub で再認可せずに本人連携を解除でき、Broker は操作者と時刻を監査に残します。本人連携の解除は既存の組織連携・委譲・Grant を変更せず、組織の連携・解除の確定を止めるため、組織を後から操作するには新しい GitHub OAuth による本人連携が必要です。
+本人は Console の本人欄の「解除」で、GitHub で再認可せずに本人連携を解除でき、Broker は操作者と時刻を監査に残します。本人連携の解除は既存の組織連携・委譲・Grant を変更しません。組織の新規連携と再連携には本人連携が必要ですが、自分が作成した組織連携の解除は本人連携を外した後も可能です。Console の本人欄には期待 ID を表示せず、未連携時は見出し、未連携、連携ボタンだけを表示します。登録済み期待 ID と Broker の照合条件は変えません。
 
-組織の連携と解除は、本人連携とは別の判断です。本人連携済みの Human が Console で操作し、その都度新しい GitHub OAuth 認可で本人 ID の一致と対象組織の active な admin membership を示します。解除も callback の成功前には確定しません。取得した User Access Token は保存せず、各認可で個別失効を一度だけ試み、失効結果を判断の結果と別に記録します。
+組織の新規連携と再連携では、本人連携済みの Human が新しい GitHub OAuth 認可で本人 ID の一致と対象組織の active な admin membership を示し、callback 成功時だけ確定します。取得した User Access Token は保存せず、各認可で個別失効を一度だけ試み、失効結果を判断の結果と別に記録します。
+
+組織の解除は、作成者本人が現在の Console セッションで「解除」を一度押すと確定します。GitHub 再認可や画面遷移は行いません。Broker は同一オリジンの JSON 操作を必須とし、対象 binding ID、作成者、未解除状態、有効な本人 Console セッションを更新時に照合し、解除と監査を原子的に記録します。他人の連携、解除済み ID、再連携後の別 binding は解除できません。停止・削除済みや未検出の Installation でも、自分の連携は解除できます。
 
 組織連携を行う運用構成では、本番の結果に基づき App に `members: read` を追加し、導入先組織が承認します。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、App 定義の変更と追加権限の承認を分けて確認します。これは GitHub API 一般の必須要件を示さず、操作者の admin membership の確認も代替しません。
 
-新規インストールと既存 Installation は同じ一覧から連携します。検出は Webhook と定期同期に任せ、Setup URL の `installation_id` は使いません。検出しただけでは信頼の起点にならず、連携しても委譲権限・Policy・Grant は作られません。解除後は新規の申請・発行を止めますが、発行済みトークンは別途失効するか期限に達するまで残り得ます。
+通常一覧には連携済み組織だけを表示します。未連携の有効な Installation は「組織を連携」を開いたときだけ候補に表示し、初回連携と再連携に使います。解除後は通常一覧から外れ、再読込後も表示しません。検出は Webhook と定期同期に任せ、Setup URL の `installation_id` は使いません。検出しただけでは信頼の起点にならず、連携しても委譲権限・Policy・Grant は作られません。解除後は新規の申請・発行を止めますが、発行済みトークンは別途失効するか期限に達するまで残り得ます。
 
-本人連携だけの配布は `github-link`、CLI・申請・発行を含めない組織連携と Queue 同期は [`github-org`](deploy-github-org.md)、発行を含む配布は `github-issuance` を使います。[App 登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に Callback URL、秘密、期待 ID と実環境の確認手順をまとめています。本人連携は組織の連携・解除の操作者に必要であり、既に連携された組織への通常の権限申請者には必須にしません。
+本人連携だけの配布は `github-link`、CLI・申請・発行を含めない組織連携と Queue 同期は [`github-org`](deploy-github-org.md)、発行を含む配布は `github-issuance` を使います。[App 登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に Callback URL、秘密、期待 ID と実環境の確認手順をまとめています。本人連携は組織の新規連携と再連携の操作者に必要であり、既に連携された組織への通常の権限申請者には必須にしません。
 
 ## 発行用の二つの認証情報
 

@@ -56,14 +56,14 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 | `OIDC_ALGORITHMS` | 許可する `RS256`、`Ed25519` のカンマ区切り。空白、重複、未知の方式は不可 |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
 | `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き（設計判断により `600` 秒）、CLI Human Session、Workload Session の期限。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要 |
-| `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。本人連携、組織連携・解除、対象解決と Credential 取得に必要 |
-| `GITHUB_APP_CLIENT_SECRET_STORE` | Store の `MITOMEIN_GITHUB_APP_CLIENT_SECRET`。本人連携と組織の連携・解除に使う。発行された User Access Token は保存せず、その場で個別失効を試みる |
+| `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。本人連携、組織の新規連携・再連携、対象解決と Credential 取得に必要 |
+| `GITHUB_APP_CLIENT_SECRET_STORE` | Store の `MITOMEIN_GITHUB_APP_CLIENT_SECRET`。本人連携と組織の新規連携・再連携に使う。発行された User Access Token は保存せず、その場で個別失効を試みる |
 | `GITHUB_APP_SLUG` | App の URL 上の slug。英数字とハイフンのみ。Console のインストール先 URL を作る |
 | `GITHUB_APP_PRIVATE_KEY_STORE` | Store の `MITOMEIN_GITHUB_APP_PRIVATE_KEY`。PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否 |
 
 整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。GitHub App 設定または D1 の未解除の連携が利用不可なら対象解決は失敗します。組織・installation ID の不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
 
-対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断します。Console では本人連携済みの Human が操作のたびに GitHub OAuth で本人 ID と対象組織の admin を示し、callback 成功時にだけ連携を変更します。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、管理者が期待する本人 ID を先に登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
+対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断します。Console での新規連携と再連携は、本人連携済みの Human が GitHub OAuth で本人 ID と対象組織の admin を示し、callback 成功時だけ確定します。自分が作成した連携の解除は、現在の Console セッションと同一オリジンの JSON 操作で確定し、GitHub 再認可は不要です。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、管理者が期待する本人 ID を先に登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
 
 CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
 

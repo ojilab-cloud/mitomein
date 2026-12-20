@@ -7,7 +7,7 @@ export interface GithubApi {
   unlink(): Promise<GithubIdentity>;
   installations(): Promise<GithubInstallations>;
   bind(installationId: number): Promise<string>;
-  unbind(bindingId: string): Promise<string>;
+  unbind(bindingId: string): Promise<void>;
 }
 export function createGithubApi(transport: typeof fetch = fetch): GithubApi {
   async function request(path = "", body?: object): Promise<unknown> {
@@ -17,6 +17,10 @@ export function createGithubApi(transport: typeof fetch = fetch): GithubApi {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new ApiError(response.status);
+    if (path === "/bindings/unbind") {
+      if (response.status !== 204) throw new Error("Invalid unbind response");
+      return;
+    }
     if (response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") throw new Error("Invalid response type");
     return response.json();
   }
@@ -26,6 +30,6 @@ export function createGithubApi(transport: typeof fetch = fetch): GithubApi {
     async unlink() { return parseGithubIdentity(await request("/unlink", {})); },
     async installations() { return parseGithubInstallations(await request("/installations")); },
     async bind(installationId) { return parseGithubAuthorizeUrl(await request("/bindings", { installationId })); },
-    async unbind(bindingId) { return parseGithubAuthorizeUrl(await request("/bindings/unbind", { bindingId })); },
+    async unbind(bindingId) { await request("/bindings/unbind", { bindingId }); },
   };
 }

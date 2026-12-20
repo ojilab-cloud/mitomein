@@ -101,7 +101,9 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
     const credential = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'binding-e2e' });
     expect(credential.status).toBe(201);
     expect(await credential.text()).toContain(fake.token);
-    expect((await complete('bindings/unbind', { bindingId: binding!.id })).status).toBe(302);
+    const callsBeforeUnbind = calls.length;
+    expect((await post('bindings/unbind', { bindingId: binding!.id })).status).toBe(204);
+    expect(calls).toHaveLength(callsBeforeUnbind);
     expect(await db.prepare('SELECT unbound_by FROM github_installation_bindings').first()).toMatchObject({ unbound_by: 'human' });
     const callsBeforeRetry = calls.length;
     const issuanceCount = await db.prepare('SELECT count(*) AS n FROM issuances').first();
@@ -110,7 +112,7 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
     expect(await deniedCredential.text()).not.toContain(fake.token);
     expect(calls).toHaveLength(callsBeforeRetry);
     expect(await db.prepare('SELECT count(*) AS n FROM issuances').first()).toEqual(issuanceCount);
-    expect(calls.filter(call => call.startsWith('DELETE '))).toEqual(Array(3).fill(`DELETE https://api.github.com/applications/${githubUserConfig.clientId}/token`));
+    expect(calls.filter(call => call.startsWith('DELETE '))).toEqual(Array(2).fill(`DELETE https://api.github.com/applications/${githubUserConfig.clientId}/token`));
     const tables = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB '_cf_*'").all<{ name: string }>();
     const snapshot = JSON.stringify(await Promise.all(tables.results.map(row => db.prepare(`SELECT * FROM "${row.name}"`).all())));
     for (const secret of [userToken, fake.token, 'offline-binding-code', githubUserConfig.clientSecret]) expect(snapshot).not.toContain(secret);

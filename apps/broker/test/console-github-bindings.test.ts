@@ -57,8 +57,8 @@ async function fixture(configured = true) {
   const dispatch = (path: string, init?: RequestInit) => broker.fetch(new Request(origin + path, init));
   const post = (path: string, body: unknown) => dispatch('/v1/console/github/' + path, { method: 'POST',
     headers: { Cookie: sessionCookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const start = async (bindingId?: string) => {
-    const response = await post(bindingId ? 'bindings/unbind' : 'bindings', bindingId ? { bindingId } : { installationId: 10 });
+  const start = async () => {
+    const response = await post('bindings', { installationId: 10 });
     expect(response.status).toBe(200);
     const url = new URL((await response.json() as { authorizeUrl: string }).authorizeUrl);
     return { response, url, state: url.searchParams.get('state')!, binding: response.headers.get('set-cookie')!.split(';')[0]! };
@@ -179,23 +179,20 @@ it.each(['identity', 'member', 'pending', 'absent', 'ten-pages', 'suspended', 'd
     if (kind !== 'conflict' && kind !== 'revoke-500') expect(f.bound()).toBeUndefined();
   });
 
-it.each(['bind', 'unbind'] as const)('refuses pending %s completion after identity unlink without altering existing bindings', async operation => {
+it('refuses pending binding completion after identity unlink without altering existing bindings', async () => {
   const f = await fixture();
-  if (operation === 'unbind') f.seedBinding();
-  const { state, binding } = await f.start(operation === 'unbind' ? 'legacy-binding' : undefined);
+  const { state, binding } = await f.start();
   const before = f.db.prepare('SELECT * FROM github_installation_bindings').all();
   expect((await f.post('unlink', {})).status).toBe(200);
   expect((await f.callback(state, binding)).status).toBe(403);
   expect(f.row()['outcome']).toBe('identity-mismatch');
   expect(f.db.prepare('SELECT * FROM github_installation_bindings').all()).toEqual(before);
   expect((await f.post('bindings', { installationId: 10 })).status).toBe(409);
-  if (operation === 'unbind') expect((await f.post('bindings/unbind', { bindingId: 'legacy-binding' })).status).toBe(409);
 });
 
-it.each(['bind', 'unbind'] as const)('rechecks identity when unlink races with %s provider evidence', async operation => {
+it('rechecks identity when unlink races with binding provider evidence', async () => {
   const f = await fixture();
-  if (operation === 'unbind') f.seedBinding();
-  const { state, binding } = await f.start(operation === 'unbind' ? 'legacy-binding' : undefined);
+  const { state, binding } = await f.start();
   const complete = GithubBindingStore.prototype.complete;
   vi.spyOn(GithubBindingStore.prototype, 'complete').mockImplementation(async function (this: GithubBindingStore, ...args) {
     f.db.prepare(`INSERT INTO github_identity_unlinks (human_id, github_user_id, human_session_id, unlinked_at)
@@ -204,7 +201,7 @@ it.each(['bind', 'unbind'] as const)('rechecks identity when unlink races with %
   });
   expect((await f.callback(state, binding)).status).toBe(401);
   expect(f.row()['outcome']).toBe('failed');
-  expect(f.bound() !== undefined).toBe(operation === 'unbind');
+  expect(f.bound()).toBeUndefined();
 });
 
 it('finds the organization on page two, never follows Link headers, and stops at the first empty page', async () => {
@@ -214,29 +211,86 @@ it('finds the organization on page two, never follows Link headers, and stops at
     `https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=${page}`));
 });
 
-it.each(['admin', 'member', 'pending', 'identity', 'changed-target', 'replaced-target', 'revoked', 'missing-cookie'])(
-  'authorizes unbinding with fresh OAuth evidence: %s', async kind => {
-    const f = await fixture(); f.seedBinding();
-    const { state, binding } = await f.start('legacy-binding'); f.calls.length = 0;
-    expect(f.bound()).toBeDefined();
-    if (kind === 'member') f.controls.pages = [[member(20, 'member')]];
-    if (kind === 'pending') f.controls.pages = [[member(20, 'admin', 'pending')]];
-    if (kind === 'identity') f.controls.id = 7;
+it.each(['own', 'unlinked', 'suspended', 'removed', 'undetected', 'other-human', 'changed-target', 'replaced-target', 'revoked', 'expired'])(
+  'unbinds only the exact creator-owned binding with a current Console session: %s', async kind => {
+    const f = await fixture(false); f.seedBinding();
+    if (kind === 'unlinked') f.db.exec('UPDATE github_accounts SET linked_github_user_id=NULL, linked_login=NULL, linked_at=NULL');
+    if (kind === 'suspended') f.db.exec('UPDATE github_installations SET suspended_at=1');
+    if (kind === 'removed') f.db.exec('UPDATE github_installations SET removed_at=1');
+    if (kind === 'undetected') f.db.exec('DELETE FROM github_installations');
+    if (kind === 'other-human') {
+      f.db.exec("INSERT INTO humans VALUES ('other', 'issuer', 'other')");
+      await f.humans.createSession({ id: 'other-session', humanId: 'other', expiresAt: now + 600 }, await hashCredential('o'.repeat(43)));
+    }
     if (kind === 'changed-target' || kind === 'replaced-target') {
       await new GitHubInstallationStore(f.database).unbind('legacy-binding', 'human', now);
       if (kind === 'replaced-target') f.seedBinding('new-binding');
     }
     if (kind === 'revoked') await f.humans.revokeSession({ id: 'session', humanId: 'human', expiresAt: now + 600 }, now);
-    const response = await f.callback(state, kind === 'missing-cookie' ? undefined : binding);
-    expect(response.status).toBe(kind === 'admin' ? 302 : kind.includes('target') ? 409 : ['revoked', 'missing-cookie'].includes(kind) ? 401 : 403);
-    expect(f.row()['outcome']).toBe(kind === 'admin' ? 'unbound' : kind.includes('target') ? 'conflict' : kind === 'identity' ? 'identity-mismatch'
-      : kind === 'revoked' ? 'failed' : kind === 'missing-cookie' ? null : 'not-admin');
-    expect(f.calls.filter(c => c.method === 'DELETE')).toHaveLength(['revoked', 'missing-cookie'].includes(kind) ? 0 : 1);
-    expect(f.calls.some(c => c.url.includes('/app/installations/'))).toBe(false);
-    if (kind === 'admin' || kind === 'changed-target') expect(f.bound()).toBeUndefined();
-    else expect(f.bound()).toBeDefined();
-    if (kind === 'replaced-target') expect(f.bound()!['id']).toBe('new-binding');
+    if (kind === 'expired') f.controls.time += 600;
+    const response = kind === 'other-human'
+      ? await f.dispatch('/v1/console/github/bindings/unbind', { method: 'POST', headers: {
+        Cookie: '__Host-mitomein-session=' + 'o'.repeat(43), Origin: origin, 'Content-Type': 'application/json',
+      }, body: JSON.stringify({ bindingId: 'legacy-binding' }) })
+      : await f.post('bindings/unbind', { bindingId: 'legacy-binding' });
+    const success = ['own', 'unlinked', 'suspended', 'removed', 'undetected'].includes(kind);
+    expect(response.status).toBe(success ? 204 : ['revoked', 'expired'].includes(kind) ? 401 : 409);
+    expect(response.headers.get('location')).toBeNull();
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(f.calls).toEqual([]);
+    expect(f.db.prepare('SELECT count(*) AS n FROM github_binding_attempts').get()!['n']).toBe(0);
+    if (success) {
+      expect(f.bound()).toBeUndefined();
+      expect(f.db.prepare('SELECT unbound_by, unbound_at FROM github_installation_bindings').get()).toEqual({ unbound_by: 'human', unbound_at: now });
+    } else if (kind === 'replaced-target') expect(f.bound()!['id']).toBe('new-binding');
+    else if (kind !== 'changed-target') expect(f.bound()).toBeDefined();
   });
+
+it.each([{}, null, [], { bindingId: '' }, { bindingId: 3 }, { bindingId: 'x', extra: true }])('rejects malformed unbind body %j', async body => {
+  const f = await fixture(); f.seedBinding();
+  expect((await f.post('bindings/unbind', body)).status).toBe(400);
+  expect(f.bound()).toBeDefined(); expect(f.calls).toEqual([]);
+});
+
+it('rejects cross-origin and malformed session unbinding without changes', async () => {
+  const f = await fixture(); f.seedBinding();
+  for (const [cookie, requestOrigin, status] of [
+    [f.sessionCookie, 'https://other.test', 403],
+    [f.sessionCookie + '; ' + f.sessionCookie, origin, 401],
+    ['', origin, 401],
+  ] as const) {
+    expect((await f.dispatch('/v1/console/github/bindings/unbind', { method: 'POST', body: JSON.stringify({ bindingId: 'legacy-binding' }),
+      headers: { Cookie: cookie, Origin: requestOrigin, 'Content-Type': 'application/json' } })).status).toBe(status);
+  }
+  expect(f.bound()).toBeDefined(); expect(f.calls).toEqual([]);
+});
+
+it('rechecks the session at the mutation and rolls back on audit failure', async () => {
+  const f = await fixture(); f.seedBinding();
+  const store = new GithubBindingStore(f.database);
+  expect(await store.unbindOwn('legacy-binding', 'human', 'missing', now)).toBe(false);
+  f.db.exec(`INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ${now + 600})`);
+  expect(await store.unbindOwn('legacy-binding', 'human', 'cli', now)).toBe(false);
+  expect(await store.unbindOwn('legacy-binding', 'human', 'session', now + 600)).toBe(false);
+  f.db.exec(`CREATE TRIGGER fail_unbind_audit BEFORE INSERT ON audit_events
+    WHEN NEW.event='github_installation_unbound' BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END;`);
+  expect((await f.post('bindings/unbind', { bindingId: 'legacy-binding' })).status).toBe(503);
+  expect(f.bound()).toBeDefined();
+  f.db.exec('DROP TRIGGER fail_unbind_audit');
+  expect((await f.post('bindings/unbind', { bindingId: 'legacy-binding' })).status).toBe(204);
+});
+
+it('rejects old pending OAuth unbind callbacks without contacting GitHub or mutating bindings', async () => {
+  const f = await fixture(); f.seedBinding();
+  const state = 'a'.repeat(43), browser = 'b'.repeat(43);
+  await new GithubBindingStore(f.database).begin({ id: 'a'.repeat(43), stateHash: await hashCredential(state), operation: 'unbind',
+    humanId: 'human', humanSessionId: 'session', installationId: 10, organizationId: 20, bindingId: 'legacy-binding',
+    codeVerifier: 'v'.repeat(43), browserBindingHash: await hashCredential(browser), expiresAt: now + 120 });
+  expect((await f.callback(state, '__Host-mitomein-github-bind=' + browser)).status).toBe(401);
+  expect(f.bound()).toBeDefined(); expect(f.calls).toEqual([]);
+  expect(f.row()['outcome']).toBe('failed');
+});
 
 it('retains successful authority records, cleans transient attempts and protects bound fields and final outcomes', async () => {
   const f = await fixture(); const { state, binding } = await f.start();
@@ -247,10 +301,10 @@ it('retains successful authority records, cleans transient attempts and protects
   expect(() => f.db.exec('UPDATE github_binding_attempts SET consumed_at=NULL')).toThrow();
   expect(() => f.db.exec("UPDATE github_binding_attempts SET outcome='failed'")).toThrow();
   expect(() => f.db.exec("UPDATE github_binding_attempts SET observed_role='member'")).toThrow();
-  const unbind = await f.start(String(f.bound()!['id'])); await f.callback(unbind.state, unbind.binding);
+  expect((await f.post('bindings/unbind', { bindingId: String(f.bound()!['id']) })).status).toBe(204);
   await f.start();
   await maintainStore(f.database, now + 120);
-  expect(f.db.prepare('SELECT outcome FROM github_binding_attempts ORDER BY rowid').all()).toEqual([{ outcome: 'bound' }, { outcome: 'unbound' }]);
+  expect(f.db.prepare('SELECT outcome FROM github_binding_attempts ORDER BY rowid').all()).toEqual([{ outcome: 'bound' }]);
 });
 
 it('lists suspended, removed and undetected SQL bindings without treating observations as authority', async () => {
@@ -286,12 +340,11 @@ it.each(['exchange-500', 'exchange-redirect', 'oauth-error', 'wrong-token', 'use
     expect(f.bound()).toBeUndefined();
   });
 
-it('consumes an unbind attempt once across eight simultaneous callbacks', async () => {
-  const f = await fixture(); f.seedBinding(); const { state, binding } = await f.start('legacy-binding');
-  f.calls.length = 0;
-  const responses = await Promise.all(Array.from({ length: 8 }, () => f.callback(state, binding)));
-  expect(responses.map(r => r.status).sort()).toEqual([302, 401, 401, 401, 401, 401, 401, 401]);
-  expect(f.calls.map(c => c.method)).toEqual(['POST', 'GET', 'GET', 'DELETE']);
+it('unbinds once across eight simultaneous mutations and audits once', async () => {
+  const f = await fixture(); f.seedBinding();
+  const responses = await Promise.all(Array.from({ length: 8 }, () => f.post('bindings/unbind', { bindingId: 'legacy-binding' })));
+  expect(responses.map(r => r.status).sort()).toEqual([204, 409, 409, 409, 409, 409, 409, 409]);
+  expect(f.calls).toEqual([]);
   expect(f.bound()).toBeUndefined();
   expect(f.db.prepare("SELECT count(*) AS n FROM audit_events WHERE event='github_installation_unbound'").get()!['n']).toBe(1);
 });

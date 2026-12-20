@@ -9,11 +9,11 @@ const page = { installUrl, installations: [installation] };
 it("reads installations and sends binding and unbinding requests without retries", async () => {
   const authorizeUrl = "https://github.com/login/oauth/authorize?state=opaque";
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(page))
-    .mockResolvedValueOnce(Response.json({ authorizeUrl })).mockResolvedValueOnce(Response.json({ authorizeUrl }));
+    .mockResolvedValueOnce(Response.json({ authorizeUrl })).mockResolvedValueOnce(new Response(null, { status: 204 }));
   const api = createGithubApi(transport);
   await expect(api.installations()).resolves.toEqual(page);
   await expect(api.bind(123)).resolves.toBe(authorizeUrl);
-  await expect(api.unbind(binding.id)).resolves.toBe(authorizeUrl);
+  await expect(api.unbind(binding.id)).resolves.toBeUndefined();
   for (const [path, init] of transport.mock.calls) {
     expect(path).toMatch(/^\/v1\/console\/github\//);
     expect(init).toMatchObject({ credentials: "same-origin", cache: "no-store", redirect: "error" });
@@ -44,11 +44,11 @@ it.each([
   { authorizeUrl: "https://github.com/login/oauth/authorize", extra: true },
   { authorizeUrl: "https://user:pass@github.com/login/oauth/authorize" },
   { authorizeUrl: "https://github.com/login/oauth/authorize#fragment" },
-])("rejects malformed unbind authorization responses: %j", async data => {
+])("rejects obsolete unbind authorization responses: %j", async data => {
   await expect(createGithubApi(vi.fn<typeof fetch>().mockResolvedValue(Response.json(data))).unbind(binding.id)).rejects.toThrow();
 });
-it("rejects obsolete immediate unbind responses", async () => {
-  await expect(createGithubApi(vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))).unbind(binding.id)).rejects.toThrow();
+it("rejects unexpected successful unbind statuses", async () => {
+  await expect(createGithubApi(vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }))).unbind(binding.id)).rejects.toThrow();
 });
 it("accepts null installation URL and retained bindings for removed installations", async () => {
   const data = { installUrl: null, installations: [{ ...installation, suspended: true, removed: true, binding: { ...binding, id: "sql-binding" } }] };
@@ -67,5 +67,5 @@ it("rejects non-JSON lists and unsafe binding and unbinding redirects", async ()
   const api = createGithubApi(transport);
   await expect(api.installations()).rejects.toThrow("Invalid response type");
   await expect(api.bind(123)).rejects.toThrow();
-  await expect(api.unbind(binding.id)).rejects.toThrow("Invalid GitHub authorization URL");
+  await expect(api.unbind(binding.id)).rejects.toThrow("Invalid unbind response");
 });

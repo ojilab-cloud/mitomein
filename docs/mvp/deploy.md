@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [開発環境と検証](engineering.md) · [配布権限の分離](../design/platform.md#ビルドとデプロイ) · [完了条件](acceptance.md)
 
-この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も読み込みます。`github-link` は Console に GitHub 本人連携用の Client ID と Client secret の Store 宣言だけを加え、`github-issuance` は CLI・本人連携・組織連携・申請・発行・Webhook 用の設定を読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は D1 の明示的な組織連携と有効な App 設定を使います。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
+この手順は本番反映の準備用です。配布設定の `console-login` モードは、環境変数から Console ログイン用の D1 と vars を読み込み、`cli-pairing` モードは署名・CLI 用 vars も読み込みます。`github-link` は Console に GitHub 本人連携用の Client ID と Client secret の Store 宣言だけを加え、[`github-org`](deploy-github-org.md) は組織連携・Webhook・Queue 同期を加え、CLI と申請・発行は取り込みません。`github-issuance` は CLI・本人連携・組織連携・申請・発行・Webhook 用の設定を読み込みます。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しません。GitHub の対象解決は D1 の明示的な組織連携と有効な App 設定を使います。以下のリモート操作は、Human が対象と実行時期を認めてから行います。
 
 ## 実行者と判断の前提
 
@@ -25,7 +25,7 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 反映担当は承認されたアカウントを選び、リポジトリのルートで `pnpm exec cf d1 create --name <承認された名前> --read-replication-mode disabled` を実行します。[保存層の設計](../design/storage.md#保存の責務)に従い、読み取りレプリカは使用しません。配置を指定する場合の `--jurisdiction` または `--primary-location-hint` は、対象環境の判断に従って指定します。配置を省略すると CLI が実行者に近い場所を選ぶため、省略の可否も先に確認します。
 
-返された UUID とアカウントの対応を確認します。後述の `console-login`、`cli-pairing`、`github-link`、`github-issuance` モードでは、`MITOMEIN_D1_ID` にその UUID を渡します。それ以外の構成は `apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。いずれも cf の `bindings.d1` の `id` に UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
+返された UUID とアカウントの対応を確認します。後述の `console-login`、`cli-pairing`、`github-link`、`github-org`、`github-issuance` モードでは、`MITOMEIN_D1_ID` にその UUID を渡します。それ以外の構成は `apps/broker/cloudflare.config.ts` の Worker の `env` に `DB` を D1 バインディングとして追加します。いずれも cf の `bindings.d1` の `id` に UUID を指定し、自動作成に任せません。番号付き SQL の適用先と `DB` の参照先は同じ UUID に揃えます。D1 を作成しただけではスキーマも Human の権限も作られません。
 
 `DB` が欠けた認証・申請経路は 503 になります。scheduled ハンドラーも DB 欠落時は保存処理を行わず失敗します。空の DB や不一致のスキーマによる SQL 例外を、設定欠落の 503 と同一視せず、次の適用が成功するまで公開しません。
 
@@ -81,7 +81,7 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | ルート成果物の対象アカウント |
 | `MITOMEIN_D1_ID` | `DB` の承認済み UUID |
-| `MITOMEIN_SECRETS_STORE_ID` | 承認済み Store ID（非秘密）。全 4 モードで必須 |
+| `MITOMEIN_SECRETS_STORE_ID` | 承認済み Store ID（非秘密）。全 5 モードで必須 |
 | `PUBLIC_ORIGIN`、`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_HOSTED_DOMAIN`、`OIDC_ALGORITHMS` | 同名の text バインディング |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Human が決めた期限の text バインディング |
 
@@ -142,7 +142,7 @@ Callback URL、Client secret の登録と期待する GitHub user ID の設定�
 
 反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger または別の管理元が所有する Worker のカスタムドメインとして設定します。`workersDev: false`、`previewUrls: false` は維持し、到達確認のために別の入口を開きません。Google OAuth クライアントの登録先は、同じオリジンの `/v1/console/callback` と一致させます。GitHub の 2 本の Callback URL と Setup URL は[App 登録手順](github-app-registration.md)に従います。CLI の送信先も同じオリジンです。
 
-`console-login`、`cli-pairing`、`github-link`、`github-issuance` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
+`console-login`、`cli-pairing`、`github-link`、`github-org`、`github-issuance` モードには `domains` も fetch trigger も宣言しません。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しないでください。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認します。
 
 `PUBLIC_ORIGIN` の変数だけでは DNS、証明書、Worker の経路は作られません。選んだ経路と対象ゾーンの権限、静的アセットと API の振り分け、Cookie・Origin の条件を確認します。HSTS はドメイン全体に影響するため、Human が判断するまで追加しません。
 

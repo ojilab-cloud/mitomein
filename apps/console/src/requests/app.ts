@@ -4,7 +4,7 @@ import { ApiError, type ConsoleApi } from "./api.js";
 import { normalizeConfirmationCode, parseLocator, stateLabels, type CliLoginDecision } from "./model.js";
 import { append, button, element, renderCliLogin, renderDetail } from "./view.js";
 
-export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { githubApi?: GithubApi; navigate?: (url: string) => void } = {}): { start(): Promise<void>; invalidate(): void } {
+export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { githubApi?: GithubApi; navigate?: (url: string) => void } = {}): { start(): Promise<void> } {
   const document = root.ownerDocument;
   const githubApi = options.githubApi ?? createGithubApi();
   const navigate = options.navigate ?? ((url: string) => document.defaultView?.location.assign(url));
@@ -250,5 +250,5 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
       else await list("pending");
     } catch (error) { if (token === generation) failure(error); }
   }
-  return { start, invalidate: () => { clear("画面の内容を破棄しました。"); append(root, button(document, "最新の一覧を取得", () => void start())); } };
+  return { start };
 }

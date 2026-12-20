@@ -99,7 +99,7 @@ it("shows GitHub fetch failure without response details, and refetches without P
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it("ignores retained GitHub buttons and late link responses after invalidation", async () => {
+it("ignores retained GitHub buttons and late link responses after navigation", async () => {
   const { root } = dom();
   let resolve!: (value: Response) => void;
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ expectedUserId: 123, linked: null }))
@@ -111,7 +111,7 @@ it("ignores retained GitHub buttons and late link responses after invalidation",
   root.find("GitHub").click(); await settle();
   const link = root.find("連携");
   link.click(); await settle();
-  app.invalidate();
+  await app.start();
   resolve(Response.json({ authorizeUrl: "https://github.com/login/oauth/authorize?state=test" }));
   await settle(); link.click();
   expect(navigate).not.toHaveBeenCalled();
@@ -171,10 +171,10 @@ it("uses the installation URL rather than Setup URL query parameters", async () 
   install.click(); install.click();
   expect(navigate).toHaveBeenCalledExactlyOnceWith(installUrl);
   expect(transport).toHaveBeenCalledTimes(2);
-  app.invalidate(); install.click();
+  await app.start(); install.click();
   expect(navigate).toHaveBeenCalledTimes(1);
 });
-it.each(["bind", "unbind"] as const)("starts %s once and ignores late authorization after invalidation", async action => {
+it.each(["bind", "unbind"] as const)("starts %s once and ignores late authorization after navigation", async action => {
   const { root } = dom();
   let resolve!: (value: Response) => void;
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
@@ -187,7 +187,7 @@ it.each(["bind", "unbind"] as const)("starts %s once and ignores late authorizat
   bind.click(); bind.click(); await settle();
   expect(transport).toHaveBeenNthCalledWith(3, action === "bind" ? "/v1/console/github/bindings" : "/v1/console/github/bindings/unbind",
     expect.objectContaining({ body: JSON.stringify(action === "bind" ? { installationId: 77 } : { bindingId: githubBinding.id }) }));
-  app.invalidate();
+  await app.start();
   resolve(Response.json({ authorizeUrl: "https://github.com/login/oauth/authorize?state=opaque" }));
   await settle(); bind.click();
   expect(navigate).not.toHaveBeenCalled();
@@ -259,7 +259,7 @@ it("unlinks identity once, refetches status and retains organization bindings wi
   unlink.click(); expect(transport).toHaveBeenCalledTimes(5);
 });
 
-it("ignores late identity unlink responses and retained buttons after invalidation", async () => {
+it("ignores late identity unlink responses and retained buttons after navigation", async () => {
   const { root } = dom();
   let resolve!: (response: Response) => void;
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
@@ -268,10 +268,10 @@ it("ignores late identity unlink responses and retained buttons after invalidati
   const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) });
   await app.start(); root.find("GitHub").click(); await settle();
   const unlink = root.find("解除"); unlink.click(); await settle();
-  app.invalidate();
+  await app.start();
   resolve(Response.json({ expectedUserId: 123, linked: null })); await settle(); unlink.click();
   expect(transport).toHaveBeenCalledTimes(3);
-  expect(root.text).toContain("画面の内容を破棄しました");
+  expect(root.text).toContain("承認待ちの申請");
 });
 
 it.each([401, 409, 503])("does not retry identity unlink after %s and clears stale state", async status => {
@@ -375,19 +375,20 @@ it("removes the old approval target after a lost response, without retrying on r
   expect(broker.decide).toHaveBeenCalledTimes(1);
 });
 
-it("invalidates offline/background targets and ignores late responses and detached buttons", async () => {
+it("ignores late responses and detached approval buttons after explicit logout", async () => {
   const { root } = dom();
   const broker = api();
   const app = mountConsole(root as unknown as HTMLElement, broker);
   await app.start(); root.find("request-1").click(); await settle();
   const approve = root.find("この内容を承認");
-  app.invalidate(); approve.click();
+  root.find("ログアウト").click(); await settle(); approve.click();
   expect(broker.decide).not.toHaveBeenCalled();
   expect(root.text).not.toContain("human-1");
   let resolve!: (value: ReturnType<typeof fixture>) => void;
   vi.mocked(broker.detail).mockImplementation(() => new Promise(done => { resolve = done; }));
   await app.start(); root.find("request-1").click();
-  app.invalidate(); resolve(fixture()); await settle();
+  await app.start(); root.find("ログアウト").click(); await settle();
+  resolve(fixture()); await settle();
   expect(root.text).not.toContain("human-1");
 });
 
@@ -547,7 +548,7 @@ it("renders only Broker CLI details, sends the normalized code once and shows fi
   root.find("承認待ち");
 });
 
-it("denies without a code and removes detached or invalidated CLI targets", async () => {
+it("denies without a code and removes detached CLI targets on logout", async () => {
   const id = "A".repeat(43);
   const { root } = dom(`#cli-login=${id}`);
   const broker = api();
@@ -563,7 +564,7 @@ it("denies without a code and removes detached or invalidated CLI targets", asyn
   expect(() => root.find("CLI ログインを拒否")).toThrow();
   root.find("承認待ち");
   oldApprove.click();
-  app.invalidate();
+  root.find("ログアウト").click(); await settle();
   expect(root.text).not.toContain("ssh-host");
   expect(broker.decideCliLogin).toHaveBeenCalledTimes(1);
 });
@@ -680,15 +681,14 @@ it.each([
   } else expect(broker.decideCliLogin).toHaveBeenCalledExactlyOnceWith(id, { decision: "approve", confirmationCode: expected });
 });
 
-it("consumes an authenticated CLI fragment so recovery opens the list", async () => {
+it("consumes an authenticated CLI fragment so a new start opens the list", async () => {
   const id = "A".repeat(43);
   const { root, document } = dom(`#cli-login=${id}`);
   const broker = api();
   const app = mountConsole(root as unknown as HTMLElement, broker);
   await app.start();
   expect(document.defaultView!.history.replaceState).toHaveBeenCalledExactlyOnceWith(null, "", "/console?view=main");
-  app.invalidate();
-  root.find("最新の一覧を取得").click(); await settle();
+  await app.start();
   expect(broker.list).toHaveBeenCalledExactlyOnceWith("pending");
   expect(broker.cliLogin).toHaveBeenCalledExactlyOnceWith(id);
 });
@@ -701,6 +701,61 @@ it("continues to open the CLI locator when a sandbox forbids fragment removal", 
   await mountConsole(root as unknown as HTMLElement, broker).start();
   expect(broker.cliLogin).toHaveBeenCalledExactlyOnceWith(id);
   expect(root.text).toContain("ssh-host");
+});
+
+it.each(["request", "cli-login", "history", "github"])("preserves the %s screen and input across browser lifecycle events without refetching", async screen => {
+  vi.resetModules();
+  const id = "A".repeat(43);
+  const { root, document } = dom(screen === "request" || screen === "cli-login" ? `#${screen}=${id}` : "");
+  const browser = new EventTarget();
+  const documentEvents = new EventTarget();
+  Object.assign(document, {
+    querySelector: () => root,
+    addEventListener: documentEvents.addEventListener.bind(documentEvents),
+  });
+  const detail = { ...fixture(), content: { ...fixture().content, requestId: id } };
+  const transport = vi.fn<typeof fetch>().mockImplementation(async path => {
+    const url = String(path);
+    if (url.endsWith("/session")) return Response.json({ authenticated: true });
+    if (url.endsWith(`/cli-logins/${id}`)) return Response.json(cliDetail());
+    if (url.endsWith(`/requests/${id}`)) return Response.json(detail);
+    if (url.endsWith("/github")) return Response.json(githubLinkedIdentity);
+    if (url.endsWith("/github/installations")) return Response.json({ installUrl: null, installations: [] });
+    return Response.json({ requests: [], nextCursor: null });
+  });
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", browser);
+  vi.stubGlobal("fetch", transport);
+  try {
+    await import("../src/main.js"); await settle();
+    if (screen === "history") { root.find("判断の履歴").click(); await settle(); }
+    if (screen === "github") { root.find("GitHub").click(); await settle(); }
+    const article = root.children.find(child => child.tagName === "article");
+    const input = article?.children.find(child => child.tagName === "label")?.children[0];
+    if (screen === "cli-login") { expect(input).toBeDefined(); input!.value = "ABCD-1234"; }
+    expect(root.text).toContain({ request: "human-1", "cli-login": "ssh-host", history: "判断の履歴", github: "octocat" }[screen]);
+    const children = [...root.children];
+    const text = root.text;
+    const calls = transport.mock.calls.length;
+    for (const hidden of [true, false]) {
+      Object.assign(document, { hidden });
+      documentEvents.dispatchEvent(new Event("visibilitychange"));
+      browser.dispatchEvent(new Event(hidden ? "blur" : "focus"));
+      browser.dispatchEvent(Object.assign(new Event(hidden ? "pagehide" : "pageshow"), { persisted: true }));
+      browser.dispatchEvent(new Event(hidden ? "offline" : "online"));
+      await settle();
+      expect(root.children).toEqual(children);
+      expect(root.text).toBe(text);
+      expect(transport).toHaveBeenCalledTimes(calls);
+      if (input) expect(input.value).toBe("ABCD-1234");
+    }
+    if (screen === "request" || screen === "cli-login") {
+      transport.mockResolvedValue(new Response(null, { status: 401 }));
+      root.find(screen === "request" ? "この内容を承認" : "CLI ログインを承認").click(); await settle();
+      expect(root.text).toContain("未ログイン");
+      expect(root.text).not.toContain(screen === "request" ? "human-1" : "ssh-host");
+    }
+  } finally { vi.unstubAllGlobals(); }
 });
 
 it("keeps the page shell free of introductory and offline explanations", () => {

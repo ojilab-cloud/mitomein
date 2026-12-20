@@ -4,6 +4,7 @@ pub mod command;
 pub mod config;
 pub mod exec;
 pub mod flow;
+pub mod github_api;
 pub mod report;
 #[cfg(target_os = "linux")]
 pub mod runtime_store;

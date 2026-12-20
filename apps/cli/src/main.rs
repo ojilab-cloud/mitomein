@@ -72,11 +72,28 @@ fn github_command(command: &Command) -> u8 {
             3
         };
     }
-    // Check the actual descriptor before reading inputs, binding, or creating transport.
-    if matches!(command, Command::GithubCreate(_))
-        && (stdout.is_terminal() || rustix::fs::fstat(&stdout).is_err())
-    {
-        return fail(&mut stderr);
+    // Rust can reopen a closed stdout as /dev/null before main. Reject that
+    // device too, before reading inputs, binding, or creating transport.
+    if matches!(command, Command::GithubCreate(_)) {
+        let output_available = || {
+            if stdout.is_terminal() {
+                return false;
+            }
+            let Ok(output) = rustix::fs::fstat(&stdout) else {
+                return false;
+            };
+            let Ok(null) = fs::File::open("/dev/null")
+                .and_then(|file| rustix::fs::fstat(&file).map_err(std::io::Error::from))
+            else {
+                return false;
+            };
+            !(rustix::fs::FileType::from_raw_mode(output.st_mode)
+                == rustix::fs::FileType::CharacterDevice
+                && output.st_rdev == null.st_rdev)
+        };
+        if !output_available() {
+            return fail(&mut stderr);
+        }
     }
     let (connection, org) = match command {
         Command::GithubCreate(options) => (&options.connection, &options.org),

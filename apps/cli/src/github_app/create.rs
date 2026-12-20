@@ -15,7 +15,7 @@ pub struct CreateSession<'a> {
     pub manifest: &'a Manifest,
     pub wait_seconds: u64,
     pub now: u64,
-    /// False for a terminal or a closed stdout, before binding or sending.
+    /// False for terminal, unavailable, or /dev/null stdout, before binding or sending.
     pub output_available: bool,
     pub paste: Option<Receiver<String>>,
 }

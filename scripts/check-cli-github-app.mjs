@@ -83,12 +83,15 @@ const tls = createHttpsServer({ key: readFileSync('fixtures/tls/server-key.pem')
 });
 tls.on('tlsClientError', () => {});
 const children = new Set();
-function run(args, { input, onOpen, pty = false } = {}) {
+function run(args, { input, onOpen, pty = false, stdoutTarget } = {}) {
   // Shell quoting is confined to a PTY command containing only test paths/args.
   const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
   const child = pty
     ? spawn('script', ['-qefc', [executable, ...args].map(quote).join(' '), '/dev/null'], { env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000 })
-    : spawn(executable, args, { env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000 });
+    : stdoutTarget
+      ? spawn('bash', ['-c', stdoutTarget === 'closed' ? 'exec "$@" >&-' : 'exec "$@" > /dev/null',
+        'synthetic-stdout-guard', executable, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000 })
+      : spawn(executable, args, { env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000 });
   children.add(child);
   let stdout = '';
   let stderr = '';
@@ -246,6 +249,14 @@ try {
   assert.equal(pty.code, 2, pty.stdout + pty.stderr);
   assert.equal((pty.stdout + pty.stderr).includes('Open:'), false, 'terminal stdout must be refused before binding');
   assert.equal(requests.length, beforePty);
+  for (const stdoutTarget of ['closed', 'null']) {
+    const beforeRefusal = requests.length;
+    const refused = await run(await createArgs(), { stdoutTarget });
+    assert.equal(refused.code, 2, `${stdoutTarget} stdout: ${refused.stderr}`);
+    assert.equal(refused.stdout, '');
+    assert.equal(refused.stderr.includes('Open:'), false, `${stdoutTarget} stdout must be refused before binding`);
+    assert.equal(requests.length, beforeRefusal, `${stdoutTarget} stdout delivered an API request`);
+  }
   const stdinPty = await run(statusArgs, { pty: true });
   assert.equal(stdinPty.code, 2, stdinPty.stdout + stdinPty.stderr);
   assert.equal(requests.length, beforePty);
@@ -257,7 +268,7 @@ try {
     { method: 'GET', path: '/app' },
     { method: 'GET', path: '/app/installations?per_page=100&page=1' },
   ]);
-  console.log('Real GitHub App CLI acceptance passed: loopback form/callback, TLS conversion, JSON/PKCS#8, JWT status, PEM/JSON stdin, install URL, owner/auth/TLS rejection, PTY guards, no persisted credentials. Synthetic services only.');
+  console.log('Real GitHub App CLI acceptance passed: loopback form/callback, TLS conversion, JSON/PKCS#8, JWT status, PEM/JSON stdin, install URL, owner/auth/TLS rejection, PTY/closed/null stdout guards, no persisted credentials. Synthetic services only.');
 } finally {
   const exits = [...children].map(child => once(child, 'close'));
   for (const child of children) child.kill();

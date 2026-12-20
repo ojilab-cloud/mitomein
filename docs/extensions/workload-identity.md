@@ -1,8 +1,10 @@
 # 実行基盤と Workload Identity の連携
 
-[今後の拡張](README.md) · [Workload の認証](../design/workload.md) · [GitHub Actions のジョブ](github-actions.md) · [WAG 連携](wag.md)
+[今後の拡張](README.md) · [Workload の認証](../design/workload.md) · [GitHub Actions のジョブ](github-actions.md) · [WAG との比較](wag.md)
 
 MVP では、ログインした人が開始したセッションの中で Workload を識別します。CI や Software Factory が Workload を起動する環境では、実行基盤が確認した主体を Broker が受け入れる方式も候補になります。ここでは、その信頼関係と、要求の送信者を検証する方法を整理します。
+
+個々のログインで鍵を確認する場合と、将来の申請に使える発行者を事前に登録する場合の共通原則は、[Workload の認証](../design/workload.md)に従います。ここでは、後者を含む連携方式ごとに Broker が検証できる範囲を比べます。
 
 ## 誰の鍵を信頼するか
 

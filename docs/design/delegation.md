@@ -28,6 +28,8 @@ MVP では、Broker が [Workload Session](workload.md) ごとに一時的な Wo
 
 MVP では、CLI でログインした人が開始したセッションから Delegator を特定できます。将来、[実行基盤の証明](../extensions/workload-identity.md)から Workload を識別する場合は、どの Delegator に申請できるかを別途判定します。実行基盤を信頼しただけで、その配下の全 Workload に委譲を認めることはありません。
 
+Workload が別の Workload を起動しても、権限は引き継がれません。将来、[再委譲](../extensions/delegation-policy.md)を扱う場合も、Broker が申請元と委譲先を特定し、親 Grant が認める委譲範囲を確認します。親 Workload が子の身元を保証することは再委譲の要件に含めません。
+
 ## 操作する権限と委譲する権限
 
 **Access Permission** は主体自身が対象を操作できる範囲です。**Delegation Permission** はその主体が別の主体にどの権限を渡せるかを定めます。片方からもう片方を自動的に導くことはできません。

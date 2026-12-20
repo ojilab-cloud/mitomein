@@ -4,6 +4,8 @@
 
 Broker は人の本人確認を OpenID Provider（OP）に委ねます。ログインした人と Mitomein の Human Principal を結び付け、申請ごとに委譲できる範囲を判定します。Console はその人が内容を確認し、意思を伝えるための画面です。
 
+CLI のログイン時に本人が認めるのは、[登録した鍵で署名された要求](workload.md)を期限内にそのセッションから受け付けることです。外部サービスの権限を渡せるかは、申請ごとに Broker が判断します。ログイン時の確認を Policy Approval や Request Approval として使うことはできません。
+
 ## CLI と Console での本人確認
 
 MVP の Human 認証には Google Workspace だけを使います。GitHub の個人アカウントとの紐付けは求めません。組織の管理者が定めた [委譲可能範囲と事前承認の条件](delegation-policy.md) は、本人確認とは別に照合します。

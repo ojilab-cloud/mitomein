@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { migratedSqlite, sqliteAdapter } from "./support/sqlite.js";
 import { createSigner, signRequest, type SigningOptions } from "./support/signer.js";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBroker } from "../src/app.js";
 import { verifyProfile, verifySignedRequest, verifyWithKey } from "../src/http/signature.js";
 
@@ -90,6 +90,86 @@ describe("signature profile and supplied-key verification", () => {
 
   it.each([undefined, {}, { ...config, clockSkewSeconds: -1 }])("fails closed on profile configuration %j", configuration => {
     expect(verifyProfile(new Request("https://broker.example/v1/session"), configuration, now)).toEqual({ ok: false, status: 503 });
+  });
+});
+
+describe("temporary signed-request denial diagnostics", () => {
+  beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each([
+    ["profile-origin", { url: "https://other.example/v1/session" }],
+    ["profile-parameters", { params: `;created=${now};expires=${now + 60};nonce="nonce";keyid="key";alg="other";tag="mitomein-v1"` }],
+    ["profile-time", { created: now + 6 }],
+    ["profile-components", { components: ["@method"] }],
+    ["profile-body", { method: "POST" }],
+    ["profile-digest-coverage", { method: "POST", body: "private-body", components: ["@method", "@target-uri"] }],
+    ["key-digest", { method: "POST", body: "private-body", digest: "sha-256=:AA==:" }],
+  ] satisfies [string, SigningOptions][])('logs only the fixed stage %s and keeps the 401 response', async (stage, options) => {
+    const { db, dependencies } = setup();
+    const response = await createBroker({ ...dependencies, now: () => now,
+      signedRoutes: [{ method: "POST", matches: path => path === "/v1/session", handle: () => new Response("unreachable") }],
+    }).fetch(await signed(options));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ title: "Unauthorized", status: 401 });
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith(`signed-request-denied:${stage}`);
+    expect(nonceCount(db)).toBe(0);
+  });
+
+  it.each([
+    ["signature-input", null, "profile-signature-input-missing"],
+    ["signature", null, "profile-signature-missing"],
+    ["signature", "other=:AA==:", "profile-labels"],
+    ["signature", "sig1=1", "profile-selection"],
+    ["signature-input", '("private-header-value")', "profile-fields"],
+    ["signature-input", 'sig1=("@method" "@target-uri")', "profile-parameter-count"],
+    ["signature", `sig1=:${Buffer.alloc(3309).toString("base64")}:`, "key-signature"],
+  ])("does not log the %s header value (%s)", async (header, value, stage) => {
+    const { db, dependencies } = setup();
+    const request = await signed();
+    request.headers.set("authorization", "Bearer private-token");
+    request.headers.set("cf-connecting-ip", "192.0.2.1");
+    if (value === null) request.headers.delete(header);
+    else request.headers.set(header, value);
+    expect(await verifySignedRequest(request, dependencies, now)).toEqual({ ok: false, status: 401 });
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith(`signed-request-denied:${stage}`);
+    expect(nonceCount(db)).toBe(0);
+  });
+
+  it.each([
+    ["session-lookup", null],
+    ["session-fields", "private-invalid-json"],
+    ["key-profile", "{}"],
+    ["key-fields", '{"kty":"AKP","alg":"ML-DSA-65","pub":"private-invalid-key"}'],
+  ])("logs only %s for session and key failures", async (stage, storedKey) => {
+    const { db, dependencies } = setup();
+    db.exec("DELETE FROM workload_sessions");
+    if (storedKey !== null) {
+      db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
+        .run(storedKey, keyId, now + 1000);
+    }
+    expect(await verifySignedRequest(await signed(), dependencies, now)).toEqual({ ok: false, status: 401 });
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith(`signed-request-denied:${stage}`);
+    expect(nonceCount(db)).toBe(0);
+  });
+
+  it("does not log successful authentication, replay conflicts, or unavailable dependencies", async () => {
+    const { db, dependencies } = setup();
+    const request = await signed();
+    expect((await verifySignedRequest(request, dependencies, now)).ok).toBe(true);
+    expect(await verifySignedRequest(request, dependencies, now)).toEqual({ ok: false, status: 409 });
+    expect(await verifySignedRequest(request, {}, now)).toEqual({ ok: false, status: 503 });
+    expect(await verifySignedRequest(request, { ...dependencies, signature: undefined }, now)).toEqual({ ok: false, status: 503 });
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(nonceCount(db)).toBe(1);
+  });
+
+  it("preserves denial when the diagnostic sink throws, without consuming a nonce", async () => {
+    vi.mocked(console.warn).mockImplementation(() => { throw new Error("private-sink-error"); });
+    const { db, dependencies } = setup();
+    expect(await verifySignedRequest(new Request("https://broker.example/v1/session"), dependencies, now)).toEqual({ ok: false, status: 401 });
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith("signed-request-denied:profile-signature-input-missing");
+    expect(nonceCount(db)).toBe(0);
   });
 });
 

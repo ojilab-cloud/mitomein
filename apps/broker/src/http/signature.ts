@@ -17,6 +17,20 @@ export interface VerifiedCaller {
 export type Verification = { ok: true; caller: VerifiedCaller } | { ok: false; status: 401 | 409 | 503 };
 const denied = { ok: false, status: 401 } as const;
 
+type DenialStage =
+  | "profile-origin" | "profile-signature-input-missing" | "profile-signature-missing"
+  | "profile-labels" | "profile-selection" | "profile-parameter-count" | "profile-parameters"
+  | "profile-time" | "profile-components" | "profile-body" | "profile-digest-coverage" | "profile-fields"
+  | "key-profile" | "key-digest" | "key-signature" | "key-fields"
+  | "session-lookup" | "session-fields";
+
+/** Temporary live diagnostics: fixed stages only, never request, session, key, or error values. */
+function deny(stage: DenialStage): typeof denied {
+  try { console.warn(`signed-request-denied:${stage}`); }
+  catch { /* Diagnostics must not change authentication or the client response. */ }
+  return denied;
+}
+
 /** Reject Structured Fields recovery (including duplicate parameters), rather than picking a winner. */
 function dictionary(value: string) {
   return parseDictionary(value, { onRecovery() { throw new Error("Ambiguous signature field"); } });
@@ -40,34 +54,37 @@ export function verifyProfile(
   if (!config || !Number.isSafeInteger(now) || now < 0) return { ok: false, status: 503 };
   try {
     const url = new URL(request.url);
-    if (url.origin !== config.publicOrigin || url.username || url.password || url.hash) return denied;
+    if (url.origin !== config.publicOrigin || url.username || url.password || url.hash) return deny("profile-origin");
     const inputs = dictionary(request.headers.get("signature-input") ?? "");
     const signatures = dictionary(request.headers.get("signature") ?? "");
     // One profile and one signature: no alternate-label or alternate-algorithm fallback.
-    if (inputs.length !== 1 || signatures.length !== 1 || inputs[0]?.[0] !== "sig1" || signatures[0]?.[0] !== "sig1") return denied;
+    if (inputs.length !== 1 || signatures.length !== 1 || inputs[0]?.[0] !== "sig1" || signatures[0]?.[0] !== "sig1") {
+      return deny(!request.headers.has("signature-input") ? "profile-signature-input-missing"
+        : !request.headers.has("signature") ? "profile-signature-missing" : "profile-labels");
+    }
     const selected = selectSignature(inputs, signatures, "sig1");
-    if (!selected) return denied;
+    if (!selected) return deny("profile-selection");
     const params = selected.input.params;
-    if (params.length !== 6) return denied;
+    if (params.length !== 6) return deny("profile-parameter-count");
     const param = (name: string) => params.find(([key]) => key === name)?.[1];
     const created = param("created"), expires = param("expires");
     const nonce = param("nonce"), keyId = param("keyid");
     const alg = param("alg"), tag = param("tag");
     if (created?.type !== "integer" || expires?.type !== "integer"
       || nonce?.type !== "string" || !nonce.value || keyId?.type !== "string" || !keyId.value
-      || alg?.type !== "string" || alg.value !== "ml-dsa-65" || tag?.type !== "string" || tag.value !== "mitomein-v1") return denied;
+      || alg?.type !== "string" || alg.value !== "ml-dsa-65" || tag?.type !== "string" || tag.value !== "mitomein-v1") return deny("profile-parameters");
     const retainUntil = expires.value + config.clockSkewSeconds;
     if (!Number.isSafeInteger(retainUntil) || created.value < 0 || expires.value <= created.value
       || expires.value - created.value > config.maxValiditySeconds
-      || created.value > now + config.clockSkewSeconds || retainUntil <= now) return denied;
+      || created.value > now + config.clockSkewSeconds || retainUntil <= now) return deny("profile-time");
     const components = selected.input.items.map(item => item.value.type === "string" && item.params.length === 0 ? item.value.value : "");
-    if (!components.includes("@method") || !components.includes("@target-uri")) return denied;
+    if (!components.includes("@method") || !components.includes("@target-uri")) return deny("profile-components");
     const hasBody = request.body !== null;
-    if (request.method === "POST" && !hasBody) return denied;
-    if ((hasBody || request.headers.has("content-digest")) && !components.includes("content-digest")) return denied;
+    if (request.method === "POST" && !hasBody) return deny("profile-body");
+    if ((hasBody || request.headers.has("content-digest")) && !components.includes("content-digest")) return deny("profile-digest-coverage");
     return { ok: true, selected: { signature: selected, keyId: keyId.value, nonce: nonce.value, retainUntil } };
   } catch {
-    return denied;
+    return deny("profile-fields");
   }
 }
 
@@ -82,20 +99,20 @@ export async function verifyWithKey(
   try {
     if (typeof jwk !== "object" || jwk === null || !("kty" in jwk) || jwk.kty !== "AKP"
       || !("alg" in jwk) || jwk.alg !== "ML-DSA-65" || "priv" in jwk
-      || await jwkThumbprint(jwk) !== selected.keyId) return denied;
+      || await jwkThumbprint(jwk) !== selected.keyId) return deny("key-profile");
     if (request.body !== null || request.headers.has("content-digest")) {
       const digest = dictionary(request.headers.get("content-digest") ?? "");
       const member = digest[0]?.[1];
       if (digest.length !== 1 || digest[0]?.[0] !== "sha-256" || member?.kind !== "item"
         || member.value.type !== "bytes" || member.params.length !== 0
-        || !await verifyDigest("sha-256", member.value.value, new Uint8Array(await request.clone().arrayBuffer()))) return denied;
+        || !await verifyDigest("sha-256", member.value.value, new Uint8Array(await request.clone().arrayBuffer()))) return deny("key-digest");
     }
     const key = await crypto.subtle.importKey("jwk", jwk as JsonWebKey, "ML-DSA-65", false, ["verify"]).catch(() => undefined);
     if (!key) return { ok: false, status: 503 };
-    if (!await verifyMlDsa65Request(key, request, selected.signature)) return denied;
+    if (!await verifyMlDsa65Request(key, request, selected.signature)) return deny("key-signature");
     return { ok: true };
   } catch {
-    return denied;
+    return deny("key-fields");
   }
 }
 
@@ -114,7 +131,7 @@ export async function verifySignedRequest(
     let session;
     try { session = await findSigningSession(db, selected.keyId, now); }
     catch { return { ok: false, status: 503 }; }
-    if (!session || session.signatureAlgorithm !== "ml-dsa-65") return denied;
+    if (!session || session.signatureAlgorithm !== "ml-dsa-65") return deny("session-lookup");
     const verified = await verifyWithKey(request, selected, JSON.parse(session.publicKey));
     if (!verified.ok) return verified;
     try {
@@ -127,6 +144,6 @@ export async function verifySignedRequest(
     } };
   } catch {
     // Malformed client fields never authenticate and do not consume a nonce.
-    return denied;
+    return deny("session-fields");
   }
 }

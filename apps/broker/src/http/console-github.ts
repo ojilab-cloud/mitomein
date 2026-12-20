@@ -47,6 +47,22 @@ export function createConsoleGithubHandlers(deps: Dependencies) {
         return reply(Response.json({ authorizeUrl }), cookie(binding, ctx.config.loginLifetimeSeconds));
       } catch { return reply(problem(503)); }
     },
+    async unlink(request: Request): Promise<Response> {
+      if (!validConsoleLoginConfig(deps.config)) return reply(problem(503));
+      if (new URL(request.url).origin !== deps.config.consoleOrigin ||
+        !checkConsoleMutation(request, deps.config.consoleOrigin)) return reply(problem(403));
+      const now = deps.now();
+      if (!Number.isSafeInteger(now) || now < 0) return reply(problem(503));
+      try {
+        const session = await readConsoleSession(request, deps.humans, now);
+        if (!session) return reply(problem(401));
+        let body: unknown;
+        try { body = await request.json(); } catch { return reply(problem(400)); }
+        if (typeof body !== 'object' || body === null || Array.isArray(body) || Object.keys(body).length !== 0) return reply(problem(400));
+        if (!await deps.store.unlink(session.humanId, session.id, now)) return reply(problem(409));
+        return reply(Response.json(await deps.store.status(session.humanId)));
+      } catch { return reply(problem(503)); }
+    },
     async callback(request: Request): Promise<Response> {
       const ctx = context(request);
       if (ctx instanceof Response) return ctx;

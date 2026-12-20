@@ -95,6 +95,7 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     { method: 'POST', pattern: '/v1/console/github/bindings/unbind', auth: 'cookie', handle: request => consoleBindings?.unbind(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github/bindings/callback', auth: 'public', handle: request => consoleBindings?.callback(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github', auth: 'cookie', handle: request => consoleGithub?.status(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/github/unlink', auth: 'cookie', handle: request => consoleGithub?.unlink(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/github/link', auth: 'cookie', handle: request => consoleGithub?.link(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github/callback', auth: 'public', handle: request => consoleGithub?.callback(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/github/webhook', auth: 'public', handle: request =>

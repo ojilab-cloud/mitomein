@@ -66,6 +66,8 @@ it.each([
     expect(root.text).toContain("連携日時");
     expect(root.text).toContain("UTC");
   }
+  if (identity.linked === null) expect(() => root.find("解除")).toThrow();
+  else expect(root.find("解除").textContent).toBe("解除");
   expect(navigate).not.toHaveBeenCalled();
   const link = root.find("連携");
   link.click(); link.click(); await settle();
@@ -211,7 +213,7 @@ it("starts unbinding once and navigates to OAuth without locally treating the bi
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
   root.find("GitHub").click(); await settle();
-  const unbind = root.find("解除"); unbind.click(); unbind.click(); await settle();
+  const unbind = organizationArticle(root).find("解除"); unbind.click(); unbind.click(); await settle();
   expect(transport).toHaveBeenNthCalledWith(3, "/v1/console/github/bindings/unbind", expect.objectContaining({ body: JSON.stringify({ bindingId: githubBinding.id }) }));
   expect(transport).toHaveBeenCalledTimes(3);
   expect(navigate).toHaveBeenCalledExactlyOnceWith(authorizeUrl);
@@ -230,6 +232,60 @@ it.each(["bind", "unbind"] as const)("discards organizations on %s conflicts wit
   expect(root.text).not.toContain(githubOrganization.accountLogin);
   expect(root.text).not.toContain("private");
   expect(transport).toHaveBeenCalledTimes(3);
+});
+
+it("unlinks identity once, refetches status and retains organization bindings without explanations", async () => {
+  const { root } = dom();
+  const unlinked = { expectedUserId: 123, linked: null };
+  const installations = { installUrl: null, installations: [{ ...githubOrganization, binding: githubBinding }] };
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json(installations)).mockResolvedValueOnce(Response.json(unlinked))
+    .mockResolvedValueOnce(Response.json(unlinked)).mockResolvedValueOnce(Response.json(installations));
+  const navigate = vi.fn();
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
+  root.find("GitHub").click(); await settle();
+  const identity = root.children.find(child => child.tagName === "article")!;
+  expect(identity.children.filter(child => child.tagName === "p").map(child => child.text)).toEqual(["連携済み"]);
+  const unlink = identity.find("解除");
+  unlink.click(); unlink.click(); await settle();
+  expect(transport).toHaveBeenNthCalledWith(3, "/v1/console/github/unlink", expect.objectContaining({
+    method: "POST", body: "{}", credentials: "same-origin", cache: "no-store", redirect: "error",
+  }));
+  expect(transport).toHaveBeenCalledTimes(5);
+  expect(root.text).toContain("未連携");
+  expect(() => root.children.find(child => child.tagName === "article")!.find("解除")).toThrow();
+  expect(organizationArticle(root).text).toContain("連携済み");
+  expect(navigate).not.toHaveBeenCalled();
+  unlink.click(); expect(transport).toHaveBeenCalledTimes(5);
+});
+
+it("ignores late identity unlink responses and retained buttons after invalidation", async () => {
+  const { root } = dom();
+  let resolve!: (response: Response) => void;
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }))
+    .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) });
+  await app.start(); root.find("GitHub").click(); await settle();
+  const unlink = root.find("解除"); unlink.click(); await settle();
+  app.invalidate();
+  resolve(Response.json({ expectedUserId: 123, linked: null })); await settle(); unlink.click();
+  expect(transport).toHaveBeenCalledTimes(3);
+  expect(root.text).toContain("画面の内容を破棄しました");
+});
+
+it.each([401, 409, 503])("does not retry identity unlink after %s and clears stale state", async status => {
+  const { root } = dom();
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }))
+    .mockResolvedValueOnce(new Response("private detail", { status }));
+  await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
+  root.find("GitHub").click(); await settle();
+  const unlink = root.find("解除"); unlink.click(); await settle(); unlink.click();
+  expect(transport).toHaveBeenCalledTimes(3);
+  expect(root.text).toContain(status === 401 ? "未ログイン" : "取得失敗");
+  expect(root.text).not.toContain("private detail");
+  expect(() => root.find("解除")).toThrow();
 });
 
 it("separates verified authority, self reports, impacts and all three deadlines using text nodes", () => {

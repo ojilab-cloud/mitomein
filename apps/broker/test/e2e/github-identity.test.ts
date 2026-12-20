@@ -43,7 +43,7 @@ it('runs real Broker login and GitHub identity linking offline in workerd/D1, in
   try {
     const db = await runtime.getD1Database('DB'); await applyD1Migrations(db);
     await db.prepare('INSERT INTO humans VALUES (?, ?, ?)').bind('human', consoleConfig.issuer, 'stable-subject').run();
-    const dispatch = (path: string, init?: { method?: string; headers?: Record<string, string> }) => runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
+    const dispatch = (path: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
     const loginStart = await dispatch('/v1/console/login');
     const authorization = await op.fetch(loginStart.headers.get('location')!);
     const login = await runtime.dispatchFetch(authorization.headers.get('location')!, { redirect: 'manual',
@@ -70,12 +70,24 @@ it('runs real Broker login and GitHub identity linking offline in workerd/D1, in
     const status = await dispatch('/v1/console/github', { headers: { Cookie: session } });
     expect(await status.json()).toEqual({ expectedUserId: 42, linked: { userId: 42, login: 'offline-person', linkedAt: identityTime } });
     expect((await db.prepare("SELECT count(*) AS n FROM audit_events WHERE event='github_identity_linked'").first<{ n: number }>())!.n).toBe(1);
+    calls.length = 0;
+    const unlink = () => dispatch('/v1/console/github/unlink', { method: 'POST', body: '{}', headers: {
+      Cookie: session, Origin: origin, 'Content-Type': 'application/json' } });
+    const unlinks = await Promise.all(Array.from({ length: 8 }, unlink));
+    expect(unlinks.map(r => r.status).sort()).toEqual([200, 409, 409, 409, 409, 409, 409, 409]);
+    expect(await unlinks.find(r => r.status === 200)!.json()).toEqual({ expectedUserId: 42, linked: null });
+    expect(calls).toEqual([]);
+    expect((await db.prepare('SELECT count(*) AS n FROM github_identity_unlinks').first<{ n: number }>())!.n).toBe(1);
+    expect((await db.prepare("SELECT count(*) AS n FROM audit_events WHERE event='github_identity_unlinked'").first<{ n: number }>())!.n).toBe(1);
+    await expect(db.prepare('UPDATE github_identity_unlinks SET unlinked_at=1').run()).rejects.toThrow();
+    await expect(db.prepare('DELETE FROM github_identity_unlinks').run()).rejects.toThrow();
     observedId = 7;
     expect((await complete(await start())).status).toBe(403);
     failUser = true;
     expect((await complete(await start())).status).toBe(503);
     failUser = false; failRevoke = true; observedId = 42;
     expect((await complete(await start())).status).toBe(302);
+    expect((await db.prepare("SELECT count(*) AS n FROM audit_events WHERE event='github_identity_linked'").first<{ n: number }>())!.n).toBe(2);
     expect((await db.prepare('SELECT token_revocation FROM github_link_attempts ORDER BY rowid DESC LIMIT 1').first<{ token_revocation: string }>())!.token_revocation).toBe('unknown');
     const logoutAttempt = await start(); calls.length = 0;
     expect((await dispatch('/v1/console/logout', { method: 'POST', headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' } })).status).toBe(200);
@@ -87,4 +99,4 @@ it('runs real Broker login and GitHub identity linking offline in workerd/D1, in
     expect((await db.prepare('SELECT count(*) AS n FROM grants').first<{ n: number }>())!.n).toBe(0);
     expect(blocked).toEqual([]);
   } finally { await runtime.dispose(); }
-});
+}, 15000);

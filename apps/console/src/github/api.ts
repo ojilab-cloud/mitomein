@@ -4,6 +4,7 @@ import { parseGithubAuthorizeUrl, parseGithubIdentity, parseGithubInstallations,
 export interface GithubApi {
   identity(): Promise<GithubIdentity>;
   link(): Promise<string>;
+  unlink(): Promise<GithubIdentity>;
   installations(): Promise<GithubInstallations>;
   bind(installationId: number): Promise<string>;
   unbind(bindingId: string): Promise<string>;
@@ -22,6 +23,7 @@ export function createGithubApi(transport: typeof fetch = fetch): GithubApi {
   return {
     async identity() { return parseGithubIdentity(await request()); },
     async link() { return parseGithubAuthorizeUrl(await request("/link", {})); },
+    async unlink() { return parseGithubIdentity(await request("/unlink", {})); },
     async installations() { return parseGithubInstallations(await request("/installations")); },
     async bind(installationId) { return parseGithubAuthorizeUrl(await request("/bindings", { installationId })); },
     async unbind(bindingId) { return parseGithubAuthorizeUrl(await request("/bindings/unbind", { bindingId })); },

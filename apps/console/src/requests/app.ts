@@ -204,6 +204,14 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
         } catch (error) { if (sending === generation) githubFailure(error); }
       };
       append(article, button(document, "連携", () => void send(() => githubApi.link())));
+      if (identity.linked !== null) append(article, button(document, "解除", () => {
+        if (submitted || displayedGeneration !== generation) return;
+        submitted = true;
+        const sending = clear("更新中…");
+        void githubApi.unlink().then(async () => {
+          if (sending === generation) await github();
+        }).catch((error: unknown) => { if (sending === generation) githubFailure(error); });
+      }));
       append(root, renderGithubInstallations(document, installations, identity.linked !== null, {
         install(url) { if (!submitted && displayedGeneration === generation) { submitted = true; navigate(url); } },
         bind(id) { void send(() => githubApi.bind(id)); },

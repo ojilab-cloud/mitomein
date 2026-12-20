@@ -6,6 +6,7 @@ import { createBroker } from '../src/app.js';
 import { githubAppConfig } from '../src/config/github.js';
 import { productionDependencies } from '../src/config/env.js';
 import { GithubUserOAuth } from '../src/github/user-oauth.js';
+import { GithubBindingStore } from '../src/store/github-bindings.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
 import { ConsoleLoginStore, hashCredential } from '../src/store/login.js';
 import { maintainStore } from '../src/store/maintenance.js';
@@ -177,6 +178,34 @@ it.each(['identity', 'member', 'pending', 'absent', 'ten-pages', 'suspended', 'd
     }
     if (kind !== 'conflict' && kind !== 'revoke-500') expect(f.bound()).toBeUndefined();
   });
+
+it.each(['bind', 'unbind'] as const)('refuses pending %s completion after identity unlink without altering existing bindings', async operation => {
+  const f = await fixture();
+  if (operation === 'unbind') f.seedBinding();
+  const { state, binding } = await f.start(operation === 'unbind' ? 'legacy-binding' : undefined);
+  const before = f.db.prepare('SELECT * FROM github_installation_bindings').all();
+  expect((await f.post('unlink', {})).status).toBe(200);
+  expect((await f.callback(state, binding)).status).toBe(403);
+  expect(f.row()['outcome']).toBe('identity-mismatch');
+  expect(f.db.prepare('SELECT * FROM github_installation_bindings').all()).toEqual(before);
+  expect((await f.post('bindings', { installationId: 10 })).status).toBe(409);
+  if (operation === 'unbind') expect((await f.post('bindings/unbind', { bindingId: 'legacy-binding' })).status).toBe(409);
+});
+
+it.each(['bind', 'unbind'] as const)('rechecks identity when unlink races with %s provider evidence', async operation => {
+  const f = await fixture();
+  if (operation === 'unbind') f.seedBinding();
+  const { state, binding } = await f.start(operation === 'unbind' ? 'legacy-binding' : undefined);
+  const complete = GithubBindingStore.prototype.complete;
+  vi.spyOn(GithubBindingStore.prototype, 'complete').mockImplementation(async function (this: GithubBindingStore, ...args) {
+    f.db.prepare(`INSERT INTO github_identity_unlinks (human_id, github_user_id, human_session_id, unlinked_at)
+      VALUES ('human', 42, 'session', ?)`).run(now);
+    return complete.apply(this, args);
+  });
+  expect((await f.callback(state, binding)).status).toBe(401);
+  expect(f.row()['outcome']).toBe('failed');
+  expect(f.bound() !== undefined).toBe(operation === 'unbind');
+});
 
 it('finds the organization on page two, never follows Link headers, and stops at the first empty page', async () => {
   const f = await fixture(); f.controls.pages = [[member(21)], [member()]];

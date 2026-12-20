@@ -55,6 +55,15 @@ export class GithubIdentityStore {
     return (await this.status(humanId)).expectedUserId === null ? 'unregistered' : 'mismatch';
   }
 
+  async unlink(humanId: string, sessionId: string, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`INSERT INTO github_identity_unlinks
+      (human_id, github_user_id, human_session_id, unlinked_at)
+      SELECT human_id, linked_github_user_id, ?, ? FROM github_accounts
+      WHERE human_id = ? AND linked_at IS NOT NULL RETURNING id`)
+      .bind(sessionId, now, humanId).all();
+    return results.length === 1;
+  }
+
   async finish(stateHash: string, outcome: LinkOutcome, observedId?: number, revocation?: TokenRevocation): Promise<void> {
     await this.db.prepare(`UPDATE github_link_attempts SET outcome = ?, observed_github_user_id = ?, token_revocation = ?
       WHERE state_hash = ? AND consumed_at IS NOT NULL AND outcome IS NULL`)

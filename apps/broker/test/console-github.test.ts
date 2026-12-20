@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createGithubApi } from '../../console/src/github/api.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { createBroker } from '../src/app.js';
+import { BrokerStore } from '../src/store/index.js';
+import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GithubUserOAuth } from '../src/github/user-oauth.js';
 import { ConsoleLoginStore, hashCredential } from '../src/store/login.js';
 import { maintainStore } from '../src/store/maintenance.js';
@@ -52,7 +54,10 @@ async function fixture(expected: number | null = 42, configured = true) {
   const callback = (state: string, binding?: string, extra = '') => dispatch(`/v1/console/github/callback?state=${state}&code=${code}${extra}`,
     { headers: binding ? { Cookie: binding } : {} });
   const row = () => db.prepare('SELECT * FROM github_link_attempts ORDER BY rowid DESC LIMIT 1').get()!;
-  return { db, database, humans, controls, calls, dispatch, start, callback, row, sessionCookie };
+  const unlink = (body = '{}', headers: Record<string, string> = {}) => dispatch('/v1/console/github/unlink', {
+    method: 'POST', headers: { Cookie: sessionCookie, Origin: origin, 'Content-Type': 'application/json', ...headers }, body,
+  });
+  return { db, database, humans, controls, calls, dispatch, start, callback, row, sessionCookie, unlink };
 }
 
 it('starts only authenticated same-origin JSON mutations and generates scoped-free PKCE authorization', async () => {
@@ -159,6 +164,8 @@ it('serves identity and link responses accepted by the actual Console API consum
   expect((await f.callback(authorizeUrl.searchParams.get('state')!, binding)).status).toBe(302);
   expect(await api.identity()).toEqual({ expectedUserId: 42,
     linked: { userId: 42, login: 'person', linkedAt: now } });
+  expect(await api.unlink()).toEqual({ expectedUserId: 42, linked: null });
+  expect(await api.identity()).toEqual({ expectedUserId: 42, linked: null });
   // The public webhook remains a separate recognized route, unavailable without its own configuration.
   expect((await f.dispatch('/v1/github/webhook', { method: 'POST' })).status).toBe(503);
 });
@@ -182,6 +189,105 @@ it('resolves client secrets only from Store and skips installation sync with cli
   expect(productionDependencies(resolved).githubUser).toEqual(githubUser);
   expect(productionDependencies(await withSecretValues({ GITHUB_APP_CLIENT_ID: githubUser.clientId, GITHUB_APP_CLIENT_SECRET: 'untrusted' })).githubUser).toBeUndefined();
   await entry.scheduled({ scheduledTime: now * 1000 } as ScheduledController, { DB: f.database, GITHUB_APP_CLIENT_ID: githubUser.clientId });
+});
+
+it('atomically unlinks once under concurrent requests, audits the actor and requires fresh matching OAuth to relink', async () => {
+  const f = await fixture();
+  const first = await f.start(); await f.callback(first.state, first.binding);
+  f.calls.length = 0;
+  const responses = await Promise.all(Array.from({ length: 8 }, () => f.unlink()));
+  expect(responses.map(r => r.status).sort()).toEqual([200, 409, 409, 409, 409, 409, 409, 409]);
+  const success = responses.find(r => r.status === 200)!;
+  expect(success.headers.get('cache-control')).toBe('no-store');
+  expect(await success.json()).toEqual({ expectedUserId: 42, linked: null });
+  expect(f.calls).toEqual([]);
+  expect(f.db.prepare('SELECT * FROM github_identity_unlinks').all()).toEqual([
+    expect.objectContaining({ human_id: 'human', github_user_id: 42, human_session_id: 'session', unlinked_at: now }),
+  ]);
+  expect(f.db.prepare("SELECT count(*) AS n FROM audit_events WHERE event='github_identity_unlinked'").get()!['n']).toBe(1);
+  expect(() => f.db.exec('UPDATE github_identity_unlinks SET unlinked_at=1')).toThrow();
+  expect(() => f.db.exec('DELETE FROM github_identity_unlinks')).toThrow();
+  f.controls.id = 7;
+  const mismatch = await f.start(); expect((await f.callback(mismatch.state, mismatch.binding)).status).toBe(403);
+  expect((await new GithubIdentityStore(f.database).status('human')).linked).toBeNull();
+  f.controls.id = 42; f.controls.time++;
+  const second = await f.start(); expect((await f.callback(second.state, second.binding)).status).toBe(302);
+  expect((await new GithubIdentityStore(f.database).status('human')).linked?.linkedAt).toBe(now + 1);
+  expect(f.db.prepare("SELECT count(*) AS n FROM audit_events WHERE event='github_identity_linked'").get()!['n']).toBe(2);
+  expect(() => f.db.prepare(`INSERT OR REPLACE INTO github_identity_unlinks
+    (id, human_id, github_user_id, human_session_id, unlinked_at) VALUES (1, 'human', 42, 'session', ?)`).run(now + 1)).toThrow();
+  expect((await f.unlink()).status).toBe(200);
+  expect(f.db.prepare('SELECT count(*) AS n FROM github_identity_unlinks').get()!['n']).toBe(2);
+});
+
+it('rejects unauthenticated, cross-origin, malformed and other-Human unlink attempts without changing identity', async () => {
+  const f = await fixture(); const linked = await f.start(); await f.callback(linked.state, linked.binding); f.calls.length = 0;
+  for (const [headers, status] of [[{ Cookie: '' }, 401], [{ Cookie: '__Host-mitomein-session=' + 'x'.repeat(43) }, 401],
+    [{ Origin: 'https://other.example' }, 403], [{ 'Content-Type': 'text/plain' }, 403]] as const) {
+    expect((await f.unlink('{}', headers)).status).toBe(status);
+  }
+  for (const body of ['', 'null', '[]', 'true', '{"humanId":"human"}', '{"sessionId":"session"}']) {
+    expect((await f.unlink(body)).status).toBe(400);
+  }
+  f.db.exec("INSERT INTO humans VALUES ('other', 'issuer', 'other')");
+  await f.humans.createSession({ id: 'other-session', humanId: 'other', expiresAt: now + 600 }, await hashCredential('o'.repeat(43)));
+  expect((await f.unlink('{}', { Cookie: '__Host-mitomein-session=' + 'o'.repeat(43) })).status).toBe(409);
+  const store = new GithubIdentityStore(f.database);
+  await expect(store.unlink('human', 'other-session', now)).rejects.toThrow();
+  f.db.exec(`INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ${now + 600})`);
+  await expect(store.unlink('human', 'cli', now)).rejects.toThrow();
+  await expect(store.unlink('human', 'session', now + 600)).rejects.toThrow();
+  expect((await store.status('human')).linked?.userId).toBe(42);
+  expect(f.db.prepare('SELECT count(*) AS n FROM github_identity_unlinks').get()!['n']).toBe(0);
+  expect(f.calls).toEqual([]);
+  await f.humans.revokeSession({ id: 'session', humanId: 'human', expiresAt: now + 600 }, now);
+  expect((await f.unlink()).status).toBe(401);
+  await expect(store.unlink('human', 'session', now)).rejects.toThrow();
+});
+
+it.each([null, 42])('returns conflict for unlinked or unregistered identity %s', async expected => {
+  const f = await fixture(expected);
+  expect((await f.unlink()).status).toBe(409);
+  expect(f.db.prepare('SELECT count(*) AS n FROM github_identity_unlinks').get()!['n']).toBe(0);
+});
+
+it('does not alter existing organization bindings, delegation or Grants when unlinking and relinking', async () => {
+  const f = await fixture(); const linked = await f.start(); await f.callback(linked.state, linked.binding);
+  f.db.exec(`
+    INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+      VALUES ('binding', 10, 20, 'human', 'operator-decision', ${now});
+    INSERT INTO delegation_permissions VALUES ('dp', 'human', 1, 'scope', 'admin-decision', ${now + 600}, NULL);
+    INSERT INTO policy_versions VALUES ('pv', 'policy', 1, 'policy-content', ${now + 600}, NULL);
+    INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin-authority', ${now}, ${now + 600}, NULL);
+    INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ${now + 600});
+    INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', ${now + 600}, NULL);
+    INSERT INTO permission_requests VALUES ('request', 'ws', 'hash', 'canonical', ${now}, ${now + 60}, ${now + 300}, 4, 'pending', NULL, NULL);
+    INSERT INTO decisions VALUES ('decision', 'request', 'dp', '[{"policyVersionId":"pv","policyApprovalId":"pa"}]', 'policy-evaluated', 'evaluated', 'permit', ${now});
+  `);
+  await new BrokerStore(f.database).grantPermit('request', 'hash', now);
+  const snapshot = () => ['github_installation_bindings', 'delegation_permissions', 'grants', 'policy_approvals', 'revocations']
+    .map(table => f.db.prepare(`SELECT * FROM ${table}`).all());
+  const before = snapshot(); expect(before[2]).toHaveLength(1);
+  expect((await f.unlink()).status).toBe(200); expect(snapshot()).toEqual(before);
+  const relink = await f.start(); await f.callback(relink.state, relink.binding);
+  expect(snapshot()).toEqual(before);
+});
+
+it('rolls back the unlink decision and identity mutation if audit recording fails', async () => {
+  const f = await fixture(); const linked = await f.start(); await f.callback(linked.state, linked.binding);
+  f.db.exec(`CREATE TRIGGER synthetic_audit_failure BEFORE INSERT ON audit_events
+    WHEN NEW.event = 'github_identity_unlinked' BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END;`);
+  expect((await f.unlink()).status).toBe(503);
+  expect((await new GithubIdentityStore(f.database).status('human')).linked?.userId).toBe(42);
+  expect(f.db.prepare('SELECT count(*) AS n FROM github_identity_unlinks').get()!['n']).toBe(0);
+  f.db.exec('DROP TRIGGER synthetic_audit_failure');
+  expect((await f.unlink()).status).toBe(200);
+});
+
+it('unlinks without configured OAuth credentials or provider requests', async () => {
+  const f = await fixture(42, false);
+  f.db.exec(`UPDATE github_accounts SET linked_github_user_id=42, linked_login='person', linked_at=${now}`);
+  expect((await f.unlink()).status).toBe(200); expect(f.calls).toEqual([]);
 });
 
 it('sets a 30 second timeout and propagates cancellation without retrying', async () => {

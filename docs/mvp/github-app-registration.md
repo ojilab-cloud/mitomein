@@ -8,7 +8,7 @@
 
 現在の [GitHub 連携](github.md)は App JWT と Installation Access Token を使い、開発者個人の GitHub 権限を上限にしません。一方、[Issue #27](https://github.com/ojilab-cloud/mitomein/issues/27) は本人・App・申請の範囲を超えない Scoped User Access Token の実測です。登録だけで本人の認可が成立したり、現在の Broker が本人権限を強制したりするわけではありません。#27 の結果と Human の判断前に発行方式を置き換えません。
 
-Console からの GitHub 本人連携と組織の連携・解除は実装済みで、いずれも GitHub の Web 認可を使います。取得した User Access Token はその場で個別失効を試み、保存しません。本人連携は GitHub 上の個人権限を Workload に渡すものではありません。Webhook と定期検出の実配布は[Webhook 配布手順](github-webhook.md)に従います。ローカル検証の成功と、実 GitHub での認可・検出の成功は区別します。
+Console からの GitHub 本人連携とその解除、組織の連携・解除は実装済みです。本人連携と組織の連携・解除には GitHub の Web 認可を使い、本人連携の解除には使いません。取得した User Access Token はその場で個別失効を試み、保存しません。本人連携は GitHub 上の個人権限を Workload に渡すものではありません。Webhook と定期検出の実配布は[Webhook 配布手順](github-webhook.md)に従います。ローカル検証の成功と、実 GitHub での認可・検出の成功は区別します。
 
 ## 1. Human が登録前に決める項目
 
@@ -75,7 +75,9 @@ App JWT で installation を確認するだけなら Contents の権限は不要
 4. 管理者が Human と不変の GitHub user ID の対応を承認し、`github_accounts` の `human_id` と `expected_github_user_id` に登録します。再度認可し、Console の連携済み ID、`github_identity_linked` 監査、試行の `token_revocation = revoked` を確認します。不一致は拒否されることも確認します。
 5. 組織連携では App 秘密鍵、Webhook、Queue を準備し、`GITHUB_APP_SLUG` に App の URL 上の slug を設定して [`github-org`](deploy-github-org.md) モードを検査・反映します。CLI・申請・発行も有効にする場合だけ `github-issuance` を使います。「インストール」から承認済み組織に App を入れ、Console に戻って検出を待ちます。既存 Installation も同じ一覧に表示されます。
 6. 本人連携済みの Human が組織の「連携」を押して新たに GitHub で認可します。Broker は本人 ID の一致と対象組織の active な admin membership を確認します。App に Members 権限を追加する必要はありません。連携済み表示、`github_installation_bound` 監査、試行の失効結果を確認します。
-7. 「解除」も GitHub 認可へ遷移します。同じ本人 ID と対象組織の admin を改めて確認した callback が成功して初めて解除します。未認可・拒否時に連携が残ること、成功時に `github_installation_unbound` が記録され、以後の申請・発行が止まることを確認します。発行済みトークンの失効とは別の操作です。
+7. 組織の「解除」も GitHub 認可へ遷移します。同じ本人 ID と対象組織の admin を改めて確認した callback が成功して初めて解除します。未認可・拒否時に連携が残ること、成功時に `github_installation_unbound` が記録され、以後の申請・発行が止まることを確認します。発行済みトークンの失効とは別の操作です。
+
+8. 本人連携も解除する場合は、組織の解除を先に済ませてから、本人欄の「解除」を押します。GitHub 認可へ遷移せず未連携になり、`github_identity_unlinked` と操作者・時刻が記録されることを確認します。既存の組織連携・委譲・Grant は変わりません。再連携には本人欄の「連携」から新しい GitHub OAuth で期待 ID の一致を確認します。
 
 新規インストールと既存 Installation の連携方法は同じです。検出は Webhook と 5 分ごとの同期に任せ、インストールや Setup URL への復帰だけで連携を成立させません。本人連携・組織連携は委譲権限、Policy、Grant を作りません。失効結果が `unknown` なら失効済みと扱わず、各結果と実環境で未確認の範囲を記録します。
 
@@ -109,7 +111,7 @@ App JWT を使った確認では Installation Access Token の発行は不要で
 
 Webhook が無効な間、アンインストール、停止、リポジトリ選択・権限の変更、本人認可の取り消しを受信済みとは扱いません。現在の Broker は申請時・発行時に未解除の連携と installation の組織 ID・停止・権限を再確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。イベントによる同期や Scoped User Access Token の失効保証を提供するものではありません。
 
-変更を行った管理者は、利用を止める必要がある範囲を判断し、担当者がインストール設定と D1 の連携を照合します。Console での解除・再連携には、その都度 GitHub OAuth による本人と組織 admin の確認が必要です。名前の変更だけで連携は変えません。移管・再インストールで ID が変わった場合は新しい申請が必要です。既存の発行済みトークンの失効結果は新規発行の停止と別に確認します。Webhook を有効にする際は、[配布手順](github-webhook.md)で受信経路、Queue、秘密の保管を準備してから URL と secret を設定します。追加のイベント購読は不要です。
+変更を行った管理者は、利用を止める必要がある範囲を判断し、担当者がインストール設定と D1 の連携を照合します。Console での組織の解除・再連携には、その都度 GitHub OAuth による本人と組織 admin の確認が必要です。名前の変更だけで連携は変えません。移管・再インストールで ID が変わった場合は新しい申請が必要です。既存の発行済みトークンの失効結果は新規発行の停止と別に確認します。Webhook を有効にする際は、[配布手順](github-webhook.md)で受信経路、Queue、秘密の保管を準備してから URL と secret を設定します。追加のイベント購読は不要です。
 
 作業記録には実行環境、対象コミット、担当、Human が認めた設定、確認項目ごとの成功・拒否・未確認、後片付けと残課題を残します。環境固有の App 名・URL・各 ID・組織名・リポジトリ名を含む記録はアクセス制限先に保存し、公開 Issue・PR・Git には一般化した結果だけを書きます。秘密鍵、JWT、Client secret、認可コード、User/Installation/refresh token、Cookie、認証ヘッダー本体は、記録やスクリーンショットにも残しません。
 

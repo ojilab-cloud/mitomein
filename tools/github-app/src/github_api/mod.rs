@@ -67,6 +67,18 @@ impl Installation {
     }
 }
 
+/// The readable registration fields used by administration, separate from create/status.
+pub struct Definition {
+    pub app: App,
+    pub owner_is_org: bool,
+    pub permissions: Value,
+    pub events: Vec<String>,
+}
+pub struct ApprovedInstallation {
+    pub installation: Installation,
+    pub html_url: String,
+}
+
 pub struct GithubApi<T: Transport, S: Sleep> {
     transport: T,
     sleep: S,
@@ -102,6 +114,37 @@ impl<T: Transport, S: Sleep> GithubApi<T, S> {
             return Err(ApiError::InvalidResponse);
         }
         wire::app(&wire::json(&response.body)?)
+    }
+    pub fn get_definition(&mut self, jwt: &str) -> Result<Definition, ApiError> {
+        let response = self.request(Method::Get, "/app", Some(jwt), 3)?;
+        if response.status != 200 {
+            return Err(ApiError::InvalidResponse);
+        }
+        wire::definition(&wire::json(&response.body)?)
+    }
+    pub fn get_installation(
+        &mut self,
+        jwt: &str,
+        id: u64,
+    ) -> Result<ApprovedInstallation, ApiError> {
+        if id == 0 {
+            return Err(ApiError::Invalid);
+        }
+        let response = self.request(
+            Method::Get,
+            &format!("/app/installations/{id}"),
+            Some(jwt),
+            3,
+        )?;
+        if response.status != 200 {
+            return Err(ApiError::InvalidResponse);
+        }
+        let value = wire::json(&response.body)?;
+        let result = wire::approved_installation(&value)?;
+        if result.installation.id != id {
+            return Err(ApiError::InvalidResponse);
+        }
+        Ok(result)
     }
     pub fn list_installations(&mut self, jwt: &str) -> Result<Vec<Installation>, ApiError> {
         let mut installations = Vec::new();

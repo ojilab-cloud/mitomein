@@ -23,7 +23,9 @@ Console の GitHub 本人連携は、Google Workspace で確認した Human と�
 
 本人は Console の本人欄の「解除」で、GitHub で再認可せずに本人連携を解除でき、Broker は操作者と時刻を監査に残します。本人連携の解除は既存の組織連携・委譲・Grant を変更せず、組織の連携・解除の確定を止めるため、組織を後から操作するには新しい GitHub OAuth による本人連携が必要です。
 
-組織の連携と解除は、本人連携とは別の判断です。本人連携済みの Human が Console で操作し、その都度新しい GitHub OAuth 認可で本人 ID の一致と対象組織の active な admin membership を示します。解除も callback の成功前には確定しません。App の Members 権限は追加しません。取得した User Access Token は保存せず、各認可で個別失効を一度だけ試み、失効結果を判断の結果と別に記録します。
+組織の連携と解除は、本人連携とは別の判断です。本人連携済みの Human が Console で操作し、その都度新しい GitHub OAuth 認可で本人 ID の一致と対象組織の active な admin membership を示します。解除も callback の成功前には確定しません。取得した User Access Token は保存せず、各認可で個別失効を一度だけ試み、失効結果を判断の結果と別に記録します。
+
+組織連携を行う運用構成では、本番の結果に基づき App に `members: read` を追加し、導入先組織が承認します。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、App 定義の変更と追加権限の承認を分けて確認します。これは GitHub API 一般の必須要件を示さず、操作者の admin membership の確認も代替しません。
 
 新規インストールと既存 Installation は同じ一覧から連携します。検出は Webhook と定期同期に任せ、Setup URL の `installation_id` は使いません。検出しただけでは信頼の起点にならず、連携しても委譲権限・Policy・Grant は作られません。解除後は新規の申請・発行を止めますが、発行済みトークンは別途失効するか期限に達するまで残り得ます。
 

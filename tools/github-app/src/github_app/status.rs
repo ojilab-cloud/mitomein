@@ -1,9 +1,7 @@
 //! Stdin-only credentials for read-only GitHub App inspection.
 use super::{OrgLogin, output};
-use crate::{
-    broker::transport::{Sleep, Transport},
-    github_api::{AppKey, GithubApi},
-};
+use crate::github_api::{AppKey, GithubApi};
+use mitomein::broker::transport::{Sleep, Transport};
 use serde_json::Value;
 use std::io::{Read, Write};
 use zeroize::{Zeroize, Zeroizing};

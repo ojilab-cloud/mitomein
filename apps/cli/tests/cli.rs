@@ -78,7 +78,22 @@ fn reports_the_package_version() {
 
 #[test]
 fn rejects_unsupported_invocations_without_echoing_arguments() {
-    for args in [vec![], vec!["run", "sensitive"], vec!["-h", "sensitive"]] {
+    for args in [
+        vec![],
+        vec!["run", "sensitive"],
+        vec!["-h", "sensitive"],
+        vec![
+            "github",
+            "app",
+            "create",
+            "--org",
+            "sensitive",
+            "--manifest",
+            "m",
+        ],
+        vec!["github", "app", "install", "--app", "sensitive"],
+        vec!["github", "app", "status", "--org", "sensitive"],
+    ] {
         let result = Command::new(env!("CARGO_BIN_EXE_mitomein"))
             .args(args)
             .output()

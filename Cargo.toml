@@ -1,5 +1,6 @@
 [workspace]
-members = ["apps/cli", "crates/mitomein-httpsig"]
+members = ["apps/cli", "crates/mitomein-httpsig", "tools/github-app"]
+default-members = ["apps/cli"]
 resolver = "3"
 
 [workspace.package]

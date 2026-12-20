@@ -71,7 +71,7 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 
 秘密は上表の固定名と `workers` scope で登録します。反映担当だけが name、value、scopes、comment を持つ JSON 配列を、チェックアウト外のメモリ上の一時ファイルに作り、`pnpm exec cf secrets-store secrets create <Store ID> --body @<ファイルのパス>` で渡します。umask 077 と終了時の削除を徹底し、秘密を argv、ビルド環境、Git、成果物、ログに転記しません。**secrets create の dry run は値を平文表示するため、実秘密で実行しません。** 登録後は `pnpm exec cf secrets-store secrets list --store-id <Store ID> --search MITOMEIN_` で名前と scope だけを確認します。
 
-[manifest CLI](github-app-manifest.md)の stdout を受領済みなら、`credentials.privateKeyPkcs8Pem` を `MITOMEIN_GITHUB_APP_PRIVATE_KEY` に使えます。CLI は Store に登録せず、上記の一時 JSON の作成・登録・削除は反映担当が行います。別途 GitHub が配布する PKCS#1 鍵を使う場合は、登録前に `openssl pkcs8 -topk8 -nocrypt -in <入力ファイル> -out <出力ファイル>` で PKCS#8 に変換します。両ファイルを同じ制限付き一時領域に置き、作業後に削除します。Worker はリクエストごとに Store から値を取得し、キャッシュも旧 Worker secret へのフォールバックもしません。取得失敗や不正な値では該当設定群だけが利用不可となり、対応経路が 503 を返します。
+[GitHub App 開発ツール](github-app-manifest.md)の stdout を受領済みなら、`credentials.privateKeyPkcs8Pem` を `MITOMEIN_GITHUB_APP_PRIVATE_KEY` に使えます。開発ツールは Store に登録せず、上記の一時 JSON の作成・登録・削除は反映担当が行います。別途 GitHub が配布する PKCS#1 鍵を使う場合は、登録前に `openssl pkcs8 -topk8 -nocrypt -in <入力ファイル> -out <出力ファイル>` で PKCS#8 に変換します。両ファイルを同じ制限付き一時領域に置き、作業後に削除します。Worker はリクエストごとに Store から値を取得し、キャッシュも旧 Worker secret へのフォールバックもしません。取得失敗や不正な値では該当設定群だけが利用不可となり、対応経路が 503 を返します。
 
 ### Console ログインだけを配布するモード
 

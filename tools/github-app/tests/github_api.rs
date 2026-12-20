@@ -1,10 +1,8 @@
-use mitomein::{
-    broker::{
-        BrokerOrigin,
-        transport::{HttpRequest, HttpResponse, Method, Sleep, Transport, TransportError},
-    },
-    github_api::{ApiError, AppKey, GithubApi},
+use mitomein::broker::{
+    BrokerOrigin,
+    transport::{HttpRequest, HttpResponse, Method, Sleep, Transport, TransportError},
 };
+use mitomein_github_app::github_api::{ApiError, AppKey, GithubApi};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,

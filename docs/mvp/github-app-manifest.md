@@ -1,8 +1,10 @@
-# CLI による GitHub App の登録
+# 開発ツールによる GitHub App の登録
 
 [MVP](README.md) · [登録と接続確認](github-app-registration.md) · [Secrets の登録](deploy.md#3-vars-と-secrets-の準備)
 
-`mitomein github app create` は manifest をブラウザから GitHub に送り、認可コードを交換した結果を stdout の JSON として返します。CLI は保存先に依存せず、1Password、Secrets Store、退避ファイルには書きません。所有者、公開範囲、権限、秘密の受領者と実行時期は、[登録前の Human の判断](github-app-registration.md#1-human-が登録前に決める項目)で確定します。このコマンドは Broker のログインや組織連携を成立させません。
+`mitomein-github-app create` は manifest をブラウザから GitHub に送り、認可コードを交換した結果を stdout の JSON として返します。CLI は保存先に依存せず、1Password、Secrets Store、退避ファイルには書きません。所有者、公開範囲、権限、秘密の受領者と実行時期は、[登録前の Human の判断](github-app-registration.md#1-human-が登録前に決める項目)で確定します。このコマンドは Broker のログインや組織連携を成立させません。
+
+GitHub App の管理は [独立した開発ツール](../../tools/README.md)として提供します。`cargo build --locked -p mitomein-github-app` でビルドし、生成したバイナリを PATH の通った場所に配置します。Workload 用の `mitomein` に `github` サブコマンドや互換エイリアスはありません。
 
 ## 1. 読み取り構成の manifest
 
@@ -29,9 +31,9 @@
 
 CLI の実行前に、手元の PC から `ssh -L 47823:127.0.0.1:47823 <SSH先>` で接続します。手元と SSH 先で同じポートを使い、転送は loopback のみに限定します。既存の SSH 接続を使う場合は、別の端末で `ssh -N -L 47823:127.0.0.1:47823 <SSH先>` を起動できます。
 
-SSH 先では、Human が承認した manifest ファイルを指定して `mitomein github app create --org <所有Organization> --manifest <JSONファイル>` を実行します。stdout が端末、閉じた状態、または `/dev/null` の場合は、待ち受け・通信前に終了コード 2 で拒否します。秘密を画面に表示するための上書きフラグはありません。
+SSH 先では、Human が承認した manifest ファイルを指定して `mitomein-github-app create --org <所有Organization> --manifest <JSONファイル>` を実行します。stdout が端末、閉じた状態、または `/dev/null` の場合は、待ち受け・通信前に終了コード 2 で拒否します。秘密を画面に表示するための上書きフラグはありません。
 
-推奨する受け取り方は、アクセス制限された一時ファイルへのリダイレクトです。`XDG_RUNTIME_DIR` が当人所有の安全な一時領域であることを確認し、未使用のファイル名を選んで `(umask 077; set -o noclobber; mitomein github app create --org <所有Organization> --manifest <JSONファイル> > "$XDG_RUNTIME_DIR/app.json")` を実行します。既存ファイルを上書きせず、終了コードを確認してから後段へ渡します。CLI 自身がこの保存を行うわけではありません。同一 UID のプロセスによる読み取りは防げません。
+推奨する受け取り方は、アクセス制限された一時ファイルへのリダイレクトです。`XDG_RUNTIME_DIR` が当人所有の安全な一時領域であることを確認し、未使用のファイル名を選んで `(umask 077; set -o noclobber; mitomein-github-app create --org <所有Organization> --manifest <JSONファイル> > "$XDG_RUNTIME_DIR/app.json")` を実行します。既存ファイルを上書きせず、終了コードを確認してから後段へ渡します。CLI 自身がこの保存を行うわけではありません。同一 UID のプロセスによる読み取りは防げません。
 
 stderr に `Forward:`、`Open:`、`Expires:` が出ます。手元の PC で `Open:` の URL を開き、開始ページのボタンから GitHub の作成画面へ進みます。開始ページは JavaScript を使わず、manifest を GitHub に form POST します。所有者・設定を照合して作成を認めるのは Human です。認可コードと state は loopback の callback に返り、CLI がコードを GitHub API と交換します。案内をログや公開作業記録に転記しません。
 
@@ -67,9 +69,9 @@ stderr に `Forward:`、`Open:`、`Expires:` が出ます。手元の PC で `Op
 
 ## 4. インストールと読み取り専用の接続確認
 
-`mitomein github app install --app <slug>` は通信も秘密も使わず、`version` と `installUrl` を持つ JSON を返します。その URL で承認済みの組織と `Only select repositories` を選びます。URL の発行だけではインストールも Mitomein の組織連携も成立しません。
+`mitomein-github-app install-url --app <slug>` は通信も秘密も使わず、`version` と `installUrl` を持つ JSON を返します。その URL で承認済みの組織と `Only select repositories` を選びます。URL の発行だけではインストールも Mitomein の組織連携も成立しません。
 
-`mitomein github app status --org <導入先Organization> < "$XDG_RUNTIME_DIR/app.json"` は stdin の作成結果で App JWT を署名し、`GET /app` と installation 一覧を照会します。PKCS#1 または PKCS#8 PEM だけを stdin に渡す場合は `--client-id <ClientID>` が必須です。JSON の Client ID と明示値の不一致、端末からの鍵の手入力、64 KiB 超の入力は拒否します。`--trust-anchors` と試験用 `--github-api-origin` の指定も可能です。
+`mitomein-github-app status --org <導入先Organization> < "$XDG_RUNTIME_DIR/app.json"` は stdin の作成結果で App JWT を署名し、`GET /app` と installation 一覧を照会します。PKCS#1 または PKCS#8 PEM だけを stdin に渡す場合は `--client-id <ClientID>` が必須です。JSON の Client ID と明示値の不一致、端末からの鍵の手入力、64 KiB 超の入力は拒否します。`--trust-anchors` と試験用 `--github-api-origin` の指定も可能です。
 
 JWT は Broker と同じ RS256、`iat = now - 60`、`exp = now + 540`、Client ID の `iss` です。stdout は `version`、`organization`、`app`（`id`・`slug`・`clientId`・`ownerLogin`）、`installation` の JSON で、秘密は含みません。対象 installation がなければ `installation: null` で成功します。一覧は 100 件ずつ最大 10 ページです。
 
@@ -90,6 +92,6 @@ JWT は Broker と同じ RS256、`iat = now - 60`、`exp = now + 540`、Client I
 
 ## 6. オフライン検査と実環境の未確認事項
 
-`pnpm run test:cli:github-app` は実 Rust バイナリ、loopback TLS と試験用 CA、生成した RSA 鍵、合成 GitHub 応答だけを使います。開始ページの form と HTML エスケープ、CSP・no-store、Host・state の拒否、交換のヘッダーと認証なし POST、単一 JSON 出力、PKCS#8 の Node での読み込み、JWT の公開鍵検証、PEM/JSON 入力、未インストール、401、所有者不一致、不信 CA、擬似端末での入出力拒否、閉じた stdout と `/dev/null` への出力拒否、資格情報の非保存を検査します。`script` がなければ失敗させ、端末試験をスキップしません。`pnpm run check` にも含みます。
+`pnpm run test:github-app-tool` は実 Rust バイナリ、loopback TLS と試験用 CA、生成した RSA 鍵、合成 GitHub 応答だけを使います。開始ページの form と HTML エスケープ、CSP・no-store、Host・state の拒否、交換のヘッダーと認証なし POST、単一 JSON 出力、PKCS#8 の Node での読み込み、JWT の公開鍵検証、PEM/JSON 入力、未インストール、401、所有者不一致、不信 CA、擬似端末での入出力拒否、閉じた stdout と `/dev/null` への出力拒否、資格情報の非保存を検査します。`script` がなければ失敗させ、端末試験をスキップしません。`pnpm run check` にも含みます。
 
 この検査は実 GitHub、実秘密、リモートの保存先、SSH、実ブラウザを使いません。GitHub が loopback の `redirect_url` と JavaScript なしの form POST を受理すること、App が作られる時点、Webhook 未設定時の応答、OS の CA による実 GitHub への接続、実 SSH 転送と貼り付け救済は未確認です。[完了条件](acceptance.md)の秘密非記録と対象外拒否に向けたオフライン証拠であり、Issue #26 の実環境の接続確認や MVP 完了を意味しません。

@@ -1,5 +1,5 @@
 use super::{Manifest, OrgLogin};
-use crate::broker::transport::{Entropy, SystemEntropy};
+use mitomein::broker::transport::{Entropy, SystemEntropy};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Mutex, mpsc::Receiver};

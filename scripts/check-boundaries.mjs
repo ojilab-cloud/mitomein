@@ -82,10 +82,10 @@ for (const pkg of cargo.packages) {
     }
   }
 }
-const cargoTree = execFileSync("cargo", ["tree", "-p", "mitomein", "--locked", "--offline", "-e", "normal"], { encoding: "utf8" });
+const cargoTree = execFileSync("cargo", ["tree", "-p", "mitomein", "-p", "mitomein-github-app", "--locked", "--offline", "-e", "normal"], { encoding: "utf8" });
 for (const crate of ["webpki-roots", "rustls-native-certs", "rustls-platform-verifier", "openssl-probe"]) {
   if (new RegExp(`\\b${crate} v`).test(cargoTree)) {
-    violations.push(`mitomein: implicit TLS trust roots are forbidden: ${crate}`);
+    violations.push(`mitomein / mitomein-github-app: implicit TLS trust roots are forbidden: ${crate}`);
   }
 }
 if (violations.length) {

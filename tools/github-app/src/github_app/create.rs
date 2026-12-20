@@ -1,9 +1,7 @@
 //! One-shot issuance orchestration. No storage adapters or recovery copies.
 use super::{Loopback, Manifest, OrgLogin, output};
-use crate::{
-    broker::transport::{Sleep, Transport},
-    github_api::{AppKey, GithubApi},
-};
+use crate::github_api::{AppKey, GithubApi};
+use mitomein::broker::transport::{Sleep, Transport};
 use std::{
     io::Write,
     sync::mpsc::Receiver,

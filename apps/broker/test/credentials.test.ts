@@ -18,7 +18,7 @@ const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permi
 const post = (value: unknown = { acquisitionId: 'acquire' }) => new Request('https://broker.test', { method: 'POST', body: JSON.stringify(value) });
 type Mode = 'normal' | 'name' | 'owner' | 'missing-owner' | 'missing-name' | 'extra-permission' | 'repositories' | 'past' | 'long' | '4xx' | '5xx' | 'broken' | 'timeout' | 'exception';
 async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: boolean; approval?: boolean; revoke?: boolean; storageOutage?: boolean;
-  resolve?: 'unavailable' | 'changed' | 'throws'; revocation?: number } = {}) {
+  resolve?: 'unavailable' | 'changed' | 'throws'; revocation?: number; beforeIssue?: () => Promise<void> } = {}) {
   const db = migratedSqlite();
   databases.push(db);
   db.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject');
@@ -51,6 +51,7 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
   expect(await store.issuanceStatus(result.requestId, caller.workloadSessionId)).not.toBeNull();
   const fake = fakeGithub({ installationId: 1, body: { repository_ids: [3], permissions: github.permissions } }, now, 'synthetic-client');
   const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method !== 'DELETE') await options.beforeIssue?.();
     const response = await fake.fetch(input, init);
     if (init?.method === 'DELETE') return options.revocation ? new Response(null, { status: options.revocation }) : response;
     if (options.revoke) await store.revoke('delegation', 'dp', now,
@@ -219,9 +220,25 @@ describe('offline credential issuance, delivery and revocation', () => {
     expect(f.fake.calls).toHaveLength(0);
   });
   it('blocks a different acquisition while issuance is in flight', async () => {
-    const f = await fixture();
-    const responses = await Promise.all([f.acquire(), f.acquire('another')]);
-    expect(responses.map(r => r.status).sort()).toEqual([201, 409]);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const f = await fixture({ beforeIssue: async () => {
+      entered.resolve();
+      await release.promise;
+    } });
+    const first = f.acquire();
+    try {
+      await entered.promise;
+      expect((await f.status())?.issuances[0]?.state).toBe('claimed');
+      expect((await f.acquire('another')).status).toBe(409);
+      expect((await f.status())?.claimCount).toBe(1);
+      expect(f.fake.calls).toHaveLength(0);
+    } finally {
+      release.resolve();
+      await first;
+    }
+    expect((await first).status).toBe(201);
+    expect((await f.status())?.issuances[0]?.state).toBe('delivered');
     expect(f.fake.calls).toHaveLength(1);
   });
   it.each(['confirmed', 'failed', 'unknown'] as const)('records a recipient %s separately from provider confirmation', async result => {

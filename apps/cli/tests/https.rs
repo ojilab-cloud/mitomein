@@ -114,7 +114,11 @@ fn response(extra: &str, body: &[u8]) -> Vec<u8> {
 }
 #[test]
 fn exact_requests_and_responses() {
-    for method in [Method::Get, Method::Post] {
+    for (method, body) in [
+        (Method::Get, None),
+        (Method::Post, Some(b"body-secret\0\xff".to_vec())),
+        (Method::Post, Some(Vec::new())),
+    ] {
         let (origin, rx, handle) = server(
             CERT,
             "127.0.0.1",
@@ -127,7 +131,8 @@ fn exact_requests_and_responses() {
             origin
         };
         let mut transport = HttpsTransport::new(config(&origin, CA)).unwrap();
-        let req = request(&origin, method);
+        let mut req = request(&origin, method);
+        req.body = body;
         let result = transport.send(&req).unwrap();
         assert_eq!(result.status, 200);
         assert_eq!(result.content_type.as_deref(), Some("application/json"));
@@ -155,7 +160,7 @@ fn exact_requests_and_responses() {
         );
         assert_eq!(
             lines.len(),
-            6,
+            if req.body.is_some() { 6 } else { 5 },
             "only supplied and explicitly allowed headers: {head}"
         );
         for expected in [
@@ -163,9 +168,17 @@ fn exact_requests_and_responses() {
             "x-signed: header-secret".into(),
             "accept-encoding: identity".into(),
             format!("user-agent: mitomein/{}", env!("CARGO_PKG_VERSION")),
-            format!("content-length: {}", req.body.as_ref().map_or(0, Vec::len)),
         ] {
             assert!(lines.contains(&expected), "missing {expected}");
+        }
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.starts_with("transfer-encoding:"))
+        );
+        match &req.body {
+            Some(body) => assert!(lines.contains(&format!("content-length: {}", body.len()))),
+            None => assert!(!lines.iter().any(|line| line.starts_with("content-length:"))),
         }
         handle.join().unwrap();
     }

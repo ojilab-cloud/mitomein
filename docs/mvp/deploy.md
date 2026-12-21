@@ -148,7 +148,7 @@ Callback URL、Client secret の登録と期待する GitHub user ID の設定�
 
 ## 5. ビルド済み成果物の反映
 
-ビルド担当は対象コミットで `pnpm run check` を成功させ、成果物と対象 SHA を反映担当に渡します。`pnpm run check:deploy` は既存の `cf deploy --prebuilt --dry-run` を実行するローカル検査であり、リモートへの反映や認証・経路の成功を示すものではありません。環境用設定を加えて作った成果物についても、同じ検査とレビューを行います。
+環境固有値なしの tar は [配布アーカイブ](release-bundle.md)の契約と反映手順を使います。以下は従来の環境別ソースビルドの手順です。ビルド担当は対象コミットで `pnpm run check` を成功させ、成果物と対象 SHA を反映担当に渡します。`pnpm run check:deploy` は既存の `cf deploy --prebuilt --dry-run` を実行するローカル検査であり、リモートへの反映や認証・経路の成功を示すものではありません。環境用設定を加えて作った成果物についても、同じ検査とレビューを行います。
 
 反映担当は、成果物が承認済み UUID の `DB`、非秘密の設定、公開経路、互換性日付と `webcrypto_modern_algorithms` を含むことを確認します。[定期メンテナンス](../design/storage.md#定期メンテナンス)の scheduled trigger `*/5 * * * *` も含めます。HTTP 経路を追加するときに scheduled trigger を置き換えて消さないようにします。
 

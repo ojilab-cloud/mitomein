@@ -59,7 +59,7 @@ CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル
 | Rust | CLI、署名 crate、`tools/github-app` のフォーマット、Clippy、テスト、ビルドを確認する |
 | CLI と workerd | `test:cli:workerd`、`test:cli:https`、`test:cli:session` で Rust のフロー・実バイナリと本物の Broker・ローカル D1 を接続し、ペアリング・名前付きセッションの再利用と掃除・取得・実行・失効報告・ログアウトと拒否・不信を合成データで確認する |
 | GitHub App 開発ツール | `test:github-app-tool` で独立した Rust バイナリの作成・インストール URL・接続確認と、秘密の非保存・端末入出力の拒否を合成 GitHub で確認する |
-| 配布物 | Vite で Console をビルドし、cf CLI で Worker と静的ファイルをまとめる。ビルド済みの成果物に対してデプロイの dry run を実行する |
+| 配布物 | Vite と cf CLI の build・prebuilt dry run に加え、`test:release` で[配布 tar](release-bundle.md)の形式、環境値の非混入、再現性、危険な入力の拒否、展開後のオフライン prebuilt dry run を確認する |
 
 本番への反映は別の権限で行います。[Broker 自身と配布経路の保護](../design/platform.md#ビルドとデプロイ)は、実際に付与した権限とリポジトリの保護設定を含めて検証します。ローカルでの成功だけで実環境の検証を完了としません。
 

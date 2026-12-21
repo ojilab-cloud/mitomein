@@ -20,7 +20,9 @@
     "test:github-app-tool": "node scripts/check-github-app-tool.mjs",
     "check:cli": "cargo fmt --all -- --check && cargo clippy --workspace --locked --all-targets -- -D warnings && cargo test --workspace --locked && cargo build --workspace --locked",
     "build": "pnpm --filter @mitomein/console run build && pnpm --filter @mitomein/broker run build",
-    "check": "pnpm run check:boundaries && pnpm run typecheck && pnpm run test && pnpm run check:cli && pnpm run test:cli:workerd && pnpm run test:cli:https && pnpm run test:cli:session && pnpm run test:cli:git && pnpm run test:github-app-tool && pnpm run build && pnpm run check:deploy && pnpm run test:scoped-proof",
+    "release:bundle": "node scripts/build-release.mjs",
+    "test:release": "node --test scripts/check-release-bundle.test.mjs",
+    "check": "pnpm run check:boundaries && pnpm run typecheck && pnpm run test && pnpm run check:cli && pnpm run test:cli:workerd && pnpm run test:cli:https && pnpm run test:cli:session && pnpm run test:cli:git && pnpm run test:github-app-tool && pnpm run build && pnpm run check:deploy && pnpm run test:scoped-proof && pnpm run test:release",
     "dev": "pnpm --filter @mitomein/console run build && pnpm --filter @mitomein/broker run dev",
     "check:deploy": "pnpm --filter @mitomein/broker run check:deploy"
   },

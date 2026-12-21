@@ -1,0 +1,196 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # Keep this job identical to CI's check job (enforced by test). A local
+  # workflow_call is not SHA-pinned; the pinned historical CI is not callable.
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned dependencies
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+          rustup show active-toolchain
+          # Offline boundary checks need the locked registry metadata and crates first.
+          cargo fetch --locked
+      - name: Verify boundaries, types, CLI and development tools, behavior and Cloudflare build
+        run: pnpm run check
+
+  build:
+    needs: ci
+    uses: ojilab-cloud/mitomein/.github/workflows/mitomein-build.yml@4c119304a64b60e7b5a12a02d63969ee09f98c19
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      bundle-digest: ${{ steps.verify.outputs.bundle-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.release-artifact-id }},${{ needs.build.outputs.provenance-artifact-id }}
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify provenance before granting publication
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DIGEST: ${{ needs.build.outputs.release-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/release"
+          [[ "$EXPECTED_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED_DIGEST" "$directory/release.tar" | sha256sum --check --strict
+          node scripts/verify-release.mjs "$directory/release.tar" --policy release/expectations.json --source "$GITHUB_SHA" --bundle "$directory/release.tar.sigstore.json"
+          # An earlier attempt can have a different valid bundle for identical
+          # tar bytes. Verify that bundle too, rather than overwriting it.
+          tag="sha-${GITHUB_SHA:0:12}"
+          mkdir "$RUNNER_TEMP/existing"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json" 2> "$RUNNER_TEMP/api-error"; then
+            for name in release.tar release.tar.sigstore.json; do
+              id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/release.json")
+              if test -n "$id"; then
+                [[ "$id" =~ ^[1-9][0-9]*$ ]]
+                gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/existing/$name"
+              fi
+            done
+            if test -f "$RUNNER_TEMP/existing/release.tar"; then
+              cmp "$directory/release.tar" "$RUNNER_TEMP/existing/release.tar"
+            fi
+            if test -f "$RUNNER_TEMP/existing/release.tar.sigstore.json"; then
+              node scripts/verify-release.mjs "$directory/release.tar" --policy release/expectations.json --source "$GITHUB_SHA" --bundle "$RUNNER_TEMP/existing/release.tar.sigstore.json"
+              cp "$RUNNER_TEMP/existing/release.tar.sigstore.json" "$directory/release.tar.sigstore.json"
+            fi
+          else
+            grep -q '(HTTP 404)' "$RUNNER_TEMP/api-error" || { cat "$RUNNER_TEMP/api-error"; exit 1; }
+          fi
+          digest=$(sha256sum "$directory/release.tar.sigstore.json")
+          printf 'bundle-digest=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [build, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.release-artifact-id }},${{ needs.build.outputs.provenance-artifact-id }}
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Publish without executing release contents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DIGEST: ${{ needs.build.outputs.release-digest }}
+          VERIFIED_BUNDLE_DIGEST: ${{ needs.verify.outputs.bundle-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$VERIFIED_BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          export GH_REPO="$GITHUB_REPOSITORY"
+          directory="$RUNNER_TEMP/release"
+          tag="sha-${GITHUB_SHA:0:12}"
+          printf '%s  %s\n' "$EXPECTED_DIGEST" "$directory/release.tar" | sha256sum --check --strict
+          # Create the lightweight tag atomically; never move an existing tag.
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" > "$RUNNER_TEMP/tag.json" 2> "$RUNNER_TEMP/api-error"; then
+            jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha' "$RUNNER_TEMP/tag.json"
+          else
+            grep -q '(HTTP 404)' "$RUNNER_TEMP/api-error" || { cat "$RUNNER_TEMP/api-error"; exit 1; }
+            gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          fi
+          # The by-tag REST endpoint excludes drafts. With push access the
+          # paginated list includes them; reject duplicate drafts for this tag.
+          gh api --paginate --slurp "repos/$GH_REPO/releases" > "$RUNNER_TEMP/releases.json"
+          jq --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/matches.json"
+          count=$(jq length "$RUNNER_TEMP/matches.json")
+          test "$count" -le 1 || { echo "Ambiguous releases for $tag; resolve duplicate drafts manually." >&2; exit 1; }
+          if test "$count" -eq 0; then
+            gh api --method POST "repos/$GH_REPO/releases" -f "tag_name=$tag" -f "target_commitish=$GITHUB_SHA" -F draft=true -f "name=$tag" -f "body=Source: $GITHUB_SHA. Verify both assets before extraction; see docs/mvp/release.md." > "$RUNNER_TEMP/release.json"
+          else
+            jq '.[0]' "$RUNNER_TEMP/matches.json" > "$RUNNER_TEMP/release.json"
+          fi
+          release_id=$(jq -r .id "$RUNNER_TEMP/release.json")
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
+          uploaded_tar=false
+          # Existing assets are immutable to this workflow. A conflict fails
+          # closed, including a 12-digit tag collision with another source SHA.
+          for name in release.tar release.tar.sigstore.json; do
+            id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/release.json")
+            if test -n "$id"; then
+              [[ "$id" =~ ^[1-9][0-9]*$ ]]
+              gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "$RUNNER_TEMP/existing-asset"
+              expected="$EXPECTED_DIGEST"
+              if test "$name" = release.tar.sigstore.json; then expected="$VERIFIED_BUNDLE_DIGEST"; fi
+              if ! printf '%s  %s\n' "$expected" "$RUNNER_TEMP/existing-asset" | sha256sum --check --strict; then
+                echo "Asset mismatch for release $release_id. If it is a draft, delete that draft (not the tag), then re-run this same run." >&2
+                exit 1
+              fi
+            else
+              test "$(jq -r .draft "$RUNNER_TEMP/release.json")" = true
+              # A read-only verifier cannot inspect draft bundles. Upload a
+              # bundle only alongside a tar uploaded in this attempt.
+              if test "$name" = release.tar.sigstore.json; then
+                test "$uploaded_tar" = true || { echo "Partial draft $release_id needs deletion (keep the tag), then re-run this same run." >&2; exit 1; }
+                printf '%s  %s\n' "$VERIFIED_BUNDLE_DIGEST" "$directory/$name" | sha256sum --check --strict
+              fi
+              curl --fail-with-body --silent --show-error --request POST --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/octet-stream' --data-binary "@$directory/$name" "https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets?name=$name" > "$RUNNER_TEMP/upload.json"
+              if test "$name" = release.tar; then uploaded_tar=true; fi
+            fi
+          done
+          # Re-read assets and tag immediately before making the draft public.
+          gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'
+          gh api "repos/$GH_REPO/releases/$release_id" > "$RUNNER_TEMP/final.json"
+          jq -e --arg tag "$tag" --argjson id "$release_id" '.id == $id and .tag_name == $tag' "$RUNNER_TEMP/final.json"
+          jq -e '[.assets[].name] | sort == ["release.tar", "release.tar.sigstore.json"]' "$RUNNER_TEMP/final.json"
+          for name in release.tar release.tar.sigstore.json; do
+            id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/final.json")
+            [[ "$id" =~ ^[1-9][0-9]*$ ]]
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "$RUNNER_TEMP/final-asset"
+            expected="$EXPECTED_DIGEST"
+            if test "$name" = release.tar.sigstore.json; then expected="$VERIFIED_BUNDLE_DIGEST"; fi
+            printf '%s  %s\n' "$expected" "$RUNNER_TEMP/final-asset" | sha256sum --check --strict
+          done
+          if test "$(jq -r .draft "$RUNNER_TEMP/final.json")" = true; then
+            gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -F draft=false
+          fi

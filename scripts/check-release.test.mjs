@@ -39,8 +39,11 @@ function validate(w) {
   assert.deepEqual(w.concurrency, { group: 'release-${{ github.sha }}', 'cancel-in-progress': false });
   assert.deepEqual(w.jobs.ci, { ...ci.jobs.check, permissions: { contents: 'read' } });
   assert.equal(w.jobs.build.needs, 'ci');
-  assert.equal(w.jobs.build.uses, `ojilab-cloud/mitomein/.github/workflows/mitomein-build.yml@${signer}`);
-  assert.match(signer, /^[a-f0-9]{40}$/);
+  const [workflow, pinned, ...extra] = w.jobs.build.uses.split('@');
+  assert.equal(workflow, policy.signerWorkflow);
+  assert.equal(extra.length, 0);
+  assert.match(pinned, /^[a-f0-9]{40}$/);
+  assert.ok(policy.allowedSignerDigests.includes(pinned));
   assert.deepEqual(w.jobs.build.permissions, { contents: 'read', 'id-token': 'write', attestations: 'write' });
   assert.equal(w.jobs.build.with, undefined);
   assert.equal(w.jobs.build.secrets, undefined);
@@ -72,7 +75,10 @@ function validate(w) {
 test('release enforces same-SHA CI, pinned builder and isolated permissions', () => validate(release));
 test('builder SHA is an ancestor of the checked source (CI must fetch full history)', () => {
   assert.equal(ci.jobs.check.steps[0].with['fetch-depth'], 0);
-  assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', signer, 'HEAD']).status, 0);
+  for (const allowed of policy.allowedSignerDigests) {
+    assert.match(allowed, /^[a-f0-9]{40}$/);
+    assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', allowed, 'HEAD']).status, 0, allowed);
+  }
 });
 test('release static policy rejects boundary regressions', () => {
   for (const change of [
@@ -129,7 +135,7 @@ test('CLI fails closed on gh failure or absent attestation and passes all identi
   writeFileSync(join(root, 'release.tar'), 'opaque tar');
   writeFileSync(join(root, 'policy.json'), JSON.stringify(policy));
   writeFileSync(join(root, 'fixture.json'), JSON.stringify(fixture));
-  writeFileSync(join(root, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS"\ncat "$FIXTURE"\nexit "$STATUS"\n');
+  writeFileSync(join(root, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS"\ncat "$FIXTURE"\necho "synthetic gh diagnostic" >&2\nexit "$STATUS"\n');
   chmodSync(join(root, 'gh'), 0o755);
   const args = ['scripts/verify-release.mjs', join(root, 'release.tar'), '--policy', join(root, 'policy.json'), '--source', sha, '--bundle', join(root, 'bundle.json')];
   const env = { ...process.env, PATH: `${root}:${process.env.PATH}`, ARGS: join(root, 'args'), FIXTURE: join(root, 'fixture.json'), STATUS: '0' };
@@ -140,7 +146,10 @@ test('CLI fails closed on gh failure or absent attestation and passes all identi
     assert.equal(actual[actual.indexOf(flag) + 1], value);
   }
   assert.ok(actual.includes('--deny-self-hosted-runners'));
-  env.STATUS = '1'; assert.notEqual(run().status, 0); // Valid-looking JSON on failed gh is never accepted.
+  env.STATUS = '1';
+  const failed = run();
+  assert.notEqual(failed.status, 0); // Valid-looking JSON on failed gh is never accepted.
+  assert.match(failed.stderr, /synthetic gh diagnostic/);
   env.STATUS = '0'; writeFileSync(env.FIXTURE, '[]'); assert.notEqual(run().status, 0);
   writeFileSync(env.FIXTURE, JSON.stringify(fixture));
   writeFileSync(join(root, 'release.tar'), 'tampered'); assert.notEqual(run().status, 0);
@@ -150,26 +159,49 @@ test('CLI fails closed on gh failure or absent attestation and passes all identi
 // control flow and failure handling, not real Sigstore or GitHub interoperability.
 const fakeGh = `#!/usr/bin/env node
 const fs = require('node:fs');
-const path = require('node:path');
 const a = process.argv.slice(2), file = process.env.STATE;
 const s = JSON.parse(fs.readFileSync(file));
 function save() { fs.writeFileSync(file, JSON.stringify(s)); }
 function missing() { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
 function json(x) { console.log(JSON.stringify(x)); }
+function release() { return {id:42, tag_name:'sha-'+process.env.GITHUB_SHA.slice(0,12), draft:s.draft, assets:s.assets.map((x,i)=>({name:x.name,id:i+1}))}; }
 if (a[0] === 'api') {
   const endpoint = a.find(x => x.startsWith('repos/'));
+  const method = a[a.indexOf('--method')+1];
   if (s.apiFailure) { console.error('HTTP 503'); process.exit(1); }
   if (endpoint.includes('/git/ref/')) { if (!s.tag) missing(); json({object:{type:'commit',sha:s.tag}}); }
   else if (endpoint.endsWith('/git/refs')) { if(s.tag) process.exit(1); s.tag=process.env.GITHUB_SHA; save(); }
-  else if (endpoint.includes('/releases/tags/')) { if(!s.release) missing(); json({draft:s.draft, assets:s.assets.map((x,i)=>({name:x.name,id:i+1}))}); }
+  else if (endpoint.includes('/releases/tags/')) { if(!s.release || s.draft) missing(); json(release()); }
   else if (endpoint.includes('/releases/assets/')) { const id=Number(endpoint.split('/').pop()); process.stdout.write(s.assets[id-1].bytes); }
+  else if (endpoint.endsWith('/releases/42')) {
+    if(!s.release) missing();
+    if(method==='PATCH') { s.draft=false; s.published=true; save(); }
+    json(release());
+  }
+  else if (endpoint.endsWith('/releases')) {
+    if(method==='POST') { if(s.release) process.exit(3); s.release=true; s.draft=true; save(); json(release()); }
+    else {
+      if(!a.includes('--paginate') || !a.includes('--slurp')) process.exit(4);
+      // A read token cannot see drafts, even through the list endpoint.
+      const found = s.release && !(process.env.READ_ONLY==='true' && s.draft) ? [release()] : [];
+      if(s.duplicates) found.push({...release(),id:43});
+      json([[],found]); // Matching draft may occur on a later page.
+    }
+  }
   else process.exit(2);
-} else if (a[0] === 'release') {
-  if(a[1]==='create') { s.release=true; s.draft=true; save(); }
-  else if(a[1]==='upload') { const name=path.basename(a[3]); if(s.assets.some(x=>x.name===name)) process.exit(1); s.assets.push({name,bytes:fs.readFileSync(a[3],'utf8')}); save(); }
-  else if(a[1]==='edit') { s.draft=false; s.published=true; save(); }
-  else process.exit(2);
+} else if (a[0]==='attestation' && a[1]==='verify') {
+  process.stdout.write(fs.readFileSync(process.env.FIXTURE));
 } else process.exit(2);
+`;
+const fakeCurl = `#!/usr/bin/env node
+const fs = require('node:fs');
+const a=process.argv.slice(2), s=JSON.parse(fs.readFileSync(process.env.STATE));
+const url=new URL(a.at(-1)), name=url.searchParams.get('name');
+if(url.hostname!=='uploads.github.com' || !url.pathname.endsWith('/releases/42/assets')) process.exit(2);
+if(s.assets.some(x=>x.name===name)) process.exit(1);
+s.assets.push({name,bytes:fs.readFileSync(a[a.indexOf('--data-binary')+1].slice(1),'utf8')});
+fs.writeFileSync(process.env.STATE,JSON.stringify(s));
+console.log('{}');
 `;
 const hash = text => createHash('sha256').update(text).digest('hex');
 function publish(root, state, options = {}) {
@@ -179,10 +211,11 @@ function publish(root, state, options = {}) {
   writeFileSync(join(work, 'release', 'release.tar.sigstore.json'), 'new bundle');
   writeFileSync(join(root, 'state.json'), JSON.stringify(state));
   writeFileSync(join(root, 'gh'), fakeGh); chmodSync(join(root, 'gh'), 0o755);
+  writeFileSync(join(root, 'curl'), fakeCurl); chmodSync(join(root, 'curl'), 0o755);
   const result = spawnSync('bash', ['-euo', 'pipefail', '-c', release.jobs.publish.steps[1].run], {
     env: { ...process.env, PATH: `${root}:${process.env.PATH}`, RUNNER_TEMP: work,
       GITHUB_REPOSITORY: policy.repository, GITHUB_SHA: sha, STATE: join(root, 'state.json'),
-      EXPECTED_DIGEST: digest, VERIFIED_BUNDLE_DIGEST: hash(options.bundle ?? 'new bundle') },
+      GH_TOKEN: 'synthetic-push-token', EXPECTED_DIGEST: digest, VERIFIED_BUNDLE_DIGEST: hash(options.bundle ?? 'new bundle') },
     encoding: 'utf8', timeout: 10000,
   });
   return { result, state: JSON.parse(readFileSync(join(root, 'state.json'))) };
@@ -196,13 +229,74 @@ test('publication creates draft, uploads both assets and publishes; identical re
   assert.equal(second.result.status, 0, second.result.stderr);
   assert.deepEqual(second.state, first.state);
 }));
-test('publication resumes partial drafts and retains an earlier verified bundle', () => {
-  for (const assets of [[], [{ name: 'release.tar', bytes: 'opaque tar' }], [{ name: 'release.tar.sigstore.json', bytes: 'old verified bundle' }]]) sandbox(root => {
-    const output = publish(root, { tag: sha, release: true, draft: true, assets }, { bundle: assets.some(x=>x.name.endsWith('.json')) ? 'old verified bundle' : 'new bundle' });
-    assert.equal(output.result.status, 0, output.result.stderr);
-    assert.equal(output.state.published, true);
+test('publication finds an empty draft on a later page and publishes by its id', () => sandbox(root => {
+  const output = publish(root, { tag: sha, release: true, draft: true, assets: [] });
+  assert.equal(output.result.status, 0, output.result.stderr);
+  assert.equal(output.state.published, true);
+}));
+test('publication resumes a complete draft when both assets match this attempt', () => sandbox(root => {
+  const output = publish(root, { tag: sha, release: true, draft: true, assets: [
+    { name: 'release.tar', bytes: 'opaque tar' },
+    { name: 'release.tar.sigstore.json', bytes: 'new bundle' },
+  ] });
+  assert.equal(output.result.status, 0, output.result.stderr);
+  assert.equal(output.state.published, true);
+  assert.equal(output.state.assets.length, 2);
+}));
+test('publication retains an earlier verified bundle on an already published release', () => sandbox(root => {
+  const state = { tag: sha, release: true, draft: false, assets: [
+    { name: 'release.tar', bytes: 'opaque tar' },
+    { name: 'release.tar.sigstore.json', bytes: 'old verified bundle' },
+  ] };
+  const output = publish(root, state, { bundle: 'old verified bundle' });
+  assert.equal(output.result.status, 0, output.result.stderr);
+  assert.deepEqual(output.state, state);
+}));
+test('partial draft or unverified old draft bundle fails with explicit same-run recovery', () => {
+  for (const assets of [
+    [{ name: 'release.tar', bytes: 'opaque tar' }],
+    [{ name: 'release.tar', bytes: 'opaque tar' }, { name: 'release.tar.sigstore.json', bytes: 'old bundle' }],
+  ]) sandbox(root => {
+    const output = publish(root, { tag: sha, release: true, draft: true, assets });
+    assert.notEqual(output.result.status, 0);
+    assert.match(output.result.stderr, /draft.*delet|delete.*draft/i);
+    assert.match(output.result.stderr, /same run/);
+    assert.deepEqual(output.state.assets, assets);
+    assert.notEqual(output.state.published, true);
   });
 });
+test('ambiguous matching drafts are rejected without creating or publishing another', () => sandbox(root => {
+  const state = { tag: sha, release: true, draft: true, duplicates: true, assets: [] };
+  const output = publish(root, state);
+  assert.notEqual(output.result.status, 0);
+  assert.match(output.result.stderr, /Ambiguous/);
+  assert.deepEqual(output.state, state);
+}));
+test('read-only verification retains only published bundles, never invisible draft bundles', () => {
+  for (const draft of [true, false]) sandbox(root => {
+    const work = join(root, 'work');
+    mkdirSync(join(work, 'release'), { recursive: true });
+    writeFileSync(join(work, 'release', 'release.tar'), 'opaque tar');
+    writeFileSync(join(work, 'release', 'release.tar.sigstore.json'), 'new bundle');
+    writeFileSync(join(root, 'state.json'), JSON.stringify({ tag: sha, release: true, draft, assets: [
+      { name: 'release.tar', bytes: 'opaque tar' },
+      { name: 'release.tar.sigstore.json', bytes: 'old verified bundle' },
+    ] }));
+    writeFileSync(join(root, 'fixture.json'), JSON.stringify(fixture));
+    writeFileSync(join(root, 'gh'), fakeGh); chmodSync(join(root, 'gh'), 0o755);
+    const result = spawnSync('bash', ['-euo', 'pipefail', '-c', release.jobs.verify.steps.at(-1).run], {
+      env: { ...process.env, PATH: `${root}:${process.env.PATH}`, RUNNER_TEMP: work,
+        GITHUB_REPOSITORY: policy.repository, GITHUB_SHA: sha, STATE: join(root, 'state.json'),
+        FIXTURE: join(root, 'fixture.json'), READ_ONLY: 'true', GITHUB_OUTPUT: join(root, 'output'),
+        GH_TOKEN: 'synthetic-read-token', EXPECTED_DIGEST: digest },
+      encoding: 'utf8', timeout: 10000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const expected = hash(draft ? 'new bundle' : 'old verified bundle');
+    assert.equal(readFileSync(join(root, 'output'), 'utf8'), `bundle-digest=${expected}\n`);
+  });
+});
+
 test('publication rejects tag collision, asset mismatch, missing public asset and API failure without overwriting', () => {
   for (const state of [
     { tag: 'b'.repeat(40), assets: [] },

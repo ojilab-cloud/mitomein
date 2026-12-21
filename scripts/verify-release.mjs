@@ -18,6 +18,7 @@ try {
   const policy = JSON.parse(readFileSync(values.policy, 'utf8'));
   const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
   let verified = false;
+  let lastError = '';
   for (const signer of policy.allowedSignerDigests) {
     if (!/^[a-f0-9]{40}$/.test(signer)) throw Error('Invalid signer digest');
     const args = ['attestation', 'verify', file, '--repo', policy.repository,
@@ -27,14 +28,20 @@ try {
     if (values.bundle) args.push('--bundle', values.bundle);
     if (values['trusted-root']) args.push('--custom-trusted-root', values['trusted-root']);
     const result = spawnSync('gh', args, { encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
-    if (result.status !== 0) continue;
+    if (result.status !== 0) {
+      lastError = result.stderr?.trim() || result.error?.message || `gh exited with status ${result.status}`;
+      continue;
+    }
     try {
       verifyPolicy(JSON.parse(result.stdout), policy, values.source, digest, signer);
       verified = true;
       break;
     } catch { /* Another allowed signer may match; never trust unverified JSON. */ }
   }
-  if (!verified) throw Error('Release attestation verification failed');
+  if (!verified) {
+    if (lastError) console.error(lastError);
+    throw Error('Release attestation verification failed');
+  }
   console.log(`Verified ${values.source} sha256:${digest}`);
 } catch (error) {
   console.error(error.message);

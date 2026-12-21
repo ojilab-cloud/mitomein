@@ -139,11 +139,20 @@ jobs:
             grep -q '(HTTP 404)' "$RUNNER_TEMP/api-error" || { cat "$RUNNER_TEMP/api-error"; exit 1; }
             gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
           fi
-          if ! gh api "repos/$GH_REPO/releases/tags/$tag" > "$RUNNER_TEMP/release.json" 2> "$RUNNER_TEMP/api-error"; then
-            grep -q '(HTTP 404)' "$RUNNER_TEMP/api-error" || { cat "$RUNNER_TEMP/api-error"; exit 1; }
-            gh release create "$tag" --verify-tag --draft --title "$tag" --notes "Source: $GITHUB_SHA. Verify both assets before extraction; see docs/mvp/release.md."
-            gh api "repos/$GH_REPO/releases/tags/$tag" > "$RUNNER_TEMP/release.json"
+          # The by-tag REST endpoint excludes drafts. With push access the
+          # paginated list includes them; reject duplicate drafts for this tag.
+          gh api --paginate --slurp "repos/$GH_REPO/releases" > "$RUNNER_TEMP/releases.json"
+          jq --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/matches.json"
+          count=$(jq length "$RUNNER_TEMP/matches.json")
+          test "$count" -le 1 || { echo "Ambiguous releases for $tag; resolve duplicate drafts manually." >&2; exit 1; }
+          if test "$count" -eq 0; then
+            gh api --method POST "repos/$GH_REPO/releases" -f "tag_name=$tag" -f "target_commitish=$GITHUB_SHA" -F draft=true -f "name=$tag" -f "body=Source: $GITHUB_SHA. Verify both assets before extraction; see docs/mvp/release.md." > "$RUNNER_TEMP/release.json"
+          else
+            jq '.[0]' "$RUNNER_TEMP/matches.json" > "$RUNNER_TEMP/release.json"
           fi
+          release_id=$(jq -r .id "$RUNNER_TEMP/release.json")
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
+          uploaded_tar=false
           # Existing assets are immutable to this workflow. A conflict fails
           # closed, including a 12-digit tag collision with another source SHA.
           for name in release.tar release.tar.sigstore.json; do
@@ -153,19 +162,26 @@ jobs:
               gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "$RUNNER_TEMP/existing-asset"
               expected="$EXPECTED_DIGEST"
               if test "$name" = release.tar.sigstore.json; then expected="$VERIFIED_BUNDLE_DIGEST"; fi
-              printf '%s  %s\n' "$expected" "$RUNNER_TEMP/existing-asset" | sha256sum --check --strict
+              if ! printf '%s  %s\n' "$expected" "$RUNNER_TEMP/existing-asset" | sha256sum --check --strict; then
+                echo "Asset mismatch for release $release_id. If it is a draft, delete that draft (not the tag), then re-run this same run." >&2
+                exit 1
+              fi
             else
               test "$(jq -r .draft "$RUNNER_TEMP/release.json")" = true
-              # A missing bundle must be this attempt's verified bundle.
+              # A read-only verifier cannot inspect draft bundles. Upload a
+              # bundle only alongside a tar uploaded in this attempt.
               if test "$name" = release.tar.sigstore.json; then
+                test "$uploaded_tar" = true || { echo "Partial draft $release_id needs deletion (keep the tag), then re-run this same run." >&2; exit 1; }
                 printf '%s  %s\n' "$VERIFIED_BUNDLE_DIGEST" "$directory/$name" | sha256sum --check --strict
               fi
-              gh release upload "$tag" "$directory/$name"
+              curl --fail-with-body --silent --show-error --request POST --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/octet-stream' --data-binary "@$directory/$name" "https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets?name=$name" > "$RUNNER_TEMP/upload.json"
+              if test "$name" = release.tar; then uploaded_tar=true; fi
             fi
           done
           # Re-read assets and tag immediately before making the draft public.
           gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'
-          gh api "repos/$GH_REPO/releases/tags/$tag" > "$RUNNER_TEMP/final.json"
+          gh api "repos/$GH_REPO/releases/$release_id" > "$RUNNER_TEMP/final.json"
+          jq -e --arg tag "$tag" --argjson id "$release_id" '.id == $id and .tag_name == $tag' "$RUNNER_TEMP/final.json"
           jq -e '[.assets[].name] | sort == ["release.tar", "release.tar.sigstore.json"]' "$RUNNER_TEMP/final.json"
           for name in release.tar release.tar.sigstore.json; do
             id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/final.json")
@@ -176,5 +192,5 @@ jobs:
             printf '%s  %s\n' "$expected" "$RUNNER_TEMP/final-asset" | sha256sum --check --strict
           done
           if test "$(jq -r .draft "$RUNNER_TEMP/final.json")" = true; then
-            gh release edit "$tag" --draft=false
+            gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -F draft=false
           fi

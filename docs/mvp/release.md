@@ -24,9 +24,11 @@ CI は既存の CI workflow の check ジョブと同じ処理です。両者の
 
 concurrency は source SHA ごとで、実行中の run を取り消しません。Actions artifact は保持 1 日のジョブ間転送専用です。最終配布には期限付きでない GitHub Releases を使い、artifact の失効後も Release の二つのファイルを再取得できます。ただし管理者による削除まで防ぐものではありません。artifact は ID で受け渡し、run ID と attempt を名前に含め、過去 attempt を上書きしません。期限切れ後は全ジョブを再実行します。main の新しい HEAD から別 run を起動する復旧ではありません。
 
-公開は軽量 tag を対象 SHA に原子的に作成してから、draft Release を作り、二つの asset を添付します。既存 tag が別 SHA または annotated tag なら拒否します。12 桁の衝突でも tag を動かしません。API エラーは 404 とそれ以外を区別し、通信や権限の障害を「まだ存在しない」と扱いません。
+公開は軽量 tag を対象 SHA に原子的に作成してから、draft Release を作り、二つの asset を添付します。push 権限で Release 一覧を全ページ取得し、tag が一致する draft または公開済み Release を一つだけ選びます。複数あれば拒否し、以後はその Release ID で取得・添付・公開します。既存 tag が別 SHA または annotated tag なら拒否します。12 桁の衝突でも tag を動かしません。API エラーは 404 とそれ以外を区別し、通信や権限の障害を「まだ存在しない」と扱いません。
 
-既存 asset は上書きしません。tar の digest が異なれば失敗します。再署名で bundle のバイト列が変わる場合は、既存 bundle も同じ source と tar に対して検証し、検証済みの既存 bundle を保持します。中断した draft では不足する asset だけを追加し、公開済み Release に不足があれば失敗します。公開直前に tag、asset 名集合と両 asset の digest を再取得して確認します。設定の Immutable Releases には依存しません。他の管理者による照合直後の競合書き込みまでは防げないため、利用者の検証も必要です。
+既存 asset は上書きしません。tar の digest が異なれば失敗します。公開済み Release の bundle は、同じ source と tar に対して検証できれば、再署名で新しい bundle のバイト列が変わっても保持します。read 権限の verify ジョブには draft が見えないため、以前の draft の異なる bundle は検証済みとして扱いません。
+
+空の draft は同じ Release ID で再開できます。二つの asset がすでに揃い、今回の検証済み digest と一致する draft も公開できます。ただし bundle の新規添付は同じ publish attempt で tar を添付した場合に限ります。tar だけの部分 draft、または全ジョブ再実行で以前の draft bundle と digest が異なった場合は拒否します。エラーに示した draft を管理者が削除し、tag は残したまま、同じ run を再実行してください。verify の権限を広げて自動復旧することはしません。重複 draft がある場合も管理者が重複を解消してから同じ run を再実行します。公開済み Release に不足があれば失敗します。公開直前に tag、asset 名集合と両 asset の digest を再取得して確認します。設定の Immutable Releases には依存しません。他の管理者による照合直後の競合書き込みまでは防げないため、利用者の検証も必要です。
 
 ## 利用者が固定する信頼の起点
 
@@ -50,7 +52,7 @@ predicate は署名済みでもテナントが操作できる値なので、証�
 
 ## 拒否試験と未確認の証跡
 
-`pnpm run check:release-builder` は builder の隔離試験に加え、release の権限・SHA 固定・CI 依存、gh の失敗時拒否、ポリシーの各必須値・subject・未知の入力の拒否を検査します。実際の publish shell を偽 GitHub API で実行し、新規公開、同一 run の再試行、部分 draft、別 SHA の tag、asset の不一致、公開済み asset 欠落、API 障害を確認します。これは実署名や実 Release の互換性の証拠ではありません。
+`pnpm run check:release-builder` は builder の隔離試験に加え、release の権限・SHA 固定・CI 依存、gh の失敗時拒否、ポリシーの各必須値・subject・未知の入力の拒否を検査します。実際の publish shell を偽 GitHub API で実行し、新規公開、同一 run の再試行、空の draft の再開、部分 draft の拒否と手動復旧メッセージ、重複 draft、別 SHA の tag、asset の不一致、公開済み asset 欠落、API 障害を確認します。偽 API も tag 指定の REST 取得では draft を返さず、push 権限の一覧でのみ draft を返します。これは実署名や実 Release の互換性の証拠ではありません。
 
 初回の実公開後、担当者は次の結果を対象 commit、run URL、Release URL、gh の版、builder digest、bundle と Rekor の記録への参照とともに残します。これらが揃う前に SLSA Build L3 達成とは主張しません。
 

@@ -70,6 +70,8 @@ struct Fake {
     signed_keys: Vec<(String, String)>,
     hook: Option<RequestHook>,
     mismatch: bool,
+    revocation_result: Option<&'static str>,
+    report_failed: bool,
 }
 impl Transport for Fake {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
@@ -154,11 +156,16 @@ impl Transport for Fake {
             }
             p if p == format!("/v1/issuances/{ID}/revocation") => {
                 let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
-                assert_eq!(body, json!({"result":"unknown"}));
+                let result = self.revocation_result.unwrap_or("unknown");
+                assert_eq!(body, json!({"result":result}));
+                assert!(!String::from_utf8_lossy(request.body.as_ref().unwrap()).contains(TOKEN));
+                if self.report_failed {
+                    return Err(TransportError::Lost);
+                }
                 response(
                     200,
                     json!({"issuanceId":ID,"acquisitionId":self.acquisition_id,"state":"delivered","claimedAt":100,"providerResultAt":100,
-                    "expiresAt":200,"possiblyValidUntil":200,"withheldReason":null,"revocation":{"state":"unknown","actor":"recipient","updatedAt":101}}),
+                    "expiresAt":200,"possiblyValidUntil":200,"withheldReason":null,"revocation":{"state":result,"actor":"recipient","updatedAt":101}}),
                 )
             }
             "/v1/session/logout" => {
@@ -199,12 +206,139 @@ fn run(fake: &mut Fake, program: &str, args: Vec<OsString>) -> (ExitCode, String
         program,
         args,
         &mut out,
+        &mut session::NotRequested,
     );
     let output = String::from_utf8(out).unwrap();
     assert!(!output.contains(TOKEN));
     assert!(output.matches(CODE).count() <= 1);
     (code, output)
 }
+#[test]
+fn recipient_revocation_follows_child_and_precedes_report_for_both_session_modes() {
+    use mitomein::{config::ProviderRevocation, github::GithubRevoker};
+    use std::{cell::RefCell, rc::Rc};
+    struct Provider {
+        events: Rc<RefCell<Vec<String>>>,
+        marker: std::path::PathBuf,
+        result: Result<u16, TransportError>,
+    }
+    impl Transport for Provider {
+        fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            assert_eq!(request.method, Method::Delete);
+            assert_eq!(request.url, "https://api.github.com/installation/token");
+            assert!(self.marker.exists(), "child finished before revocation");
+            assert_eq!(request.headers[0].1, format!("Bearer {TOKEN}"));
+            self.events.borrow_mut().push("github-delete".into());
+            self.result
+                .and_then(|status| response(status, json!({"untrusted":TOKEN})))
+        }
+    }
+    for stored in [false, true] {
+        for (provider_result, result, report_failed) in [
+            (Ok(204), "confirmed", false),
+            (Ok(401), "failed", false),
+            (Err(TransportError::Lost), "unknown", false),
+            (Ok(204), "confirmed", true),
+        ] {
+            let fixture = StoreFixture::new();
+            let store = fixture.open();
+            let marker = fixture.0.join("child-finished");
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let broker_events = events.clone();
+            let mut fake = Fake {
+                revocation_result: Some(result),
+                report_failed,
+                hook: Some(Box::new(move |path| {
+                    broker_events.borrow_mut().push(path.into())
+                })),
+                ..Fake::default()
+            };
+            // Existing records bind only the Broker origin and CA, not the new mode.
+            store
+                .lock("test")
+                .unwrap()
+                .replace(&record(9, 300, &config()).encode())
+                .unwrap();
+            let mut cfg = config();
+            cfg.provider_revocation = ProviderRevocation::Recipient;
+            let mut revoker = GithubRevoker::new(Provider {
+                events: events.clone(),
+                marker: marker.clone(),
+                result: provider_result,
+            });
+            let args = [
+                OsString::from("-c"),
+                OsString::from("printf done > \"$1\"; exit 23"),
+                OsString::from("sh"),
+                marker.into_os_string(),
+            ];
+            let mut out = vec![];
+            let code = if stored {
+                let loaded = session::load_stored(&store, &name(), &cfg, 100)
+                    .ok()
+                    .unwrap();
+                session::run_stored(
+                    loaded,
+                    &store,
+                    &name(),
+                    &mut fake,
+                    &Time,
+                    &mut Random(0),
+                    &mut NoSleep::default(),
+                    &cfg,
+                    &submission(),
+                    "/bin/sh",
+                    args,
+                    &mut out,
+                    &mut revoker,
+                )
+            } else {
+                session::run(
+                    &mut fake,
+                    &Time,
+                    &mut Random(0),
+                    &mut NoSleep::default(),
+                    &cfg,
+                    &submission(),
+                    "/bin/sh",
+                    args,
+                    &mut out,
+                    &mut revoker,
+                )
+            };
+            assert_eq!(code, ExitCode::from(23));
+            let out = String::from_utf8(out).unwrap();
+            assert!(!out.contains(TOKEN));
+            assert!(!out.contains("Provider での失効は要求していない"));
+            assert_eq!(
+                out.contains("GitHub トークンの失効を確認しました。"),
+                result == "confirmed"
+            );
+            let events = events.borrow();
+            let delete = events.iter().position(|p| p == "github-delete").unwrap();
+            assert_eq!(events.iter().filter(|p| *p == "github-delete").count(), 1);
+            let report = events
+                .iter()
+                .position(|p| p.ends_with("/revocation"))
+                .unwrap();
+            assert!(delete < report);
+            if stored {
+                assert_eq!(logout_count(&fake), 0);
+                assert!(session::load_stored(&store, &name(), &cfg, 100).is_ok());
+            } else {
+                assert_eq!(logout_count(&fake), 1);
+                assert!(
+                    events
+                        .iter()
+                        .position(|p| p == "/v1/session/logout")
+                        .unwrap()
+                        > report
+                );
+            }
+        }
+    }
+}
+
 fn logout_count(fake: &Fake) -> usize {
     fake.calls
         .iter()
@@ -291,6 +425,7 @@ fn named_run(store: &mitomein::runtime_store::RuntimeStore, fake: &mut Fake) -> 
         "/bin/true",
         Vec::<OsString>::new(),
         &mut out,
+        &mut session::NotRequested,
     );
     (code, String::from_utf8(out).unwrap())
 }
@@ -1037,6 +1172,7 @@ fn transport_and_entropy_failures_are_pairing_failures() {
         "/not/a/program",
         Vec::<OsString>::new(),
         &mut vec![],
+        &mut session::NotRequested,
     );
     assert_eq!(code, ExitCode::from(3));
     assert!(fake.calls.is_empty());
@@ -1068,6 +1204,7 @@ fn failed_summary_output_does_not_skip_logout() {
         "/bin/true",
         Vec::<OsString>::new(),
         &mut BreakAfterPairing(false),
+        &mut session::NotRequested,
     );
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(logout_count(&fake), 1);

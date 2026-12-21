@@ -1,14 +1,16 @@
+import type { ConsoleNavigation, ConsoleView } from "../shell.js";
 import { createGithubApi, type GithubApi } from "../github/api.js";
 import { renderGithubIdentity, renderGithubInstallations } from "../github/view.js";
 import { ApiError, type ConsoleApi } from "./api.js";
 import { normalizeConfirmationCode, parseLocator, stateLabels, type CliLoginDecision } from "./model.js";
 import { append, button, element, renderCliLogin, renderDetail } from "./view.js";
 
-export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { githubApi?: GithubApi; navigate?: (url: string) => void } = {}): { start(): Promise<void> } {
+export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { githubApi?: GithubApi; navigate?: (url: string) => void; navigation?: ConsoleNavigation } = {}): { start(): Promise<void> } {
   const document = root.ownerDocument;
   const githubApi = options.githubApi ?? createGithubApi();
   const navigate = options.navigate ?? ((url: string) => document.defaultView?.location.assign(url));
   let generation = 0;
+  let view: ConsoleView = "pending";
   let locator: string | null = null;
   const returnKey = "mitomein.console.return-fragment";
   function storage(action: "take" | "save"): string | null {
@@ -28,6 +30,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     return generation;
   }
   function login(): void {
+    options.navigation?.hide();
     storage("save");
     locator = null;
     clear("未ログイン");
@@ -41,24 +44,30 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     append(root, button(document, "最新の一覧を取得", () => void start()));
   }
   function navigation(): void {
+    if (options.navigation) {
+      options.navigation.show(view, { pending: () => void list("pending"), resolved: () => void list("resolved"), integrations: () => void github(), logout: () => void logout() });
+      return;
+    }
     const nav = element(document, "nav");
     nav.setAttribute("aria-label", "Console の表示");
-    append(nav, button(document, "承認待ち", () => void list("pending")), button(document, "判断の履歴", () => void list("resolved")), button(document, "GitHub", () => void github()), button(document, "ログアウト", () => void logout()));
+    append(nav, button(document, "承認待ち", () => void list("pending")), button(document, "判断の履歴", () => void list("resolved")), button(document, "外部連携", () => void github()), button(document, "ログアウト", () => void logout()));
     append(root, nav);
   }
   async function list(state: "pending" | "resolved", cursor?: string): Promise<void> {
+    view = state;
     locator = null;
     const token = clear("一覧を取得中…");
     try {
       const page = await (cursor === undefined ? api.list(state) : api.list(state, cursor));
       const requests = page.requests;
       if (token !== generation) return;
-      clear(state === "pending" ? "承認待ちの申請" : "判断の履歴");
+      clear("");
       navigation();
+      append(root, element(document, "h1", state === "pending" ? "承認待ちの申請" : "判断の履歴"));
       const entries = element(document, "ul");
       for (const request of requests) {
         const item = element(document, "li");
-        append(item, button(document, `${request.content.requestId} · ${stateLabels[request.state]}`, () => void open(request.content.requestId)));
+        append(item, button(document, `${request.content.intent} · ${stateLabels[request.state]}`, () => void open(request.content.requestId)));
         append(entries, item);
       }
       append(root, entries);
@@ -73,12 +82,14 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     } catch (error) { if (token === generation) failure(error); }
   }
   async function open(id: string, notice?: string): Promise<void> {
+    view = "pending";
     locator = parseLocator(`#request=${id}`) ? `#request=${id}` : null;
     const token = clear("申請を再取得中…");
     try {
       const detail = await api.detail(id);
       if (token !== generation) return;
       clear(notice ?? "");
+      view = detail.state === "pending" ? "pending" : "resolved";
       navigation();
       const article = renderDetail(document, detail);
       append(root, article);
@@ -106,6 +117,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     } catch (error) { if (token === generation) failure(error); }
   }
   async function openCliLogin(id: string, notice?: string): Promise<void> {
+    view = "cli-login";
     locator = `#cli-login=${id}`;
     const token = clear("CLI ログインを再取得中…");
     try {
@@ -180,6 +192,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     append(root, button(document, "再取得", () => void github()));
   }
   async function github(): Promise<void> {
+    view = "integrations";
     locator = null;
     const token = clear("取得中…");
     try {

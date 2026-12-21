@@ -7,7 +7,7 @@
 | 場所 | 確認できる動作 |
 | --- | --- |
 | [Broker](../../apps/broker/) | GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請作成・取得・取り消し、Grant 照会・Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503。未定義のパスは 404、メソッド違いは 405 を認証前に返す |
-| [Console](../../apps/console/) | Vanilla TypeScript で同じオリジンの Broker に接続し、本人の申請一覧・詳細・承認・拒否・判断履歴を表示する。通信失敗後に再試行できる |
+| [Console](../../apps/console/README.md) | 折りたたみ式サイドバーから、本人の申請一覧・詳細・承認・拒否・判断履歴と外部連携を選ぶ。Vanilla TypeScript で同じオリジンの Broker に接続し、通信失敗後に再試行できる。ローカルのブラウザ検査手順はリンク先に記載する |
 | [CLI](cli.md) | 公開コマンドはヘルプ・バージョン、1 起動 1 セッションの `mitomein run`、名前付きセッションの [`mitomein login`・`run --session`・`logout`](cli-session.md)（明示的トラストアンカーの HTTPS Transport 使用）を提供する。実バイナリのローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスで確認済み。本番接続、セッション有効期間、同一 UID 共有の判断は未完了 |
 
 Broker の[保存層](../design/storage.md)には D1 用マイグレーションと原子操作があります。`pnpm exec vitest run apps/broker/test/store.test.ts` で、同じ SQL を node:sqlite 上で検査できます。本番入口は `DB` バインディングを読む実装ですが、D1 の作成・設定・マイグレーション適用は行っていません。
@@ -26,7 +26,7 @@ CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル
 
 `pnpm exec vitest run apps/broker/test/credentials.test.ts apps/broker/test/app.test.ts` は、生成した RSA 鍵で JWT を検証する偽 GitHub と node:sqlite を使います。同じ acquisitionId の並行 8 件で発行が一回となること、個別承認の二回目拒否、結果不明からの再発行拒否、範囲・期限の不一致と根拠取り消し時の保留・失効、受領者の報告と Broker 確認の区別を検査します。トークンを返すのは引き渡しを確定した 201 本文だけです。
 
-受領者の失効報告は自己申告として記録します。失効の担当に関する Human の判断、metadata を含む付随権限、実 GitHub の応答・期限・JWT 互換性は未確認です。このオフライン検査では実 GitHub、実 D1、リモート Workers、CLI の通信を検証せず、実発行も有効にしません。
+受領者の失効報告は自己申告として記録します。CLI は `providerRevocation: "recipient"` のときにトークン自身で GitHub へ一回だけ失効を要求し、その結果を報告します（[CLI の失効仕様](cli.md#cli-による-github-トークンの失効)）。偽 Transport とローカル TLS で宛先・転送禁止・分類・処理順序・秘密非出力を検査し、実 GitHub の失効と失効後の拒否は別途実測します。metadata を含む付随権限、実 GitHub の応答・期限・JWT 互換性はこの検査では未確認です。このオフライン検査では実 GitHub、実 D1、リモート Workers、CLI の通信を検証せず、実発行も有効にしません。
 
 `test/app.test.ts` は認証方式ごとの合成、設定欠落・不正、404・405 の先行、Cookie と Origin の拒否を検査します。依存境界検査は `src/` から `test/` への import を拒否します。試験用の OP と署名 Worker は本番入口に含めません。
 

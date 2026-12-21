@@ -4,7 +4,7 @@ use crate::{
         BrokerClient, Error, LoginClient, LoginSession, LogoutView, Submission, transport::*,
     },
     command::SessionName,
-    config::RunConfig,
+    config::{ProviderRevocation, RunConfig},
     exec::{Credential, ProcessResult, Revocation},
     flow::{self, FlowConfig, ProviderRevoker},
     report,
@@ -182,6 +182,7 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     program: impl AsRef<OsStr>,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     out: &mut impl Write,
+    revoker: &mut impl ProviderRevoker,
 ) -> ExitCode {
     let (key, _session) = match establish(transport, clock, entropy, sleep, config, out) {
         Ok(session) => session,
@@ -206,7 +207,7 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         submission,
         program,
         args,
-        &mut NotRequested,
+        revoker,
         sleep,
         FlowConfig {
             approval_wait_seconds: config.approval_wait_seconds,
@@ -219,7 +220,9 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         None => 4,
     };
     let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
-    let _ = writeln!(out, "Provider での失効は要求していない");
+    if config.provider_revocation == ProviderRevocation::NotRequested {
+        let _ = writeln!(out, "Provider での失効は要求していない");
+    }
     let logout = finish(&mut client);
     let _ = writeln!(
         out,
@@ -431,6 +434,7 @@ pub fn run_stored<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     program: impl AsRef<OsStr>,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     out: &mut impl Write,
+    revoker: &mut impl ProviderRevoker,
 ) -> ExitCode {
     // The loaded value may have outlived preparation or be passed with a different
     // configuration by a library caller. Recheck before using its signing key.
@@ -458,7 +462,7 @@ pub fn run_stored<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         submission,
         program,
         args,
-        &mut NotRequested,
+        revoker,
         sleep,
         FlowConfig {
             approval_wait_seconds: config.approval_wait_seconds,
@@ -485,7 +489,9 @@ pub fn run_stored<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         None => 4,
     };
     let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
-    let _ = writeln!(out, "Provider での失効は要求していない");
+    if config.provider_revocation == ProviderRevocation::NotRequested {
+        let _ = writeln!(out, "Provider での失効は要求していない");
+    }
     let _ = writeln!(
         out,
         "Session {} remains until {}",

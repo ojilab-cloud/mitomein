@@ -181,12 +181,15 @@ impl Transport for HttpsTransport {
             .and_then(|v| v.to_str().ok())
             .and_then(delta_seconds);
         let mut body = Zeroizing::new(Vec::new());
-        response
-            .body_mut()
-            .as_reader()
-            .take((MAX_RESPONSE_BYTES + 1) as u64)
-            .read_to_end(&mut body)
-            .map_err(|_| TransportError::Lost)?;
+        // Revocation needs only the status; never read an untrusted Provider body.
+        if request.method != super::transport::Method::Delete {
+            response
+                .body_mut()
+                .as_reader()
+                .take((MAX_RESPONSE_BYTES + 1) as u64)
+                .read_to_end(&mut body)
+                .map_err(|_| TransportError::Lost)?;
+        }
         Ok(HttpResponse {
             status,
             content_type,

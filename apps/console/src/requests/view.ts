@@ -28,7 +28,7 @@ function section(document: Document, parent: HTMLElement, title: string, rows: [
 
 export function renderCliLogin(document: Document, detail: CliLoginDetail): HTMLElement {
   const article = element(document, "article");
-  append(article, element(document, "h2", "CLI ログインの確認"));
+  append(article, element(document, "h1", "CLI ログインの確認"));
   section(document, article, "開始元の情報", [
     ["端末名（自己申告・未検証）", detail.label],
     ["開始元 IP", detail.initiatorIp ?? "情報なし"], ["開始元の国", detail.initiatorCountry ?? "情報なし"],
@@ -41,7 +41,7 @@ export function renderCliLogin(document: Document, detail: CliLoginDetail): HTML
 export function renderDetail(document: Document, detail: RequestDetail): HTMLElement {
   const article = element(document, "article");
   const c = detail.content;
-  append(article, element(document, "h2", `申請 ${c.requestId}`), element(document, "p", stateLabels[detail.state]));
+  append(article, element(document, "h1", "申請の確認"), element(document, "p", stateLabels[detail.state]));
   section(document, article, "Broker が確認した主体", [
     ["申請者（Workload）", c.workload], ["委譲者（Delegator）", c.delegator],
     ["委譲先", c.workload], ["認証情報の受領者", c.recipient],
@@ -66,6 +66,10 @@ export function renderDetail(document: Document, detail: RequestDetail): HTMLEle
     ["失効の限界", "発行済みトークンの早期失効保証なし・利用先の鍵やアクセス権は残存し得る"],
   ]);
   if (detail.resolvedAt !== null) append(article, element(document, "p", `判断・終了日時: ${time(detail.resolvedAt)}`));
-  append(article, element(document, "p", `表示内容のハッシュ: ${detail.contentHash}`));
+  const identifiers = element(document, "details");
+  append(identifiers, element(document, "summary", "識別情報"),
+    element(document, "p", `申請 ID: ${c.requestId}`),
+    element(document, "p", `表示内容のハッシュ: ${detail.contentHash}`));
+  append(article, identifiers);
   return article;
 }

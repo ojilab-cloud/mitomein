@@ -79,7 +79,10 @@ function validate(w) {
   assert.deepEqual(checkout.with, { 'persist-credentials': false });
   const node = build.find(s => s.uses?.startsWith('actions/setup-node@'));
   assert.deepEqual(node.with, { 'node-version-file': '.node-version', 'package-manager-cache': false });
-  assert.match(build.find(s => s.name === 'Build without signing permissions').run,
+  const buildStep = build.find(s => s.name === 'Build without signing permissions');
+  assert.equal(buildStep.env, undefined);
+  assert.equal(buildStep['working-directory'], undefined);
+  assert.match(buildStep.run,
     /pnpm install --frozen-lockfile --ignore-scripts\n.*node scripts\/build-release\.mjs/);
   assert.ok(build.every(s => !s.uses?.includes('cache@')));
   const upload = build.find(s => s.id === 'upload');
@@ -137,6 +140,8 @@ test('policy rejects unsafe workflow changes', () => {
     w => { w.jobs.attest.steps[0].env.EXTRA = '${{ secrets.SIGNING_KEY }}'; },
     w => { w.jobs.attest.steps[5].with.overwrite = true; },
     w => { w.jobs.attest['runs-on'] = 'self-hosted'; },
+    w => { w.jobs.build.steps.find(s => s.name === 'Build without signing permissions').env = { NODE_OPTIONS: '--import=./untrusted.mjs' }; },
+    w => { w.jobs.build.steps.find(s => s.name === 'Build without signing permissions')['working-directory'] = 'somewhere-else'; },
     w => {
       for (const job of Object.values(w.jobs)) Object.assign(job.steps[0].env, {
         CALLER_REPOSITORY: 'ojilab-cloud/mitomein',

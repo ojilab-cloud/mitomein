@@ -5,12 +5,14 @@ use zeroize::Zeroizing;
 pub enum Method {
     Get,
     Post,
+    Delete,
 }
 impl Method {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
+            Self::Delete => "DELETE",
         }
     }
 }

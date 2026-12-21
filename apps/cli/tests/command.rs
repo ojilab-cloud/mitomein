@@ -196,6 +196,23 @@ fn parsed(v: &Value) -> bool {
 fn config_is_explicit_exact_and_bounded() {
     let good = config();
     assert!(parsed(&good));
+    assert_eq!(good.as_object().unwrap().len(), 10);
+    for (value, expected) in [
+        (
+            "not-requested",
+            mitomein::config::ProviderRevocation::NotRequested,
+        ),
+        ("recipient", mitomein::config::ProviderRevocation::Recipient),
+    ] {
+        let mut v = good.clone();
+        v["providerRevocation"] = json!(value);
+        assert_eq!(
+            RunConfig::parse(&serde_json::to_vec(&v).unwrap())
+                .unwrap()
+                .provider_revocation,
+            expected
+        );
+    }
     for key in good.as_object().unwrap().keys() {
         let mut v = good.clone();
         v.as_object_mut().unwrap().remove(key);

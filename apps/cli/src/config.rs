@@ -10,10 +10,17 @@ pub enum ConfigError {
     Entropy,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderRevocation {
+    NotRequested,
+    Recipient,
+}
+
 /// Parsed settings. The caller reads `trust_anchors_file` into `trust_anchors`
 /// and validates it with TrustAnchors before establishing a session.
 /// No PEM parser or transport policy is duplicated in this module.
 pub struct RunConfig {
+    pub provider_revocation: ProviderRevocation,
     pub broker_origin: BrokerOrigin,
     pub trust_anchors_file: PathBuf,
     pub trust_anchors: Vec<u8>,
@@ -45,10 +52,13 @@ impl RunConfig {
         {
             return Err(ConfigError::Invalid);
         }
-        if text(o, "providerRevocation")? != "not-requested" {
-            return Err(ConfigError::Invalid);
-        }
+        let provider_revocation = match text(o, "providerRevocation")? {
+            "not-requested" => ProviderRevocation::NotRequested,
+            "recipient" => ProviderRevocation::Recipient,
+            _ => return Err(ConfigError::Invalid),
+        };
         Ok(Self {
+            provider_revocation,
             broker_origin,
             trust_anchors_file,
             trust_anchors: Vec::new(),

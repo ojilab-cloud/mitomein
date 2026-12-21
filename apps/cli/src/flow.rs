@@ -15,7 +15,7 @@ pub struct FlowConfig {
     pub poll_interval_seconds: u64,
 }
 
-/// No production implementation is supplied until the Human chooses the revocation actor.
+/// Recipient-side Provider revocation, independent of Broker reporting.
 /// Implementations must return structured results, not panic or log credentials.
 pub trait ProviderRevoker {
     fn revoke(&mut self, credential: &Credential) -> Revocation;

@@ -21,11 +21,11 @@
 | `loginWaitSeconds` | 1 以上の整数 | ペアリング完了までの待機上限秒数（例: `600`） |
 | `approvalWaitSeconds` | 0 以上の整数 | 個別承認の待機上限秒数（例: `300`） |
 | `approvalPollIntervalSeconds` | 1 以上の整数 | 個別承認の照会間隔秒数（例: `5`） |
-| `providerRevocation` | `"not-requested"` のみ受理 | Provider での失効担当が未決であるための明示的な選択 |
+| `providerRevocation` | `"not-requested"` または `"recipient"` | 失効を要求しない従来動作、または CLI による GitHub トークンの失効 |
 
 `config::request_body` は `intent`、`environment`、`github`、`grantDurationSeconds` の 4 キーだけを含む申請 JSON を受理します。呼び出し側からの `idempotencyKey` 指定は拒否し、内容検証後に OS 乱数 16 バイトから 22 文字の base64url を生成して付与します。一回の起動で一つの申請だけを扱うため、利用者が冪等キーを管理する必要はありません。
 
-`apps/cli/src/session.rs` の `session::run` は、ペアリング開始時に `Open: <verificationUrl>`、`Code: <XXXX-XXXX>`、`Expires: <Unix 秒>` をこの順で出力先（本番合成では標準エラー）へ一回書き出します。標準出力は子プロセスに譲り、実行完了後に `report::summarize_flow` の要約、`"Provider での失効は要求していない"`、ログアウト結果（`"ログアウトした"` または `"ログアウトを確認できなかった"`）を出力します。
+`apps/cli/src/session.rs` の `session::run` は、ペアリング開始時に `Open: <verificationUrl>`、`Code: <XXXX-XXXX>`、`Expires: <Unix 秒>` をこの順で出力先（本番合成では標準エラー）へ一回書き出します。標準出力は子プロセスに譲り、実行完了後に `report::summarize_flow` の要約、`"not-requested"` の場合だけ `"Provider での失効は要求していない"`、ログアウト結果（`"ログアウトした"` または `"ログアウトを確認できなかった"`）を出力します。
 
 | 終了コード | 条件 |
 | --- | --- |
@@ -35,13 +35,21 @@
 | `4` | 申請・照会の結果として子を起動しなかった場合（セッション照会失敗、Deny、評価失敗、拒否・期限切れ・取り消し、承認待ち上限、取得失敗） |
 | `5` | 子の起動または待機に失敗した場合 |
 
-ログアウトの失敗は終了コードを上書きしません。また、`--session` を指定しない一回完結の `mitomein run`（`session::run`）では鍵をファイルや環境変数に保存しないため、コマンドを実行するたびに別端末の Console での承認と確認コード入力が必要です（保存して再利用する場合は [名前付きセッションと再利用](cli-session.md) を参照）。`SessionKey::generate()` が生成した 32 バイトの seed は一回の `session::run` のメモリー内に限定し、`begin_login` で 409 を受けた場合だけ新しい鍵で一回やり直します。`LoginSession::Recovered` も確立として扱い、確立後は `flow::run` や要約出力の成否にかかわらず `BrokerClient::logout()` を一回呼んだうえで鍵を破棄します。一方で、プロセスの panic や `SIGINT`・`SIGKILL` などの強制終了時はログアウトと失効報告を行えず、セッションは期限まで残ります。`ProviderRevoker` には `NotRequested`（常に `Revocation::Unknown`）を渡すため、発行済みトークンは GitHub 側の有効期限まで使える可能性があります。
+ログアウトの失敗は終了コードを上書きしません。また、`--session` を指定しない一回完結の `mitomein run`（`session::run`）では鍵をファイルや環境変数に保存しないため、コマンドを実行するたびに別端末の Console での承認と確認コード入力が必要です（保存して再利用する場合は [名前付きセッションと再利用](cli-session.md) を参照）。`SessionKey::generate()` が生成した 32 バイトの seed は一回の `session::run` のメモリー内に限定し、`begin_login` で 409 を受けた場合だけ新しい鍵で一回やり直します。`LoginSession::Recovered` も確立として扱い、確立後は `flow::run` や要約出力の成否にかかわらず `BrokerClient::logout()` を一回呼んだうえで鍵を破棄します。一方で、プロセスの panic や `SIGINT`・`SIGKILL` などの強制終了時はログアウトと失効報告を行えず、セッションは期限まで残ります。`"not-requested"` では `NotRequested`（常に `Revocation::Unknown`）を使います。`"recipient"` でも失効に失敗した場合や CLI 自身が強制終了した場合は、発行済みトークンが GitHub 側の有効期限まで使える可能性があります。
+
+## CLI による GitHub トークンの失効
+
+`"recipient"` は子の終了検知後（起動失敗時を含む）に、受領したトークン自身で `DELETE https://api.github.com/installation/token` を一回だけ呼びます。本文はなく、Bearer 認証、`Accept: application/vnd.github+json`、`X-GitHub-Api-Version: 2022-11-28` を使います。宛先は設定から変更できず、Broker とは別の HTTPS Transport が固定オリジンを検査します。トラストアンカーと二つのタイムアウトは Broker 用の設定を共用し、GitHub 用 Transport の初期化失敗は通信前に終了コード `2` で止めます。
+
+204 だけを `confirmed`、4xx と送信前の失敗（`NotSent`）を `failed`、その他のステータスと応答喪失（`Lost`）を `unknown` とします。UTF-8 でない値や表示可能 ASCII（空白を除く）以外を含むトークンは送信せず `failed` にします。再試行と転送は行わず、応答本文は読みません。CLI が作る Authorization 文字列は送信後に消去しますが、HTTP ライブラリ内部の複製までの消去は保証しません。
+
+GitHub の結果はトークンを含めず受領者として Broker に報告し、一回完結の実行ではその後にログアウトします。Provider の結果と Broker 報告の成否を別々に表示し、どちらの失敗も子の終了コードを上書きしません。`"not-requested"` は従来の設定・出力を維持し、GitHub に送信せず `unknown` を報告します。この場合も監査上は失効要求が記録される既存の制限があります。
 
 ## HTTPS Transport
 
 `apps/cli/src/broker/https.rs` は、呼び出し側が明示した信頼の起点だけを使う同期 HTTPS 実装を提供します。`TrustAnchors::from_pem` は PEM バイト列から 1 件以上の証明書を解析し、証明書がない場合、PEM が壊れている場合、TLS ルートストアへ追加できない場合は `HttpsConfigError`（`NoCertificate`、`InvalidPem`、`Tls`）で拒否します。`HttpsConfig` には送信先 `BrokerOrigin`、解析済み `TrustAnchors`、1 秒以上かつ現在時刻へ加算可能な `connect_timeout_seconds` と `request_timeout_seconds` が必須であり、既定値や暗黙のルート証明書集合（OS 信頼ストアや `webpki-roots`）は持ちません。本番環境でどの CA を信頼の起点にするかは、本稼働前に Human が決定します。
 
-`HttpsTransport::send` は、要求 URL が設定オリジンと `"/"` の連結で始まる場合だけ HTTP/1.1 で送信し、別オリジンや `http://` は送信せずに `NotSent` を返します。プロキシ環境変数、Cookie、自動リダイレクト（3xx をそのまま返す）、圧縮（`Accept-Encoding: identity`）、アイドル接続の再利用と自動再試行をすべて無効化し、本文がある要求には、空の本文も含めて明示的な `Content-Length` を付けます。本文なしの要求には `Content-Length` も `Transfer-Encoding` も付けず、署名時の本文の有無を保ちます。応答本文は `MAX_RESPONSE_BYTES + 1` バイト（64 KiB + 1 バイト）までしか読まず、超過の判定を `BrokerClient` に渡します。`Retry-After` は `9007199254740991` 以下の十進数字（秒数）だけを解釈し、日付形式や不正値は `None` にします。名前解決、TCP 接続、TLS ハンドシェイク、名前解決・接続の時間切れは接続層で詳細を消去して `NotSent` とし、送信開始後の失敗や分類できない失敗は `Lost` に分類します。`HttpsTransport` は `Debug` を実装せず、エラーもヘッダー、本文、URL クエリー、TLS ライブラリの詳細を含めません。あわせて `SystemClock`（`UNIX_EPOCH` より前は `0`）と `ThreadSleep` を提供します。
+`HttpsTransport::send` は、要求 URL が設定オリジンと `"/"` の連結で始まる場合だけ HTTP/1.1 で送信し、別オリジンや `http://` は送信せずに `NotSent` を返します。プロキシ環境変数、Cookie、自動リダイレクト（3xx をそのまま返す）、圧縮（`Accept-Encoding: identity`）、アイドル接続の再利用と自動再試行をすべて無効化し、本文がある要求には、空の本文も含めて明示的な `Content-Length` を付けます。本文なしの要求には `Content-Length` も `Transfer-Encoding` も付けず、署名時の本文の有無を保ちます。DELETE の応答本文は読みません。それ以外の応答本文は `MAX_RESPONSE_BYTES + 1` バイト（64 KiB + 1 バイト）までしか読まず、超過の判定を `BrokerClient` に渡します。`Retry-After` は `9007199254740991` 以下の十進数字（秒数）だけを解釈し、日付形式や不正値は `None` にします。名前解決、TCP 接続、TLS ハンドシェイク、名前解決・接続の時間切れは接続層で詳細を消去して `NotSent` とし、送信開始後の失敗や分類できない失敗は `Lost` に分類します。`HttpsTransport` は `Debug` を実装せず、エラーもヘッダー、本文、URL クエリー、TLS ライブラリの詳細を含めません。あわせて `SystemClock`（`UNIX_EPOCH` より前は `0`）と `ThreadSleep` を提供します。
 
 `apps/cli/Cargo.toml` には `ureq =3.6.0`（`default-features = false`、`rustls-no-provider`）、`rustls =0.23.49`（`default-features = false`、`ring`・`std`・`tls12`）、`log =0.4.35`（`max_level_off`）を `=` で固定しました。採用理由、推移的依存、ビルドスクリプト、制限事項は次のとおりです。
 
@@ -87,7 +95,7 @@
 
 ## 申請から実行までの合成
 
-`apps/cli/src/flow.rs` はセッション照会、申請、必要な場合の承認待ち、取得、子の実行、Provider への失効要求、Broker への結果報告を順に行います。待機上限と照会間隔は必須の引数で、既定値はありません。照会間隔が 0 なら通信前に拒否します。ProviderRevoker は注入する境界だけを定義し、本番の失効担当は未決のままです。
+`apps/cli/src/flow.rs` はセッション照会、申請、必要な場合の承認待ち、取得、子の実行、Provider への失効要求、Broker への結果報告を順に行います。待機上限と照会間隔は必須の引数で、既定値はありません。照会間隔が 0 なら通信前に拒否します。ProviderRevoker は注入する境界を定義し、本番では設定に応じて CLI の GitHub 失効アダプターを使います。
 
 Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・取り消し、取得失敗では子を起動しません。Permit は一回の申請から取得へ進み、Require Approval は同じ申請 ID と内容ハッシュの approved を確認してから進みます。Grant ID がなければ取得しません。承認画面の URL は Require Approval の場合だけ結果に保持し、要約に表示します。`flow::run` 自体は承認待ち中に待機表示を行いません。
 
@@ -99,7 +107,9 @@ Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・�
 
 ## 検査の範囲
 
-`apps/cli/tests/https.rs` は、`fixtures/tls/` の試験用 CA、`localhost`・`127.0.0.1` 向けサーバー証明書（2126 年まで有効）、期限切れサーバー証明書、無関係 CA、公開済みの合成サーバー秘密鍵（本番用秘密ではなく、`generate.sh` の OpenSSL 3 手順で生成）を使い、プロセス内の `127.0.0.1:0` rustls サーバーへ接続して検査します。正しい CA での GET/POST バイト一致、無関係 CA・期限切れ・名前不一致での要求非送信、3xx 非追跡、プロキシ環境変数無視、Content-Length 偽装と分割転送を含む 64 KiB + 1 バイト上限、安全な `Retry-After` 解釈、タイムアウトと接続拒否の `NotSent`/`Lost` 分類、別オリジン・空または不正 PEM・不正タイムアウトの拒否、エラーと `Debug` からの診断情報非表示を確認します。
+`apps/cli/tests/github.rs` は偽 Transport で固定 URL、DELETE、三つのヘッダー、本文なし、一回限りの送信、各応答と通信失敗の分類、不正トークンの非送信、秘密の非表示を検査します。`session.rs` の試験は一回完結と保存セッションの両方で、子の終了、GitHub DELETE、Broker 報告、必要な場合だけログアウトという順序と、失効・報告の失敗でも子の終了コードを維持することを確認します。実 GitHub の失効と失効後の拒否は実環境で別途確認します。
+
+`apps/cli/tests/https.rs` は、`fixtures/tls/` の試験用 CA、`localhost`・`127.0.0.1` 向けサーバー証明書（2126 年まで有効）、期限切れサーバー証明書、無関係 CA、公開済みの合成サーバー秘密鍵（本番用秘密ではなく、`generate.sh` の OpenSSL 3 手順で生成）を使い、プロセス内の `127.0.0.1:0` rustls サーバーへ接続して検査します。正しい CA での GET/POST/DELETE バイト一致、無関係 CA・期限切れ・名前不一致での要求非送信、3xx 非追跡、プロキシ環境変数無視、Content-Length 偽装と分割転送を含む 64 KiB + 1 バイト上限、安全な `Retry-After` 解釈、タイムアウトと接続拒否の `NotSent`/`Lost` 分類、別オリジン・空または不正 PEM・不正タイムアウトの拒否、エラーと `Debug` からの診断情報非表示を確認します。
 
 `apps/cli/tests/command.rs` と `apps/cli/tests/session.rs` は、偽 Transport と一時 `HOME`・`XDG_RUNTIME_DIR`・`XDG_CONFIG_HOME`・`TMPDIR` を用い、引数の非 UTF-8 保持、不正設定や呼び出し側が指定した `idempotencyKey` の通信前拒否、16 バイト乱数の `idempotencyKey` 生成、開始・照会・申請・取得・子実行・失効報告（`unknown`）・ログアウトの順序、開始 409 での鍵差し替え再試行、全失敗経路と要約出力失敗時のログアウト、子の終了コードと Unix シグナル維持、ファイル非生成と秘密非表示を確認します。
 

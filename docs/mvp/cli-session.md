@@ -15,6 +15,8 @@ Mitomein CLI は、一回の起動で完結する `mitomein run` に加え、セ
 | `mitomein run --config <path> --request <path> -- <program> [args...]` | 従来どおりの一回完結実行。起動ごとに新しい鍵をメモリー上だけで生成して申請・実行し、終了時にログアウトする | `XDG_RUNTIME_DIR` を参照せず、保存領域を読まず書かない |
 | `mitomein logout --config <path> --session <name>` | ローカルの記録を削除し、束縛が一致すれば Broker へログアウトを送る | 記録を削除してから通信する |
 
+`providerRevocation` は `"not-requested"` と `"recipient"` を受け付けます。後者では子の終了後に CLI が GitHub トークンの失効を一回要求し、その結果を Broker に受領者として報告します。接続先と失敗分類は [CLI の失効仕様](cli.md#cli-による-github-トークンの失効)に従います。この設定は保存記録の束縛に含めないため、既存の保存セッションを作り直さずに切り替えられます。記録形式と必須キー数は変わりません。
+
 セッション名 `<name>` は既定値を持たず、`--session` で一回だけ指定します。許可する文字は `[a-z0-9][a-z0-9-]{0,31}`（1〜32 文字）に限り、空文字列や `--` で始まる値は拒否します。`login` と `logout` は `--request` と `--` 以降を受け付けません。
 
 `--session` を指定しない一回完結の `mitomein run` は、引数解析後の分岐で `XDG_RUNTIME_DIR` を参照する処理に入らないため、環境変数の有無や状態に影響されません。同じ名前や別名の記録が保存領域にあっても読み書きせず、既存ファイルのバイト列、inode、更新時刻を変えません。

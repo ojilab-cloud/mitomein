@@ -116,6 +116,7 @@ fn response(extra: &str, body: &[u8]) -> Vec<u8> {
 fn exact_requests_and_responses() {
     for (method, body) in [
         (Method::Get, None),
+        (Method::Delete, None),
         (Method::Post, Some(b"body-secret\0\xff".to_vec())),
         (Method::Post, Some(Vec::new())),
     ] {
@@ -137,7 +138,11 @@ fn exact_requests_and_responses() {
         assert_eq!(result.status, 200);
         assert_eq!(result.content_type.as_deref(), Some("application/json"));
         assert_eq!(result.retry_after_seconds, Some(7));
-        assert_eq!(&*result.body, b"{\"ok\":true}");
+        if method == Method::Delete {
+            assert!(result.body.is_empty());
+        } else {
+            assert_eq!(&*result.body, b"{\"ok\":true}");
+        }
         let raw = rx.recv().unwrap();
         let split = raw.windows(4).position(|v| v == b"\r\n\r\n").unwrap();
         assert_eq!(&raw[split + 4..], req.body.as_deref().unwrap_or_default());
@@ -225,20 +230,32 @@ fn redirects_are_returned_and_proxy_environment_is_ignored() {
         );
         return;
     }
-    for status in [301, 302, 303, 307, 308] {
+    for (status, method) in [301, 302, 303, 307, 308]
+        .into_iter()
+        .flat_map(|status| [Method::Post, Method::Delete].map(|method| (status, method)))
+    {
         let raw = format!("HTTP/1.1 {status} Redirect\r\nLocation: https://127.0.0.1:1/never\r\nContent-Length: 0\r\n\r\n").into_bytes();
         let (origin, rx, handle) = server(CERT, "127.0.0.1", raw, false);
         let mut transport = HttpsTransport::new(config(&origin, CA)).unwrap();
         assert_eq!(
-            transport
-                .send(&request(&origin, Method::Post))
-                .unwrap()
-                .status,
+            transport.send(&request(&origin, method)).unwrap().status,
             status
         );
         assert!(!rx.recv().unwrap().is_empty());
         handle.join().unwrap();
     }
+}
+#[test]
+fn delete_uses_status_without_reading_a_truncated_provider_body() {
+    let raw =
+        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 1000000\r\n\r\nuntrusted-secret".to_vec();
+    let (origin, rx, handle) = server(CERT, "127.0.0.1", raw, false);
+    let mut transport = HttpsTransport::new(config(&origin, CA)).unwrap();
+    let result = transport.send(&request(&origin, Method::Delete)).unwrap();
+    assert_eq!(result.status, 401);
+    assert!(result.body.is_empty());
+    assert!(!rx.recv().unwrap().is_empty());
+    handle.join().unwrap();
 }
 #[test]
 fn response_is_bounded_for_length_and_chunked_framing() {

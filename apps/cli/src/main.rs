@@ -4,7 +4,10 @@ use mitomein::{
         transport::{Clock, SystemEntropy},
     },
     command::{self, Command},
-    config::{RunConfig, request_body},
+    config::{ProviderRevocation, RunConfig, request_body},
+    exec::{Credential, Revocation},
+    flow::ProviderRevoker,
+    github::GithubRevoker,
     runtime_store::RuntimeStore,
     session,
 };
@@ -29,6 +32,26 @@ fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {
         request_timeout_seconds: config.request_timeout_seconds,
     })
     .map_err(|_| ())
+}
+enum Revoker {
+    NotRequested(session::NotRequested),
+    Recipient(GithubRevoker<HttpsTransport>),
+}
+impl ProviderRevoker for Revoker {
+    fn revoke(&mut self, credential: &Credential) -> Revocation {
+        match self {
+            Self::NotRequested(revoker) => revoker.revoke(credential),
+            Self::Recipient(revoker) => revoker.revoke(credential),
+        }
+    }
+}
+fn revoker(config: &RunConfig) -> Result<Revoker, ()> {
+    match config.provider_revocation {
+        ProviderRevocation::NotRequested => Ok(Revoker::NotRequested(session::NotRequested)),
+        ProviderRevocation::Recipient => GithubRevoker::production(config)
+            .map(Revoker::Recipient)
+            .map_err(|_| ()),
+    }
 }
 fn store() -> Result<RuntimeStore, ()> {
     let path = env::var_os("XDG_RUNTIME_DIR").ok_or(())?;
@@ -86,6 +109,9 @@ fn main() -> ExitCode {
         let Ok(mut transport) = transport(&config) else {
             return ExitCode::from(2);
         };
+        let Ok(mut revoker) = revoker(&config) else {
+            return ExitCode::from(2);
+        };
         return session::run(
             &mut transport,
             &SystemClock,
@@ -96,6 +122,7 @@ fn main() -> ExitCode {
             program,
             args,
             &mut out,
+            &mut revoker,
         );
     }
     let Ok(store) = store() else {
@@ -134,6 +161,9 @@ fn main() -> ExitCode {
             let Ok(mut transport) = transport(&config) else {
                 return ExitCode::from(2);
             };
+            let Ok(mut revoker) = revoker(&config) else {
+                return ExitCode::from(2);
+            };
             session::run_stored(
                 loaded,
                 &store,
@@ -147,6 +177,7 @@ fn main() -> ExitCode {
                 program,
                 args,
                 &mut out,
+                &mut revoker,
             )
         }
         Command::Logout { session: name, .. } => session::logout(

@@ -136,6 +136,19 @@ it("approves the displayed draft with its deadline and the current approved vers
   expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_approve", targetId: "draft", targetHumanId: "human", expiresAt: 1950000000, replacesId: "approved" }));
 });
 
+it("shows only changed policy timing fields in the approval diff", async () => {
+  const { root, screen: app } = await screen(); app.show("policy");
+  const diff = root.all("section").find(row => row.children[0]?.textContent === "承認差分")!;
+  expect(diff.text).toContain("期限の変更");
+  expect(diff.text).not.toContain("適用開始の変更");
+  expect(diff.text).not.toContain("最長 Grant 期間の変更");
+  const state = fixture(); const next = JSON.parse(state.policies[1]!.content);
+  next.validFrom = 200; next.maxGrantDuration = 900; state.policies[1]!.content = JSON.stringify(next);
+  const changed = await screen(api(state)); changed.screen.show("policy");
+  const changedDiff = changed.root.all("section").find(row => row.children[0]?.textContent === "承認差分")!;
+  expect(changedDiff.text).toContain("適用開始の変更"); expect(changedDiff.text).toContain("600 → 900 秒");
+});
+
 it.each(["委譲を取消", "ポリシー v1 を取消", "管理者を解任"])("sends explicit revocation from %s", async title => {
   const { root, client, screen: app } = await screen(); if (title.startsWith("ポリシー")) app.show("policy"); root.button(title).fire(); await settle();
   expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: title === "委譲を取消" ? "delegation_revoke" : title === "ポリシー v1 を取消" ? "policy_revoke" : "administrator_revoke", targetId: title === "委譲を取消" ? "delegation" : title === "ポリシー v1 を取消" ? "approved" : "admin" }));
@@ -173,6 +186,59 @@ it("refreshes a 409 and requires a new explicit decision with a new replacement 
   expect(client.mutate).toHaveBeenCalledTimes(2);
   expect(vi.mocked(client.mutate).mock.calls[1]![0]).toMatchObject({ replacesId: "new-basis" });
   expect(vi.mocked(client.mutate).mock.calls[1]![0].id).not.toBe(vi.mocked(client.mutate).mock.calls[0]![0].id);
+});
+
+it("discards a delegation draft when refresh observes a different basis instead of rebasing its old scope", async () => {
+  const client = api(); const next = fixture();
+  next.delegations[0]!.id = "narrower-basis"; next.delegations[0]!.version = 2;
+  next.delegations[0]!.scope = JSON.stringify({ capabilities: [capability] });
+  vi.mocked(client.read).mockResolvedValueOnce(fixture()).mockResolvedValue(next);
+  const { root } = await screen(client); expiry(root);
+  const old = root.button("委譲を置換");
+  expect(root.text).toContain(mandatory.operation);
+  root.button("再取得").fire(); await settle();
+  expect(root.text).toContain("競合"); expect(root.all("form")).toHaveLength(0);
+  old.fire(); expect(client.mutate).not.toHaveBeenCalled();
+  root.button("委譲を編集").fire(); expect(root.input("委譲期限").value).toBe(localDate(1900000000));
+  expiry(root); root.button("委譲を置換").fire(); await settle();
+  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ replacesId: "narrower-basis", capabilities: [capability] }));
+});
+
+it("keeps delegation input on an unchanged basis but sends that exact basis when a race returns 409", async () => {
+  const client = api(); const next = fixture(); next.delegations[0]!.id = "race-winner";
+  next.delegations[0]!.scope = JSON.stringify({ capabilities: [capability] });
+  vi.mocked(client.read).mockResolvedValueOnce(fixture()).mockResolvedValueOnce(fixture()).mockResolvedValue(next);
+  vi.mocked(client.mutate).mockRejectedValueOnce(new ApiError(409));
+  const { root } = await screen(client); expiry(root);
+  const input = root.input("委譲期限"); root.button("再取得").fire(); await settle();
+  expect(root.input("委譲期限")).toBe(input); expect(input.value).toBe(localDate(2000000000));
+  const old = root.button("委譲を置換"); old.fire(); await settle();
+  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ replacesId: "delegation", capabilities: [capability, mandatory] }));
+  expect(root.text).toContain("競合"); expect(root.input("委譲期限")).not.toBe(input);
+  old.fire(); expect(client.mutate).toHaveBeenCalledTimes(1);
+  expiry(root); root.button("委譲を置換").fire(); await settle();
+  expect(vi.mocked(client.mutate).mock.calls[1]![0]).toMatchObject({ replacesId: "race-winner", capabilities: [capability] });
+});
+
+it.each(["policy", "delegation"])("invalidates a policy draft when its %s basis changes", async basis => {
+  const client = api(); const next = fixture();
+  if (basis === "policy") {
+    next.policies[1]!.id = "updated-draft"; next.policies[1]!.version = 3;
+    next.policies[1]!.content = policy([{ ...capability, effect: "RequireApproval" }]);
+  } else {
+    next.delegations[0]!.id = "updated-delegation";
+    next.delegations[0]!.scope = JSON.stringify({ capabilities: [capability] });
+  }
+  vi.mocked(client.read).mockResolvedValueOnce(fixture()).mockResolvedValue(next);
+  const { root, screen: app } = await screen(client); app.show("policy"); root.button("ポリシーを作成").fire();
+  expiry(root, "ポリシー期限"); const old = root.button("下書き保存");
+  root.button("再取得").fire(); await settle();
+  expect(root.text).toContain("競合"); expect(root.all("form")).toHaveLength(0);
+  old.fire(); expect(client.mutate).not.toHaveBeenCalled();
+  root.button("ポリシーを作成").fire();
+  expect(root.input("ポリシー期限").value).toBe("");
+  expect(root.all("label").filter(row => row.textContent === "効果")).toHaveLength(basis === "policy" ? 2 : 1);
+  if (basis === "policy") expect(root.input("効果").value).toBe("RequireApproval");
 });
 
 it.each([401, 403])("clears managed data and retained controls after mutation denial %i", async code => {

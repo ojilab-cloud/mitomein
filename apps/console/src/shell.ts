@@ -46,7 +46,7 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
   const items = new Map<ConsoleView, HTMLButtonElement>();
   for (const [view, label, icon] of [
     ["pending", "承認待ち", "○"], ["resolved", "判断の履歴", "◷"],
-    ["integrations", "外部連携", "◇"], ["delegation", "委譲権限", "⚿"], ["policy", "ポリシー", "≡"], ["cli-login", "CLI ログイン", "⌘"],
+    ["integrations", "外部連携", "◇"], ["delegation", "委譲権限", "↗"], ["policy", "ポリシー", "≡"], ["cli-login", "CLI ログイン", "⌘"],
   ] as const) {
     const item = button(document, "", () => {
       if (!authenticated) return;
@@ -69,7 +69,7 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
   const logout = button(document, "", () => { if (authenticated) actions.logout(); });
   logout.setAttribute("aria-label", "ログアウト");
   logout.title = "ログアウト";
-  const logoutIcon = element(document, "span", "⇥");
+  const logoutIcon = element(document, "span", "→");
   logoutIcon.className = "nav-icon";
   logoutIcon.setAttribute("aria-hidden", "true");
   const logoutText = element(document, "span", "ログアウト");

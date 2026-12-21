@@ -9,7 +9,7 @@
   },
   "scripts": {
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "check:release-builder": "node --test scripts/check-release-builder.test.mjs",
+    "check:release-builder": "node --test scripts/check-release-builder.test.mjs scripts/check-release.test.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/console/tsconfig.json && tsc -p apps/broker/tsconfig.json && pnpm --filter './packages/*' run typecheck",
     "test": "vitest run",
     "test:scoped-proof": "node --test scripts/check-github-scoped-proof.test.mjs scripts/check-github-scoped-live.test.mjs",

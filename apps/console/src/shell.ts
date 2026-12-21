@@ -1,8 +1,8 @@
 import { append, button, element } from "./requests/view.js";
 
-export type ConsoleView = "pending" | "resolved" | "integrations" | "cli-login";
+export type ConsoleView = "pending" | "resolved" | "integrations" | "cli-login" | "authority";
 export interface ConsoleNavigation {
-  show(view: ConsoleView, actions: { pending(): void; resolved(): void; integrations(): void; logout(): void }): void;
+  show(view: ConsoleView, actions: { pending(): void; resolved(): void; integrations(): void; authority?: () => void; logout(): void }): void;
   hide(): void;
 }
 
@@ -42,13 +42,15 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
   const items = new Map<ConsoleView, HTMLButtonElement>();
   for (const [view, label, icon] of [
     ["pending", "承認待ち", "○"], ["resolved", "判断の履歴", "◷"],
-    ["integrations", "外部連携", "◇"], ["cli-login", "CLI ログイン", "⌘"],
+    ["integrations", "外部連携", "◇"], ["authority", "権限", "⚿"], ["cli-login", "CLI ログイン", "⌘"],
   ] as const) {
     const item = button(document, "", () => {
-      if (view !== "cli-login") actions[view]();
+      if (!authenticated) return;
+      if (view !== "cli-login") actions[view]?.();
       if (mobile?.matches) { close(); content.focus(); }
     });
     item.setAttribute("aria-label", label);
+    item.hidden = view === "authority" || view === "cli-login";
     item.title = label;
     const symbol = element(document, "span", icon);
     symbol.className = "nav-icon";
@@ -59,7 +61,7 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
     items.set(view, item);
     append(nav, item);
   }
-  const logout = button(document, "", () => actions.logout());
+  const logout = button(document, "", () => { if (authenticated) actions.logout(); });
   logout.setAttribute("aria-label", "ログアウト");
   logout.title = "ログアウト";
   const logoutIcon = element(document, "span", "⇥");
@@ -97,7 +99,7 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
       actions = handlers;
       for (const [key, item] of items) {
         item.setAttribute("aria-current", key === view ? "page" : "false");
-        item.hidden = key === "cli-login" && view !== "cli-login";
+        item.hidden = (key === "cli-login" && view !== "cli-login") || (key === "authority" && handlers.authority === undefined);
       }
       setExpanded(expanded);
     },

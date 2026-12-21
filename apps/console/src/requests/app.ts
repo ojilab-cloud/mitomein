@@ -1,15 +1,21 @@
 import type { ConsoleNavigation, ConsoleView } from "../shell.js";
+import { mountAuthority, createGithubAuthorityProvider, type AuthorityApi, type AuthorityScreen } from "../authority/index.js";
 import { createGithubApi, type GithubApi } from "../github/api.js";
 import { renderGithubIdentity, renderGithubInstallations } from "../github/view.js";
 import { ApiError, type ConsoleApi } from "./api.js";
 import { normalizeConfirmationCode, parseLocator, stateLabels, type CliLoginDecision } from "./model.js";
 import { append, button, element, renderCliLogin, renderDetail } from "./view.js";
 
-export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { githubApi?: GithubApi; navigate?: (url: string) => void; navigation?: ConsoleNavigation } = {}): { start(): Promise<void> } {
+export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { githubApi?: GithubApi; authorityApi?: AuthorityApi; navigate?: (url: string) => void; navigation?: ConsoleNavigation } = {}): { start(): Promise<void> } {
   const document = root.ownerDocument;
   const githubApi = options.githubApi ?? createGithubApi();
   const navigate = options.navigate ?? ((url: string) => document.defaultView?.location.assign(url));
   let generation = 0;
+  let sessionGeneration = 0;
+  let administrator = false;
+  let authorityScreen: AuthorityScreen | undefined;
+  let fallbackNavigation: HTMLElement | undefined;
+  let fallbackGeneration = -1;
   let view: ConsoleView = "pending";
   let locator: string | null = null;
   const returnKey = "mitomein.console.return-fragment";
@@ -23,6 +29,8 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     } catch { return null; } // Storage may be disabled; never store content or decisions elsewhere.
   }
   function clear(message: string): number {
+    authorityScreen?.stop();
+    authorityScreen = undefined;
     generation++;
     const status = element(document, "p", message);
     status.setAttribute("role", "status");
@@ -30,6 +38,8 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     return generation;
   }
   function login(): void {
+    sessionGeneration++;
+    administrator = false;
     options.navigation?.hide();
     storage("save");
     locator = null;
@@ -44,14 +54,56 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     append(root, button(document, "最新の一覧を取得", () => void start()));
   }
   function navigation(): void {
-    if (options.navigation) {
-      options.navigation.show(view, { pending: () => void list("pending"), resolved: () => void list("resolved"), integrations: () => void github(), logout: () => void logout() });
-      return;
+    const token = generation;
+    const session = sessionGeneration;
+    const current = (action: () => void): (() => void) => () => {
+      if (session === sessionGeneration && (options.navigation !== undefined || token === generation)) action();
+    };
+    const handlers = {
+      pending: current(() => void list("pending")), resolved: current(() => void list("resolved")),
+      integrations: current(() => void github()), logout: current(() => void logout()),
+      ...(administrator ? { authority: current(() => void authority()) } : {}),
+    };
+    if (options.navigation) { options.navigation.show(view, handlers); return; }
+    if (fallbackNavigation === undefined || fallbackGeneration !== generation) {
+      fallbackNavigation = element(document, "nav"); fallbackNavigation.setAttribute("aria-label", "Console の表示");
+      fallbackGeneration = generation; append(root, fallbackNavigation);
     }
-    const nav = element(document, "nav");
-    nav.setAttribute("aria-label", "Console の表示");
-    append(nav, button(document, "承認待ち", () => void list("pending")), button(document, "判断の履歴", () => void list("resolved")), button(document, "外部連携", () => void github()), button(document, "ログアウト", () => void logout()));
-    append(root, nav);
+    fallbackNavigation.replaceChildren();
+    append(fallbackNavigation, button(document, "承認待ち", handlers.pending), button(document, "判断の履歴", handlers.resolved), button(document, "外部連携", handlers.integrations));
+    if (handlers.authority !== undefined) append(fallbackNavigation, button(document, "権限", handlers.authority));
+    append(fallbackNavigation, button(document, "ログアウト", handlers.logout));
+  }
+  async function probeAdministrator(session: number): Promise<void> {
+    if (options.authorityApi === undefined) return;
+    try {
+      await options.authorityApi.read();
+      if (session !== sessionGeneration) return;
+      administrator = true;
+      navigation();
+    } catch (error) {
+      if (session !== sessionGeneration) return;
+      administrator = false;
+      if (error instanceof ApiError && error.status === 401) login();
+      // An absent, unavailable or forbidden administration API must not replace the selected feature.
+    }
+  }
+  async function authority(): Promise<void> {
+    if (!administrator || options.authorityApi === undefined) return;
+    view = "authority"; locator = null;
+    const token = clear(""); navigation();
+    const outlet = element(document, "div"); outlet.className = "authority-screen"; append(root, outlet);
+    const screen = mountAuthority(outlet, options.authorityApi, {
+      providers: [createGithubAuthorityProvider(githubApi)],
+      onLoggedOut: login,
+      onAccessChange(allowed) {
+        if (token !== generation) return;
+        administrator = allowed; navigation();
+      },
+    });
+    authorityScreen = screen;
+    const allowed = await screen.start();
+    if (token === generation && !allowed && !administrator) await list("pending");
   }
   async function list(state: "pending" | "resolved", cursor?: string): Promise<void> {
     view = state;
@@ -240,6 +292,9 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     } catch (error) { if (token === generation) githubFailure(error); }
   }
   async function logout(): Promise<void> {
+    sessionGeneration++;
+    administrator = false;
+    options.navigation?.hide();
     locator = null;
     storage("take");
     const token = clear("ログアウト中…");
@@ -247,6 +302,9 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     catch (error) { if (token === generation) failure(error); }
   }
   async function start(): Promise<void> {
+    const session = ++sessionGeneration;
+    administrator = false;
+    options.navigation?.hide();
     const fragment = document.defaultView?.location.hash ?? "";
     locator = parseLocator(fragment) ? fragment : null;
     if (locator !== null) {
@@ -260,6 +318,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
       const authenticated = await api.session();
       if (token !== generation) return;
       if (!authenticated) { login(); return; }
+      void probeAdministrator(session);
       // Treat the fragment only as a locator, never as displayed or approved content.
       const saved = storage("take");
       locator ??= saved !== null && parseLocator(saved) ? saved : null;

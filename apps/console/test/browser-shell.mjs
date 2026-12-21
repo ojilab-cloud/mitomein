@@ -79,9 +79,38 @@ try {
     window.expired = false;
     window.linked = true;
     window.bound = true;
+    window.adminStatus = Number(location.hash.split('admin-status=')[1]) || 200;
+    const humanId = 'h'.repeat(43);
+    const capability = { resource: 'github:repository:123', operation: 'github:contents:read' };
+    const mandatory = { resource: 'github:repository:123', operation: 'github:workflows:write' };
+    const policy = effect => JSON.stringify({ delegator: humanId, principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 1700000000, maxGrantDuration: 600, rules: [{ ...capability, effect }] });
+    window.authorityState = { administratorId: 'a'.repeat(43), now: 1797854400,
+      humans: [{ id: humanId, issuer: 'https://op.test', subject: 'administrator-subject-with-a-long-name' }],
+      administrators: [], actions: [],
+      delegations: [{ id: 'd'.repeat(43), humanId, version: 1, scope: JSON.stringify({ capabilities: [capability, mandatory] }), authorityReference: 'bootstrap:record', expiresAt: 4102444800, revokedAt: null }],
+      policies: [{ id: 'approved', policyId: 'human:' + humanId, version: 1, content: policy('Permit'), expiresAt: 4102444800, revokedAt: null },
+        { id: 'draft', policyId: 'human:' + humanId, version: 2, content: policy('Deny'), expiresAt: 4102444800, revokedAt: null }],
+      approvals: [{ id: 'approval', policyVersionId: 'approved', humanId, authorityReference: 'administrator:former', approvedAt: 1700000000, expiresAt: 4102444800, revokedAt: null }] };
     window.fetch = async (path, init = {}) => {
       window.calls.push([String(path), init.method ?? 'GET']);
       if (window.expired) return new Response(null, { status: 401 });
+      if (path.endsWith('/admin')) return window.adminStatus === 200 ? Response.json(window.authorityState) : new Response(null, { status: window.adminStatus });
+      if (path.endsWith('/admin/actions')) {
+        const body = JSON.parse(init.body);
+        const action = { id: body.id, kind: body.kind, actorHumanId: humanId, actorAdministratorId: 'a'.repeat(43), actorSessionId: 's'.repeat(43), targetHumanId: body.targetHumanId, targetId: body.targetId, replacesId: body.replacesId ?? null, payload: JSON.stringify(body.policy ?? { capabilities: body.capabilities ?? [] }), expiresAt: body.expiresAt ?? null, occurredAt: window.authorityState.now };
+        window.authorityState.actions.unshift(action);
+        if (body.kind === 'policy_approve') {
+          window.authorityState.policies.find(row => row.id === body.replacesId).revokedAt = window.authorityState.now;
+          window.authorityState.approvals.push({ id: body.id, policyVersionId: body.targetId, humanId, authorityReference: 'administrator:current', approvedAt: window.authorityState.now, expiresAt: body.expiresAt, revokedAt: null });
+        }
+        if (body.kind === 'delegation_set') {
+          const previous = window.authorityState.delegations.find(row => row.id === body.replacesId);
+          if (previous) previous.revokedAt = window.authorityState.now;
+          window.authorityState.delegations.push({ id: body.targetId, humanId, version: 2, scope: JSON.stringify({ capabilities: body.capabilities }), authorityReference: 'administrator:current', expiresAt: body.expiresAt, revokedAt: null });
+        }
+        window.lastMutation = body;
+        return Response.json({ action }, { status: 201 });
+      }
       if (path.endsWith('/session')) return Response.json({ authenticated: true });
       if (path.includes('/cli-logins/')) return Response.json({ label: 'ssh-build-host', initiatorIp: '192.0.2.1', initiatorCountry: 'JP', createdAt: 1797854400, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 });
       if (path.endsWith('/github/unlink')) { window.linked = false; return Response.json({ expectedUserId: 123, linked: null }); }
@@ -123,7 +152,22 @@ try {
     }
     await evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('blur')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
     assert.equal(await evaluate("document.querySelector('article') === window.approval && document.querySelector('input').value === 'ABCD-1234'"), true);
-    assert.equal(await evaluate("window.calls.length"), 2);
+    assert.equal(await evaluate("window.calls.length"), 3);
+    if (mobile) await click("ナビゲーションを開く");
+    await click("権限");
+    await wait("document.querySelector('main h1')?.textContent === '権限'");
+    await evaluate("[...document.querySelectorAll('main button')].find(b => b.textContent.startsWith('administrator-subject')).click()");
+    await wait("document.querySelector('.authority-screen input')");
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    assert.equal(await evaluate("[...document.querySelectorAll('label')].filter(l => l.firstChild?.textContent === '効果')[1].querySelector('select').querySelectorAll('option[value=Permit]').length"), 0);
+    await screenshot(`authority-${width}`);
+    await click("Policy v2 を承認");
+    await wait("window.lastMutation?.kind === 'policy_approve' && document.querySelector('main').textContent.includes('保存済み')");
+    assert.equal(await evaluate("window.lastMutation.replacesId"), "approved");
+    await click("委譲を置換");
+    await wait("window.lastMutation?.kind === 'delegation_set' && document.querySelector('main').textContent.includes('保存済み')");
+    assert.match(await evaluate("window.lastMutation.id"), /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     if (mobile) await click("ナビゲーションを開く");
     await click("外部連携");
     await wait("document.querySelector('main').textContent.includes('octocat')");
@@ -136,7 +180,7 @@ try {
     await wait("!document.querySelector('main').textContent.includes('example-org')");
     await evaluate("document.querySelector('main article button:last-child').click()");
     await wait("document.querySelector('main').textContent.includes('未連携')");
-    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 2);
+    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 4);
     if (mobile) await click("ナビゲーションを開く");
     await click("判断の履歴");
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
@@ -147,6 +191,17 @@ try {
     assert.equal(await evaluate("document.querySelector('nav').hidden"), true);
     assert.equal(await evaluate("document.querySelector('main').getBoundingClientRect().width > 250"), true);
     results.push({ width, height, status: "passed" });
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  for (const status of [403, 404, 503]) {
+    await send("Page.navigate", { url: "about:blank" });
+    await send("Page.navigate", { url: `${origin}#admin-status=${status}` });
+    await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請' && window.calls.some(([path]) => path.endsWith('/admin'))");
+    assert.equal(await evaluate("document.querySelector('nav button[aria-label=権限]').hidden"), true);
+    await click("ナビゲーションを開く"); await click("外部連携");
+    await wait("document.querySelector('main').textContent.includes('octocat')");
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    results.push({ administratorStatus: status, width: 390, status: "passed" });
   }
   await writeFile(resolve(output, "results.json"), JSON.stringify({ browser: await send("Browser.getVersion"), results }, null, 2));
   console.log(JSON.stringify(results));

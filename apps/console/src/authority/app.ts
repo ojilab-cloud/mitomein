@@ -104,7 +104,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     function paint(): void {
       list.replaceChildren();
       for (const row of values) {
-        const line = node(document, "div");
+        const line = node(document, "div"); line.className = "authority-capability";
         append(line, node(document, "span", `${row.resource} · ${row.operation}`));
         if (rules) {
           const permit = providers.some(provider => provider.allowsPermit(row) === true);
@@ -203,7 +203,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
       const token = generation;
       append(root, button(document, "再取得", () => { if (token === generation && !busy) void start(); })); return;
     }
-    append(root, node(document, "h2", "権限"));
+    append(root, node(document, "h1", "権限"));
     const controls = node(document, "fieldset"); controls.disabled = busy || pending !== undefined; append(root, controls);
     const token = viewVersion;
     append(controls, button(document, "再取得", () => { if (token === viewVersion && !busy && pending === undefined) void start(); }));

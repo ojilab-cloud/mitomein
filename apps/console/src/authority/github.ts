@@ -25,7 +25,7 @@ export function createGithubAuthorityProvider(api: Pick<GithubApi, "installation
       return preapproved.has(permission);
     },
     editor(document, add) {
-      const section = node(document, "section");
+      const section = node(document, "section"); section.className = "authority-provider";
       append(section, node(document, "h3", "GitHub"));
       const orgLabel = node(document, "label", "組織");
       const org = node(document, "select"); org.required = true;

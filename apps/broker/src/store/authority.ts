@@ -78,6 +78,13 @@ export class AuthorityStore {
     return results[0] ?? null;
   }
 
+  async policy(id: string): Promise<AuthorityPolicy | null> {
+    const { results } = await this.db.prepare(`SELECT id, policy_id AS policyId, version, content,
+      expires_at AS expiresAt, revoked_at AS revokedAt FROM policy_versions WHERE id = ?`)
+      .bind(id).all<AuthorityPolicy>();
+    return results[0] ?? null;
+  }
+
   /** Duplicate IDs throw; callers may read the immutable action for exact replay comparison.
    * Do not use INSERT OR IGNORE: a failed mutation must never look like a successful replay.
    */

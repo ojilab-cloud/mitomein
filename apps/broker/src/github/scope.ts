@@ -20,6 +20,11 @@ const permissionPolicy = {
   organization_self_hosted_runners: ["organization", "mandatory"],
 } as const;
 
+/** Resource kind uses the same table as issuance preparation. */
+export function permissionResourceKind(name: string): 'repository' | 'organization' | undefined {
+  return Object.hasOwn(permissionPolicy, name) ? permissionPolicy[name as Permission][0] : undefined;
+}
+
 export const maxGithubRepositories = 10;
 
 type Permission = keyof typeof permissionPolicy;

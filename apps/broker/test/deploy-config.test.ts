@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindings, triggers } from 'cf/config';
 import deploymentConfig from '../cloudflare.config.js';
+import { createBroker } from '../src/app.js';
+import { productionDependencies, type ProductionEnvironment } from '../src/config/env.js';
 
 const consoleVariables = [
   'PUBLIC_ORIGIN', 'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_HOSTED_DOMAIN',
@@ -28,6 +30,22 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('deployment modes', () => {
+  it.each(['console-login', 'cli-pairing', 'github-link', 'github-org', 'github-issuance'])(
+    '%s exposes the Cookie-only administrator routes using its existing Console bindings', async mode => {
+      const environment = config(mode).worker.env!;
+      for (const name of ['DB', ...consoleVariables, 'OIDC_CLIENT_SECRET_STORE']) expect(environment).toHaveProperty(name);
+      // The shared entry point registers these routes in every Console-enabled mode;
+      // no CLI, GitHub, bootstrap Human or administrator environment value is needed.
+      const env: ProductionEnvironment = { DB: { prepare() { throw new Error('No Cookie must not read storage'); } },
+        PUBLIC_ORIGIN: 'https://broker.test', OIDC_ISSUER: 'https://issuer.test', OIDC_CLIENT_ID: 'client',
+        OIDC_CLIENT_SECRET: 'synthetic', OIDC_HOSTED_DOMAIN: 'example.test', OIDC_ALGORITHMS: 'RS256',
+        CONSOLE_SESSION_LIFETIME_SECONDS: '600', CONSOLE_LOGIN_LIFETIME_SECONDS: '300' };
+      const broker = createBroker(productionDependencies(env));
+      expect((await broker.fetch(new Request('https://broker.test/v1/console/admin'))).status).toBe(401);
+      expect((await broker.fetch(new Request('https://broker.test/v1/console/admin/actions', { method: 'POST',
+        headers: { Origin: 'https://broker.test', 'Content-Type': 'application/json' }, body: '{}' }))).status).toBe(401);
+    });
+
   it.each([
     ['console-login', consoleVariables, ['OIDC_CLIENT_SECRET']],
     ['cli-pairing', [...consoleVariables, ...cliVariables], ['OIDC_CLIENT_SECRET']],

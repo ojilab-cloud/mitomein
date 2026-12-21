@@ -26,7 +26,8 @@ const configured: ProductionEnvironment = {
 const signed = [['GET', '/v1/session'], ['POST', '/v1/session/logout'], ['POST', '/v1/requests'], ['GET', `/v1/requests/${id}`],
   ['POST', `/v1/requests/${id}/cancel`], ['GET', `/v1/grants/${id}`],
   ['POST', `/v1/grants/${id}/credentials`], ['POST', `/v1/issuances/${id}/revocation`]] as const;
-const consoleRoutes = [['GET', '/v1/console/login'], ['GET', '/v1/console/callback'],
+const consoleRoutes = [['GET', '/v1/console/admin'], ['POST', '/v1/console/admin/actions'],
+  ['GET', '/v1/console/login'], ['GET', '/v1/console/callback'],
   ['GET', '/v1/console/session'], ['POST', '/v1/console/logout'],
   ['GET', '/v1/console/requests?state=pending'], ['GET', `/v1/console/requests/${id}`],
   ['POST', `/v1/console/requests/${id}/decision`]] as const;
@@ -54,10 +55,10 @@ describe('Composed production boundary', () => {
   it('requires signatures only on signed routes and preserves cookie and Origin guards', async () => {
     const broker = createBroker(productionDependencies(configured));
     for (const [method, path] of signed) expect((await broker.fetch(request(method, path))).status).toBe(401);
-    for (const path of ['/v1/console/session', '/v1/console/requests?state=pending', `/v1/console/requests/${id}`]) {
+    for (const path of ['/v1/console/admin', '/v1/console/session', '/v1/console/requests?state=pending', `/v1/console/requests/${id}`]) {
       expect((await broker.fetch(request('GET', path))).status).toBe(401);
     }
-    for (const path of ['/v1/console/logout', `/v1/console/requests/${id}/decision`]) {
+    for (const path of ['/v1/console/admin/actions', '/v1/console/logout', `/v1/console/requests/${id}/decision`]) {
       expect((await broker.fetch(request('POST', path, { Origin: origin, 'Content-Type': 'application/json' }))).status).toBe(401);
       for (const headers of [undefined, { Origin: 'https://attacker.test' }]) {
         expect((await broker.fetch(request('POST', path, headers))).status).toBe(403);

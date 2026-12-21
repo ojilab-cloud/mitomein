@@ -1,15 +1,13 @@
-import type { Capability, DelegationAuthority, Evidence, PolicyVersion, Session } from '../domain/policy.js';
+import type { DelegationAuthority, Evidence, PolicyVersion, Session } from '../domain/policy.js';
+import { isCapability as capability, parsePolicyContent } from '../domain/policy-content.js';
 import { exactKeys, isObject } from '../domain/request-content.js';
 import type { StoreDatabase } from './index.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const unavailable = (reason: string): Evidence<never> => ({ status: 'unavailable', reason });
-const integer = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n);
 function parseJson(value: string): unknown {
   try { return JSON.parse(value); } catch { return null; }
 }
-const capability = (c: unknown): c is Capability => isObject(c)
-  && typeof c.resource === 'string' && c.resource.length > 0 && typeof c.operation === 'string' && c.operation.length > 0;
 
 export interface PolicySnapshot {
   session: Evidence<Session>;
@@ -74,15 +72,9 @@ export class RequestSnapshotStore {
       for (const row of rows) {
         if (ids.has(row.policy_id)) return { session, authority, policies: unavailable('ambiguous-policy') };
         ids.add(row.policy_id);
-        const p = parseJson(row.content);
+        const p = parsePolicyContent(parseJson(row.content));
         // Never translate a legacy fixed recipient list into a broader principal set.
-        if (!isObject(p) || !exactKeys(p, ['delegator', 'principalSet', 'validFrom', 'maxGrantDuration', 'rules'])
-          || typeof p.delegator !== 'string' || !isObject(p.principalSet)
-          || !exactKeys(p.principalSet, ['kind']) || p.principalSet.kind !== 'delegator-cli-workloads'
-          || !integer(p.validFrom) || !integer(p.maxGrantDuration) || p.maxGrantDuration <= 0
-          || !Array.isArray(p.rules) || !p.rules.every(r => capability(r)
-            && isObject(r) && exactKeys(r, ['resource', 'operation', 'effect'])
-            && ['Permit', 'Deny', 'RequireApproval'].includes(String(r.effect)))) {
+        if (!p) {
           return { session, authority, policies: unavailable('invalid-policy') };
         }
         policies.push({ id: row.id, version: String(row.version), approvalId: row.approval_id, active: true,

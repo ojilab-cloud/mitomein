@@ -1,4 +1,5 @@
 import type { GithubUserConfig } from './config/github-user.js';
+import { createConsoleAdminHandlers } from './http/console-admin.js';
 import { createConsoleGithubBindingHandlers } from './http/console-github-bindings.js';
 import { GithubBindingStore } from './store/github-bindings.js';
 import { createConsoleGithubHandlers } from './http/console-github.js';
@@ -89,7 +90,11 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.githubAppSlug ? { slug: dependencies.githubAppSlug } : {}),
     store: new GithubBindingStore(dependencies.database), identities: new GithubIdentityStore(dependencies.database),
     humans: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
+  const consoleAdmin = dependencies.database ? createConsoleAdminHandlers({ database: dependencies.database,
+    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/admin', auth: 'cookie', handle: request => consoleAdmin?.state(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/admin/actions', auth: 'cookie', handle: request => consoleAdmin?.action(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github/installations', auth: 'cookie', handle: request => consoleBindings?.installations(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/github/bindings', auth: 'cookie', handle: request => consoleBindings?.bind(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/github/bindings/unbind', auth: 'cookie', handle: request => consoleBindings?.unbind(request) ?? problem(503) },

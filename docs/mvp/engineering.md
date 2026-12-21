@@ -7,7 +7,7 @@
 | 場所 | 確認できる動作 |
 | --- | --- |
 | [Broker](../../apps/broker/) | GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請作成・取得・取り消し、Grant 照会・Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503。未定義のパスは 404、メソッド違いは 405 を認証前に返す |
-| [Console](../../apps/console/) | Vanilla TypeScript で同じオリジンの Broker に接続し、本人の申請一覧・詳細・承認・拒否・判断履歴を表示する。通信失敗後に再試行できる |
+| [Console](../../apps/console/README.md) | 折りたたみ式サイドバーから、本人の申請一覧・詳細・承認・拒否・判断履歴と外部連携を選ぶ。Vanilla TypeScript で同じオリジンの Broker に接続し、通信失敗後に再試行できる。ローカルのブラウザ検査手順はリンク先に記載する |
 | [CLI](cli.md) | 公開コマンドはヘルプ・バージョン、1 起動 1 セッションの `mitomein run`、名前付きセッションの [`mitomein login`・`run --session`・`logout`](cli-session.md)（明示的トラストアンカーの HTTPS Transport 使用）を提供する。実バイナリのローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスで確認済み。本番接続、セッション有効期間、同一 UID 共有の判断は未完了 |
 
 Broker の[保存層](../design/storage.md)には D1 用マイグレーションと原子操作があります。`pnpm exec vitest run apps/broker/test/store.test.ts` で、同じ SQL を node:sqlite 上で検査できます。本番入口は `DB` バインディングを読む実装ですが、D1 の作成・設定・マイグレーション適用は行っていません。

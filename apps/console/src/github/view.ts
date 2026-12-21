@@ -30,7 +30,9 @@ export function renderGithubInstallations(document: Document, data: GithubInstal
       for (const [label, value] of [["組織 ID", String(row.accountId)], ["Installation ID", String(row.installationId)]]) {
         append(details, element(document, "dt", label), element(document, "dd", value));
       }
-      append(item, details);
+      const identifiers = element(document, "details");
+      append(identifiers, element(document, "summary", "識別情報"), details);
+      append(item, identifiers);
       if (row.suspended) append(item, element(document, "p", "停止"));
       if (row.removed) append(item, element(document, "p", "削除済み"));
       if (row.binding !== null) {
@@ -49,12 +51,14 @@ export function renderGithubInstallations(document: Document, data: GithubInstal
 
 export function renderGithubIdentity(document: Document, identity: GithubIdentity): HTMLElement {
   const article = element(document, "article");
-  append(article, element(document, "h2", "GitHub"), element(document, "p", identity.linked === null ? "未連携" : "連携済み"));
+  append(article, element(document, "h1", "GitHub"), element(document, "p", identity.linked === null ? "未連携" : "連携済み"));
   if (identity.linked === null) return article;
   const list = element(document, "dl");
-  const rows: [string, string][] = [["login", identity.linked.login], ["id", String(identity.linked.userId)],
+  const rows: [string, string][] = [["アカウント", identity.linked.login],
     ["連携日時", new Date(identity.linked.linkedAt * 1000).toLocaleString("ja-JP", { timeZone: "UTC" }) + " UTC"]];
   for (const [label, value] of rows) append(list, element(document, "dt", label), element(document, "dd", value));
-  append(article, list);
+  const identifiers = element(document, "details");
+  append(identifiers, element(document, "summary", "識別情報"), element(document, "p", `GitHub ID: ${identity.linked.userId}`));
+  append(article, list, identifiers);
   return article;
 }

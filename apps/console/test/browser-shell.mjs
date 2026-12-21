@@ -1,0 +1,158 @@
+// Optional real-Chrome check with synthetic API responses; no Broker or external services.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+
+const output = resolve("target/console-shell-browser");
+await mkdir(output, { recursive: true });
+const profile = await mkdtemp(resolve(output, "chrome-"));
+const dist = resolve("apps/console/dist");
+const html = await readFile(resolve(dist, "index.html"), "utf8");
+const jsPath = /src="([^"]+\.js)"/.exec(html)[1];
+const cssPath = /href="([^"]+\.css)"/.exec(html)[1];
+const seal = `data:image/svg+xml;base64,${(await readFile(resolve(dist, "seal.svg"))).toString("base64")}`;
+const js = (await readFile(resolve(dist, `.${jsPath}`), "utf8")).replaceAll('/seal.svg', seal);
+const css = await readFile(resolve(dist, `.${cssPath}`), "utf8");
+const offlineHtml = html.replace(/<script[^>]+src="[^"]+\.js"[^>]*><\/script>/, () => `<script type="module">${js}</script>`)
+  .replace(/<link[^>]+href="[^"]+\.css"[^>]*>/, () => `<style>${css}</style>`)
+  .replace(/<link[^>]+(?:manifest|icon)[^>]*>/g, "");
+const origin = `data:text/html;base64,${Buffer.from(offlineHtml).toString("base64")}`;
+const chrome = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--no-sandbox",  "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+const exited = once(chrome, "exit");
+let socket;
+try {
+  const endpoint = await new Promise((done, fail) => {
+    const timer = setTimeout(() => fail(new Error("Chrome startup timeout")), 15000);
+    let log = "";
+    chrome.stderr.on("data", chunk => {
+      log += chunk;
+      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(log);
+      if (match) { clearTimeout(timer); done(match[1]); }
+    });
+    chrome.once("error", fail);
+  });
+  const browserPort = new URL(endpoint).port;
+  const target = await fetch(`http://127.0.0.1:${browserPort}/json/new?about:blank`, { method: "PUT" }).then(r => r.json());
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await once(socket, "open");
+  let sequence = 0;
+  const pending = new Map();
+  socket.addEventListener("message", event => {
+    const message = JSON.parse(event.data);
+    if (message.id) {
+      const completion = pending.get(message.id);
+      pending.delete(message.id);
+      clearTimeout(completion.timer);
+      if (message.error) completion.reject(message.error); else completion.resolve(message.result);
+    }
+  });
+  function send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => reject(new Error(`CDP timeout: ${method}`)), 10000);
+      pending.set(id, { resolve, reject, timer });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function evaluate(expression) {
+    const response = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails));
+    return response.result.value;
+  }
+  async function wait(expression) {
+    await evaluate(`new Promise((resolve, reject) => { const end = Date.now() + 5000; function check() { if (${expression}) resolve(); else if (Date.now() > end) reject(new Error('UI timeout')); else requestAnimationFrame(check); } check(); })`);
+  }
+  async function click(label) {
+    await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === ${JSON.stringify(label)} || b.textContent === ${JSON.stringify(label)}); if (!button || !button.getClientRects().length) throw new Error('Missing visible button: ${label}'); button.focus(); button.click(); })()`);
+  }
+  async function screenshot(name) {
+    const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+    await writeFile(resolve(output, `${name}.png`), Buffer.from(image.data, "base64"));
+  }
+  await send("Page.enable");
+  await send("Page.bringToFront");
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.calls = [];
+    window.expired = false;
+    window.linked = true;
+    window.bound = true;
+    window.fetch = async (path, init = {}) => {
+      window.calls.push([String(path), init.method ?? 'GET']);
+      if (window.expired) return new Response(null, { status: 401 });
+      if (path.endsWith('/session')) return Response.json({ authenticated: true });
+      if (path.includes('/cli-logins/')) return Response.json({ label: 'ssh-build-host', initiatorIp: '192.0.2.1', initiatorCountry: 'JP', createdAt: 1797854400, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 });
+      if (path.endsWith('/github/unlink')) { window.linked = false; return Response.json({ expectedUserId: 123, linked: null }); }
+      if (path.endsWith('/bindings/unbind')) { window.bound = false; return new Response(null, { status: 204 }); }
+      if (path.endsWith('/github')) return Response.json({ expectedUserId: 123, linked: window.linked ? { userId: 123, login: 'octocat', linkedAt: 1797854400 } : null });
+      if (path.endsWith('/github/installations')) return Response.json({ installUrl: 'https://github.com/apps/mitomein/installations/new', installations: [{ installationId: 77, accountId: 88, accountLogin: 'example-org', suspended: false, removed: false, binding: window.bound ? { id: 'b'.repeat(43), boundAt: 1797854400 } : null }] });
+      return Response.json({ requests: [], nextCursor: null });
+    };
+  ` });
+  const results = [];
+  for (const [width, height] of [[1365, 900], [390, 844], [320, 700]]) {
+    const mobile = width <= 640;
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await send("Page.navigate", { url: "about:blank" });
+    await send("Page.navigate", { url: `${origin}#cli-login=${"A".repeat(43)}` });
+    await wait("document.querySelector('input') && document.querySelector('header img').naturalWidth > 0");
+    assert.equal(await evaluate("document.querySelectorAll('h1').length"), 1);
+    assert.equal(await evaluate("document.querySelector('nav').hidden"), mobile);
+    assert.equal(await evaluate("window.calls.some(([path]) => path.includes('/requests'))"), false);
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await evaluate("document.querySelector('input').value = 'ABCD-1234'; window.approval = document.querySelector('article')");
+    await screenshot(`cli-${width}`);
+    await click(mobile ? "ナビゲーションを開く" : "サイドバーを折りたたむ");
+    assert.equal(await evaluate("document.querySelector('input').value"), "ABCD-1234");
+    if (mobile) {
+      assert.equal(await evaluate("document.querySelector('main').inert"), true);
+      await screenshot(`navigation-${width}`);
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+      assert.equal(await evaluate("document.activeElement.getAttribute('aria-controls')"), "console-navigation");
+      assert.equal(await evaluate("document.querySelector('nav').hidden"), true);
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r" });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      await wait("!document.querySelector('nav').hidden");
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+    } else {
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.nav-label')).display"), "none");
+      await screenshot(`navigation-${width}`);
+    }
+    await evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('blur')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
+    assert.equal(await evaluate("document.querySelector('article') === window.approval && document.querySelector('input').value === 'ABCD-1234'"), true);
+    assert.equal(await evaluate("window.calls.length"), 2);
+    if (mobile) await click("ナビゲーションを開く");
+    await click("外部連携");
+    await wait("document.querySelector('main').textContent.includes('octocat')");
+    assert.equal(await evaluate("document.querySelector('main').textContent.includes('CLI ログインの確認')"), false);
+    assert.equal(await evaluate("document.querySelector('nav [aria-current=page]').getAttribute('aria-label')"), "外部連携");
+    assert.equal(await evaluate("[...document.querySelectorAll('details')].every(d => !d.open)"), true);
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await screenshot(`integrations-${width}`);
+    await evaluate("[...document.querySelectorAll('article')].find(a => a.textContent.includes('example-org')).querySelector('li button').click()");
+    await wait("!document.querySelector('main').textContent.includes('example-org')");
+    await evaluate("document.querySelector('main article button:last-child').click()");
+    await wait("document.querySelector('main').textContent.includes('未連携')");
+    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 2);
+    if (mobile) await click("ナビゲーションを開く");
+    await click("判断の履歴");
+    await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
+    await evaluate("window.expired = true");
+    if (mobile) await click("ナビゲーションを開く");
+    await click("外部連携");
+    await wait("document.querySelector('main').textContent.includes('未ログイン')");
+    assert.equal(await evaluate("document.querySelector('nav').hidden"), true);
+    assert.equal(await evaluate("document.querySelector('main').getBoundingClientRect().width > 250"), true);
+    results.push({ width, height, status: "passed" });
+  }
+  await writeFile(resolve(output, "results.json"), JSON.stringify({ browser: await send("Browser.getVersion"), results }, null, 2));
+  console.log(JSON.stringify(results));
+} finally {
+  socket?.close();
+  chrome.kill();
+  await exited.catch(() => {});
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}

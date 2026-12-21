@@ -1,0 +1,151 @@
+name: Mitomein isolated builder
+
+on:
+  workflow_call:
+    outputs:
+      release-artifact-id:
+        description: Artifact containing release.tar.
+        value: ${{ jobs.attest.outputs.release-artifact-id }}
+      provenance-artifact-id:
+        description: Artifact containing release.tar.sigstore.json.
+        value: ${{ jobs.attest.outputs.provenance-artifact-id }}
+      release-digest:
+        description: SHA-256 computed by the isolated attestation job.
+        value: ${{ jobs.attest.outputs.release-digest }}
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Require the trusted caller
+        env:
+          CALLER_REPOSITORY: ${{ github.repository }}
+          CALLER_WORKFLOW: ${{ github.workflow_ref }}
+          CALLER_EVENT: ${{ github.event_name }}
+          CALLER_REF: ${{ github.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CALLER_REPOSITORY" = 'ojilab-cloud/mitomein'
+          test "$CALLER_WORKFLOW" = 'ojilab-cloud/mitomein/.github/workflows/release.yml@refs/heads/main'
+          test "$CALLER_EVENT" = 'push'
+          test "$CALLER_REF" = 'refs/heads/main'
+          test "$RUNNER_ENVIRONMENT" = 'github-hosted'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Build without signing permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/build-release.mjs
+      # Raw artifacts take their name from the filename. Include the attempt so
+      # re-running all jobs never overwrites a previous attempt's immutable ID.
+      - name: Prepare raw transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -- dist/release.tar "$RUNNER_TEMP/build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          path: ${{ runner.temp }}/build-${{ github.run_id }}-${{ github.run_attempt }}.tar
+          archive: false
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 1
+
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    outputs:
+      release-artifact-id: ${{ steps.release.outputs.artifact-id }}
+      provenance-artifact-id: ${{ steps.provenance.outputs.artifact-id }}
+      release-digest: ${{ steps.subject.outputs.digest }}
+    steps:
+      - name: Require the trusted caller and artifact ID
+        env:
+          CALLER_REPOSITORY: ${{ github.repository }}
+          CALLER_WORKFLOW: ${{ github.workflow_ref }}
+          CALLER_EVENT: ${{ github.event_name }}
+          CALLER_REF: ${{ github.ref }}
+          BUILD_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CALLER_REPOSITORY" = 'ojilab-cloud/mitomein'
+          test "$CALLER_WORKFLOW" = 'ojilab-cloud/mitomein/.github/workflows/release.yml@refs/heads/main'
+          test "$CALLER_EVENT" = 'push'
+          test "$CALLER_REF" = 'refs/heads/main'
+          test "$RUNNER_ENVIRONMENT" = 'github-hosted'
+          [[ "$BUILD_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          mkdir -- "$RUNNER_TEMP/incoming" "$RUNNER_TEMP/release"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/incoming
+          # Never decompress or interpret bytes supplied by the build job.
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Hash the opaque release bytes
+        id: subject
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' entries < <(find "$RUNNER_TEMP/incoming" -mindepth 1 -print0)
+          test "${#entries[@]}" -eq 1
+          test -f "${entries[0]}"
+          test ! -L "${entries[0]}"
+          size=$(stat -c '%s' -- "${entries[0]}")
+          test "$size" -gt 0
+          test "$size" -le 134217728
+          mv -- "${entries[0]}" "$RUNNER_TEMP/release/release.tar"
+          digest=$(sha256sum -- "$RUNNER_TEMP/release/release.tar")
+          digest=${digest%% *}
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-name: release.tar
+          subject-digest: sha256:${{ steps.subject.outputs.digest }}
+      - name: Name the provenance bundle
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -- "$BUNDLE_PATH" "$RUNNER_TEMP/release/release.tar.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: release
+        with:
+          name: mitomein-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/release.tar
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: provenance
+        with:
+          name: mitomein-provenance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/release.tar.sigstore.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 1

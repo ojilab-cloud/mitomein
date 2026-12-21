@@ -4,6 +4,7 @@ import { ApiError, createConsoleApi, type ConsoleApi } from "../src/requests/api
 import { mountConsole } from "../src/requests/app.js";
 import { createGithubApi } from "../src/github/api.js";
 import { renderDetail } from "../src/requests/view.js";
+import { mountShell } from "../src/shell.js";
 import { fixture } from "./fixtures.js";
 
 // Minimal DOM port: no HTML parser is available, so accidental markup sinks fail.
@@ -12,19 +13,25 @@ class Node {
   children: Node[] = [];
   textContent = "";
   value = "";
-  private listeners: Record<string, (() => void)[]> = {};
+  hidden = false;
+  focus = vi.fn();
+  private listeners: Record<string, ((event: { key?: string }) => void)[]> = {};
   constructor(readonly ownerDocument: Document, readonly tagName: string) {}
   appendChild(node: Node): Node { this.children.push(node); return node; }
   replaceChildren(...nodes: Node[]): void { this.children = nodes; }
   attributes: Record<string, string> = {};
   setAttribute(name: string, value: string): void { this.attributes[name] = value; }
-  addEventListener(name: string, listener: () => void): void { (this.listeners[name] ??= []).push(listener); }
-  click(): void { for (const listener of this.listeners.click ?? []) listener(); }
+  addEventListener(name: string, listener: (event: { key?: string }) => void): void { (this.listeners[name] ??= []).push(listener); }
+  emit(name: string, event: { key?: string } = {}): void { for (const listener of this.listeners[name] ?? []) listener(event); }
+  click(): void { this.emit("click"); }
+  walk(): Node[] { return [this, ...this.children.flatMap(child => child.walk())]; }
   get text(): string { return [this.textContent, ...this.children.map(child => child.text)].join("\n"); }
   find(text: string): Node {
-    if (this.tagName === "button" && this.textContent.includes(text)) return this;
-    for (const child of this.children) { try { return child.find(text); } catch { /* Search next child. */ } }
-    throw new Error(`Missing button: ${text}`);
+    const buttons = this.walk().filter(node => node.tagName === "button");
+    const found = buttons.find(node => node.textContent === text || node.attributes["aria-label"] === text)
+      ?? buttons.find(node => node.textContent.includes(text));
+    if (!found) throw new Error(`Missing button: ${text}`);
+    return found;
   }
 }
 function dom(hash = "", sessionStorage = new MapStorage()): { root: Node; document: Document } {
@@ -57,7 +64,7 @@ it.each([
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
   expect(transport).not.toHaveBeenCalled();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   expect(root.text).toContain(identity.linked === null ? "未連携" : "連携済み");
   expect(root.text).not.toContain("期待 ID");
   if (identity.linked === null) {
@@ -90,7 +97,7 @@ it("shows GitHub fetch failure without response details, and refetches without P
     .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }));
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   expect(root.text).toContain("取得失敗");
   expect(root.text).not.toContain("private");
   root.find("再取得").click(); await settle();
@@ -111,7 +118,7 @@ it("ignores retained GitHub buttons and late link responses after navigation", a
   const navigate = vi.fn();
   const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate });
   await app.start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   const link = root.find("連携");
   link.click(); await settle();
   await app.start();
@@ -125,7 +132,7 @@ it("discards GitHub identity on expired sessions", async () => {
   const { root } = dom();
   const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }));
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   expect(root.text).toContain("未ログイン");
   expect(() => root.find("連携")).toThrow();
 });
@@ -150,14 +157,14 @@ it.each([
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(state.linked ? githubLinkedIdentity : { expectedUserId: 123, linked: null }))
     .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...githubOrganization, suspended: state.suspended, removed: state.removed, binding: state.bound ? githubBinding : null }] }));
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   const article = organizationArticle(root);
   expect(article.text).toContain("組織を連携");
   expect(article.text.includes(githubOrganization.accountLogin)).toBe(state.bound);
   article.find("組織を連携").click();
   const expected = ["組織"];
   if (state.bound || state.canBind) {
-    expected.push(githubOrganization.accountLogin, "組織 ID", "88", "Installation ID", "77");
+    expected.push(githubOrganization.accountLogin, "識別情報", "組織 ID", "88", "Installation ID", "77");
     if (state.suspended) expected.push("停止");
     if (state.removed) expected.push("削除済み");
     if (state.bound) expected.push("連携済み", "解除");
@@ -176,7 +183,7 @@ it("uses the installation URL rather than Setup URL query parameters", async () 
     .mockResolvedValueOnce(Response.json({ installUrl, installations: [] }));
   const navigate = vi.fn();
   const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate });
-  await app.start(); root.find("GitHub").click(); await settle();
+  await app.start(); root.find("外部連携").click(); await settle();
   organizationArticle(root).find("組織を連携").click();
   const install = root.find("インストール");
   install.click(); install.click();
@@ -193,7 +200,7 @@ it.each(["bind", "unbind"] as const)("starts %s once and ignores late responses 
     .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
   const navigate = vi.fn();
   const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate });
-  await app.start(); root.find("GitHub").click(); await settle();
+  await app.start(); root.find("外部連携").click(); await settle();
   if (action === "bind") organizationArticle(root).find("組織を連携").click();
   const bind = organizationArticle(root).find(action === "bind" ? "連携" : "解除");
   bind.click(); bind.click(); await settle();
@@ -213,7 +220,7 @@ it("navigates to the binding authorization URL", async () => {
     .mockResolvedValueOnce(Response.json({ authorizeUrl }));
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   organizationArticle(root).find("組織を連携").click();
   organizationArticle(root).find("連携").click(); await settle();
   expect(navigate).toHaveBeenCalledExactlyOnceWith(authorizeUrl);
@@ -229,14 +236,14 @@ it("unbinds once without navigation, hides the organization after refresh and of
     .mockResolvedValueOnce(Response.json({ authorizeUrl: "https://github.com/login/oauth/authorize?state=rebind" }));
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   const unbind = organizationArticle(root).find("解除"); unbind.click(); unbind.click(); await settle();
   expect(transport).toHaveBeenNthCalledWith(3, "/v1/console/github/bindings/unbind", expect.objectContaining({ body: JSON.stringify({ bindingId: githubBinding.id }) }));
   expect(transport).toHaveBeenCalledTimes(5);
   expect(navigate).not.toHaveBeenCalled();
   expect(root.text).not.toContain(githubOrganization.accountLogin);
   unbind.click(); expect(transport).toHaveBeenCalledTimes(5);
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   expect(root.text).not.toContain(githubOrganization.accountLogin);
   organizationArticle(root).find("組織を連携").click();
   expect(root.text).toContain(githubOrganization.accountLogin);
@@ -250,7 +257,7 @@ it.each(["bind", "unbind"] as const)("discards organizations on %s conflicts wit
     .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...githubOrganization, binding: action === "unbind" ? githubBinding : null }] }))
     .mockResolvedValueOnce(new Response("private upstream detail", { status: 409 }));
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   if (action === "bind") organizationArticle(root).find("組織を連携").click();
   organizationArticle(root).find(action === "bind" ? "連携" : "解除").click(); await settle();
   expect(root.text).toContain("取得失敗");
@@ -269,7 +276,7 @@ it("unlinks identity once, refetches status and retains organization bindings wi
     .mockResolvedValueOnce(Response.json(unlinked)).mockResolvedValueOnce(Response.json(installations));
   const navigate = vi.fn();
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport), navigate }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   const identity = root.children.find(child => child.tagName === "article")!;
   expect(identity.children.filter(child => child.tagName === "p").map(child => child.text)).toEqual(["連携済み"]);
   const unlink = identity.find("解除");
@@ -284,7 +291,7 @@ it("unlinks identity once, refetches status and retains organization bindings wi
   expect(navigate).not.toHaveBeenCalled();
   unlink.click(); expect(transport).toHaveBeenCalledTimes(5);
   expect(root.children.find(child => child.tagName === "article")!.text.split("\n").filter(Boolean)).toEqual(["GitHub", "未連携", "連携"]);
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   expect(root.children.find(child => child.tagName === "article")!.text.split("\n").filter(Boolean)).toEqual(["GitHub", "未連携", "連携"]);
   expect(root.text).not.toContain("期待 ID");
   expect(root.text).not.toContain("octocat");
@@ -297,7 +304,7 @@ it("ignores late identity unlink responses and retained buttons after navigation
     .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }))
     .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
   const app = mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) });
-  await app.start(); root.find("GitHub").click(); await settle();
+  await app.start(); root.find("外部連携").click(); await settle();
   const unlink = root.find("解除"); unlink.click(); await settle();
   await app.start();
   resolve(Response.json({ expectedUserId: 123, linked: null })); await settle(); unlink.click();
@@ -311,7 +318,7 @@ it.each([401, 409, 503])("does not retry identity unlink after %s and clears sta
     .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }))
     .mockResolvedValueOnce(new Response("private detail", { status }));
   await mountConsole(root as unknown as HTMLElement, api(), { githubApi: createGithubApi(transport) }).start();
-  root.find("GitHub").click(); await settle();
+  root.find("外部連携").click(); await settle();
   const unlink = root.find("解除"); unlink.click(); await settle(); unlink.click();
   expect(transport).toHaveBeenCalledTimes(3);
   expect(root.text).toContain(status === 401 ? "未ログイン" : "取得失敗");
@@ -356,7 +363,8 @@ it.each(["#request=", "#request=short", `#request=${"A".repeat(42)}`, `#request=
   await mountConsole(root as unknown as HTMLElement, broker).start();
   expect(broker.list).toHaveBeenCalledExactlyOnceWith("pending");
   expect(broker.detail).not.toHaveBeenCalled();
-  expect(root.text).toContain("request-1");
+  expect(root.text).toContain("Workflow を更新する");
+  expect(root.text).not.toContain("request-1");
 });
 
 it("does not fetch a fragment target while unauthenticated or display a failed target", async () => {
@@ -380,7 +388,7 @@ it("refetches on 409, uses only the displayed hash and ignores double-clicks", a
   vi.mocked(broker.decide).mockResolvedValue("stale");
   const app = mountConsole(root as unknown as HTMLElement, broker);
   await app.start();
-  root.find("request-1").click(); await settle();
+  root.find("Workflow を更新する").click(); await settle();
   expect(root.text).not.toContain("この申請全体について判断します");
   expect(root.text).not.toContain("最新の申請を取得しました");
   expect(root.children.some(child => child.tagName === "p" && child.text === "")).toBe(false);
@@ -396,7 +404,7 @@ it("removes the old approval target after a lost response, without retrying on r
   const broker = api();
   vi.mocked(broker.decide).mockRejectedValue(new Error("lost"));
   await mountConsole(root as unknown as HTMLElement, broker).start();
-  root.find("request-1").click(); await settle();
+  root.find("Workflow を更新する").click(); await settle();
   const approve = root.find("この内容を承認");
   approve.click(); await settle();
   expect(root.text).toContain("最新の状態を確認できません");
@@ -410,14 +418,14 @@ it("ignores late responses and detached approval buttons after explicit logout",
   const { root } = dom();
   const broker = api();
   const app = mountConsole(root as unknown as HTMLElement, broker);
-  await app.start(); root.find("request-1").click(); await settle();
+  await app.start(); root.find("Workflow を更新する").click(); await settle();
   const approve = root.find("この内容を承認");
   root.find("ログアウト").click(); await settle(); approve.click();
   expect(broker.decide).not.toHaveBeenCalled();
   expect(root.text).not.toContain("human-1");
   let resolve!: (value: ReturnType<typeof fixture>) => void;
   vi.mocked(broker.detail).mockImplementation(() => new Promise(done => { resolve = done; }));
-  await app.start(); root.find("request-1").click();
+  await app.start(); root.find("Workflow を更新する").click();
   await app.start(); root.find("ログアウト").click(); await settle();
   resolve(fixture()); await settle();
   expect(root.text).not.toContain("human-1");
@@ -428,7 +436,7 @@ it("does not offer decisions for resolved or locally expired requests", async ()
     const { root } = dom();
     const broker = api(); vi.mocked(broker.detail).mockResolvedValue(request);
     await mountConsole(root as unknown as HTMLElement, broker).start();
-    root.find("request-1").click(); await settle();
+    root.find("Workflow を更新する").click(); await settle();
     expect(() => root.find("この内容を承認")).toThrow();
   }
 });
@@ -450,20 +458,20 @@ it("offers the next page without retaining old approval targets and can restart 
   const broker = api();
   vi.mocked(broker.list)
     .mockResolvedValueOnce({ requests: [fixture()], nextCursor: "next-cursor" })
-    .mockResolvedValueOnce({ requests: [{ ...fixture(), content: { ...fixture().content, requestId: "older-request" } }], nextCursor: null })
+    .mockResolvedValueOnce({ requests: [{ ...fixture(), content: { ...fixture().content, requestId: "older-request", intent: "古い申請の目的" } }], nextCursor: null })
     .mockResolvedValueOnce({ requests: [fixture()], nextCursor: null });
   await mountConsole(root as unknown as HTMLElement, broker).start();
   const oldNext = root.find("次のページ");
   oldNext.click(); await settle();
   expect(broker.list).toHaveBeenLastCalledWith("pending", "next-cursor");
-  expect(root.text).toContain("older-request");
-  expect(root.text).not.toContain("request-1");
+  expect(root.text).toContain("古い申請の目的");
+  expect(root.text).not.toContain("Workflow を更新する");
   expect(() => root.find("次のページ")).toThrow();
   oldNext.click();
   expect(broker.list).toHaveBeenCalledTimes(2);
   root.find("承認待ち").click(); await settle();
   expect(broker.list).toHaveBeenLastCalledWith("pending");
-  expect(root.text).toContain("request-1");
+  expect(root.text).toContain("Workflow を更新する");
 });
 
 it("reads the final result after a successful decision without resending it", async () => {
@@ -471,7 +479,7 @@ it("reads the final result after a successful decision without resending it", as
   const broker = api();
   vi.mocked(broker.detail).mockResolvedValueOnce(fixture()).mockResolvedValueOnce({ ...fixture(), state: "approved", resolvedAt: 123 });
   await mountConsole(root as unknown as HTMLElement, broker).start();
-  root.find("request-1").click(); await settle();
+  root.find("Workflow を更新する").click(); await settle();
   root.find("この内容を承認").click(); await settle();
   expect(root.text).toContain("承認済み");
   expect(broker.detail).toHaveBeenCalledTimes(2);
@@ -486,7 +494,7 @@ it("never displays malformed detail responses or their action buttons", async ()
     .mockResolvedValueOnce(Response.json({ requests: [fixture()], nextCursor: null }))
     .mockResolvedValueOnce(Response.json({ ...fixture(), contentHash: null }));
   await mountConsole(root as unknown as HTMLElement, createConsoleApi(transport)).start();
-  root.find("request-1").click(); await settle();
+  root.find("Workflow を更新する").click(); await settle();
   expect(root.text).not.toContain("human-1");
   expect(() => root.find("この内容を承認")).toThrow();
 });
@@ -502,7 +510,7 @@ it.each<{ state: unknown }>([
       .mockResolvedValueOnce(Response.json({ requests: [fixture()], nextCursor: null }))
       .mockResolvedValueOnce(Response.json({ ...fixture(), state, resolvedAt }));
     await mountConsole(root as unknown as HTMLElement, createConsoleApi(transport)).start();
-    root.find("request-1").click(); await settle();
+    root.find("Workflow を更新する").click(); await settle();
     expect(root.text).toContain("最新の状態を確認できません");
     expect(root.text).not.toContain("human-1");
     expect(root.children.some(child => child.tagName === "article")).toBe(false);
@@ -760,8 +768,8 @@ it.each(["request", "cli-login", "history", "github"])("preserves the %s screen 
   try {
     await import("../src/main.js"); await settle();
     if (screen === "history") { root.find("判断の履歴").click(); await settle(); }
-    if (screen === "github") { root.find("GitHub").click(); await settle(); }
-    const article = root.children.find(child => child.tagName === "article");
+    if (screen === "github") { root.find("外部連携").click(); await settle(); }
+    const article = root.walk().find(child => child.tagName === "article");
     const input = article?.children.find(child => child.tagName === "label")?.children[0];
     if (screen === "cli-login") { expect(input).toBeDefined(); input!.value = "ABCD-1234"; }
     expect(root.text).toContain({ request: "human-1", "cli-login": "ssh-host", history: "判断の履歴", github: "octocat" }[screen]);
@@ -787,6 +795,71 @@ it.each(["request", "cli-login", "history", "github"])("preserves the %s screen 
       expect(root.text).not.toContain(screen === "request" ? "human-1" : "ssh-host");
     }
   } finally { vi.unstubAllGlobals(); }
+});
+
+it.each([false, true])("keeps the CLI approval and input intact while toggling the sidebar (mobile: %s)", async mobile => {
+  const id = "A".repeat(43);
+  const { root, document } = dom(`#cli-login=${id}`);
+  const media = { matches: mobile, addEventListener: vi.fn() };
+  Object.assign(document.defaultView!, { matchMedia: () => media });
+  const shell = mountShell(root as unknown as HTMLElement);
+  const broker = api();
+  await mountConsole(shell.content, broker, { navigation: shell.navigation }).start();
+  const nav = root.walk().find(node => node.tagName === "nav")!;
+  const toggle = root.find(mobile ? "ナビゲーションを開く" : "サイドバーを折りたたむ");
+  const article = root.walk().find(node => node.tagName === "article")!;
+  const input = article.children.find(node => node.tagName === "label")!.children[0]!;
+  input.value = "ABCD-1234";
+  expect(nav.hidden).toBe(mobile);
+  expect(toggle.attributes["aria-expanded"]).toBe(String(!mobile));
+  expect(root.find("CLI ログイン").attributes["aria-current"]).toBe("page");
+  for (let i = 0; i < 4; i++) toggle.click();
+  expect(root.walk()).toContain(article);
+  expect(input.value).toBe("ABCD-1234");
+  expect(broker.cliLogin).toHaveBeenCalledExactlyOnceWith(id);
+  expect(broker.list).not.toHaveBeenCalled();
+  if (mobile) toggle.click();
+  root.children[0]!.emit("keydown", { key: "Escape" });
+  expect(toggle.attributes["aria-expanded"]).toBe("false");
+  expect(toggle.focus).toHaveBeenCalled();
+  expect(input.value).toBe("ABCD-1234");
+  expect(broker.decideCliLogin).not.toHaveBeenCalled();
+  root.find("ログアウト").click(); await settle();
+  expect(nav.hidden).toBe(true);
+  expect(toggle.hidden).toBe(true);
+  expect(root.text).not.toContain("ssh-host");
+});
+
+it.each(["pending", "approved"] as const)("returns from a %s request to its list through the shell", async state => {
+  const { root } = dom(`#request=${"A".repeat(43)}`);
+  const shell = mountShell(root as unknown as HTMLElement);
+  const broker = api();
+  vi.mocked(broker.detail).mockResolvedValue({ ...fixture(), state, resolvedAt: state === "pending" ? null : 100 });
+  await mountConsole(shell.content, broker, { navigation: shell.navigation }).start();
+  const label = state === "pending" ? "承認待ち" : "判断の履歴";
+  expect(root.find(label).attributes["aria-current"]).toBe("page");
+  root.find(label).click(); await settle();
+  expect(broker.list).toHaveBeenCalledExactlyOnceWith(state === "pending" ? "pending" : "resolved");
+  expect((shell.content as unknown as Node).children.some(node => node.tagName === "article")).toBe(false);
+});
+
+it("opens external integrations directly and keeps the shell independent of services", async () => {
+  const { root } = dom();
+  const shell = mountShell(root as unknown as HTMLElement);
+  const broker = api();
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(githubLinkedIdentity))
+    .mockResolvedValueOnce(Response.json({ installUrl: null, installations: [] }));
+  await mountConsole(shell.content, broker, { navigation: shell.navigation, githubApi: createGithubApi(transport) }).start();
+  root.find("外部連携").click(); await settle();
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(root.find("外部連携").attributes["aria-current"]).toBe("page");
+  expect(root.find("承認待ち").attributes["aria-current"]).toBe("false");
+  const main = shell.content as unknown as Node;
+  expect(main.text).toContain("octocat");
+  expect(main.text).toContain("組織を連携");
+  expect(main.text).not.toContain("承認待ちの申請");
+  const source = readFileSync(new URL("../src/shell.ts", import.meta.url), "utf8");
+  expect(source).not.toMatch(/github|GitHub/);
 });
 
 it("keeps the page shell free of introductory and offline explanations", () => {

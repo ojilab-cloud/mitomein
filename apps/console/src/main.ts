@@ -1,7 +1,9 @@
 import { createConsoleApi } from "./requests/api.js";
 import { mountConsole } from "./requests/app.js";
+import { mountShell } from "./shell.js";
 
 const root = document.querySelector<HTMLElement>("#console");
 if (!root) throw new Error("Missing Console root");
-const app = mountConsole(root, createConsoleApi());
+const shell = mountShell(root);
+const app = mountConsole(shell.content, createConsoleApi(), { navigation: shell.navigation });
 void app.start();

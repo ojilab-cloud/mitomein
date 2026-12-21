@@ -4,7 +4,7 @@
 
 実行基盤が多数の Workload を生成する環境では、外部サービスごとに各 Workload を登録する運用が難しくなります。共通の認証情報を配ると、今度はどの Workload がアクセスしたかを区別できません。
 
-Workload Authorization Grant（WAG）は、認可サーバーが実行基盤の発行者をあらかじめ信頼し、初めて接続する Workload にも個別のアクセストークンを発行できるようにする提案です。Mitomein では、実行主体の識別とアクセスの判断を分ける考え方を取り入れます。プロトコルの採用は将来の検討事項です。
+Workload Authorization Grant（WAG）は、認可サーバーが実行基盤の発行者をあらかじめ信頼し、初めて接続する Workload にも個別のアクセストークンを発行できるようにする提案です。Mitomein では、実行主体の識別とアクセスの判断を分ける考え方を取り入れます。ここでは[技術選定の方針](../design/platform.md)に沿って、草案と現行設計の違いを整理します。
 
 ## 二つの Grant の関係
 
@@ -37,11 +37,13 @@ sequenceDiagram
 
 Workload の識別には、一意に照合できた発行者の登録と主体識別子（sub）の組を使います。発行者は同じ識別子を別の Workload に再割り当てしません。共有の発行者を使う場合、テナントを区別する条件も登録の一部です。表示名や属性の文字列が一致しても、それだけで同じ主体とは判断しません。
 
-## Mitomein が関わる二つの方向
+## 相互運用が必要になった場合の比較
+
+以下は WAG への対応を仮定した比較です。いずれの役割も現行の Broker の要件には含めません。
 
 ### 外部の WAG を受け入れる（Consumer）
 
-Broker が OAuth 認可サーバーの役割を担い、信頼する実行基盤の WAG を検証します。発行するアクセストークンの用途は、Mitomein への権限申請など、Broker が直接管理する操作に限定する方針です。
+Broker が OAuth 認可サーバーの役割を担い、信頼する実行基盤の WAG を検証します。発行するアクセストークンの用途は、Mitomein への権限申請など、Broker が直接管理する操作に限定する構成が考えられます。
 
 [WAG 草案第 6.2 節](https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant-02#section-6.2) に従い、発行者の登録時に、どの属性を根拠にどの操作をアクセストークンに認めるかを定めます。表示名は判断から除きます。Mitomein は申請ごとに [Delegation Policy](../design/delegation-policy.md) を評価し、個別承認が必要な場合は承認者を特定します。外部サービスの Credential の取得には、別途有効な Mitomein の Grant が必要です。
 

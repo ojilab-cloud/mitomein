@@ -2,7 +2,7 @@
 
 [全体設計](../README.md) · [MVP](../mvp/README.md)
 
-MVP では、CLI でログインした人と、そのセッションから届く申請に [Delegation Policy](../design/delegation-policy.md) を適用します。今後は、実行基盤が証明した属性から委譲先を選ぶ場合や、実行基盤に再委譲を認める場合にも、意思決定の根拠をたどれるようにします。各拡張の導入順は未定です。
+MVP では、CLI でログインした人と、そのセッションから届く申請に [Delegation Policy](../design/delegation-policy.md) を適用します。今後は、実行基盤が証明した属性から委譲先を選ぶ場合や、Workload 間の再委譲を認める場合にも、意思決定の根拠をたどれるようにします。各拡張の導入順は未定です。
 
 ## 目次
 
@@ -11,7 +11,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | [GitHub Actions のジョブからの権限申請](github-actions.md) | ジョブの身元をどう確認し、Workflow の編集とは独立して実行時の権限を委譲するか |
 | [Delegation Policy の拡張](delegation-policy.md) | 実行基盤の属性から委譲先をどう選ぶか。複数の申請を通じた影響をどう評価し、再委譲をどこまで認めるか |
 | [実行基盤と Workload Identity の連携](workload-identity.md) | 事前登録鍵、HSM、WIF、WIMSE を使って身元と鍵の所持をどう確認するか |
-| [Workload Authorization Grant（WAG）](wag.md) | Workload ごとの事前登録を省き、外部の OAuth 認可サーバーとどう連携するか |
+| [Workload Authorization Grant（WAG）](wag.md) | 草案と Mitomein の Grant の違い、相互運用に必要な条件 |
 | [Proxy と Phantom Token](proxy.md) | 隔離環境に外部サービスの認証情報を渡さずに権限を行使する仕組みと、導入時の判断事項 |
 
 ## CLI のログインに依存しない事前承認

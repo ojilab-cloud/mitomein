@@ -25,6 +25,12 @@ Broker ではサードパーティ製のランタイム依存をゼロに保ち�
 
 開発・配布用のツールも依存管理の対象です。TypeScript のパッケージ管理には pnpm を使います。pnpm と Cargo の外部直接依存はバージョンを固定し、推移的依存はロックファイルで固定します。更新時には依存の追加理由、変更差分、ビルド時に実行される処理を確認します。
 
+## OAuth 2.0 と WAG の位置付け
+
+Mitomein の認証と権限委譲は、必要な保証と[不変条件](../philosophy/system-design/requirements-and-invariants.md)を起点に設計します。OAuth 2.0 や [Workload Authorization Grant（WAG）](../extensions/wag.md) は、脅威や設計上の選択肢を検討するための参考資料として扱います。Broker の OAuth 認可サーバー化や WAG への準拠を開発目標に含めません。
+
+既存の本人確認に使う OpenID Connect や GitHub 連携の OAuth は引き続き各接続先の仕様に従います。新たに相互運用が必要になったときは、接続先が求める仕様と Mitomein の主体・権限・失効条件を照合し、得られる保証と実装・運用コストを踏まえて採用範囲を決めます。
+
 ## 標準規格の実装を共有する範囲
 
 [OJILab IdP のパッケージ分割方針](https://github.com/ojilab-cloud/idp/blob/73f09dfac57a112c7f49d2728b6392663a29819a/docs/design/packages.md)に従い、[標準規格を実装したパッケージ](https://github.com/ojilab-cloud/idp/tree/73f09dfac57a112c7f49d2728b6392663a29819a/packages)をテストと一緒に取り込みます。取り込み元のコミット SHA と変更点を記録し、以後の修正を照合できるようにします。

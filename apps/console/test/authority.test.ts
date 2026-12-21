@@ -59,13 +59,13 @@ async function settle(): Promise<void> { for (let i = 0; i < 40; i++) await Prom
 async function screen(client = api()) {
   const root = dom(); let sequence = 0;
   const screen = mountAuthority(root as unknown as HTMLElement, client, { providers: [provider()], createId: () => `${++sequence}`.padStart(43, "a") });
-  await screen.start(); root.button("<img").fire(); return { root, screen, client };
+  await screen.start(); root.button(root.text.includes("委譲を編集") ? "委譲を編集" : "委譲を作成").fire(); return { root, screen, client };
 }
 function expiry(root: DomNode, name = "委譲期限"): void { root.input(name).value = localDate(2000000000); }
 
 it("parses historical basis rows, preserves absent creators and displays only text", async () => {
   expect(parseAuthorityState(fixture())).toEqual(fixture());
-  const { root } = await screen();
+  const { root, screen: app } = await screen(); app.show("policy");
   expect(root.text).toContain("記録なし");
   expect(root.text).toContain("<img src=x onerror=alert(1)>");
   expect(root.all("img")).toHaveLength(0);
@@ -117,28 +117,28 @@ it("registers a first delegation and validates required deadlines before sending
 });
 
 it("edits Policy effects without enabling Permit for mandatory individual approval", async () => {
-  const { root, client } = await screen();
+  const { root, client, screen: app } = await screen(); app.show("policy"); root.button("ポリシーを作成").fire();
   const effect = root.input("効果");
   expect(effect.children.map(child => child.value)).toContain("Permit");
   const mandatoryEffect = root.input("効果", 1);
   expect(mandatoryEffect.children.map(child => child.value)).not.toContain("Permit");
   effect.value = "RequireApproval"; effect.fire("change");
   mandatoryEffect.value = "Permit"; mandatoryEffect.fire("change");
-  expiry(root, "Policy 期限"); root.input("最長 Grant 期間（秒）").value = "900";
+  expiry(root, "ポリシー期限"); root.input("最長 Grant 期間（秒）").value = "900";
   root.button("下書き保存").fire(); await settle();
   expect(client.mutate).toHaveBeenCalledWith(expect.objectContaining({ kind: "policy_version_create", expiresAt: 2000000000, policy: expect.objectContaining({ delegator: "human", maxGrantDuration: 900,
     principalSet: { kind: "delegator-cli-workloads" }, rules: [{ ...capability, effect: "RequireApproval" }, { ...mandatory, effect: "Deny" }] }) }));
 });
 
 it("approves the displayed draft with its deadline and the current approved version", async () => {
-  const { root, client } = await screen();
-  root.button("Policy v2 を承認").fire(); await settle();
+  const { root, client, screen: app } = await screen(); app.show("policy");
+  root.button("ポリシー v2 を承認").fire(); await settle();
   expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_approve", targetId: "draft", targetHumanId: "human", expiresAt: 1950000000, replacesId: "approved" }));
 });
 
-it.each(["委譲を取消", "Policy v1 を取消", "管理者を解任"])("sends explicit revocation from %s", async title => {
-  const { root, client } = await screen(); root.button(title).fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: title === "委譲を取消" ? "delegation_revoke" : title === "Policy v1 を取消" ? "policy_revoke" : "administrator_revoke", targetId: title === "委譲を取消" ? "delegation" : title === "Policy v1 を取消" ? "approved" : "admin" }));
+it.each(["委譲を取消", "ポリシー v1 を取消", "管理者を解任"])("sends explicit revocation from %s", async title => {
+  const { root, client, screen: app } = await screen(); if (title.startsWith("ポリシー")) app.show("policy"); root.button(title).fire(); await settle();
+  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: title === "委譲を取消" ? "delegation_revoke" : title === "ポリシー v1 を取消" ? "policy_revoke" : "administrator_revoke", targetId: title === "委譲を取消" ? "delegation" : title === "ポリシー v1 を取消" ? "approved" : "admin" }));
 });
 
 it("grants an administrator using fresh action and basis IDs", async () => {
@@ -247,9 +247,9 @@ it("keeps browser GitHub choices aligned with Broker classifications and support
 
 it("does not silently change an unknown provider's existing Permit rule", async () => {
   const state = fixture(); state.policies = [{ ...state.policies[1]!, content: policy([{ resource: "other:resource", operation: "other:read", effect: "Permit" }]) }];
-  const { root, client } = await screen(api(state));
+  const { root, client, screen: app } = await screen(api(state)); app.show("policy"); root.button("ポリシーを作成").fire();
   const effect = root.input("効果"); expect(effect.value).toBe("Permit"); expect(effect.children.find(row => row.value === "Permit")?.disabled).toBe(true);
-  expiry(root, "Policy 期限"); root.button("下書き保存").fire(); await settle();
+  expiry(root, "ポリシー期限"); root.button("下書き保存").fire(); await settle();
   expect(client.mutate).not.toHaveBeenCalled(); expect(root.text).toContain("入力を確認してください");
   effect.value = "Deny"; effect.fire("change"); root.button("下書き保存").fire(); await settle();
   expect(client.mutate).toHaveBeenCalledTimes(1);

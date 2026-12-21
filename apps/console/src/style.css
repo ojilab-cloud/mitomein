@@ -28,6 +28,9 @@ nav { display: flex; flex-direction: column; gap: .5rem; padding: 1rem .75rem; b
 nav button { display: flex; align-items: center; gap: .75rem; width: 100%; margin: 0; padding: .65rem .75rem; text-align: left; background: transparent; color: #625d54; white-space: nowrap; }
 nav button[aria-current="page"] { background: #e7d9cc; color: #782719; }
 nav button:hover { background: #e7e1d7; }
+.authority-navigation { border-top: 1px solid #d9d5cc; padding-top: .5rem; }
+.authority-navigation > .nav-label { padding-left: .75rem; color: #625d54; font-size: .85rem; }
+.authority-navigation button { margin-top: .25rem; }
 .nav-icon { display: inline-flex; justify-content: center; width: 1.5rem; flex: 0 0 1.5rem; font-size: 1.25rem; }
 .app-shell[data-expanded="false"] .nav-label { display: none; }
 .navigation-toggle { background: transparent; color: #923020; margin: 0; padding: .5rem .75rem; }
@@ -47,6 +50,10 @@ label { display: block; }
 .authority-screen fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .authority-screen section, .authority-screen form, .authority-screen details { min-width: 0; }
 .authority-screen :disabled { cursor: not-allowed; }
+.authority-screen article > details, .authority-screen fieldset > details { margin-top: 1rem; border-top: 1px solid #dedad2; }
+.authority-screen section > details { margin: .25rem 0; }
+.authority-screen section > details > details { padding-left: .75rem; }
+.authority-screen li button[aria-pressed="true"] { background: #782719; }
 .authority-screen fieldset:disabled button { background: #70665e; }
 .authority-provider { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem 1rem; }
 .authority-provider h3, .authority-provider p { grid-column: 1 / -1; }

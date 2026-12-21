@@ -62,7 +62,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     const handlers = {
       pending: current(() => void list("pending")), resolved: current(() => void list("resolved")),
       integrations: current(() => void github()), logout: current(() => void logout()),
-      ...(administrator ? { authority: current(() => void authority()) } : {}),
+      ...(administrator ? { delegation: current(() => void authority("delegation")), policy: current(() => void authority("policy")) } : {}),
     };
     if (options.navigation) { options.navigation.show(view, handlers); return; }
     if (fallbackNavigation === undefined || fallbackGeneration !== generation) {
@@ -71,7 +71,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
     }
     fallbackNavigation.replaceChildren();
     append(fallbackNavigation, button(document, "承認待ち", handlers.pending), button(document, "判断の履歴", handlers.resolved), button(document, "外部連携", handlers.integrations));
-    if (handlers.authority !== undefined) append(fallbackNavigation, button(document, "権限", handlers.authority));
+    if (handlers.delegation !== undefined && handlers.policy !== undefined) append(fallbackNavigation, element(document, "span", "権限"), button(document, "委譲権限", handlers.delegation), button(document, "ポリシー", handlers.policy));
     append(fallbackNavigation, button(document, "ログアウト", handlers.logout));
   }
   async function probeAdministrator(session: number): Promise<void> {
@@ -88,9 +88,12 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
       // An absent, unavailable or forbidden administration API must not replace the selected feature.
     }
   }
-  async function authority(): Promise<void> {
+  async function authority(page: "delegation" | "policy"): Promise<void> {
     if (!administrator || options.authorityApi === undefined) return;
-    view = "authority"; locator = null;
+    if (authorityScreen !== undefined && (view === "delegation" || view === "policy")) {
+      view = page; authorityScreen.show(page); navigation(); return;
+    }
+    view = page; locator = null;
     const token = clear(""); navigation();
     const outlet = element(document, "div"); outlet.className = "authority-screen"; append(root, outlet);
     const screen = mountAuthority(outlet, options.authorityApi, {
@@ -101,7 +104,7 @@ export function mountConsole(root: HTMLElement, api: ConsoleApi, options: { gith
         administrator = allowed; navigation();
       },
     });
-    authorityScreen = screen;
+    authorityScreen = screen; screen.show(page);
     const allowed = await screen.start();
     if (token === generation && !allowed && !administrator) await list("pending");
   }

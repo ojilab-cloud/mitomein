@@ -13,6 +13,20 @@ const workflow = parse(source, { uniqueKeys: true });
 function validate(w) {
   assert.deepEqual(Object.keys(w.on), ['workflow_call']);
   assert.deepEqual(Object.keys(w.on.workflow_call), ['outputs']);
+  assert.deepEqual(w.on.workflow_call.outputs, {
+    'release-artifact-id': {
+      description: 'Artifact containing release.tar.',
+      value: '${{ jobs.attest.outputs.release-artifact-id }}',
+    },
+    'provenance-artifact-id': {
+      description: 'Artifact containing release.tar.sigstore.json.',
+      value: '${{ jobs.attest.outputs.provenance-artifact-id }}',
+    },
+    'release-digest': {
+      description: 'SHA-256 computed by the isolated attestation job.',
+      value: '${{ jobs.attest.outputs.release-digest }}',
+    },
+  });
   assert.deepEqual(w.permissions, {});
   assert.equal(w.env, undefined);
   assert.equal(w.concurrency, undefined); // Do not cancel a caller or another attempt.
@@ -30,6 +44,7 @@ function validate(w) {
     assert.equal(job.defaults, undefined);
     assert.ok(job['timeout-minutes'] > 0);
     for (const step of job.steps) {
+      for (const key of Object.keys(step.env ?? {})) assert.doesNotMatch(key, /^(?:RUNNER|GITHUB)_/);
       assert.equal(step.if, undefined);
       assert.equal(step['continue-on-error'], undefined);
       assert.doesNotMatch(JSON.stringify(step), /\b(?:inputs|vars|secrets)\s*\./);
@@ -44,6 +59,21 @@ function validate(w) {
     assert.match(job.steps[0].run, /CALLER_EVENT/);
     assert.match(job.steps[0].run, /CALLER_REF/);
   }
+  const callerEnv = {
+    CALLER_REPOSITORY: '${{ github.repository }}',
+    CALLER_WORKFLOW: '${{ github.workflow_ref }}',
+    CALLER_EVENT: '${{ github.event_name }}',
+    CALLER_REF: '${{ github.ref }}',
+  };
+  assert.deepEqual(w.jobs.build.steps[0].env, callerEnv);
+  assert.deepEqual(w.jobs.attest.steps[0].env, {
+    ...callerEnv, BUILD_ARTIFACT_ID: '${{ needs.build.outputs.artifact-id }}',
+  });
+  assert.deepEqual(w.jobs.attest.outputs, {
+    'release-artifact-id': '${{ steps.release.outputs.artifact-id }}',
+    'provenance-artifact-id': '${{ steps.provenance.outputs.artifact-id }}',
+    'release-digest': '${{ steps.subject.outputs.digest }}',
+  });
   const build = w.jobs.build.steps;
   const checkout = build.find(s => s.uses?.startsWith('actions/checkout@'));
   assert.deepEqual(checkout.with, { 'persist-credentials': false });
@@ -107,6 +137,32 @@ test('policy rejects unsafe workflow changes', () => {
     w => { w.jobs.attest.steps[0].env.EXTRA = '${{ secrets.SIGNING_KEY }}'; },
     w => { w.jobs.attest.steps[5].with.overwrite = true; },
     w => { w.jobs.attest['runs-on'] = 'self-hosted'; },
+    w => {
+      for (const job of Object.values(w.jobs)) Object.assign(job.steps[0].env, {
+        CALLER_REPOSITORY: 'ojilab-cloud/mitomein',
+        CALLER_WORKFLOW: 'ojilab-cloud/mitomein/.github/workflows/release.yml@refs/heads/main',
+        CALLER_EVENT: 'push', CALLER_REF: 'refs/heads/main', RUNNER_ENVIRONMENT: 'github-hosted',
+      });
+    },
+    ...['build', 'attest'].flatMap(job => [
+      w => { w.jobs[job].steps[0].env.CALLER_REPOSITORY = 'ojilab-cloud/mitomein'; },
+      w => { w.jobs[job].steps[0].env.CALLER_WORKFLOW = 'ojilab-cloud/mitomein/.github/workflows/release.yml@refs/heads/main'; },
+      w => { w.jobs[job].steps[0].env.CALLER_EVENT = 'push'; },
+      w => { w.jobs[job].steps[0].env.CALLER_EVENT = '${{ inputs.event }}'; },
+      w => { w.jobs[job].steps[0].env.CALLER_REF = 'refs/heads/main'; },
+      w => { w.jobs[job].steps[0].env.CALLER_REF = '${{ github.base_ref }}'; },
+    ]),
+    // Check every step, not just the guards: later steps must not override
+    // runner-supplied identity or redirect GITHUB_OUTPUT before hashing.
+    ...['build', 'attest'].flatMap(job => workflow.jobs[job].steps.flatMap((_, index) => [
+      w => { w.jobs[job].steps[index].env = { ...w.jobs[job].steps[index].env, RUNNER_ENVIRONMENT: 'github-hosted' }; },
+      w => { w.jobs[job].steps[index].env = { ...w.jobs[job].steps[index].env, GITHUB_OUTPUT: '/tmp/forged-output' }; },
+    ])),
+    w => { w.jobs.attest.steps[0].env.BUILD_ARTIFACT_ID = '1'; },
+    ...['release-artifact-id', 'provenance-artifact-id', 'release-digest'].flatMap(key => [
+      w => { w.on.workflow_call.outputs[key].value = '${{ jobs.build.outputs.' + key + ' }}'; },
+      w => { w.jobs.attest.outputs[key] = '${{ needs.build.outputs.artifact-id }}'; },
+    ]),
   ];
   for (const change of changes) {
     const candidate = structuredClone(workflow);

@@ -44,6 +44,10 @@ it("preserves the full migration schema including revocation attribution trigger
     const schema = original.prepare(schemaQuery).all();
     expect(split.prepare(schemaQuery).all()).toEqual(schema);
     expect(schema).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'table', name: 'administrators' }),
+      expect.objectContaining({ type: 'table', name: 'authority_actions' }),
+      expect.objectContaining({ type: 'trigger', name: 'authority_action_validate' }),
+      expect.objectContaining({ type: 'trigger', name: 'authority_action_apply' }),
       expect.objectContaining({ type: 'table', name: 'revocations' }),
       expect.objectContaining({ type: 'trigger', name: 'revocation_apply' }),
       expect.objectContaining({ type: 'trigger', name: 'revocation_basis' }),

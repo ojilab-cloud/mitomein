@@ -1,9 +1,0 @@
-{
-  "repository": "ojilab-cloud/mitomein",
-  "sourceRef": "refs/heads/main",
-  "buildConfigPath": ".github/workflows/release.yml",
-  "buildTrigger": "push",
-  "signerWorkflow": "ojilab-cloud/mitomein/.github/workflows/mitomein-build.yml",
-  "allowedSignerDigests": ["4c119304a64b60e7b5a12a02d63969ee09f98c19"],
-  "predicateType": "https://slsa.dev/provenance/v1"
-}

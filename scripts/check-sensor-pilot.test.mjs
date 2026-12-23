@@ -13,7 +13,7 @@ function validate(w) {
   assert.deepEqual(Object.keys(w).sort(), ['concurrency', 'jobs', 'name', 'on', 'permissions']);
   assert.deepEqual(w.on, { push: { branches: ['main'] }, workflow_dispatch: null });
   assert.deepEqual(w.permissions, {});
-  assert.deepEqual(w.concurrency, { group: 'sensor-pilot-${{ github.ref }}', 'cancel-in-progress': false });
+  assert.deepEqual(w.concurrency, { group: 'sensor-pilot-${{ github.sha }}', 'cancel-in-progress': false });
   assert.deepEqual(Object.keys(w.jobs), ['check']);
   const job = w.jobs.check;
   assert.deepEqual(Object.keys(job).sort(), ['environment', 'if', 'permissions', 'runs-on', 'steps', 'timeout-minutes']);
@@ -68,6 +68,8 @@ test('main guard excludes forks, PRs, merge groups, tags and non-main dispatches
 
 test('sensor pilot rejects scope, permission, output and check drift', () => {
   const mutations = [
+    w => { w.concurrency.group = 'sensor-pilot-${{ github.ref }}'; },
+    w => { w.concurrency['cancel-in-progress'] = true; },
     w => { w.on.pull_request = null; },
     w => { w.on.push.branches = ['**']; },
     w => { w.on.workflow_dispatch = { inputs: { ref: { required: true } } }; },

@@ -8,7 +8,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: sensor-pilot-${{ github.ref }}
+  group: sensor-pilot-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -40,7 +40,9 @@ jobs:
           enable-attestation-artifact: false
 
       # Keep the remaining steps identical to CI's check job (enforced by test).
-      # No credentials are exported to the dependency/build/test environment.
+      # These steps can read GitHub OIDC request credentials and the Manager
+      # token file retained until the sensor post step. This job's OIDC identity
+      # is not the pinned builder identity required by release verification.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -1,0 +1,62 @@
+name: Sensor pilot
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sensor-pilot-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'ojilab-cloud/mitomein' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cicd-sensor
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - id: auth
+        name: Authenticate to Shisho Cloud for trace delivery
+        uses: flatt-security/shisho-cloud-action@85917b87b9344f2d6de761ac2c8ef4433775bcf3 # v1.2.0
+        with:
+          bot-id: ${{ vars.TAKUMI_SENSOR_BOT_ID }}
+          export-token: true
+          expires-in-minutes: 25
+
+      - name: Start cicd-sensor (Takumi Manager)
+        uses: cicd-sensor/cicd-sensor-action@a3012dd223e148a4d941e5fe456d275c9127746c # v0.0.42
+        with:
+          cicd-sensor-version: v0.0.50
+          manager-url: https://manager.cicdsensor.cloud.shisho.dev
+          manager-token: ${{ steps.auth.outputs.token }}
+          enable-html-report: false
+          enable-debug: false
+          enable-attestation-artifact: false
+
+      # Keep the remaining steps identical to CI's check job (enforced by test).
+      # These steps can read GitHub OIDC request credentials and the Manager
+      # token file retained until the sensor post step. This job's OIDC identity
+      # is not the pinned builder identity required by release verification.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned dependencies
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+          rustup show active-toolchain
+          # Offline boundary checks need the locked registry metadata and crates first.
+          cargo fetch --locked
+      - name: Verify boundaries, types, CLI and development tools, behavior and Cloudflare build
+        run: pnpm run check

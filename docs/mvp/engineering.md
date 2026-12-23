@@ -61,6 +61,16 @@ CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル
 | GitHub App 開発ツール | `test:github-app-tool` で独立した Rust バイナリの作成・インストール URL・接続確認と、秘密の非保存・端末入出力の拒否を合成 GitHub で確認する |
 | 配布物 | Vite と cf CLI の build・prebuilt dry run に加え、`test:release` で[配布 tar](release-bundle.md)の形式、環境値の非混入、再現性、危険な入力の拒否、展開後のオフライン prebuilt dry run を確認する |
 
+### Takumi による CI 検査の監視
+
+独立した [Sensor pilot](../../.github/workflows/sensor-pilot.yml) は、公式リポジトリの main push と main を指定した手動起動だけで、CI の check と同じ検査を GitHub-hosted Ubuntu 24.04 上で実行します。`check:release-builder` が検査手順の同期と監視ジョブの権限・起動条件・出力設定を確認します。既存の PR 検査と Release はこの workflow に依存せず、監視の失敗を Release の公開条件にはしません。main push では検査ジョブが一つ増えます。concurrency group はコミット SHA ごとに分け、連続 push で別コミットの待機 run が取り消されることを防ぎます。
+
+監視ジョブは Environment `cicd-sensor` を使用し、Organization 変数 `TAKUMI_SENSOR_BOT_ID` を `vars.TAKUMI_SENSOR_BOT_ID` で参照して Shisho Cloud に OIDC 認証します。短命トークンは Takumi Manager の action 入力に渡し、HTML・debug・attestation artifact の出力は無効にします。
+
+ただし、同じジョブの検査ステップからも、sensor の post 処理まで残る Manager トークンのファイルと GitHub OIDC の要求情報を読めるため、Human は Shisho ボットの権限を「Takumi Runnerトレース送信者」に限る必要があります。GitHub OIDC の要求情報からは別の audience の ID トークンも取得できるため、この subject を信頼する他サービスの権限も確認します。このジョブの OIDC identity は、Release の検証が要求する固定 builder の署名者 identity とは異なります。
+
+Environment の deployment branch を main に限る設定と、ボットの信頼条件・権限は Human が管理します。workflow の `if` だけでは、別ブランチで条件を書き換えた workflow の実行を防げません。実環境の認証、Manager への送信、トークンのマスクと後処理、トレースの表示はローカルの workflow 検査では確認できません。
+
 本番への反映は別の権限で行います。[Broker 自身と配布経路の保護](../design/platform.md#ビルドとデプロイ)は、実際に付与した権限とリポジトリの保護設定を含めて検証します。ローカルでの成功だけで実環境の検証を完了としません。
 
 ## 標準パッケージの来歴

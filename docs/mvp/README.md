@@ -10,7 +10,7 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | --- | --- |
 | [開発環境と検証](engineering.md) | 現在動く範囲、依存とビルドの検査、実環境での検証に進む条件 |
 | [本番設定とデプロイ手順](deploy.md) | D1 と設定の準備、公開経路と cron、反映・確認・復旧の手順、オフラインで確認した範囲 |
-| [GitHub Release の自動配布と検証](release.md) | main push の同一 SHA 検査、署名・公開の権限分離、取得と拒否試験 |
+| [GitHub Release とビルド来歴](release.md) | 固定 builder の署名分離、成果物と来歴の公開、GitHub 公式の検証手段 |
 | [環境に依存しない配布アーカイブ](release-bundle.md) | release.tar の生成契約、収録対象と上限、再ビルドしない反映とオフライン検査 |
 | [GitHub 組織連携だけの配布](deploy-github-org.md) | CLI・申請・発行を有効にせず、組織連携、Webhook、Queue 同期を配布・確認する手順 |
 | [CLI の内部 API](cli.md) | ローカル実行、Broker プロトコル、再試行とオフライン検査の範囲 |

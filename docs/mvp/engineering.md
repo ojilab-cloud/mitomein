@@ -67,7 +67,7 @@ CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル
 
 監視ジョブは Environment `cicd-sensor` を使用し、Organization 変数 `TAKUMI_SENSOR_BOT_ID` を `vars.TAKUMI_SENSOR_BOT_ID` で参照して Shisho Cloud に OIDC 認証します。短命トークンは Takumi Manager の action 入力に渡し、HTML・debug・attestation artifact の出力は無効にします。
 
-ただし、同じジョブの検査ステップからも、sensor の post 処理まで残る Manager トークンのファイルと GitHub OIDC の要求情報を読めるため、Human は Shisho ボットの権限を「Takumi Runnerトレース送信者」に限る必要があります。GitHub OIDC の要求情報からは別の audience の ID トークンも取得できるため、この subject を信頼する他サービスの権限も確認します。このジョブの OIDC identity は、Release の検証が要求する固定 builder の署名者 identity とは異なります。
+ただし、同じジョブの検査ステップからも、sensor の post 処理まで残る Manager トークンのファイルと GitHub OIDC の要求情報を読めるため、Human は Shisho ボットの権限を「Takumi Runnerトレース送信者」に限る必要があります。GitHub OIDC の要求情報からは別の audience の ID トークンも取得できるため、この subject を信頼する他サービスの権限も確認します。このジョブの OIDC identity は、Release の固定 builder の署名者 identity とは異なります。
 
 Environment の deployment branch を main に限る設定と、ボットの信頼条件・権限は Human が管理します。workflow の `if` だけでは、別ブランチで条件を書き換えた workflow の実行を防げません。実環境の認証、Manager への送信、トークンのマスクと後処理、トレースの表示はローカルの workflow 検査では確認できません。
 

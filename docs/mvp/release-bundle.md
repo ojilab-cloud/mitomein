@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [本番設定とデプロイ](deploy.md) · [開発環境と検証](engineering.md)
 
-`pnpm run release:bundle` は Console と Broker をビルドし、無圧縮の `dist/release.tar` を作ります。ビルド担当に Cloudflare アカウント、D1、ドメイン、Secrets Store の値や秘密は不要です。反映担当は展開後の JSON に非秘密の環境設定を加え、Worker と Console を再ビルドせずに配布できます。署名・公開ワークフローはこの生成処理の対象外で、[GitHub Release の自動配布と検証](release.md)で扱います。
+`pnpm run release:bundle` は Console と Broker をビルドし、無圧縮の `dist/release.tar` を作ります。ビルド担当に Cloudflare アカウント、D1、ドメイン、Secrets Store の値や秘密は不要です。反映担当は展開後の JSON に非秘密の環境設定を加え、Worker と Console を再ビルドせずに配布できます。署名・公開ワークフローはこの生成処理の対象外で、[GitHub Release とビルド来歴](release.md)で扱います。
 
 ## 生成の前提
 

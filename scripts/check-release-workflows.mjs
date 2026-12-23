@@ -20,8 +20,28 @@ assert.equal(build.secrets, undefined);
 const pin = build.uses.split('@')[1];
 // GitHub can resolve fork-network commits; require the fixed builder in source history.
 execFileSync('git', ['merge-base', '--is-ancestor', pin, 'HEAD']);
-assert.equal(readFileSync(new URL('../.github/workflows/mitomein-build.yml', import.meta.url), 'utf8'),
-  execFileSync('git', ['show', `${pin}:.github/workflows/mitomein-build.yml`], { encoding: 'utf8' }));
+const builderSource = execFileSync('git', ['show', `${pin}:.github/workflows/mitomein-build.yml`], { encoding: 'utf8' });
+assert.equal(readFileSync(new URL('../.github/workflows/mitomein-build.yml', import.meta.url), 'utf8'), builderSource);
+const builder = parse(builderSource, { uniqueKeys: true });
+assert.deepEqual(builder.permissions, {});
+assert.equal(builder.on.workflow_call.inputs, undefined);
+assert.equal(builder.on.workflow_call.secrets, undefined);
+assert.deepEqual(Object.keys(builder.jobs), ['build', 'attest']);
+assert.deepEqual(builder.jobs.build.permissions, { contents: 'read' });
+assert.deepEqual(builder.jobs.attest.permissions, { 'id-token': 'write', attestations: 'write' });
+assert.equal(builder.jobs.attest.needs, 'build');
+assert.doesNotMatch(builderSource, /\b(?:inputs|vars|secrets)\s*\./);
+for (const job of Object.values(builder.jobs)) {
+  assert.equal(job['runs-on'], 'ubuntu-24.04');
+  for (const entry of [job, ...job.steps]) {
+    assert.equal(entry.if, undefined);
+    assert.equal(entry['continue-on-error'], undefined);
+  }
+  for (const step of job.steps) {
+    assert.doesNotMatch(step.uses ?? '', /cache@/);
+    if (step.uses?.startsWith('actions/setup-node@')) assert.equal(step.with['package-manager-cache'], false);
+  }
+}
 assert.equal(publish.needs, 'build');
 assert.deepEqual(publish.permissions, { contents: 'write' });
 assert.equal(publish['runs-on'], 'ubuntu-24.04');

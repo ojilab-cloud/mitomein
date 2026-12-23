@@ -42,6 +42,6 @@ Broker ではサードパーティ製のランタイム依存をゼロに保ち�
 
 ## ビルドとデプロイ
 
-CI/CD は GitHub Actions、Cloudflare へのデプロイは Cloudflare の cf CLI を使います。Wrangler は開発依存にも加えません。[GitHub Release の自動配布と検証](../mvp/release.md)で、完全 SHA 固定の builder、署名・公開の権限分離、利用者が固定する信頼の起点と未検証の範囲を定めます。
+CI/CD は GitHub Actions、Cloudflare へのデプロイは Cloudflare の cf CLI を使います。Wrangler は開発依存にも加えません。[GitHub Release とビルド来歴](../mvp/release.md)で、固定 builder の署名分離と公式手段による検証を説明します。
 
 ビルド環境には本番の秘密鍵を渡しません。検証した成果物を本番へ反映する権限を、ビルドを実行する権限から分離します。Mitomein 経由で取得できる権限から、Broker 自身のコードや配布経路を書き換えられないようにします。

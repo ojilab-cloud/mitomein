@@ -79,6 +79,8 @@ test('existing published releases and partial drafts fail without replacing or c
     const state = { tag: sha, release: true, draft, assets: [{ name: 'release.tar', bytes: 'earlier build' }] };
     const output = publish(state);
     assert.notEqual(output.result.status, 0);
+    assert.match(output.result.stderr, /Release or draft .* already exists/);
+    assert.match(output.result.stderr, /incomplete draft.*delete only the draft.*keep the tag.*re-run this run/);
     assert.deepEqual(output.state, state);
   }
 });

@@ -71,7 +71,7 @@ jobs:
           printf '%s  %s\n' "$EXPECTED_DIGEST" "$directory/release.tar" | sha256sum --check --strict
           # Existing publications and drafts are never reused or overwritten.
           gh api --paginate --slurp "repos/$GH_REPO/releases" > "$RUNNER_TEMP/releases.json"
-          jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length == 0' "$RUNNER_TEMP/releases.json"
+          jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length == 0' "$RUNNER_TEMP/releases.json" || { echo "Release or draft for $tag already exists. Do not change published releases. For an incomplete draft, delete only the draft (keep the tag) and re-run this run within 30 days of its initial start." >&2; exit 1; }
           if gh api "repos/$GH_REPO/git/ref/tags/$tag" > "$RUNNER_TEMP/tag.json" 2> "$RUNNER_TEMP/api-error"; then
             jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha' "$RUNNER_TEMP/tag.json"
           else

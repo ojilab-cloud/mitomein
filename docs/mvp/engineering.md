@@ -61,6 +61,12 @@ CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル
 | GitHub App 開発ツール | `test:github-app-tool` で独立した Rust バイナリの作成・インストール URL・接続確認と、秘密の非保存・端末入出力の拒否を合成 GitHub で確認する |
 | 配布物 | Vite と cf CLI の build・prebuilt dry run に加え、`test:release` で[配布 tar](release-bundle.md)の形式、環境値の非混入、再現性、危険な入力の拒否、展開後のオフライン prebuilt dry run を確認する |
 
+### Takumi による CI 検査の監視
+
+独立した [Sensor pilot](../../.github/workflows/sensor-pilot.yml) は、公式リポジトリの main push と main を指定した手動起動だけで、CI の check と同じ検査を GitHub-hosted Ubuntu 24.04 上で実行します。`check:release-builder` が検査手順の同期と監視ジョブの権限・起動条件・出力設定を確認します。既存の PR 検査と Release はこの workflow に依存せず、監視の失敗を Release の公開条件にはしません。main push では検査ジョブが一つ増えます。
+
+監視ジョブは Environment `cicd-sensor` の `vars.TAKUMI_SENSOR_BOT_ID` で Shisho Cloud に OIDC 認証し、短命トークンを Takumi Manager の action 入力だけに渡します。HTML・debug・attestation artifact の出力は無効です。Environment の作成・保護条件、ボットの信頼条件とトレース送信権限は別途 Human が管理します。実環境の認証、Manager への送信、トークンのマスクと後処理、トレースの表示はローカルの workflow 検査では確認できません。
+
 本番への反映は別の権限で行います。[Broker 自身と配布経路の保護](../design/platform.md#ビルドとデプロイ)は、実際に付与した権限とリポジトリの保護設定を含めて検証します。ローカルでの成功だけで実環境の検証を完了としません。
 
 ## 標準パッケージの来歴

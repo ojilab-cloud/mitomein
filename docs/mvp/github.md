@@ -9,11 +9,11 @@ MVP では Organization にインストールした GitHub App を利用しま�
 | 判断 | 根拠 |
 | --- | --- |
 | 開発者は誰か | [Google Workspace による本人確認](../design/human.md)。発行者と主体識別子の組で Human を特定する |
-| 開発者が Workload に何を委譲できるか | Mitomein の管理者が Human ごとに定めた[委譲権限の上限](../design/delegation.md#操作する権限と委譲する権限) |
+| 開発者が Workload に何を委譲できるか | 本人が対象の GitHub アカウントで現に持つ権限を超えないという[委譲権限の上限](../design/delegation.md#操作する権限と委譲する権限) |
 | 今回の Workload に何を認めるか | 承認済みの [Delegation Policy](../design/delegation-policy.md) の評価結果と、必要な場合は本人の個別承認 |
 | GitHub が App に何を許可しているか | Installation に認められた対象リポジトリと権限。発行できる範囲の上限となる |
 
-[GitHub App の認証方式](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/best-practices-for-creating-a-github-app)のうち、Installation Access Token には開発者個人の GitHub 上の権限が反映されません。MVP で扱うのは GitHub Organization の管理者が App に許可した操作です。個人の GitHub アカウントの権限を代行する用途は対象外です。
+[GitHub App の認証方式](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/best-practices-for-creating-a-github-app)のうち、Installation Access Token には開発者個人の GitHub 上の権限が反映されません。App が持つ権限を本人の権限に加算してはいけません。現行の発行経路は、Organization が App に許可した操作を Mitomein に登録した委譲範囲で制限します。この制限だけでは、本人が GitHub 上で現在持つ権限を上限とするコア仕様を保証できません。
 
 Google Workspace の認証を必須にできるのは Mitomein 経由の委譲です。GitHub の Web UI、個人のトークン、SSH 鍵を使った直接アクセスには GitHub 側の設定が適用されます。
 

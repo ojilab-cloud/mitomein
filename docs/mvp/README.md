@@ -15,10 +15,10 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [GitHub 組織連携だけの配布](deploy-github-org.md) | CLI・申請・発行を有効にせず、組織連携、Webhook、Queue 同期を配布・確認する手順 |
 | [CLI の内部 API](cli.md) | ローカル実行、Broker プロトコル、再試行とオフライン検査の範囲 |
 | [名前付きセッションと再利用](cli-session.md) | `mitomein login`・`run --session`・`logout` の仕様、保存先の保護、束縛と期限、一回完結との違い |
-| [Broker の管理 API](../../apps/broker/admin-contract.md) | Console セッションによる管理者認証、委譲権限と Policy の設定・承認・取り消し、置き換え時の競合と再試行 |
+| [Broker の管理 API](../../apps/broker/admin-contract.md) | 移行前の管理者認証、委譲権限と Policy の設定・承認・取り消し、置き換え時の競合と再試行 |
 | [Delegation Policy](../design/delegation-policy.md) | 事前承認の範囲、個別承認を求める条件、禁止事項、変更と失効 |
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |
-| [GitHub での委譲](github.md) | 管理者が定めた委譲範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
+| [GitHub での委譲](github.md) | 本人が委譲できる範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
 | [GitHub App の登録と接続確認](github-app-registration.md) | ブラウザの入力値、最小権限、本人・組織の OAuth 連携とセッションによる解除、インストールと接続試験 |
 | [開発ツールによる GitHub App の登録](github-app-manifest.md) | manifest の読み取り構成、SSH 転送、保存先に依存しない stdout JSON、インストール URL と App JWT による接続確認、復旧とオフライン検査 |
 | [GitHub App 定義の差分・適用・承認確認](../../tools/github-app/README.md#定義の差分適用承認確認) | 宣言、App 定義、組織の承認済み権限を区別し、画面操作後に API で照合する管理ツールの範囲と制約 |
@@ -26,9 +26,9 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [MVP の完了条件](acceptance.md) | 同じ作業中に事前承認、個別承認、拒否、再発行、失効を検証する方法 |
 | [導入効果の評価](../threat-model/evaluation.md) | 既存の認証経路、同じセッションから得られる権限、下流の処理を含めて影響範囲を比較する方法 |
 
-## 管理者の事前承認と申請ごとの評価
+## 本人の事前承認と申請ごとの評価
 
-GitHub Organization の管理者は、GitHub App にアクセスを認めるリポジトリと権限を選びます。Mitomein の管理者は、Human ごとの委譲権限を定め、その範囲内で Policy の特定の版を事前承認します（Policy Approval）。管理者が交代しても、承認済みの版は[失効または置き換え](../design/delegation-policy.md#変更と失効)まで効力を保ちます。
+GitHub Organization の管理者は、GitHub App にアクセスを認めるリポジトリと権限を選びます。[インスタンスに登録した本人](../README.md#コア仕様1-インスタンスにつき-1-人の-human)は、自分が委譲できる範囲内で Policy の特定の版を事前承認します（Policy Approval）。承認済みの版は[失効または置き換え](../design/delegation-policy.md#変更と失効)まで効力を保ちます。
 
 委譲権限の置き換えでは、権限の範囲が同じでも旧権限は失効します。旧権限を根拠とする既存の Grant からの新規発行・再発行と、未引き渡し分の取得も止まります。
 
@@ -87,7 +87,7 @@ Web Push は任意です。目的と権限の自動照合、グループ連携�
 | 判断 | 決める必要があること |
 | --- | --- |
 | セッションの確立 | 最初の Human に権限を与える方法、本番入口への接続、および [名前付きセッション](cli-session.md#保存領域と同一-uid-からのアクセス範囲) で同じ UID のプロセス（子を含む）が保存ファイルを読める性質の受け入れ可否 |
-| 委譲権限と Policy | 管理者による設定・承認・取り消しの手段、GitHub 側の保護設定の変更を把握する方法、発行と更新が競合した場合の処理 |
+| 委譲権限と Policy | 本人による設定・承認・取り消しの手段、GitHub 側の保護設定の変更を把握する方法、発行と更新が競合した場合の処理 |
 | GitHub 連携 | 対応するコマンドと各操作に必要な最小権限、付随する権限を検証できる範囲 |
 | 署名 | 必須の署名対象、時刻の許容差、再送の判定範囲（CLI と Worker 間の ML-DSA-65 相互運用はローカル検査済み） |
 | 有効期間 | 本番の CLI Human Session と Workload Session の期限の値、および申請・Grant の期限と終了時の処理 |

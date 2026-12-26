@@ -1,8 +1,8 @@
 import { ApiError } from "../requests/api.js";
 import { createAuthorityApi, createAuthorityId, type AuthorityApi } from "./api.js";
 import { append, button, deadline, field, localDate, node, select, time } from "./forms.js";
-import { approved, capabilityKey, live, parseCapabilities, parsePolicy, policyStatus, record, ruleDiff,
-  type AuthorityState, type Capability, type Effect, type Human, type Mutation, type PolicyVersion, type Rule } from "./model.js";
+import { approved, capabilityKey, live, parsePolicy, policyStatus, ruleDiff,
+  type AuthorityState, type Effect, type Human, type Mutation, type PolicyVersion, type Rule } from "./model.js";
 import type { AuthorityProvider } from "./provider.js";
 
 export interface AuthorityOptions {
@@ -12,8 +12,8 @@ export interface AuthorityOptions {
   createId?: () => string;
 }
 export interface AuthorityScreen {
-  show(page: "delegation" | "policy"): void;
-  /** Probe/read before exposing the shell navigation item. Returns false for non-administrators. */
+  show(page: "policy"): void;
+  /** Read the owner's Policy before exposing the shell navigation item. */
   start(): Promise<boolean>;
   /** Call on navigation/logout. Retained buttons and late responses become inert. */
   stop(): void;
@@ -26,18 +26,16 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
   let generation = 0;
   let viewVersion = 0;
   let state: AuthorityState | undefined;
-  let selected: string | undefined;
   let busy = false;
   let pending: Mutation | undefined;
   let status = "";
   let providerFailure = false;
-  let page: "delegation" | "policy" = "delegation";
-  let editing: "delegation" | "policy" | undefined;
+  let editing: "policy" | undefined;
   type Editor = { element: HTMLElement; basis: string; version: number; renew: (() => void)[] };
   const editors = new Map<string, Editor>();
   let editorContext: Editor | undefined;
 
-  function editor(parent: HTMLElement, human: Human, kind: "delegation" | "policy", basis: string, title: string, build: (parent: HTMLElement) => void): void {
+  function editor(parent: HTMLElement, human: Human, kind: "policy", basis: string, title: string, build: (parent: HTMLElement) => void): void {
     const key = `${human.id}:${kind}`;
     let cached = editors.get(key);
     if (cached !== undefined && cached.basis !== basis) {
@@ -62,7 +60,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     cached.version = viewVersion; for (const renew of cached.renew) renew(); append(parent, cached.element);
   }
 
-  function clear(): void { viewVersion++; state = undefined; selected = undefined; pending = undefined; busy = false; root.replaceChildren(); }
+  function clear(): void { viewVersion++; state = undefined; pending = undefined; busy = false; root.replaceChildren(); }
   function denied(error: unknown): boolean {
     if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) return false;
     generation++; editors.clear(); editing = undefined; clear(); options.onAccessChange?.(false);
@@ -90,15 +88,13 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     try {
       await api.mutate(pending);
       if (token !== generation) return;
-      editors.delete(`${body.targetHumanId}:${body.kind === "delegation_set" ? "delegation" : body.kind === "policy_version_create" ? "policy" : ""}`);
-      if (body.kind === "delegation_set" || body.kind === "policy_version_create") editing = undefined;
+      if (body.kind === "policy_version_create") { editors.delete(`${body.targetHumanId}:policy`); editing = undefined; }
       pending = undefined; status = "保存済み";
       await refresh(token);
     } catch (error) {
       if (token !== generation) return;
       if (denied(error)) return;
       if (error instanceof ApiError && error.status === 409) {
-        if (body.kind === "delegation_set") editors.delete(`${body.targetHumanId}:delegation`);
         if (body.kind === "policy_version_create") editors.delete(`${body.targetHumanId}:policy`);
         pending = undefined; status = "競合"; await refresh(token);
       } else if (error instanceof ApiError && error.status === 400) {
@@ -135,7 +131,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     const child = node(document, "section"); append(child, node(document, "h3", title)); append(parent, child); return child;
   }
   function creator(parent: HTMLElement, targetId: string): void {
-    const creation = state!.actions.find(row => row.targetId === targetId && (row.kind === "delegation_set" || row.kind === "policy_version_create"));
+    const creation = state!.actions.find(row => row.targetId === targetId && row.kind === "policy_version_create");
     meta(parent, [["作成者", creation?.actorHumanId ?? "記録なし"]]);
   }
   function capabilityEditor(parent: HTMLElement, initial: Rule[], rules: boolean): () => Rule[] {
@@ -174,30 +170,6 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
       return values.map(row => ({ ...row }));
     };
   }
-  function delegation(parent: HTMLElement, human: Human): void {
-    const sectionNode = node(document, "section"); append(parent, sectionNode);
-    const rows = state!.delegations.filter(row => row.humanId === human.id).sort((a, b) => b.version - a.version);
-    const current = rows.find(row => live(row, state!.now));
-    append(sectionNode, node(document, "p", current === undefined ? "なし" : `有効 · v${current.version} · ${time(current.expiresAt)}`));
-    const history = node(document, "details"); append(history, node(document, "summary", "委譲の詳細")); append(sectionNode, history);
-    for (const row of rows) {
-      const detail = node(document, "details"); append(detail, node(document, "summary", `v${row.version} · ${row.revokedAt !== null ? "取消済み" : live(row, state!.now) ? "有効" : "期限切れ"} · ${time(row.expiresAt)}`));
-      meta(detail, [["対象者", humanLabel(human)], ["ID", row.id], ["根拠", row.authorityReference]]); creator(detail, row.id);
-      for (const capability of parseCapabilities(record(JSON.parse(row.scope)).capabilities)) append(detail, node(document, "p", `${capability.resource} · ${capability.operation}`));
-      if (row === current) append(detail, action("委譲を取消", () => ({ ...base(human, row.id), kind: "delegation_revoke" })));
-      append(history, detail);
-    }
-    editor(sectionNode, human, "delegation", current?.id ?? "", current === undefined ? "委譲を作成" : "委譲を編集", parent => {
-      const basis = current?.id ?? null;
-      const capabilities = current === undefined ? [] : parseCapabilities(record(JSON.parse(current.scope)).capabilities);
-      const read = capabilityEditor(parent, capabilities.map(row => ({ ...row, effect: "Deny" })), false);
-      const form = node(document, "form");
-      const expiry = field(document, form, "委譲期限", "datetime-local", current === undefined ? "" : localDate(current.expiresAt)); expiry.step = "1";
-      submit(form, current === undefined ? "委譲を登録" : "委譲を置換", () => ({ ...base(human, id()), kind: "delegation_set", capabilities: read().map(({ resource, operation }) => ({ resource, operation })), expiresAt: deadline(expiry, state!.now), replacesId: basis }));
-      form.addEventListener("submit", event => { event.preventDefault(); });
-      append(parent, form);
-    });
-  }
   function policy(parent: HTMLElement, human: Human): void {
     const container = node(document, "section"); append(parent, container);
     const versions = state!.policies.filter(row => parsePolicy(row.content).delegator === human.id).sort((a, b) => b.version - a.version);
@@ -222,13 +194,10 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
       append(history, details);
     }
     const latest = versions.find(row => live(row, state!.now));
-    const delegation = state!.delegations.find(row => row.humanId === human.id && live(row, state!.now));
-    editor(container, human, "policy", JSON.stringify([latest?.id ?? null, delegation?.id ?? null]), "ポリシーを作成", parent => {
+    editor(container, human, "policy", latest?.id ?? "", "ポリシーを作成", parent => {
       const draft = section(parent, "下書き");
       const initial = latest === undefined ? [] : parsePolicy(latest.content).rules;
-      const capabilities = delegation === undefined ? [] : parseCapabilities(record(JSON.parse(delegation.scope)).capabilities);
-      const rules = [...initial, ...capabilities.filter(capability => !initial.some(row => capabilityKey(row) === capabilityKey(capability))).map(row => ({ ...row, effect: "Deny" as const }))];
-      const read = capabilityEditor(draft, rules, true);
+      const read = capabilityEditor(draft, initial, true);
       const form = node(document, "form");
       const validFrom = field(document, form, "適用開始", "datetime-local", localDate(state!.now)); validFrom.step = "1";
       const maxDuration = field(document, form, "最長 Grant 期間（秒）", "number", latest === undefined ? "" : String(parsePolicy(latest.content).maxGrantDuration));
@@ -261,8 +230,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     append(diff, action(`ポリシー v${version.version} を承認`, () => ({ ...base(human, version.id), kind: "policy_approve", expiresAt: version.expiresAt, replacesId: current?.id ?? null })));
   }
   function humanLabel(human: Human): string {
-    return state!.humans.some(row => row.id !== human.id && row.subject === human.subject)
-      ? `${human.subject} · ${human.issuer} · ${human.id}` : human.subject;
+    return human.subject;
   }
   function render(): void {
     viewVersion++;
@@ -272,48 +240,22 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
       const token = generation;
       append(root, button(document, "再取得", () => { if (token === generation && !busy) void start(); })); return;
     }
-    append(root, node(document, "h1", page === "delegation" ? "委譲権限" : "ポリシー"));
+    append(root, node(document, "h1", "ポリシー"));
     const controls = node(document, "fieldset"); controls.disabled = busy || pending !== undefined; append(root, controls);
     const token = viewVersion;
     append(controls, button(document, "再取得", () => { if (token === viewVersion && !busy && pending === undefined) void start(); }));
-    if (selected === undefined || !state.humans.some(row => row.id === selected)) selected = state.humans[0]?.id;
-    const list = node(document, "ul");
-    if (state.humans.length > 1) append(controls, list);
-    for (const human of state.humans.length > 1 ? state.humans : []) {
-      const row = node(document, "li");
-      const delegation = state.delegations.find(value => value.humanId === human.id && live(value, state!.now));
-      const policies = state.policies.filter(value => parsePolicy(value.content).delegator === human.id);
-      const policy = policies.find(value => approved(state!, value));
-      const choose = button(document, humanLabel(human), () => {
-        if (token !== viewVersion || busy || pending !== undefined) return;
-        selected = human.id; editing = undefined; status = ""; render();
-      });
-      choose.setAttribute("aria-pressed", String(selected === human.id));
-      append(row, choose, node(document, "p", page === "delegation"
-        ? `委譲 ${delegation === undefined ? "なし" : `v${delegation.version} · ${time(delegation.expiresAt)}`}`
-        : `ポリシー ${policy === undefined ? "なし" : `v${policy.version} · ${time(policy.expiresAt)}`} · 未承認 ${policies.filter(value => policyStatus(state!, value) === "未承認").length}`)); append(list, row);
-    }
-    const human = state.humans.find(row => row.id === selected);
+    const human = state.humans[0];
     if (human !== undefined) {
       const detail = node(document, "article"); append(controls, detail);
-      if (state.humans.length > 1) append(detail, node(document, "h2", humanLabel(human)));
-      if (page === "delegation") delegation(detail, human); else policy(detail, human);
+      policy(detail, human);
       const advanced = node(document, "details"); append(advanced, node(document, "summary", "詳細")); append(detail, advanced);
       meta(advanced, [["Human", human.id], ["Issuer", human.issuer], ["Subject", human.subject]]);
-      const admins = section(advanced, "管理者");
-      const current = state.administrators.find(row => row.humanId === human.id && row.revokedAt === null && row.grantedAt <= state!.now);
-      append(admins, node(document, "p", current === undefined ? "未任命" : "任命済み"));
-      if (current === undefined) append(admins, action("管理者に任命", () => ({ ...base(human, id()), kind: "administrator_grant" })));
-      else {
-        meta(admins, [["ID", current.id], ["根拠", current.authorityReference]]);
-        append(admins, action("管理者を解任", () => ({ ...base(human, current.id), kind: "administrator_revoke" })));
-      }
     }
     const auditDetails = node(document, "details"); append(auditDetails, node(document, "summary", "操作履歴")); append(controls, auditDetails);
     const audit = section(auditDetails, "操作履歴");
     for (const row of state.actions) {
       const details = node(document, "details"); append(details, node(document, "summary", `${time(row.occurredAt)} · ${row.kind} · ${row.targetHumanId}`));
-      meta(details, [["操作 ID", row.id], ["操作者", row.actorHumanId], ["管理者根拠", row.actorAdministratorId], ["セッション", row.actorSessionId], ["対象", row.targetId], ["置換元", row.replacesId ?? "なし"]]); append(audit, details);
+      meta(details, [["操作 ID", row.id], ["操作者", row.actorHumanId], ["操作根拠", row.actorAdministratorId], ["セッション", row.actorSessionId], ["対象", row.targetId], ["置換元", row.replacesId ?? "なし"]]); append(audit, details);
     }
     if (providerFailure) append(controls, node(document, "p", "外部連携の取得失敗"));
     if (pending !== undefined && !busy) {
@@ -324,8 +266,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     }
   }
   async function start(): Promise<boolean> {
-    const previous = selected;
-    const token = ++generation; clear(); selected = previous; status = ""; root.replaceChildren();
+    const token = ++generation; clear(); status = ""; root.replaceChildren();
     if (!await refresh(token) || token !== generation) return false;
     providerFailure = false;
     try { await Promise.all(providers.map(provider => provider.load())); }
@@ -337,5 +278,5 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     if (token !== generation) return false;
     render(); return true;
   }
-  return { start, show(next) { page = next; if (state !== undefined) render(); }, stop() { generation++; editors.clear(); editing = undefined; clear(); } };
+  return { start, show() { if (state !== undefined) render(); }, stop() { generation++; editors.clear(); editing = undefined; clear(); } };
 }

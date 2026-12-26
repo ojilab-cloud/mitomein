@@ -52,6 +52,23 @@ function api(): ConsoleApi {
   return { cliLogin: vi.fn().mockResolvedValue(cliDetail()), decideCliLogin: vi.fn().mockResolvedValue("approved"), session: vi.fn().mockResolvedValue(true), list: vi.fn().mockResolvedValue({ requests: [fixture()], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()), decide: vi.fn().mockResolvedValue("saved"), logout: vi.fn().mockResolvedValue(undefined) };
 }
 
+it.each(["read", "decision"])("explains CLI login 403 on %s without requiring delegation setup or exposing broker details", async phase => {
+  const { root } = dom(`#cli-login=${"A".repeat(43)}`); const client = api();
+  if (phase === "read") vi.mocked(client.cliLogin).mockRejectedValueOnce(new ApiError(403));
+  else vi.mocked(client.decideCliLogin).mockRejectedValue(new ApiError(403));
+  await mountConsole(root as unknown as HTMLElement, client).start();
+  if (phase === "decision") {
+    root.walk().find(node => node.tagName === "input")!.value = "ABCD-1234";
+    root.find("CLI ログインを承認").click(); await settle();
+  }
+  expect(root.text).toContain("このインスタンスに登録した本人");
+  expect(root.text).not.toContain("委譲権限");
+  expect(root.text).not.toContain("最新の状態を確認できません");
+  root.find("CLI ログインを再取得").click(); await settle();
+  expect(client.cliLogin).toHaveBeenCalledTimes(2);
+  expect(client.decideCliLogin).toHaveBeenCalledTimes(phase === "decision" ? 1 : 0);
+});
+
 it.each([
   { expectedUserId: null, linked: null },
   { expectedUserId: 123, linked: null },

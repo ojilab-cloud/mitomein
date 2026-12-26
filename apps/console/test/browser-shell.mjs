@@ -83,11 +83,11 @@ try {
     const humanId = 'h'.repeat(43);
     const capability = { resource: 'github:repository:123', operation: 'github:contents:read' };
     const mandatory = { resource: 'github:repository:123', operation: 'github:workflows:write' };
-    const policy = effect => JSON.stringify({ delegator: humanId, principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 1700000000, maxGrantDuration: 600, rules: [{ ...capability, effect }] });
+    const policy = effect => JSON.stringify({ delegator: humanId, principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 1700000000, maxGrantDuration: 600, rules: [{ ...capability, effect }, { ...mandatory, effect: 'Deny' }] });
     window.authorityState = { administratorId: 'a'.repeat(43), now: 1797854400,
-      humans: [{ id: humanId, issuer: 'https://op.test', subject: 'administrator-subject-with-a-long-name' }],
+      humans: [{ id: humanId, issuer: 'https://op.test', subject: 'owner-subject-with-a-long-name' }],
       administrators: [], actions: [],
-      delegations: [{ id: 'd'.repeat(43), humanId, version: 1, scope: JSON.stringify({ capabilities: [capability, mandatory] }), authorityReference: 'bootstrap:record', expiresAt: 4102444800, revokedAt: null }],
+      delegations: [],
       policies: [{ id: 'approved', policyId: 'human:' + humanId, version: 1, content: policy('Permit'), expiresAt: 4102444800, revokedAt: null },
         { id: 'draft', policyId: 'human:' + humanId, version: 2, content: policy('Deny'), expiresAt: 4102444800, revokedAt: null }],
       approvals: [{ id: 'approval', policyVersionId: 'approved', humanId, authorityReference: 'administrator:former', approvedAt: 1700000000, expiresAt: 4102444800, revokedAt: null }] };
@@ -102,11 +102,6 @@ try {
         if (body.kind === 'policy_approve') {
           window.authorityState.policies.find(row => row.id === body.replacesId).revokedAt = window.authorityState.now;
           window.authorityState.approvals.push({ id: body.id, policyVersionId: body.targetId, humanId, authorityReference: 'administrator:current', approvedAt: window.authorityState.now, expiresAt: body.expiresAt, revokedAt: null });
-        }
-        if (body.kind === 'delegation_set') {
-          const previous = window.authorityState.delegations.find(row => row.id === body.replacesId);
-          if (previous) previous.revokedAt = window.authorityState.now;
-          window.authorityState.delegations.push({ id: body.targetId, humanId, version: 2, scope: JSON.stringify({ capabilities: body.capabilities }), authorityReference: 'administrator:current', expiresAt: body.expiresAt, revokedAt: null });
         }
         window.lastMutation = body;
         return Response.json({ action }, { status: 201 });
@@ -154,15 +149,7 @@ try {
     assert.equal(await evaluate("document.querySelector('article') === window.approval && document.querySelector('input').value === 'ABCD-1234'"), true);
     assert.equal(await evaluate("window.calls.length"), 3);
     if (mobile) await click("ナビゲーションを開く");
-    await click("委譲権限");
-    await wait("document.querySelector('main h1')?.textContent === '委譲権限'");
-    assert.equal(await evaluate("document.querySelectorAll('main form').length"), 0);
-    assert.equal(await evaluate("document.querySelector('main').innerText.includes('administrator-subject')"), false);
-    assert.equal(await evaluate("document.querySelector('main').innerText.includes('ポリシー')"), false);
-    await screenshot(`delegation-initial-${width}`);
-    await click("委譲を編集");
-    await evaluate("document.querySelector('input[type=datetime-local]').value = '2030-01-01T00:00:00'; window.delegationExpiry = document.querySelector('input[type=datetime-local]'); window.delegationValue = window.delegationExpiry.value");
-    if (mobile) await click("ナビゲーションを開く");
+    assert.equal(await evaluate("document.querySelector('nav button[aria-label=委譲権限]') === null"), true);
     await click("ポリシー");
     await wait("document.querySelector('main h1')?.textContent === 'ポリシー'");
     assert.equal(await evaluate("document.querySelectorAll('main form').length"), 0);
@@ -178,14 +165,6 @@ try {
     await click("ポリシー v2 を承認");
     await wait("window.lastMutation?.kind === 'policy_approve' && document.querySelector('main').textContent.includes('保存済み')");
     assert.equal(await evaluate("window.lastMutation.replacesId"), "approved");
-    if (mobile) await click("ナビゲーションを開く");
-    await click("委譲権限");
-    await wait("document.querySelector('main h1')?.textContent === '委譲権限'");
-    await click("委譲を編集");
-    assert.equal(await evaluate("document.querySelector('input[type=datetime-local]') === window.delegationExpiry && window.delegationExpiry.value === window.delegationValue"), true);
-    await screenshot(`delegation-edit-${width}`);
-    await click("委譲を置換");
-    await wait("window.lastMutation?.kind === 'delegation_set' && document.querySelector('main').textContent.includes('保存済み')");
     assert.match(await evaluate("window.lastMutation.id"), /^[A-Za-z0-9_-]{43}$/);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     if (mobile) await click("ナビゲーションを開く");
@@ -200,7 +179,7 @@ try {
     await wait("!document.querySelector('main').textContent.includes('example-org')");
     await evaluate("document.querySelector('main article button:last-child').click()");
     await wait("document.querySelector('main').textContent.includes('未連携')");
-    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 4);
+    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 3);
     if (mobile) await click("ナビゲーションを開く");
     await click("判断の履歴");
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
@@ -217,11 +196,11 @@ try {
     await send("Page.navigate", { url: "about:blank" });
     await send("Page.navigate", { url: `${origin}#admin-status=${status}` });
     await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請' && window.calls.some(([path]) => path.endsWith('/admin'))");
-    assert.equal(await evaluate("document.querySelector('nav button[aria-label=委譲権限]').hidden"), true);
+    assert.equal(await evaluate("document.querySelector('nav button[aria-label=ポリシー]').hidden"), true);
     await click("ナビゲーションを開く"); await click("外部連携");
     await wait("document.querySelector('main').textContent.includes('octocat')");
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
-    results.push({ administratorStatus: status, width: 390, status: "passed" });
+    results.push({ policyStatus: status, width: 390, status: "passed" });
   }
   await writeFile(resolve(output, "results.json"), JSON.stringify({ browser: await send("Browser.getVersion"), results }, null, 2));
   console.log(JSON.stringify(results));

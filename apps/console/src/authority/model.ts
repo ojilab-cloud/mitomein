@@ -29,15 +29,14 @@ export interface Action {
   payload: string; expiresAt: number | null; occurredAt: number;
 }
 export interface AuthorityState {
-  administratorId: string; now: number; humans: Human[]; administrators: Administrator[];
+  administratorId: string; now: number; humans: [Human]; administrators: Administrator[];
   delegations: Delegation[]; policies: PolicyVersion[]; approvals: Approval[]; actions: Action[];
 }
 type Target = { id: string; targetHumanId: string; targetId: string };
 export type Mutation = Target & (
-  | { kind: "delegation_set"; capabilities: Capability[]; expiresAt: number; replacesId: string | null }
   | { kind: "policy_version_create"; policy: Policy; expiresAt: number }
   | { kind: "policy_approve"; expiresAt: number; replacesId: string | null }
-  | { kind: "delegation_revoke" | "policy_revoke" | "administrator_grant" | "administrator_revoke" }
+  | { kind: "policy_revoke" }
 );
 
 export function record(value: unknown): Record<string, unknown> {
@@ -88,9 +87,12 @@ export function parseAuthorityState(value: unknown): AuthorityState {
       return row as T;
     });
   }
+  const humans = rows<Human>("humans", ["id", "issuer", "subject"], [], []);
+  const human = humans[0];
+  if (humans.length !== 1 || human === undefined) throw new Error("Invalid instance owner");
   const state: AuthorityState = {
     administratorId: data.administratorId, now: data.now,
-    humans: rows("humans", ["id", "issuer", "subject"], [], []),
+    humans: [human],
     administrators: rows("administrators", ["id", "humanId", "authorityReference"], ["grantedAt"], ["revokedAt"], ["grantedByActionId", "revokedByActionId"]),
     delegations: rows("delegations", ["id", "humanId", "scope", "authorityReference"], ["version", "expiresAt"], ["revokedAt"]),
     policies: rows("policies", ["id", "policyId", "content"], ["version", "expiresAt"], ["revokedAt"]),

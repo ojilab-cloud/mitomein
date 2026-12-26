@@ -11,10 +11,10 @@ export interface CliLogin {
 export const MAX_CONFIRMATION_ATTEMPTS = 5;
 export const POLL_INTERVAL_SECONDS = 5;
 const pending = 'approved_at IS NULL AND denied_at IS NULL AND locked_at IS NULL AND consumed_at IS NULL';
-const authority = `EXISTS (SELECT 1 FROM humans h JOIN delegation_permissions dp ON dp.human_id = h.id
-  WHERE h.id = cli_logins.human_id AND dp.revoked_at IS NULL AND dp.expires_at > ?)`;
+const registeredHuman = `(SELECT count(*) FROM humans) = 1
+  AND EXISTS (SELECT 1 FROM humans WHERE id = cli_logins.human_id)`;
 
-/** Pairing persistence; no production routes or authority provisioning. */
+/** Stores device pairing without granting delegation authority. */
 export class CliLoginStore {
   constructor(private readonly db: StoreDatabase) {}
 
@@ -41,11 +41,11 @@ export class CliLoginStore {
   async approve(id: string, hash: string, human: string, session: string, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`UPDATE cli_logins SET human_id = ?, approver_session_id = ?, approved_at = ?
       WHERE id = ? AND confirmation_hash = ? AND failed_attempts < ? AND ${pending} AND expires_at > ?
-      AND EXISTS (SELECT 1 FROM humans h JOIN delegation_permissions dp ON dp.human_id = h.id
-        WHERE h.id = ? AND dp.revoked_at IS NULL AND dp.expires_at > ?)
+      AND (SELECT count(*) FROM humans) = 1
+      AND EXISTS (SELECT 1 FROM humans WHERE id = ?)
       AND EXISTS (SELECT 1 FROM human_sessions s WHERE s.id = ? AND s.human_id = ? AND s.kind = 'console'
         AND s.revoked_at IS NULL AND s.expires_at > ?) RETURNING id`)
-      .bind(human, session, now, id, hash, MAX_CONFIRMATION_ATTEMPTS, now, human, now, session, human, now).all();
+      .bind(human, session, now, id, hash, MAX_CONFIRMATION_ATTEMPTS, now, human, session, human, now).all();
     return results.length === 1;
   }
 
@@ -77,9 +77,9 @@ export class CliLoginStore {
     const { results } = await this.db.prepare(`UPDATE cli_logins SET consumed_at = ?, human_session_id = ?,
       workload_session_id = ?, session_expires_at = ?, workload_expires_at = ?
       WHERE id = ? AND key_thumbprint = ? AND approved_at IS NOT NULL AND denied_at IS NULL AND locked_at IS NULL
-      AND expires_at > ? AND consumed_at IS NULL AND ${authority}
+      AND expires_at > ? AND consumed_at IS NULL AND ${registeredHuman}
       AND NOT EXISTS (SELECT 1 FROM workload_sessions WHERE key_thumbprint = ?) RETURNING id`)
-      .bind(now, humanSessionId, workloadSessionId, sessionExpiresAt, workloadExpiresAt, id, key, now, now, key).all();
+      .bind(now, humanSessionId, workloadSessionId, sessionExpiresAt, workloadExpiresAt, id, key, now, key).all();
     return results.length === 1;
   }
 }

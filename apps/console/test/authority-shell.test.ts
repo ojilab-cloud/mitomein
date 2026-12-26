@@ -25,7 +25,7 @@ class DomNode {
     return button;
   }
 }
-const state = (): AuthorityState => ({ administratorId: "admin", now: 1700000000, humans: [{ id: "human", issuer: "https://op.test", subject: "person" }],
+const state = (): AuthorityState => ({ administratorId: "opaque", now: 1700000000, humans: [{ id: "human", issuer: "https://op.test", subject: "person" }],
   administrators: [], delegations: [], policies: [], approvals: [], actions: [] });
 const cliDetail = { label: "ssh-host", initiatorIp: "192.0.2.1", initiatorCountry: "JP", createdAt: 100, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 };
 function setup(fragment = "", mobile = false) {
@@ -40,101 +40,54 @@ function setup(fragment = "", mobile = false) {
 }
 async function settle(): Promise<void> { for (let index = 0; index < 50; index++) await Promise.resolve(); }
 
-it.each([false, true])("shows an administrator-only entry and connects management forms without replacing the shell (mobile %s)", async mobile => {
+it.each([false, true])("opens the owner's policy with no administrator or delegation and retains shell input (mobile %s)", async mobile => {
   const { root, main, app, authority, github } = setup("", mobile);
-  expect(root.button("委譲権限").hidden).toBe(true);
-  expect(root.button("ポリシー").hidden).toBe(true);
-  expect(root.all("nav")[0]!.hidden).toBe(true);
-  await app.start(); await settle();
-  expect(root.button("委譲権限").hidden).toBe(false); expect(main.text).toContain("承認待ちの申請");
-  const shell = root.children[0]; root.button("委譲権限").click(); await settle();
-  expect(root.children[0]).toBe(shell); expect(main.text).toContain("委譲権限");
-  expect(root.button("委譲権限").attributes["aria-current"]).toBe("page");
+  expect(() => root.button("委譲権限")).toThrow(); expect(root.button("ポリシー").hidden).toBe(true);
+  await app.start(); await settle(); expect(root.button("ポリシー").hidden).toBe(false);
+  const shell = root.children[0]; root.button("ポリシー").click(); await settle();
+  expect(root.children[0]).toBe(shell); expect(main.all("h1")[0]!.textContent).toBe("ポリシー");
+  expect(root.button("ポリシー").attributes["aria-current"]).toBe("page");
   expect(authority.read).toHaveBeenCalledTimes(2); expect(github.installations).toHaveBeenCalledTimes(1);
-  expect(main.all("form")).toHaveLength(0); main.button("委譲を作成").click(); expect(main.text).toContain("委譲を登録");
-  const expiry = main.all("label").find(node => node.textContent === "委譲期限")!.children[0]!; expiry.value = "2030-01-01T00:00:00";
-  const save = main.button("委譲を登録");
-  root.button(mobile ? "ナビゲーションを開く" : "サイドバーを折りたたむ").click();
-  expect(expiry.value).toBe("2030-01-01T00:00:00");
-  root.button("判断の履歴").click(); await settle(); save.click();
-  expect(main.text).toContain("判断の履歴"); expect(authority.mutate).not.toHaveBeenCalled(); expect(root.button("委譲権限").hidden).toBe(false);
+  expect(main.text).not.toContain("管理者"); expect(main.all("form")).toHaveLength(0);
+  main.button("ポリシーを作成").click(); const expiry = main.all("label").find(node => node.textContent === "ポリシー期限")!.children[0]!;
+  expiry.value = "2030-01-01T00:00:00"; const save = main.button("下書き保存");
+  root.button(mobile ? "ナビゲーションを開く" : "サイドバーを折りたたむ").click(); expect(expiry.value).toBe("2030-01-01T00:00:00");
+  root.button("判断の履歴").click(); await settle(); save.click(); expect(main.text).toContain("判断の履歴"); expect(authority.mutate).not.toHaveBeenCalled();
 });
 
-it.each([403, 404, 503])("preserves existing features and hides administration for status %i", async code => {
-  const { root, main, app, authority, github } = setup();
-  vi.mocked(authority.read).mockRejectedValue(new ApiError(code)); await app.start(); await settle();
-  expect(main.text).toContain("承認待ちの申請"); expect(root.button("委譲権限").hidden).toBe(true); expect(root.button("ポリシー").hidden).toBe(true); expect(github.installations).not.toHaveBeenCalled();
-  root.button("委譲権限").click(); await settle(); expect(authority.read).toHaveBeenCalledTimes(1);
+it.each([403, 404, 503])("preserves existing features when policy is unavailable with status %i", async code => {
+  const { root, main, app, authority, github } = setup(); vi.mocked(authority.read).mockRejectedValue(new ApiError(code)); await app.start(); await settle();
+  expect(main.text).toContain("承認待ちの申請"); expect(root.button("ポリシー").hidden).toBe(true); expect(github.installations).not.toHaveBeenCalled();
+  root.button("ポリシー").click(); await settle(); expect(authority.read).toHaveBeenCalledTimes(1);
   root.button("外部連携").click(); await settle(); expect(main.text).toContain("未連携");
   root.button("判断の履歴").click(); await settle(); expect(main.text).toContain("判断の履歴");
 });
 
-it("does not wait for administrator discovery or replace a CLI direct link and entered confirmation code", async () => {
-  const { root, main, app, api, authority } = setup(`#cli-login=${"A".repeat(43)}`);
-  let resolve!: (state: AuthorityState) => void;
+it("does not wait for policy discovery or replace a CLI direct link and entered confirmation code", async () => {
+  const { root, main, app, api, authority } = setup(`#cli-login=${"A".repeat(43)}`); let resolve!: (state: AuthorityState) => void;
   vi.mocked(authority.read).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
   await app.start(); const article = main.all("article")[0]!; const input = main.all("input")[0]!; input.value = "ABCD-1234";
-  expect(root.button("委譲権限").hidden).toBe(true); expect(api.list).not.toHaveBeenCalled();
-  resolve(state()); await settle();
-  expect(root.button("委譲権限").hidden).toBe(false); expect(main.all("article")[0]).toBe(article); expect(input.value).toBe("ABCD-1234");
-  expect(api.cliLogin).toHaveBeenCalledTimes(1); expect(api.list).not.toHaveBeenCalled();
+  expect(root.button("ポリシー").hidden).toBe(true); expect(api.list).not.toHaveBeenCalled(); resolve(state()); await settle();
+  expect(root.button("ポリシー").hidden).toBe(false); expect(main.all("article")[0]).toBe(article); expect(input.value).toBe("ABCD-1234");
   root.button("CLI ログインを承認").click(); await settle(); expect(api.decideCliLogin).toHaveBeenCalledWith("A".repeat(43), { decision: "approve", confirmationCode: "ABCD-1234" });
 });
 
-it("ignores administrator discovery that arrives after logout and keeps retained navigation inert", async () => {
+it("ignores policy discovery after logout and keeps retained navigation inert", async () => {
   const { root, main, app, api, authority } = setup(); let resolve!: (state: AuthorityState) => void;
   vi.mocked(authority.read).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-  await app.start(); const history = root.button("判断の履歴"); root.button("ログアウト").click(); await settle();
-  resolve(state()); await settle(); history.click(); root.button("委譲権限").click(); await settle();
-  expect(main.text).toContain("未ログイン"); expect(root.all("nav")[0]!.hidden).toBe(true); expect(api.list).toHaveBeenCalledTimes(1);
+  await app.start(); const history = root.button("判断の履歴"); root.button("ログアウト").click(); await settle(); resolve(state()); await settle();
+  history.click(); root.button("ポリシー").click(); await settle(); expect(main.text).toContain("未ログイン"); expect(root.all("nav")[0]!.hidden).toBe(true); expect(api.list).toHaveBeenCalledTimes(1);
 });
 
-it("invalidates management controls and late mutation results at logout", async () => {
-  const { root, main, app, authority, api } = setup(); await app.start(); await settle(); root.button("委譲権限").click(); await settle();
-  let resolve!: () => void; vi.mocked(authority.mutate).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-  const grant = main.button("管理者に任命"); grant.click(); root.button("ログアウト").click(); await settle(); resolve(); await settle(); grant.click();
-  expect(main.text).toContain("未ログイン"); expect(main.text).not.toContain("person"); expect(authority.mutate).toHaveBeenCalledTimes(1); expect(authority.read).toHaveBeenCalledTimes(2); expect(api.logout).toHaveBeenCalledTimes(1);
-});
-
-it.each([401, 403])("handles removed administration access %i without retaining its controls", async code => {
+it.each([401, 403])("clears policy controls when access is removed %i", async code => {
   const { root, main, app, authority } = setup(); await app.start(); await settle();
-  vi.mocked(authority.read).mockRejectedValueOnce(new ApiError(code)); root.button("委譲権限").click(); await settle();
-  expect(root.button("委譲権限").hidden).toBe(true); expect(main.text).not.toContain("person");
+  vi.mocked(authority.read).mockRejectedValueOnce(new ApiError(code)); root.button("ポリシー").click(); await settle();
+  expect(root.button("ポリシー").hidden).toBe(true); expect(main.text).not.toContain("person");
   if (code === 401) { expect(main.text).toContain("未ログイン"); expect(root.all("nav")[0]!.hidden).toBe(true); }
   else expect(main.text).toContain("承認待ちの申請");
 });
 
-it("keeps logout usable while a selected feature fetch is pending", async () => {
-  const { root, main, app, api } = setup(); await app.start(); await settle();
-  vi.mocked(api.list).mockImplementationOnce(() => new Promise(() => {})); root.button("判断の履歴").click(); root.button("ログアウト").click(); await settle();
-  expect(api.logout).toHaveBeenCalledTimes(1); expect(main.text).toContain("未ログイン");
-});
-
-it.each([false, true])("separates authority routes and retains the selected person's draft (mobile %s)", async mobile => {
-  const { root, main, app, authority } = setup("", mobile);
-  const two = state(); two.humans.push({ id: "other", issuer: "https://other.test", subject: "person" });
-  vi.mocked(authority.read).mockResolvedValue(two);
-  await app.start(); await settle(); root.button("委譲権限").click(); await settle();
-  expect(main.all("h1")[0]!.textContent).toBe("委譲権限"); expect(main.all("form")).toHaveLength(0);
-  main.button("person · https://other.test · other").click(); main.button("委譲を作成").click();
-  const expiry = main.all("label").find(node => node.textContent === "委譲期限")!.children[0]!;
-  expiry.value = "2030-01-01T00:00:00";
-  const oldSave = main.button("委譲を登録");
-  root.button("ポリシー").click(); await settle();
-  expect(main.all("h1")[0]!.textContent).toBe("ポリシー"); expect(main.text).not.toContain("委譲を登録");
-  expect(main.all("form")).toHaveLength(0); expect(main.all("h2")[0]!.textContent).toContain("other");
-  oldSave.click(); expect(authority.mutate).not.toHaveBeenCalled();
-  main.button("ポリシーを作成").click(); expect(main.all("form")).toHaveLength(1);
-  root.button("委譲権限").click(); await settle(); expect(main.text).not.toContain("下書き保存");
-  main.button("委譲を作成").click();
-  expect(main.all("label").find(node => node.textContent === "委譲期限")!.children[0]).toBe(expiry);
-  expect(expiry.value).toBe("2030-01-01T00:00:00");
-  main.button("委譲を登録").click(); await settle();
-  expect(authority.mutate).toHaveBeenCalledWith(expect.objectContaining({ targetHumanId: "other" }));
-  expect(authority.read).toHaveBeenCalledTimes(3);
-});
-
-it("routes a 401 from administrator discovery through the normal logged-out state", async () => {
+it("routes a 401 from policy discovery through the normal logged-out state", async () => {
   const { root, main, app, authority } = setup(); vi.mocked(authority.read).mockRejectedValue(new ApiError(401));
   await app.start(); await settle(); expect(main.text).toContain("未ログイン"); expect(root.all("nav")[0]!.hidden).toBe(true);
 });

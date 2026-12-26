@@ -9,17 +9,19 @@ MVP では Organization にインストールした GitHub App を利用しま�
 | 判断 | 根拠 |
 | --- | --- |
 | 開発者は誰か | [Google Workspace による本人確認](../design/human.md)。発行者と主体識別子の組で Human を特定する |
-| 開発者が Workload に何を委譲できるか | Mitomein の管理者が Human ごとに定めた[委譲権限の上限](../design/delegation.md#操作する権限と委譲する権限) |
+| 開発者が Workload に何を委譲できるか | 本人が対象の GitHub アカウントで現に持つ権限を超えないという[委譲権限の上限](../design/delegation.md#操作する権限と委譲する権限) |
 | 今回の Workload に何を認めるか | 承認済みの [Delegation Policy](../design/delegation-policy.md) の評価結果と、必要な場合は本人の個別承認 |
 | GitHub が App に何を許可しているか | Installation に認められた対象リポジトリと権限。発行できる範囲の上限となる |
 
-[GitHub App の認証方式](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/best-practices-for-creating-a-github-app)のうち、Installation Access Token には開発者個人の GitHub 上の権限が反映されません。MVP で扱うのは GitHub Organization の管理者が App に許可した操作です。個人の GitHub アカウントの権限を代行する用途は対象外です。
+[GitHub App の認証方式](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/best-practices-for-creating-a-github-app)のうち、Installation Access Token には開発者個人の GitHub 上の権限が反映されません。App が持つ権限を本人の権限に加算してはいけません。MVP は、本人が連携した Organization の owner である場合だけに対応します。申請時と発行・再発行時に、Broker は連携した GitHub user ID と組織 ID から現在の名前を解決し、GitHub API で両方の ID と active な admin membership を照合します。本人連携の解除、組織からの脱退、降格、確認不能のいずれでも発行を止めます。一般メンバーのリポジトリごとの権限には未対応です。
+
+この照合には、申請先の先頭のリポジトリだけを指定し、Metadata と Members の読み取りに絞った確認用 Installation Access Token を使います。Broker はこのトークンを Workload に渡さず、確認後に失効を要求します。実際の操作主体は App なので、本人と Bot で異なる Ruleset の例外など、操作単位の制約まで同一とは限りません。
 
 Google Workspace の認証を必須にできるのは Mitomein 経由の委譲です。GitHub の Web UI、個人のトークン、SSH 鍵を使った直接アクセスには GitHub 側の設定が適用されます。
 
 ## 本人連携と組織連携
 
-Console の GitHub 本人連携は、Google Workspace で確認した Human と、管理者が登録した期待する GitHub user ID を対応付けます。Broker は GitHub App の Web 認可で取得した `/user` の不変 ID と照合し、一致した場合だけ連携済みにします。App のインストールは不要です。この連携だけで個人の GitHub 権限を委譲したとは扱いません。
+Console の GitHub 本人連携は、Google Workspace で確認した Human と、導入時に登録した本人の GitHub user ID を対応付けます。Broker は GitHub App の Web 認可で取得した `/user` の不変 ID と照合し、一致した場合だけ連携済みにします。App のインストールは不要です。この連携だけで個人の GitHub 権限を委譲したとは扱いません。
 
 本人は Console の本人欄の「解除」で、GitHub で再認可せずに本人連携を解除でき、Broker は操作者と時刻を監査に残します。本人連携の解除は既存の組織連携・委譲・Grant を変更しません。組織の新規連携と再連携には本人連携が必要ですが、自分が作成した組織連携の解除は本人連携を外した後も可能です。Console の本人欄には期待 ID を表示せず、未連携時は見出し、未連携、連携ボタンだけを表示します。登録済み期待 ID と Broker の照合条件は変えません。
 

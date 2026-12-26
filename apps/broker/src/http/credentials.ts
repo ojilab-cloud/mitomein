@@ -67,7 +67,7 @@ export function createCredentialHandlers(deps: CredentialDependencies) {
         if (!row) return problem(404);
         const content = JSON.parse(row.content) as RequestContent;
         if (!content.github) return problem(409);
-        const resolved = await (deps.resolveGithubScope ?? unavailableGithubScopeResolver)(content.github)
+        const resolved = await (deps.resolveGithubScope ?? unavailableGithubScopeResolver)(content.github, caller.humanId)
           .catch(() => ({ status: 'unavailable' as const, reason: 'resolution-failed' }));
         if (resolved.status !== 'verified' || canonicalJson(resolved.value) !== canonicalJson(content.github)) return problem(409);
         const prepared = prepareInstallationTokenRequest({ status: 'verified', value: content.github });

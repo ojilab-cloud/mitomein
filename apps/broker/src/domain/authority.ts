@@ -45,19 +45,18 @@ export interface AuthorityCommand {
   expiresAt: number | null;
 }
 
-/** Parses only client-owned values. Actor identity and occurrence time cannot be supplied. */
+/** Parses self-policy changes only. Actor identity and occurrence time cannot be supplied. */
 export function parseAuthorityCommand(value: unknown): AuthorityCommand | null {
   if (!isObject(value) || !authorityOperationId(value.id) || !text(value.targetHumanId) || !text(value.targetId)) return null;
   const base = ['id', 'kind', 'targetHumanId', 'targetId'];
   let fields: string[];
   switch (value.kind) {
-    case 'delegation_set': fields = ['capabilities', 'expiresAt']; break;
     case 'policy_version_create': fields = ['policy', 'expiresAt']; break;
     case 'policy_approve': fields = ['expiresAt']; break;
-    case 'delegation_revoke': case 'policy_revoke': case 'administrator_grant': case 'administrator_revoke': fields = []; break;
+    case 'policy_revoke': fields = []; break;
     default: return null;
   }
-  const replacement = value.kind === 'delegation_set' || value.kind === 'policy_approve';
+  const replacement = value.kind === 'policy_approve';
   if (replacement && Object.hasOwn(value, 'replacesId')) fields.push('replacesId');
   if (!exactKeys(value, [...base, ...fields])) return null;
   const replacesId = value.replacesId ?? null;
@@ -67,16 +66,10 @@ export function parseAuthorityCommand(value: unknown): AuthorityCommand | null {
   if (expiresAt !== null && (!integer(expiresAt) || expiresAt < 0)) return null;
   if (fields.includes('expiresAt') && expiresAt === null) return null;
   let payload = '{}';
-  if (value.kind === 'delegation_set') {
-    if (!Array.isArray(value.capabilities) || !value.capabilities.every(c => validAuthorityCapability(c)
-      && isObject(c) && exactKeys(c, ['resource', 'operation'])) || !uniqueCapabilities(value.capabilities)) return null;
-    payload = canonicalJson({ capabilities: value.capabilities });
-  }
   if (value.kind === 'policy_version_create') {
     if (!validAuthorityPolicy(value.policy, value.targetHumanId, expiresAt as number)) return null;
     payload = canonicalJson(value.policy);
   }
-  if (value.kind === 'administrator_grant' && !authorityOperationId(value.targetId)) return null;
   return { id: value.id, kind: value.kind, targetHumanId: value.targetHumanId, targetId: value.targetId,
     replacesId, payload, expiresAt: expiresAt as number | null };
 }

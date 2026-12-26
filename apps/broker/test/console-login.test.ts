@@ -171,6 +171,28 @@ describe('Console login with an offline fake OP and real SQL', () => {
     expect(await response.text()).not.toContain('not-stored@workspace.example');
   });
 
+  it.each(['zero', 'multiple'])('refuses OIDC login when registered Human count is %s', async scenario => {
+    const f = fixture();
+    if (scenario === 'zero') f.db.exec('DELETE FROM humans');
+    else f.db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('other', issuer, 'other-subject');
+    const { state, binding } = await f.start();
+    expect((await f.callback(state, binding)).status).toBe(403);
+    expect(count(f.db, 'human_sessions')).toBe(0);
+    expect(count(f.db, 'humans')).toBe(scenario === 'zero' ? 0 : 2);
+  });
+
+  it.each(['zero', 'multiple', 'different'])('refuses existing Console sessions and new session inserts when registration becomes %s', async scenario => {
+    const f = fixture();
+    const { state, binding } = await f.start();
+    const cookie = sessionCookie(await f.callback(state, binding));
+    if (scenario !== 'multiple') f.db.exec('PRAGMA foreign_keys = OFF; DELETE FROM humans; PRAGMA foreign_keys = ON;');
+    if (scenario !== 'zero') f.db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('other', issuer, 'other-subject');
+    expect((await f.handlers.session(sessionRequest(cookie))).status).toBe(401);
+    await expect(f.store.createSession({ id: 'new', humanId: 'human', expiresAt: now + 600 },
+      await hashCredential('new-token'))).rejects.toThrow();
+    expect(count(f.db, 'human_sessions')).toBe(1);
+  });
+
   it('accepts Google identity without email claims when the signed hd matches', async () => {
     const f = fixture({ ...config, issuer: 'https://accounts.google.com' });
     const { state, binding } = await f.start();

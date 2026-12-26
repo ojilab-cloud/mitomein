@@ -34,20 +34,18 @@ async function fixture(outcome: 'require_approval' | 'permit' | 'deny' | 'failed
   const db = new DatabaseSync(':memory:');
   databases.push(db);
   db.exec(migration);
-  db.exec(`INSERT INTO humans (id, issuer, subject) VALUES ('human', 'issuer', 'subject'), ('other', 'issuer', 'other');
+  db.exec(`INSERT INTO humans (id, issuer, subject) VALUES ('human', 'issuer', 'subject');
     INSERT INTO human_sessions (id, human_id, kind, expires_at)
       VALUES ('cli', 'human', 'cli', 1000);
     INSERT INTO workload_sessions (id, human_session_id, public_key, key_thumbprint, signature_algorithm, expires_at)
       VALUES ('workload', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000);
     INSERT INTO delegation_permissions (id, human_id, version, scope, authority_reference, expires_at)
-      VALUES ('dp', 'human', 1, '{}', 'shared-authority', 1000), ('other-dp', 'other', 1, '{}', 'shared-authority', 1000);
+      VALUES ('dp', 'human', 1, '{}', 'shared-authority', 1000);
     INSERT INTO policy_versions (id, policy_id, version, content, expires_at) VALUES ('pv', 'policy', 1, '{}', 1000);
     INSERT INTO policy_approvals (id, policy_version_id, human_id, authority_reference, approved_at, expires_at)
       VALUES ('pa', 'pv', 'human', 'authority', 1, 1000);`);
   db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES (?, ?, 'console', 1000, ?)")
     .run('console', 'human', await hashCredential(token));
-  db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES (?, ?, 'console', 1000, ?)")
-    .run('other-console', 'other', await hashCredential(otherToken));
   db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES (?, ?, 'console', 1000, ?)")
     .run('console2', 'human', await hashCredential(secondToken));
   let beforeResolve: (() => void) | undefined;
@@ -179,14 +177,14 @@ describe('Console individual decision boundary', () => {
       const { handlers } = await fixture();
       expect((await handlers.list(http(`requests?state=pending&cursor=${cursor}`))).status).toBe(400);
     });
-  it('hides another Human even with the same delegation authority, just as a missing ID', async () => {
+  it('rejects unregistered credentials without exposing requests', async () => {
     const { handlers, db, count } = await fixture();
     const hidden = await handlers.decide(http('requests/request/decision', decision(), otherToken), 'request');
     const missing = await handlers.decide(http('requests/missing/decision', decision(), otherToken), 'missing');
-    expect(hidden.status).toBe(404);
+    expect(hidden.status).toBe(401);
     expect(await hidden.json()).toEqual(await missing.json());
-    expect((await handlers.detail(http('requests/request', undefined, otherToken), 'request')).status).toBe(404);
-    expect(await (await handlers.list(http('requests?state=pending', undefined, otherToken))).json()).toEqual({ requests: [], nextCursor: null });
+    expect((await handlers.detail(http('requests/request', undefined, otherToken), 'request')).status).toBe(401);
+    expect((await handlers.list(http('requests?state=pending', undefined, otherToken))).status).toBe(401);
     expect(db.prepare('SELECT state FROM permission_requests').get()!['state']).toBe('pending');
     expect(count('grants')).toBe(0);
   });

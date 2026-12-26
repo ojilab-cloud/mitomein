@@ -44,10 +44,8 @@ async function fixture(patch: Partial<CliLoginDependencies> = {}) {
   const controls = { time: initialTime };
   const tokens = ['a'.repeat(43), 'b'.repeat(43)];
   const { hashCredential } = await import('../src/store/login.js');
-  for (const [i, human] of ['human', 'other'].entries()) {
+  for (const [i, human] of ['human'].entries()) {
     db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run(human, 'https://op.test', human);
-    db.prepare(`INSERT INTO delegation_permissions VALUES (?, ?, 1, '{}', 'offline', ?, NULL)`)
-      .run(human + '-permission', human, initialTime + 1200);
     await humans.createSession({ id: human + '-console', humanId: human, expiresAt: initialTime + 1200 }, await hashCredential(tokens[i]!));
   }
   const deps = { config: { consoleOrigin: origin }, signature, lifetimes, store, now: () => controls.time, ...patch };
@@ -181,9 +179,9 @@ describe('production-routed remote CLI pairing', () => {
     expect(count(f.db, 'audit_events')).toBe(0); noCliSessions(f.db);
   });
 
-  it('allows only one Human to win simultaneous approval', async () => {
+  it('allows only one session to win simultaneous approval', async () => {
     const f = await fixture(), a = await f.begin();
-    expect((await Promise.all([f.decision(a), f.decision(a, a.confirmationCode, 1)])).map(r => r.status).sort()).toEqual([200, 409]);
+    expect((await Promise.all([f.decision(a), f.decision(a)])).map(r => r.status).sort()).toEqual([200, 409]);
     expect(count(f.db, 'audit_events')).toBe(1);
     expect((await f.poll(a)).status).toBe(201);
     expect(count(f.db, 'workload_sessions')).toBe(1);
@@ -212,23 +210,29 @@ describe('production-routed remote CLI pairing', () => {
     noCliSessions(f.db); expect(count(f.db, 'audit_events')).toBe(0);
   });
 
-  it.each(['missing', 'revoked', 'expired', 'unregistered'])('checks P inside approval and establishment for %s authority', async scenario => {
+  it.each(['zero', 'multiple', 'different'])('fails closed for %s registered Humans at approval and establishment', async scenario => {
     for (const stage of ['approval', 'establishment']) {
       const f = await fixture(), a = await f.begin();
       if (stage === 'establishment') expect((await f.decision(a)).status).toBe(200);
-      if (scenario === 'missing' || scenario === 'unregistered') f.db.exec('DELETE FROM delegation_permissions');
-      if (scenario === 'revoked') f.db.prepare('UPDATE delegation_permissions SET revoked_at = ?').run(initialTime);
-      if (scenario === 'expired') {
-        f.db.exec('DELETE FROM delegation_permissions');
-        f.db.prepare(`INSERT INTO delegation_permissions VALUES ('expired', 'human', 1, '{}', 'offline', ?, NULL)`).run(initialTime);
-      }
-      if (scenario === 'unregistered') f.db.exec("PRAGMA foreign_keys = OFF; DELETE FROM humans WHERE id = 'human'; PRAGMA foreign_keys = ON;");
-      expect((stage === 'approval' ? await f.decision(a) : await f.poll(a)).status).toBe(stage === 'approval' ? 403 : 401);
+      if (scenario !== 'multiple') f.db.exec("PRAGMA foreign_keys = OFF; DELETE FROM humans; PRAGMA foreign_keys = ON;");
+      if (scenario !== 'zero') f.db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('other', 'https://op.test', 'other');
+      expect((stage === 'approval' ? await f.decision(a) : await f.poll(a)).status).toBe(401);
+      expect(await f.store.approve(a.loginId, (await f.store.find(a.loginId))!.confirmationHash,
+        'human', 'human-console', initialTime)).toBe(false);
       noCliSessions(f.db);
       const row = await f.store.find(a.loginId);
       expect(row?.consumedAt).toBeNull();
       if (stage === 'approval') expect(row?.approvedAt).toBeNull();
     }
+  });
+
+  it.each(['zero', 'multiple', 'different'])('rejects existing CLI sessions after registration becomes %s', async scenario => {
+    const f = await fixture(), a = await f.begin();
+    expect((await f.decision(a)).status).toBe(200);
+    expect((await f.poll(a)).status).toBe(201);
+    if (scenario !== 'multiple') f.db.exec('PRAGMA foreign_keys = OFF; DELETE FROM humans; PRAGMA foreign_keys = ON;');
+    if (scenario !== 'zero') f.db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('other', 'https://op.test', 'other');
+    expect((await f.broker.fetch(await signed('/v1/session', undefined))).status).toBe(401);
   });
 
   it('does not bind the same key twice when approved procedures race', async () => {

@@ -68,7 +68,7 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
   try {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
-    // H1/H3/H6 provisioning is outside this scenario; seed only trusted identities and authority.
+    // Only the Human and session bindings are provisioned; no administrator or permission list.
     const signer = await createSigner();
     await db.prepare('INSERT INTO humans VALUES (?, ?, ?)').bind('human', consoleConfig.issuer, 'stable-subject').run();
     await db.prepare(`INSERT INTO github_installation_bindings
@@ -79,13 +79,7 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
     const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
-    await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
-      .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now + 1000).run();
-    await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
-      .bind(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
-        maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }), now + 1000).run();
-    await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', ?, ?, NULL)")
-      .bind(now - 1, now + 1000).run();
+
     const dispatch = (path: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) =>
       runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
     const nonDeliveryBodies: string[] = [];
@@ -114,6 +108,22 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
       return response.json();
     };
     expect(await count('issuances')).toBe(0);
+    const start = await dispatch('/v1/console/login');
+    expect(start.status).toBe(302);
+    const binding = start.headers.get('set-cookie')!.split(';')[0]!;
+    const authorization = await op.fetch(start.headers.get('location')!);
+    expect(authorization.status).toBe(302);
+    const callback = await runtime.dispatchFetch(authorization.headers.get('location')!, { redirect: 'manual', headers: { Cookie: binding } });
+    expect(callback.status).toBe(302);
+    const cookie = callback.headers.getSetCookie().find(value => value.startsWith('__Host-mitomein-session='))!.split(';')[0]!;
+    const action = (command: object) => dispatch('/v1/console/admin/actions', { method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetHumanId: 'human', targetId: 'pv', expiresAt: now + 1000, ...command }) });
+    const policy = { delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: now,
+      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c,
+        effect: c.operation === 'github:workflows:write' ? 'RequireApproval' : 'Permit' })) };
+    expect((await action({ id: 'A'.repeat(43), kind: 'policy_version_create', policy })).status).toBe(201);
+    expect((await action({ id: 'B'.repeat(43), kind: 'policy_approve' })).status).toBe(201);
     const permit = await create('permit');
     expect(permit).toMatchObject({ decision: 'permit', state: 'approved', grantId: permit.requestId });
     expect(await get(permit.requestId)).toMatchObject({ claimCount: 0, maxIssuances: 3, issuances: [] });
@@ -137,15 +147,6 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
     expect(await count('issuances')).toBe(1);
     expect(providerBodies).toHaveLength(1);
 
-    // Obtain an actual Console cookie and approve the workflow-sensitive request over its public route.
-    const start = await dispatch('/v1/console/login');
-    expect(start.status).toBe(302);
-    const binding = start.headers.get('set-cookie')!.split(';')[0]!;
-    const authorization = await op.fetch(start.headers.get('location')!);
-    expect(authorization.status).toBe(302);
-    const callback = await runtime.dispatchFetch(authorization.headers.get('location')!, { redirect: 'manual', headers: { Cookie: binding } });
-    expect(callback.status).toBe(302);
-    const cookie = callback.headers.getSetCookie().find(value => value.startsWith('__Host-mitomein-session='))!.split(';')[0]!;
     const pending = await create('individual-approval', true);
     expect(pending).toMatchObject({ decision: 'require_approval', state: 'pending', grantId: null });
     expect((await acquire(pending.requestId, 'before-approval')).status).toBe(404);

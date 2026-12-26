@@ -67,7 +67,7 @@ export function createRequestHandlers(deps: RequestDependencies) {
           resolution = content.github === null ? { status: 'unavailable', reason: 'unresolved-target' }
             : { status: 'verified', value: content.github };
         } else {
-          try { resolution = await (deps.resolveGithubScope ?? unavailableGithubScopeResolver)(submission.github); }
+          try { resolution = await (deps.resolveGithubScope ?? unavailableGithubScopeResolver)(submission.github, caller.humanId); }
           catch { resolution = { status: 'unavailable', reason: 'unresolved-target' }; }
           const prepared = prepareInstallationTokenRequest(resolution);
           const approvalExpiresAt = now + limits.approvalDurationSeconds;

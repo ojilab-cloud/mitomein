@@ -20,7 +20,7 @@ function replay(saved: AuthorityAction, command: AuthorityCommand, humanId: stri
   return same ? Response.json({ action: saved }) : problem(409);
 }
 // Only known constraint rejections are conflicts. Operational/storage failures remain 503.
-const conflict = /delegation replacement conflict|delegation target conflict|policy target conflict|policy replacement conflict|policy exceeds delegation authority|administrator target conflict|ambiguous delegation authority|ambiguous approved policy|UNIQUE constraint failed|FOREIGN KEY constraint failed/;
+const conflict = /policy target conflict|policy replacement conflict|UNIQUE constraint failed|FOREIGN KEY constraint failed/;
 
 export function createConsoleAdminHandlers(deps: Dependencies) {
   const store = new AuthorityStore(deps.database), humans = new ConsoleLoginStore(deps.database);
@@ -32,16 +32,15 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
     if (!Number.isSafeInteger(now) || now < 0) return problem(503);
     const session = await readConsoleSession(request, humans, now);
     if (!session) return problem(401);
-    const administrator = await store.administrator(session.humanId, session.id, now);
-    if (!administrator) return problem(403);
-    return { now, session, administrator };
+    if (!await store.isSoleHuman(session.humanId)) return problem(403);
+    return { now, session };
   }
   return {
     async state(request: Request): Promise<Response> {
       try {
         const ctx = await context(request, false);
         if (ctx instanceof Response) return reply(ctx);
-        return reply(Response.json({ administratorId: ctx.administrator.id, now: ctx.now, ...await store.state() }));
+        return reply(Response.json({ administratorId: ctx.session.humanId, now: ctx.now, ...await store.state() }));
       } catch { return reply(problem(503)); }
     },
     async action(request: Request): Promise<Response> {
@@ -52,8 +51,9 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
         try { value = await request.json(); } catch { return reply(problem(400)); }
         const command = parseAuthorityCommand(value);
         if (!command) return reply(problem(400));
+        if (command.targetHumanId !== ctx.session.humanId) return reply(problem(403));
         const saved = await store.action(command.id);
-        if (saved) return reply(replay(saved, command, ctx.session.humanId, ctx.administrator.id));
+        if (saved) return reply(replay(saved, command, ctx.session.humanId, ctx.session.humanId));
         if (command.expiresAt !== null && command.expiresAt <= ctx.now) return reply(problem(400));
         if (command.kind === 'policy_approve') {
           const policy = await store.policy(command.targetId);
@@ -66,7 +66,7 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
           if (!validAuthorityPolicy(content, command.targetHumanId, policy.expiresAt)) return reply(problem(400));
         }
         const action: AuthorityAction = { ...command, actorHumanId: ctx.session.humanId,
-          actorAdministratorId: ctx.administrator.id, actorSessionId: ctx.session.id, occurredAt: ctx.now };
+          actorAdministratorId: ctx.session.humanId, actorSessionId: ctx.session.id, occurredAt: ctx.now };
         try {
           await store.record(action);
         } catch (error) {
@@ -74,7 +74,7 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
           if (message.includes('authority actor forbidden')) return reply(problem(403));
           // A concurrent identical submission may have committed after the first lookup.
           const concurrent = await store.action(command.id);
-          if (concurrent) return reply(replay(concurrent, command, ctx.session.humanId, ctx.administrator.id));
+          if (concurrent) return reply(replay(concurrent, command, ctx.session.humanId, ctx.session.humanId));
           return reply(problem(conflict.test(message) ? 409 : 503));
         }
         return reply(Response.json({ action }, { status: 201 }));

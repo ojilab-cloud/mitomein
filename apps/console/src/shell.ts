@@ -1,8 +1,8 @@
 import { append, button, element } from "./requests/view.js";
 
-export type ConsoleView = "pending" | "resolved" | "integrations" | "cli-login" | "delegation" | "policy";
+export type ConsoleView = "pending" | "resolved" | "integrations" | "cli-login" | "policy";
 export interface ConsoleNavigation {
-  show(view: ConsoleView, actions: { pending(): void; resolved(): void; integrations(): void; delegation?: () => void; policy?: () => void; logout(): void }): void;
+  show(view: ConsoleView, actions: { pending(): void; resolved(): void; integrations(): void; policy?: () => void; logout(): void }): void;
   hide(): void;
 }
 
@@ -46,7 +46,7 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
   const items = new Map<ConsoleView, HTMLButtonElement>();
   for (const [view, label, icon] of [
     ["pending", "承認待ち", "○"], ["resolved", "判断の履歴", "◷"],
-    ["integrations", "外部連携", "◇"], ["delegation", "委譲権限", "↗"], ["policy", "ポリシー", "≡"], ["cli-login", "CLI ログイン", "⌘"],
+    ["integrations", "外部連携", "◇"], ["policy", "ポリシー", "≡"], ["cli-login", "CLI ログイン", "⌘"],
   ] as const) {
     const item = button(document, "", () => {
       if (!authenticated) return;
@@ -54,7 +54,7 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
       if (mobile?.matches) { close(); content.focus(); }
     });
     item.setAttribute("aria-label", label);
-    item.hidden = view === "delegation" || view === "policy" || view === "cli-login";
+    item.hidden = view === "policy" || view === "cli-login";
     item.title = label;
     const symbol = element(document, "span", icon);
     symbol.className = "nav-icon";
@@ -63,7 +63,7 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
     text.className = "nav-label";
     append(item, symbol, text);
     items.set(view, item);
-    if (view === "delegation" || view === "policy") { append(authorityGroup, item); if (view === "delegation") append(nav, authorityGroup); }
+    if (view === "policy") { append(authorityGroup, item); append(nav, authorityGroup); }
     else append(nav, item);
   }
   const logout = button(document, "", () => { if (authenticated) actions.logout(); });
@@ -102,10 +102,10 @@ export function mountShell(host: HTMLElement): { content: HTMLElement; navigatio
     show(view, handlers) {
       authenticated = true;
       actions = handlers;
-      authorityGroup.hidden = handlers.delegation === undefined;
+      authorityGroup.hidden = handlers.policy === undefined;
       for (const [key, item] of items) {
         item.setAttribute("aria-current", key === view ? "page" : "false");
-        item.hidden = (key === "cli-login" && view !== "cli-login") || ((key === "delegation" || key === "policy") && handlers[key] === undefined);
+        item.hidden = (key === "cli-login" && view !== "cli-login") || (key === "policy" && handlers[key] === undefined);
       }
       setExpanded(expanded);
     },

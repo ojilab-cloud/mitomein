@@ -8,31 +8,33 @@
 
 認証・認可の対象となる主体を Principal と呼びます。Human と Workload はそれぞれ独立した Principal です。AI エージェント、CI ジョブ、自動化されたプロセスはいずれも Workload に含まれます。
 
-Principal が一つの委譲で担う役割は次のとおりです。
+[1 インスタンスにつき 1 人の Human](../README.md#コア仕様1-インスタンスにつき-1-人の-human) が、すべての委譲で Delegator と Approver を兼ねます。役割は判断の内容を区別するためのもので、別の利用者を表しません。
 
 | 役割 | 責任または関係 | MVP で担う主体 |
 | --- | --- | --- |
 | Requester | 権限を申請する | Workload |
 | Delegator | 自身に認められた範囲で権限を委譲する | CLI にログインしてセッションを開始した Human |
-| Approver | 個々の申請または委譲条件を審査し、承認または拒否する | 事前承認は管理者の役割を担う Human、個別承認は Delegator 本人 |
+| Approver | 個々の申請または委譲条件を審査し、承認または拒否する | 事前承認も個別承認も Delegator 本人 |
 | Delegatee | 権限の委譲を受ける | 申請元の Workload |
 | Credential Recipient | 外部サービスの Credential を受け取る | 申請元の Workload |
 
 MVP では、Broker が [Workload Session](workload.md) ごとに一時的な Workload Principal を作成します。同じ Human が複数のセッションを開始しても、それぞれの申請者と Grant は独立しています。
 
-将来、個別申請の代理承認を認める場合は Delegator と Approver が、[Proxy 連携](../extensions/proxy.md)では Delegatee と Credential Recipient が別の主体になり得ます。
+[Proxy 連携](../extensions/proxy.md)では Delegatee と Credential Recipient が別の主体になり得ます。
 
 ## 身元の保証と委譲権限
 
 申請者の身元を保証する主体は、どの Workload が申請したかを判断する根拠を提供します。Delegator は、どの権限をその Workload に渡すかを決める主体です。両者の関係は Mitomein の認可規則で定めます。
 
-MVP では、CLI でログインした人が開始したセッションから Delegator を特定できます。将来、[実行基盤の証明](../extensions/workload-identity.md)から Workload を識別する場合は、どの Delegator に申請できるかを別途判定します。実行基盤を信頼しただけで、その配下の全 Workload に委譲を認めることはありません。
+MVP では、CLI でログインした人が開始したセッションから Delegator を特定できます。将来、[実行基盤の証明](../extensions/workload-identity.md)から Workload を識別する場合は、その Workload からの申請を本人が認めているかを別途判定します。実行基盤を信頼しただけで、その配下の全 Workload に委譲を認めることはありません。
 
 ## 操作する権限と委譲する権限
 
-**Access Permission** は主体自身が対象を操作できる範囲です。**Delegation Permission** はその主体が別の主体にどの権限を渡せるかを定めます。片方からもう片方を自動的に導くことはできません。
+**本人が現に持つすべての権限の和集合が、委譲可能な権限の上限です。** Mitomein が本人に権限を付与し直すことはありません。本人の権限を超える操作を、ポリシーや個別承認で許可することもできません。
 
-MVP では、管理者が Mitomein 上で Human ごとの委譲可能範囲を明示します。誰のどの判断でその範囲が設定・変更・取り消しされたかを記録します。委譲者は自分で起動した Workload の申請を自分で承認できるため、管理者はその人自身が Workload を通じて行使できる権限として審査します。
+本人が持つ権限を H、Workload が申請した権限を R、本人が承認した権限を A、実際に委譲する権限を D とすると、**D ⊆ H ∩ R ∩ A** を満たす必要があります。各権限には対象と操作に加え、利用できるアカウントや条件も含みます。
+
+Broker は発行・再発行時に、申請対象について本人が現在持つ権限を確認します。すべてのサービスの権限を事前に列挙する必要はありません。本人の権限を確認できない場合や、発行する認証情報の実効権限を上限内に制限できない場合は発行を拒否します。
 
 ## 承認の対象と Grant の成立
 
@@ -45,7 +47,7 @@ Broker が申請を評価した結果を Decision と呼びます。Permit な�
 
 ```mermaid
 flowchart TB
-    H["管理者の Policy Approval"] --> P["有効な Delegation Policy"]
+    H["本人の Policy Approval"] --> P["有効な Delegation Policy"]
     P --> E["申請全体の評価（Policy Evaluation）"]
     R["署名を検証した申請"] --> E
     E -->|"Permit"| G["申請ごとに Grant を作成"]
@@ -60,16 +62,14 @@ flowchart TB
 
 ## 意思決定の責任と追跡の範囲
 
-委譲を認めた Human は、自分の判断について説明責任（Accountability）を負います。管理者は委譲権限の設定と Policy の事前承認を担い、MVP で個別承認が必要な場合は Delegator 本人がその申請を審査します。
+委譲を認めた Human は、自分の判断について説明責任（Accountability）を負います。本人が Policy を事前承認し、個別承認が必要な申請も自分で審査します。
 
 Grant から委譲権限の設定と必要な承認をたどり、それぞれについて次の二点を確認できれば、追跡は完了します。
 
 - どの Human が、いつ、どの対象に何を認めたか。
 - その Human が当時、その判断を行う権限を持っていた根拠は何か。
 
-Mitomein は、導入時に最初の管理者に与えられた決定権とその範囲を信頼の起点とします。最初の管理者の選任は導入者が担います。
-
-管理者が交代しても、過去の承認記録には当時の承認者を残します。以後の見直しや取り消しは、現在その範囲の決定権を持つ Human が担います。[承認済みの版の効力](delegation-policy.md#変更と失効)と、承認者が今後行える判断の範囲を区別します。
+導入時にそのインスタンスを利用する本人を登録します。導入を代行した人には、本人に代わって承認する権限はありません。[承認済みの版の見直しや取り消し](delegation-policy.md#変更と失効)も本人が行います。
 
 ## 権限昇格の防止
 
@@ -77,7 +77,7 @@ Broker は対象リソースと操作の組ごとに、次の上限を確認し�
 
 | 判断する時点 | 超えてはならない範囲 |
 | --- | --- |
-| 承認 | Delegator が委譲できる範囲と Approver が承認できる範囲。代理承認でも Approver 自身の権限を上乗せできない |
+| 承認 | 本人が委譲できる範囲と本人が承認した範囲の両方 |
 | Grant の作成 | 申請の実効権限と Policy が認める範囲の両方。個別承認が必要な場合は、その承認範囲にも限る |
 | Credential の発行・再発行 | 現在も有効な委譲の根拠と Grant が認める範囲。Provider 側の権限が増えても既存の Grant は広がらない |
 | 再委譲（将来） | 親 Grant が明示的に再委譲を認めた範囲。親から引き継いだ制約を緩めることはできない |
@@ -95,7 +95,7 @@ Broker は対象リソースと操作の組ごとに、次の上限を確認し�
 | Workload Session | 別々に申請すれば個別承認なしで取得できる権限の全体と、既に取得した権限 |
 | 実行環境と利用先 | 別のセッションや認証経路、共有データ、後続の自動処理、[利用先で新たに付与できるアクセス権](../threat-model/scenarios.md#t14-privilege-persistence)を通じて影響が及ぶ範囲 |
 
-Broker は申請ごとに Grant の上限を確かめます。管理者は [Policy の承認](delegation-policy.md)時に複数の申請を通じた影響を確認します。実行環境と外部サービスの管理者は、[Mitomein を経由しない経路](../threat-model/evaluation.md)も含めて分離や保護の範囲を決めます。
+Broker は申請ごとに Grant の上限を確かめます。本人は [Policy の承認](delegation-policy.md)時に複数の申請を通じた影響を確認します。実行環境と外部サービスの管理者は、[Mitomein を経由しない経路](../threat-model/evaluation.md)も含めて分離や保護の範囲を決めます。
 
 ## 申請で確定するもの
 

@@ -230,8 +230,9 @@ it('rejects unauthenticated, cross-origin, malformed and other-Human unlink atte
     expect((await f.unlink(body)).status).toBe(400);
   }
   f.db.exec("INSERT INTO humans VALUES ('other', 'issuer', 'other')");
-  await f.humans.createSession({ id: 'other-session', humanId: 'other', expiresAt: now + 600 }, await hashCredential('o'.repeat(43)));
-  expect((await f.unlink('{}', { Cookie: '__Host-mitomein-session=' + 'o'.repeat(43) })).status).toBe(409);
+  f.db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES ('other-session', 'other', 'console', ?, ?)")
+    .run(now + 600, await hashCredential('o'.repeat(43)));
+  expect((await f.unlink('{}', { Cookie: '__Host-mitomein-session=' + 'o'.repeat(43) })).status).toBe(401);
   const store = new GithubIdentityStore(f.database);
   await expect(store.unlink('human', 'other-session', now)).rejects.toThrow();
   f.db.exec(`INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ${now + 600})`);

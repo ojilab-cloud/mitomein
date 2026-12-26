@@ -220,7 +220,8 @@ it.each(['own', 'unlinked', 'suspended', 'removed', 'undetected', 'other-human',
     if (kind === 'undetected') f.db.exec('DELETE FROM github_installations');
     if (kind === 'other-human') {
       f.db.exec("INSERT INTO humans VALUES ('other', 'issuer', 'other')");
-      await f.humans.createSession({ id: 'other-session', humanId: 'other', expiresAt: now + 600 }, await hashCredential('o'.repeat(43)));
+      f.db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES ('other-session', 'other', 'console', ?, ?)")
+        .run(now + 600, await hashCredential('o'.repeat(43)));
     }
     if (kind === 'changed-target' || kind === 'replaced-target') {
       await new GitHubInstallationStore(f.database).unbind('legacy-binding', 'human', now);
@@ -234,7 +235,7 @@ it.each(['own', 'unlinked', 'suspended', 'removed', 'undetected', 'other-human',
       }, body: JSON.stringify({ bindingId: 'legacy-binding' }) })
       : await f.post('bindings/unbind', { bindingId: 'legacy-binding' });
     const success = ['own', 'unlinked', 'suspended', 'removed', 'undetected'].includes(kind);
-    expect(response.status).toBe(success ? 204 : ['revoked', 'expired'].includes(kind) ? 401 : 409);
+    expect(response.status).toBe(success ? 204 : ['other-human', 'revoked', 'expired'].includes(kind) ? 401 : 409);
     expect(response.headers.get('location')).toBeNull();
     expect(response.headers.get('set-cookie')).toBeNull();
     expect(response.headers.get('cache-control')).toBe('no-store');

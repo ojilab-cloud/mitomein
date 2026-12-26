@@ -47,8 +47,8 @@ it('runs login, signed requests, Console decisions and rejection races offline i
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
     // Human identities and an explicit organization binding are provisioned before login.
-    await db.prepare('INSERT INTO humans VALUES (?, ?, ?), (?, ?, ?)')
-      .bind('human', consoleConfig.issuer, 'stable-subject', 'other', consoleConfig.issuer, 'other-subject').run();
+    await db.prepare('INSERT INTO humans VALUES (?, ?, ?)')
+      .bind('human', consoleConfig.issuer, 'stable-subject').run();
     await db.prepare(`INSERT INTO github_installation_bindings
       (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
       VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 1)`).run();
@@ -69,8 +69,7 @@ it('runs login, signed requests, Console decisions and rejection races offline i
       return cookie;
     };
     const cookie = await login();
-    op.controls.claims = { sub: 'other-subject' };
-    const otherCookie = await login();
+    const otherCookie = '__Host-mitomein-session=' + 'x'.repeat(43);
     const count = async (table: 'grants' | 'request_approvals' | 'permission_requests') =>
       (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
     expect(await count('grants')).toBe(0);
@@ -83,7 +82,7 @@ it('runs login, signed requests, Console decisions and rejection races offline i
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
     const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
-    for (const human of ['human', 'other']) {
+    for (const human of ['human']) {
       await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
         .bind('dp-' + human, human, JSON.stringify({ capabilities }), 'shared-admin-authority', now + 1000).run();
     }
@@ -136,9 +135,9 @@ it('runs login, signed requests, Console decisions and rejection races offline i
     expect(detail.content.capabilities).toEqual(capabilities);
 
     expect((await decide(pending, 'approve', { hash: 'z'.repeat(43) })).status).toBe(409);
-    expect((await decide(pending, 'approve', { cookie: otherCookie })).status).toBe(404);
-    expect((await consoleGet('requests/' + pending.requestId, otherCookie)).status).toBe(404);
-    expect(parseList(await (await consoleGet('requests?state=pending', otherCookie)).json()).requests).toEqual([]);
+    expect((await decide(pending, 'approve', { cookie: otherCookie })).status).toBe(401);
+    expect((await consoleGet('requests/' + pending.requestId, otherCookie)).status).toBe(401);
+    expect((await consoleGet('requests?state=pending', otherCookie)).status).toBe(401);
     expect((await decide(pending, 'approve', { noOrigin: true })).status).toBe(403);
     expect((await persisted(pending.requestId))!.state).toBe('pending');
     expect(await grantCount(pending.requestId)).toBe(0);

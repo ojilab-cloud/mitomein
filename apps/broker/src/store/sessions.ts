@@ -18,6 +18,8 @@ export async function findSigningSession(db: StoreDatabase, keyId: string, now: 
     MIN(w.expires_at, h.expires_at) AS sessionExpiresAt
     FROM workload_sessions w JOIN human_sessions h ON h.id = w.human_session_id
     WHERE w.key_thumbprint = ? AND h.kind = 'cli'
+      AND (SELECT count(*) FROM humans) = 1
+      AND EXISTS (SELECT 1 FROM humans WHERE id = h.human_id)
       AND w.revoked_at IS NULL AND h.revoked_at IS NULL
       AND w.expires_at > ? AND h.expires_at > ?`).bind(keyId, now, now).all<SigningSession>();
   return results.length === 1 ? results[0] : undefined;

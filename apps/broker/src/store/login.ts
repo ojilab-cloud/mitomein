@@ -36,7 +36,8 @@ export class ConsoleLoginStore {
   }
 
   async findHuman(identity: HumanIdentity): Promise<string | undefined> {
-    const { results } = await this.db.prepare(`SELECT id, issuer, subject FROM humans WHERE issuer = ? AND subject = ?`)
+    const { results } = await this.db.prepare(`SELECT id, issuer, subject FROM humans
+      WHERE issuer = ? AND subject = ? AND (SELECT count(*) FROM humans) = 1`)
       .bind(identity.issuer, identity.subject).all<{ id: string; issuer: string; subject: string }>();
     return findHumanPrincipal(identity, results.map(row => ({
       id: row.id, identity: { issuer: row.issuer, subject: row.subject },
@@ -44,13 +45,17 @@ export class ConsoleLoginStore {
   }
 
   async createSession(session: ConsoleSession, tokenHash: string): Promise<void> {
-    await this.db.prepare(`INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash)
-      VALUES (?, ?, 'console', ?, ?)`).bind(session.id, session.humanId, session.expiresAt, tokenHash).all();
+    const { results } = await this.db.prepare(`INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash)
+      SELECT ?, id, 'console', ?, ? FROM humans WHERE id = ? AND (SELECT count(*) FROM humans) = 1
+      RETURNING id`).bind(session.id, session.expiresAt, tokenHash, session.humanId).all();
+    if (results.length !== 1) throw new Error('Human registration unavailable');
   }
 
   async session(tokenHash: string, now: number): Promise<ConsoleSession | undefined> {
     const { results } = await this.db.prepare(`SELECT id, human_id AS humanId, expires_at AS expiresAt
-      FROM human_sessions WHERE token_hash = ? AND kind = 'console' AND revoked_at IS NULL AND expires_at > ?`)
+      FROM human_sessions WHERE token_hash = ? AND kind = 'console' AND revoked_at IS NULL AND expires_at > ?
+      AND (SELECT count(*) FROM humans) = 1
+      AND EXISTS (SELECT 1 FROM humans WHERE id = human_sessions.human_id)`)
       .bind(tokenHash, now).all<ConsoleSession>();
     return results.length === 1 ? results[0] : undefined;
   }

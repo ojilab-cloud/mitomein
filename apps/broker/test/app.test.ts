@@ -133,20 +133,20 @@ describe('Composed production boundary', () => {
     expect((await broker.fetch(request('GET', '/healthz'))).status).toBe(200);
   });
 
-  it('routes guarded Console requests without signatures and hides another Human’s request', async () => {
+  it('routes guarded Console requests without signatures and rejects unregistered credentials', async () => {
     const database = migratedSqlite();
     try {
-      database.exec(`INSERT INTO humans (id, issuer, subject) VALUES ('human', 'issuer', 'subject'), ('other', 'issuer', 'other');
+      database.exec(`INSERT INTO humans (id, issuer, subject) VALUES ('human', 'issuer', 'subject');
         INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000);
         INSERT INTO workload_sessions (id, human_session_id, public_key, key_thumbprint, signature_algorithm, expires_at)
           VALUES ('workload', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000);
         INSERT INTO delegation_permissions (id, human_id, version, scope, authority_reference, expires_at)
-          VALUES ('dp', 'human', 1, '{}', 'authority', 1000), ('other-dp', 'other', 1, '{}', 'authority', 1000);
+          VALUES ('dp', 'human', 1, '{}', 'authority', 1000);
         INSERT INTO policy_versions (id, policy_id, version, content, expires_at) VALUES ('pv', 'policy', 1, '{}', 1000);
         INSERT INTO policy_approvals (id, policy_version_id, human_id, authority_reference, approved_at, expires_at)
           VALUES ('pa', 'pv', 'human', 'authority', 1, 1000);`);
       const ownToken = 'a'.repeat(43), otherToken = 'b'.repeat(43);
-      for (const [session, human, token] of [['console', 'human', ownToken], ['other-console', 'other', otherToken]]) {
+      for (const [session, human, token] of [['console', 'human', ownToken]]) {
         database.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES (?, ?, 'console', 1000, ?)")
           .run(session!, human!, await hashCredential(token!));
       }
@@ -173,11 +173,11 @@ describe('Composed production boundary', () => {
       expect(page.requests.map(item => item.content.requestId)).toEqual([id]);
       expect(page.nextCursor).toBeNull();
       expect((await send('/v1/console/requests?state=invalid')).status).toBe(400);
-      expect((await send(path, otherToken)).status).toBe(404);
+      expect((await send(path, otherToken)).status).toBe(401);
       const decision = { action: 'approve', contentHash };
-      expect((await send(path + '/decision', otherToken, decision)).status).toBe(404);
+      expect((await send(path + '/decision', otherToken, decision)).status).toBe(401);
       expect(database.prepare('SELECT state FROM permission_requests').get()!['state']).toBe('pending');
-      expect(parseList(await (await send('/v1/console/requests?state=pending', otherToken)).json()).requests).toEqual([]);
+      expect((await send('/v1/console/requests?state=pending', otherToken)).status).toBe(401);
       expect((await send(path + '/decision', ownToken, decision)).status).toBe(200);
       expect((await send(path + '/decision', ownToken, decision)).status).toBe(409);
       expect(parseRequest(await (await send(path)).json()).state).toBe('approved');

@@ -17,18 +17,20 @@ const limits = { approvalDurationSeconds: 30, maxGrantDurationSeconds: 50, permi
 const post = (value: unknown = body) => new Request('https://broker.test/v1/requests', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
 });
-function fixture(options: { unresolved?: boolean; missingLimits?: boolean; revokeAfterDecision?: boolean; interruptGrant?: boolean } = {}) {
+function fixture(options: { rules?: readonly { resource: string; operation: string; effect: string }[]; unresolved?: boolean; missingLimits?: boolean; revokeAfterDecision?: boolean; interruptGrant?: boolean } = {}) {
   const db = migratedSqlite();
   databases.push(db);
   db.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject');
     INSERT INTO human_sessions (id, human_id, kind, expires_at, revoked_at) VALUES ('cli', 'human', 'cli', 1000, NULL), ('cli2', 'human', 'cli', 1000, NULL);
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000, NULL),
       ('ws2', 'cli2', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);`);
+  const rules = options.rules ?? [metadata, capability, workflow].map(c => ({ ...c, effect: 'Permit' }));
+  const capabilities = rules.filter(r => r.effect !== 'Deny').map(({ resource, operation }) => ({ resource, operation }));
   db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
-    .run('dp', 'human', JSON.stringify({ capabilities: [metadata, capability, workflow] }), 'admin');
+    .run('dp', 'human', JSON.stringify({ capabilities }), 'admin');
   db.prepare('INSERT INTO policy_versions VALUES (?, ?, 1, ?, 1000, NULL)').run('pv', 'policy', JSON.stringify({
     delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0, maxGrantDuration: 100,
-    rules: [metadata, capability, workflow].map(c => ({ ...c, effect: 'Permit' })),
+    rules,
   }));
   db.exec("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', 0, 1000, NULL)");
   let now = 10;
@@ -54,6 +56,30 @@ function fixture(options: { unresolved?: boolean; missingLimits?: boolean; revok
   const count = (table: string) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!['n'];
   return { db, handlers, count, advance: () => { now++; }, setNow: (value: number) => { now = value; } };
 }
+
+describe('GitHub organization repository read policies', () => {
+  const read = { metadata: 'read', contents: 'read' };
+  const group = ['metadata', 'contents'].map(name => ({ resource: 'github:repositories:2', operation: `github:${name}:read`, effect: 'Permit' }));
+  const query = (organizationId: number, permissions = read) => post({ ...body, github: { ...github, organizationId, repositoryIds: [3, 57], permissions } });
+  it('covers newly selected repositories but stores only exact rights for this request', async () => {
+    const { handlers, db } = fixture({ rules: group });
+    expect(await (await handlers.create(query(2), caller)).json()).toMatchObject({ decision: 'permit' });
+    const content = JSON.parse(db.prepare('SELECT content FROM permission_requests').get()!.content as string);
+    expect(content.github.repositoryIds).toEqual([3, 57]);
+    expect(content.capabilities).toHaveLength(4);
+    expect(content.capabilities.every((c: typeof metadata) => ['github:repository:3', 'github:repository:57'].includes(c.resource))).toBe(true);
+  });
+  it.each([[27, read], [2, { ...read, contents: 'write' }]] as const)('does not cover organization %i with %j', async (org, permissions) => {
+    const { handlers, count } = fixture({ rules: group });
+    expect(await (await handlers.create(query(org, permissions), caller)).json()).toMatchObject({ decision: 'deny' });
+    expect(count('grants')).toBe(0);
+  });
+  it.each([['Deny', 'deny'], ['RequireApproval', 'require_approval']])('respects a repository-specific %s on an otherwise permitted request', async (effect, decision) => {
+    const { handlers, count } = fixture({ rules: [...group, { ...metadata, effect: effect! }] });
+    expect(await (await handlers.create(query(2), caller)).json()).toMatchObject({ decision });
+    expect(count('grants')).toBe(0);
+  });
+});
 
 describe('signed request orchestration with offline providers', () => {
   it('creates one Permit Grant, no Request Approval, and resumes identical retries without extending deadlines', async () => {

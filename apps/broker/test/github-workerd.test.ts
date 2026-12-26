@@ -18,7 +18,7 @@ it('uses unbound native workerd fetch for issuance and revocation without follow
       });
       const body = request.method === 'POST' ? await request.text() : null;
       const init = { method: request.method, headers: Object.fromEntries(request.headers), body, redirect: 'manual' as const };
-      const ownerResponse = githubOwnerResponse(request.url, init, { installationId: 17, organizationId: 29, repositoryId: 31, userId: 7 });
+      const ownerResponse = githubOwnerResponse(request.url, init, { installationId: 17, organizationId: 29, repositoryIds: [31, 37], userId: 7 });
       if (ownerResponse) return new MiniflareResponse(ownerResponse.status === 204 ? null : await ownerResponse.text(), {
         status: ownerResponse.status, headers: Object.fromEntries(ownerResponse.headers),
       });

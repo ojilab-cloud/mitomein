@@ -15,7 +15,7 @@ MVP では Organization にインストールした GitHub App を利用しま�
 
 [GitHub App の認証方式](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/best-practices-for-creating-a-github-app)のうち、Installation Access Token には開発者個人の GitHub 上の権限が反映されません。App が持つ権限を本人の権限に加算してはいけません。MVP は、本人が連携した Organization の owner である場合だけに対応します。申請時と発行・再発行時に、Broker は連携した GitHub user ID と組織 ID から現在の名前を解決し、GitHub API で両方の ID と active な admin membership を照合します。本人連携の解除、組織からの脱退、降格、確認不能のいずれでも発行を止めます。一般メンバーのリポジトリごとの権限には未対応です。
 
-この照合には、申請先の先頭のリポジトリだけを指定し、Metadata と Members の読み取りに絞った確認用 Installation Access Token を使います。Broker はこのトークンを Workload に渡さず、確認後に失効を要求します。実際の操作主体は App なので、本人と Bot で異なる Ruleset の例外など、操作単位の制約まで同一とは限りません。
+この照合には、申請したリポジトリだけをすべて指定し、Metadata と Members の読み取りに絞った確認用 Installation Access Token を使います。Broker はこのトークンを Workload に渡さず、確認後に失効を要求します。実際の操作主体は App なので、本人と Bot で異なる Ruleset の例外など、操作単位の制約まで同一とは限りません。
 
 Google Workspace の認証を必須にできるのは Mitomein 経由の委譲です。GitHub の Web UI、個人のトークン、SSH 鍵を使った直接アクセスには GitHub 側の設定が適用されます。
 
@@ -43,6 +43,12 @@ Console の GitHub 本人連携は、Google Workspace で確認した Human と�
 | Installation Access Token | 承認された範囲で GitHub の API を利用する | 発行時の Broker と、引き渡し先の CLI・対象プロセス |
 
 GitHub は [App の JWT 署名に RS256 を要求](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)します。この方式は GitHub との接続に限定します。
+
+## 組織内のリポジトリをまとめて読み取り対象にする
+
+Console の「ポリシーを作成」で連携済みの組織を選び、「組織の全リポジトリの読み取りを追加」を押すと、Metadata と Contents の読み取りを個別承認なしで許可するルールが下書きに加わります。対象は現在のリポジトリと、今後その組織に作成・移管されるリポジトリです。既存のルールと期限を確認し、保存後に新版の差分を確認して承認します。下書きの保存だけでは有効になりません。
+
+Broker は申請した全リポジトリの所有組織を GitHub で確かめ、組織のルールをその申請のリポジトリに限って評価します。個別ルールも含めて拒否が最優先で、個別承認の要求は自動許可に優先します。Grant とトークンは申請したリポジトリに限定され、組織単位の指定を GitHub に送ることはありません。組織の管理やリポジトリへの書き込みはこの指定では許可できません。
 
 ## 発行範囲の決め方
 

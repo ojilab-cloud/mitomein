@@ -1,13 +1,13 @@
 /** Synthetic read-only owner probe, separate from user-deliverable issuance responders. */
 export function githubOwnerResponse(url: string, init: RequestInit | undefined, ids: {
-  readonly installationId: number; readonly organizationId: number; readonly repositoryId: number; readonly userId: number;
+  readonly installationId: number; readonly organizationId: number; readonly repositoryIds: readonly number[]; readonly userId: number;
 }): Response | undefined {
   const path = new URL(url).pathname;
   const token = 'synthetic-owner-probe';
   if (path === `/app/installations/${ids.installationId}/access_tokens` && init?.method === 'POST'
     && JSON.parse(String(init.body)).permissions.members === 'read') {
     return Response.json({ token, expires_at: '2030-01-01T00:00:00Z', repository_selection: 'selected',
-      repositories: [{ id: ids.repositoryId, owner: { id: ids.organizationId } }], permissions: { metadata: 'read', members: 'read' } });
+      repositories: ids.repositoryIds.map(id => ({ id, owner: { id: ids.organizationId } })), permissions: { metadata: 'read', members: 'read' } });
   }
   if (new Headers(init?.headers).get('Authorization') !== `Bearer ${token}`) return undefined;
   if (path === '/installation/token' && init?.method === 'DELETE') return new Response(null, { status: 204 });

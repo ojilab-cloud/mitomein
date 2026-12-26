@@ -4,7 +4,7 @@
 
 ## 設定と起動形式
 
-起動形式は `tools/github-read/mitomein-read [--config-dir DIR] --repo OWNER/NAME -- gh api ENDPOINT [OPTIONS]`、または末尾を `git ls-remote [OPTIONS] [URL]`、`git clone [OPTIONS] [URL] [DESTINATION]` としたものです。URL の省略時は、`--repo` から GitHub の HTTPS URL を作ります。明示した URL は、そのリポジトリの HTTPS URL と一致する必要があります。
+起動形式は `tools/github-read/mitomein-read [--config-dir DIR] --repo OWNER/NAME -- gh api ENDPOINT [OPTIONS]`、または末尾を `git ls-remote [OPTIONS] [URL] [HEAD]`、`git clone [OPTIONS] [URL] [DESTINATION]` としたものです。URL の省略時は、`--repo` から GitHub の HTTPS URL を作ります。明示した URL は、そのリポジトリの HTTPS URL と一致する必要があります。
 
 設定ディレクトリの既定値は `~/.config/mitomein` です。利用者が次の二つのファイルを用意します。このスクリプトは既存の CLI 設定の内容を読みません。
 
@@ -30,7 +30,7 @@
 | コマンド | 許可する引数 |
 | --- | --- |
 | `gh api` | `repos/OWNER/NAME` とその配下のエンドポイントです。メソッドは GET、ホストは `github.com` に固定します。`--paginate` と `--jq` に対応します。 |
-| `git ls-remote` | `--heads`、`--tags`、`--refs`、`--symref`、`--exit-code` に対応します。参照パターンの指定には対応しません。 |
+| `git ls-remote` | `--heads`、`--tags`、`--refs`、`--symref`、`--exit-code` に対応します。参照先を指定する場合は `HEAD` のみ受け付けます。 |
 | `git clone` | `--depth N`、`--branch NAME`、`--single-branch` に対応します。保存先は未作成のパスに限り、省略時は起動元ディレクトリ直下のリポジトリ名を使います。 |
 
 `gh api repos/OWNER/NAME/readme --jq .path` は、README のパスを取得する引数形式です。`--jq` はフィールド選択と配列の反復だけに限定し、関数、環境変数の参照、任意の式を受け付けません。エンドポイントにはクエリーを指定できますが、パーセントエンコードや相対パスの移動は受け付けません。

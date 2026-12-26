@@ -81,7 +81,7 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
   const resolver = createGithubScopeResolver({ app: app ?? Promise.resolve(undefined), store: bindingStore,
     identityStore: new GithubIdentityStore(adapter), now: () => clock,
     fetch: async (url, init) => {
-      const ownerResponse = githubOwnerResponse(String(url), init, { installationId: 1, organizationId: 2, repositoryId: 3, userId: 7 });
+      const ownerResponse = githubOwnerResponse(String(url), init, { installationId: 1, organizationId: 2, repositoryIds: [3], userId: 7 });
       if (ownerResponse) return ownerResponse;
       resolutionCalls.push(String(url));
       expect(String(url)).toBe('https://api.github.com/app/installations/1');

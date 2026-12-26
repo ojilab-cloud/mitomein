@@ -114,6 +114,12 @@ sys.exit(0)
         self.assertNotIn('synthetic-issued-token', json.dumps(tool['args']))
         self.assertEqual(tool['args'][-1], 'https://github.com/example/project.git')
 
+    def test_ls_remote_head_selects_the_registered_url(self):
+        result = self.run_launcher('git', 'ls-remote', 'HEAD')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.tool_log.read_text())['args'][-2:],
+                         ['https://github.com/example/project.git', 'HEAD'])
+
     def test_gh_jq_is_forwarded_as_one_argument(self):
         result = self.run_launcher('gh', 'api', 'repos/example/project/readme', '--jq', '.path')
         self.assertEqual(result.returncode, 0, result.stderr)

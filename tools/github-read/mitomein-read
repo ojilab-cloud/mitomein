@@ -111,9 +111,9 @@ def git_arguments(args, repository):
     if any(':' in item or any(ord(char) < 32 for char in item) for item in positional):
         raise UsageError('only the selected HTTPS URL or a local destination is supported')
     if operation == 'ls-remote':
-        if positional:
-            raise UsageError('ls-remote accepts only the selected repository URL')
-        return [operation, *options, url]
+        if positional and positional != ['HEAD']:
+            raise UsageError('ls-remote accepts only the selected repository URL and HEAD')
+        return [operation, *options, url, *positional]
     if len(positional) > 1:
         raise UsageError('clone accepts one destination')
     destination = Path(positional[0] if positional else repository.split('/')[1]).absolute()

@@ -1,27 +1,29 @@
 import type { GithubAppConfig } from '../config/github.js';
 import type { GitHubInstallationStore } from '../store/github-installations.js';
+import type { GithubIdentityStore } from '../store/github-identity.js';
+import { verifyGithubOwner } from './owner.js';
 import type { Evidence } from '../domain/policy.js';
 import { githubAppJwt } from './app-auth.js';
 import { githubTimeoutMs } from './installation-token.js';
 import { prepareInstallationTokenRequest, type ResolvedScope } from './scope.js';
 
-export type GithubScopeResolver = (input: ResolvedScope) => Promise<Evidence<ResolvedScope>>;
+export type GithubScopeResolver = (input: ResolvedScope, humanId: string) => Promise<Evidence<ResolvedScope>>;
 export const unavailableGithubScopeResolver: GithubScopeResolver = async () =>
   ({ status: 'unavailable', reason: 'github-resolver-unconfigured' });
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Explicit Human bindings establish trust; a JWT GET confirms live installation scope.
- * Repository membership is enforced by GitHub at issuance, then checked in the response.
- * No installation token is created during resolution, including before approval.
+/** Checks live owner authority independently from the installation permission ceiling.
+ * The caller supplies the authenticated Delegator, including when rechecking an existing Grant.
  */
 export function createGithubScopeResolver(deps: {
   readonly app: GithubAppConfig | Promise<GithubAppConfig | undefined>;
   readonly store: Pick<GitHubInstallationStore, 'findBinding'>;
+  readonly identityStore: Pick<GithubIdentityStore, 'status'>;
   readonly fetch: typeof fetch;
   readonly now: () => number;
   readonly timeoutMs?: number;
 }): GithubScopeResolver {
-  return async input => {
+  return async (input, humanId) => {
     const unavailable = { status: 'unavailable', reason: 'github-target-unavailable' } as const;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
@@ -31,7 +33,11 @@ export function createGithubScopeResolver(deps: {
       if (!Number.isSafeInteger(ms) || ms <= 0) return unavailable;
       return await Promise.race([
         (async () => {
-          if (!await deps.store.findBinding(input.installationId, input.organizationId)) return unavailable;
+          if (typeof humanId !== 'string' || !humanId) return unavailable;
+          const binding = await deps.store.findBinding(input.installationId, input.organizationId);
+          if (!binding || binding.boundBy !== humanId) return unavailable;
+          const identity = await deps.identityStore.status(humanId);
+          if (!identity.linked || identity.linked.userId !== identity.expectedUserId) return unavailable;
           const app = await deps.app;
           if (!app) return unavailable;
           const jwt = await githubAppJwt(app.key, app.clientId, deps.now());
@@ -50,6 +56,15 @@ export function createGithubScopeResolver(deps: {
           const permissions = value.permissions;
           if (Object.entries(input.permissions).some(([name, level]) => permissions[name] !== level
             && !(level === 'read' && permissions[name] === 'write'))) return unavailable;
+          if (!await verifyGithubOwner(input, identity.linked.userId, { jwt, fetch, now: deps.now,
+            signal: controller.signal, timeoutMs: ms })) return unavailable;
+          // A concurrent unlink or unbind must not reuse the authority observed before the network reads.
+          const currentBinding = await deps.store.findBinding(input.installationId, input.organizationId);
+          const currentIdentity = await deps.identityStore.status(humanId);
+          if (controller.signal.aborted || currentBinding?.id !== binding.id || currentBinding.boundBy !== humanId
+            || currentIdentity.linked?.userId !== identity.linked.userId
+            || currentIdentity.linked.linkedAt !== identity.linked.linkedAt
+            || currentIdentity.expectedUserId !== identity.expectedUserId) return unavailable;
           return { status: 'verified', value: input } as const;
         })(),
         new Promise<typeof unavailable>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(unavailable); }, ms); }),

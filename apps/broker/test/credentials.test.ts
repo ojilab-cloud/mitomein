@@ -2,6 +2,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
+import { GithubIdentityStore } from '../src/store/github-identity.js';
+import { githubOwnerResponse } from './support/github-owner.js';
 import { githubAppConfig } from '../src/config/github.js';
 import { createCredentialHandlers } from '../src/http/credentials.js';
 import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
@@ -29,6 +31,8 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     INSERT INTO github_installation_bindings
       (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
       VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 90);`);
+  db.exec(`INSERT INTO github_accounts (human_id, expected_github_user_id, linked_github_user_id, linked_login, linked_at)
+    VALUES ('human', 7, 7, 'old-user', 80);`);
   const capability = { resource: 'github:repository:3', operation: 'github:contents:write' };
   const metadata = { resource: 'github:repository:3', operation: 'github:metadata:read' };
   db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
@@ -74,19 +78,22 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
   const app = options.missing ? undefined : githubAppConfig({ clientId: 'synthetic-client', privateKeyPem: options.invalid ? '-----BEGIN RSA PRIVATE KEY-----\ninvalid' : fake.pem });
   const bindingStore = new GitHubInstallationStore(adapter);
   const resolutionCalls: string[] = [];
-  const resolver = createGithubScopeResolver({ app: app ?? Promise.resolve(undefined), store: bindingStore, now: () => clock,
+  const resolver = createGithubScopeResolver({ app: app ?? Promise.resolve(undefined), store: bindingStore,
+    identityStore: new GithubIdentityStore(adapter), now: () => clock,
     fetch: async (url, init) => {
+      const ownerResponse = githubOwnerResponse(String(url), init, { installationId: 1, organizationId: 2, repositoryId: 3, userId: 7 });
+      if (ownerResponse) return ownerResponse;
       resolutionCalls.push(String(url));
       expect(String(url)).toBe('https://api.github.com/app/installations/1');
       expect(init?.method).toBe('GET'); expect(init?.redirect).toBe('manual');
       return Response.json({ id: 1, account: { type: 'Organization', id: 2 }, suspended_at: null, permissions: github.permissions });
     } });
   const handlers = createCredentialHandlers({ database: adapter, now: () => clock, fetch,
-    ...(app ? { githubApp: app } : {}), resolveGithubScope: async input => {
+    ...(app ? { githubApp: app } : {}), resolveGithubScope: async (input, humanId) => {
       if (options.resolve === 'throws') throw new Error(fake.token);
       if (options.resolve === 'unavailable') return { status: 'unavailable', reason: 'test' };
       if (options.resolve === 'changed') return { status: 'verified', value: { ...input, repositoryIds: [4] } };
-      return resolver(input);
+      return resolver(input, humanId);
     } });
   const acquire = (acquisitionId = 'acquire', who = caller) => handlers.acquire(post({ acquisitionId }), result.requestId, who);
   const status = () => store.issuanceStatus(result.requestId, caller.workloadSessionId);

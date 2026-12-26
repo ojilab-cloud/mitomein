@@ -1,4 +1,5 @@
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
+import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { createInstallationToken, ProviderToken, revokeInstallationToken } from '../src/github/installation-token.js';
@@ -17,9 +18,9 @@ export default {
     const deps = { fetch: globalThis.fetch, now: () => now,
       jwt: () => githubAppJwt(key, 'synthetic-client', now) };
     const resolved = await createGithubScopeResolver({ app: { key, clientId: 'synthetic-client' },
-      store: new GitHubInstallationStore(env.DB),
+      store: new GitHubInstallationStore(env.DB), identityStore: new GithubIdentityStore(env.DB),
       fetch: globalThis.fetch, now: () => now,
-    })({ installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' } });
+    })({ installationId: 17, organizationId: 29, repositoryIds: [31, 37], permissions: { metadata: 'read', contents: 'read' } }, 'human');
     const issued = await createInstallationToken(prepared.request, deps);
     // Redirect scenarios have no returned token; use only a known synthetic fixture.
     const revoked = await revokeInstallationToken(issued.status === 'issued'

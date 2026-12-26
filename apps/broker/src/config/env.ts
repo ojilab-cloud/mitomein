@@ -1,5 +1,6 @@
 import { githubUserConfig } from './github-user.js';
 import type { BrokerDependencies } from '../app.js';
+import { GithubIdentityStore } from '../store/github-identity.js';
 import { GitHubInstallationStore } from '../store/github-installations.js';
 import { createGithubScopeResolver, unavailableGithubScopeResolver } from '../github/resolver.js';
 import type { StoreDatabase } from '../store/index.js';
@@ -54,7 +55,7 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
       ? { githubAppSlug: env.GITHUB_APP_SLUG } : {}),
     githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
     githubEvents: env.GITHUB_EVENTS,
-    resolveGithubScope: db ? createGithubScopeResolver({ app, store: new GitHubInstallationStore(db), fetch: globalThis.fetch, now }) : unavailableGithubScopeResolver,
+    resolveGithubScope: db ? createGithubScopeResolver({ app, store: new GitHubInstallationStore(db), identityStore: new GithubIdentityStore(db), fetch: globalThis.fetch, now }) : unavailableGithubScopeResolver,
     fetch: globalThis.fetch,
     now,
   };

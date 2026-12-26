@@ -2,6 +2,7 @@ import { validRequestLimits, type RequestLimits } from '../config/limits.js';
 import { evaluatePolicy, type Evidence, type EvaluationResult } from '../domain/policy.js';
 import { canonicalJson, hash, parseRequestSubmission, requestId, type RequestContent } from '../domain/request-content.js';
 import { unavailableGithubScopeResolver, type GithubScopeResolver } from '../github/resolver.js';
+import { resolveRepositoryRules } from '../github/repository-policy.js';
 import { prepareInstallationTokenRequest, type ResolvedScope } from '../github/scope.js';
 import { BrokerStore, type DecisionRecord, type StoreDatabase } from '../store/index.js';
 import { RequestSnapshotStore, type StoredRequest } from '../store/snapshot.js';
@@ -98,7 +99,8 @@ export function createRequestHandlers(deps: RequestDependencies) {
           let result: EvaluationResult;
           if (resolution.status === 'unavailable') result = { status: 'failed', stage: 'effectiveCapabilities', reason: 'unresolved-target' };
           else if (prepared.status === 'rejected') result = { status: 'evaluated', decision: 'Deny', reason: 'no-whole-request-policy', policies: [] };
-          else result = evaluatePolicy({ ...snapshot, now, mandatoryApproval: prepared.mandatoryApproval,
+          else result = evaluatePolicy({ session: snapshot.session, ...resolveRepositoryRules(snapshot, resolution.value),
+            now, mandatoryApproval: prepared.mandatoryApproval,
             request: { status: 'verified', value: { id, delegator: content.delegator, workload: content.workload,
               session: caller.workloadSessionId, recipient: content.recipient, expiresAt: content.approvalExpiresAt,
               grantExpiresAt: content.grantExpiresAt, effectiveCapabilities: { status: 'verified', value: prepared.capabilities } } } });

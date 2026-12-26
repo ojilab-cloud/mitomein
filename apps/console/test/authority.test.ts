@@ -97,6 +97,67 @@ it.each([401, 403])("clears policy and does not load integrations when access is
   expect(onAccessChange).toHaveBeenLastCalledWith(false); expect(onLoggedOut).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
 });
 
+it("adds organization-wide current and future repository reads only to the draft, retaining existing rules", async () => {
+  const { root, client } = await screen(); draft(root);
+  root.button("組織の全リポジトリの読み取りを追加").fire();
+  expect(client.mutate).not.toHaveBeenCalled();
+  expect(root.text).toContain("今後作成・移管されるリポジトリ");
+  root.button("下書き保存").fire(); await settle();
+  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_version_create", policy: expect.objectContaining({ rules: [
+    { ...capability, effect: "Deny" }, { ...mandatory, effect: "Deny" },
+    { resource: "github:repositories:7", operation: "github:metadata:read", effect: "Permit" },
+    { resource: "github:repositories:7", operation: "github:contents:read", effect: "Permit" },
+  ] }) }));
+});
+
+it("does not silently replace an existing effect with the read preset and allows deleting added rules", async () => {
+  const state = fixture(); state.policies = [{ ...state.policies[1]!, content: policy([{ resource: "github:repositories:7", operation: "github:contents:read", effect: "Deny" }]) }];
+  const { root, client } = await screen(api(state)); draft(root);
+  root.button("組織の全リポジトリの読み取りを追加").fire();
+  root.all("button").filter(row => row.textContent === "削除")[1]!.fire();
+  root.button("下書き保存").fire(); await settle();
+  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ policy: expect.objectContaining({ rules: [
+    { resource: "github:repositories:7", operation: "github:contents:read", effect: "Deny" },
+  ] }) }));
+});
+
+it("guards empty policies and supplies editable new-policy defaults without automatic persistence", async () => {
+  const state = fixture(); state.policies = []; state.approvals = [];
+  const { root, client } = await screen(api(state)); root.button("ポリシーを作成").fire();
+  expect(root.input("最長 Grant 期間（秒）").value).toBe("300");
+  expect(root.input("ポリシー期限").value).toBe(localDate(state.now + 30 * 86400));
+  root.button("下書き保存").fire(); await settle();
+  expect(client.mutate).not.toHaveBeenCalled(); expect(root.text).toContain("ルールを1件以上追加してください");
+});
+
+it("preserves the latest v2 rules, effects and dates when editing", async () => {
+  const { root, client } = await screen(); root.button("ポリシーを作成").fire();
+  expect(root.input("適用開始").value).toBe(localDate(100));
+  expect(root.input("ポリシー期限").value).toBe(localDate(1950000000));
+  root.button("下書き保存").fire(); await settle();
+  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expiresAt: 1950000000, policy: JSON.parse(fixture().policies[1]!.content) }));
+});
+
+it("offers only read operations for organization-wide repositories and rejects unsafe organization IDs", async () => {
+  const p = provider(); await p.load(); const root = dom(); const add = vi.fn();
+  root.appendChild(p.editor(root.ownerDocument, add) as unknown as DomNode);
+  root.input("対象").value = "repositories"; root.input("対象").fire("change");
+  expect(root.input("Repository ID").disabled).toBe(true);
+  expect(root.input("権限").children.map(row => row.value)).toEqual(["metadata", "contents"]);
+  root.input("水準").value = "write"; root.button("権限を追加").fire(); expect(add).not.toHaveBeenCalled();
+  root.input("水準").value = "read"; root.button("権限を追加").fire();
+  expect(add).toHaveBeenCalledExactlyOnceWith({ resource: "github:repositories:7", operation: "github:metadata:read" });
+  for (const resource of ["github:repositories:0", "github:repositories:-1", "github:repositories:9007199254740992"]) expect(p.allowsPermit({ resource, operation: "github:contents:read" })).toBe(false);
+  expect(p.allowsPermit({ resource: "github:repositories:7", operation: "github:contents:write" })).toBe(false);
+  root.input("組織").value = "9007199254740992"; root.button("組織の全リポジトリの読み取りを追加").fire(); expect(add).toHaveBeenCalledTimes(1);
+});
+
+it("explains that old empty policies delegate no permissions", async () => {
+  const state = fixture(); state.policies[0]!.content = policy([]);
+  const { root } = await screen(api(state));
+  expect(root.text).toContain("ルールが空のため、権限を委譲しません");
+});
+
 it("creates distinct operation IDs in the required format", () => {
   const values = Array.from({ length: 10 }, createAuthorityId); expect(new Set(values).size).toBe(10);
   for (const value of values) expect(value).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -113,7 +174,7 @@ it("edits policy effects without enabling Permit for mandatory individual approv
 });
 
 it("validates required policy deadlines before sending", async () => {
-  const { root, client } = await screen(); root.button("ポリシーを作成").fire(); root.button("下書き保存").fire(); await settle();
+  const { root, client } = await screen(); root.button("ポリシーを作成").fire(); root.input("ポリシー期限").value = ""; root.button("下書き保存").fire(); await settle();
   expect(client.mutate).not.toHaveBeenCalled(); expect(root.text).toContain("入力を確認してください");
 });
 

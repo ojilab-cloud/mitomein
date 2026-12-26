@@ -18,7 +18,8 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [Broker の管理 API](../../apps/broker/admin-contract.md) | 本人による Policy の設定・承認・取り消し、置き換え時の競合と再試行 |
 | [Delegation Policy](../design/delegation-policy.md) | 事前承認の範囲、個別承認を求める条件、禁止事項、変更と失効 |
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |
-| [GitHub での委譲](github.md) | 本人が委譲できる範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
+| [GitHub での委譲](github.md) | 組織全体の読み取りポリシー、本人が委譲できる範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
+| [GitHub の読み取り](../../tools/github-read/README.md) | 名前付きセッションからリポジトリを一つ指定して Git HTTPS と gh の読み取りを行う方法 |
 | [GitHub App の登録と接続確認](github-app-registration.md) | ブラウザの入力値、最小権限、本人・組織の OAuth 連携とセッションによる解除、インストールと接続試験 |
 | [開発ツールによる GitHub App の登録](github-app-manifest.md) | manifest の読み取り構成、SSH 転送、保存先に依存しない stdout JSON、インストール URL と App JWT による接続確認、復旧とオフライン検査 |
 | [GitHub App 定義の差分・適用・承認確認](../../tools/github-app/README.md#定義の差分適用承認確認) | 宣言、App 定義、組織の承認済み権限を区別し、画面操作後に API で照合する管理ツールの範囲と制約 |

@@ -1,3 +1,4 @@
+import { repositoryRead } from '../github/repository-policy.js';
 import { classifyPermission, isSupportedPermissionLevel, permissionResourceKind } from '../github/scope.js';
 import type { AuthorityActionKind } from '../store/authority.js';
 import type { Capability } from './policy.js';
@@ -10,11 +11,11 @@ export const authorityOperationId = (v: unknown): v is string => typeof v === 's
 const integer = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
 
 function githubCapability(c: Capability): boolean {
-  const resource = /^github:(repository|organization):([1-9][0-9]*)$/.exec(c.resource);
+  const resource = /^github:(repository|repositories|organization):([1-9][0-9]*)$/.exec(c.resource);
   const operation = /^github:([a-z_]+):(read|write)$/.exec(c.operation);
   return !!resource && !!operation && Number.isSafeInteger(Number(resource[2]))
     && isSupportedPermissionLevel(operation[1]!, operation[2])
-    && permissionResourceKind(operation[1]!) === resource[1];
+    && (resource[1] === 'repositories' ? repositoryRead(c.operation) : permissionResourceKind(operation[1]!) === resource[1]);
 }
 // Unknown providers fail closed. Add a provider here only with its admission contract.
 const providers: Readonly<Record<string, (capability: Capability) => boolean>> = { github: githubCapability };
@@ -30,7 +31,7 @@ function uniqueCapabilities(values: readonly Capability[]): boolean {
 export function validAuthorityPolicy(value: unknown, humanId: string, expiresAt: number): boolean {
   const policy = parsePolicyContent(value);
   return !!policy && policy.delegator === humanId && policy.validFrom >= 0 && policy.validFrom < expiresAt
-    && text(policy.delegator) && policy.rules.every(r => validAuthorityCapability(r)
+    && text(policy.delegator) && policy.rules.length > 0 && policy.rules.every(r => validAuthorityCapability(r)
       && (r.effect !== 'Permit' || classifyPermission(r.operation.split(':')[1]!) === 'preapproved'))
     && uniqueCapabilities(policy.rules);
 }

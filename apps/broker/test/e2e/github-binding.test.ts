@@ -31,7 +31,7 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
       if (!owner && url.pathname === '/orgs/current-org/memberships/current-user') return new RuntimeResponse(null, { status: 404 });
       const probe = githubOwnerResponse(request.url, { method: request.method, headers: Object.fromEntries(request.headers),
         ...(request.method === 'POST' ? { body: await request.clone().text() } : {}) },
-      { installationId: 1, organizationId: 2, repositoryId: 3, userId: 42 });
+      { installationId: 1, organizationId: 2, repositoryIds: [3], userId: 42 });
       if (probe) return new RuntimeResponse(probe.body ? await probe.text() : null, { status: probe.status });
       if (request.method === 'POST' && request.url === 'https://github.com/login/oauth/access_token') return RuntimeResponse.json({ access_token: userToken });
       if (request.method === 'GET' && request.url === 'https://api.github.com/user') return RuntimeResponse.json({ id: 42, login: 'offline-person' });
@@ -90,12 +90,16 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ?)").bind(now + 1000).run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
-    const capabilities = ['metadata:read', 'contents:read'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
+    const capabilities = ['metadata:read', 'contents:read'].map(operation => ({ resource: 'github:repositories:2', operation: `github:${operation}` }));
     const policyAction = (command: object) => dispatch('/v1/console/admin/actions', { method: 'POST',
       headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' },
       body: JSON.stringify({ targetHumanId: 'human', targetId: 'pv', expiresAt: now + 1000, ...command }) });
     const policy = { delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: now,
       maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) };
+    for (const operation of ['github:contents:write', 'github:members:read']) {
+      const invalid = { ...policy, rules: [{ ...policy.rules[0], operation }] };
+      expect((await policyAction({ id: 'X'.repeat(43), kind: 'policy_version_create', policy: invalid })).status).toBe(400);
+    }
     expect((await policyAction({ id: 'A'.repeat(43), kind: 'policy_version_create', policy })).status).toBe(201);
     expect((await policyAction({ id: 'B'.repeat(43), kind: 'policy_approve' })).status).toBe(201);
     const signed = async (path: string, body: unknown) => {

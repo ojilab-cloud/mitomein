@@ -47,7 +47,7 @@ async function fixture(overrides: Record<string, unknown> = {}, timeoutMs = 1000
       return new Response(null, { status: 204 });
     }
     if (path === '/app/installations/1/access_tokens') {
-      expect(JSON.parse(String(init?.body))).toEqual({ repository_ids: [3], permissions: { metadata: 'read', members: 'read' } });
+      expect(JSON.parse(String(init?.body)).permissions).toEqual({ metadata: 'read', members: 'read' });
     }
     if (!Object.hasOwn(responses, path)) throw new Error('Unexpected destination');
     const response = responses[path];
@@ -67,6 +67,11 @@ describe('current personal GitHub owner upper bound', () => {
     expect(await f.resolve(scope, 'human')).toEqual({ status: 'verified', value: scope });
     expect(f.calls).toContainEqual({ path: '/user/7', method: 'GET' });
     expect(f.calls).toContainEqual({ path: '/organizations/2', method: 'GET' });
+    expect(f.calls.at(-1)).toEqual({ path: '/installation/token', method: 'DELETE' });
+  });
+  it('does not attest a second repository missing from the owner evidence', async () => {
+    const f = await fixture();
+    expect((await f.resolve({ ...scope, repositoryIds: [3, 57] }, 'human')).status).toBe('unavailable');
     expect(f.calls.at(-1)).toEqual({ path: '/installation/token', method: 'DELETE' });
   });
   it('rechecks owner authority instead of reusing earlier approval evidence', async () => {

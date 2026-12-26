@@ -14,8 +14,8 @@ export async function verifyGithubOwner(input: ResolvedScope, userId: number, de
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
 }): Promise<boolean> {
-  // An explicit requested repository avoids relying on undocumented empty-list semantics.
-  const probeScope: ResolvedScope = { ...input, repositoryIds: [input.repositoryIds[0]!],
+  // Organization policies require membership evidence for every requested repository.
+  const probeScope: ResolvedScope = { ...input,
     permissions: { metadata: 'read', members: 'read' } };
   const minted = await createInstallationToken({ installationId: input.installationId,
     body: { repository_ids: probeScope.repositoryIds, permissions: probeScope.permissions } }, {

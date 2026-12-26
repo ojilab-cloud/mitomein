@@ -64,12 +64,15 @@ export function parseCapabilities(value: unknown): Capability[] {
 }
 export function parsePolicy(content: string): Policy {
   const row = record(JSON.parse(content));
-  if (!text(row.delegator) || record(row.principalSet).kind !== "delegator-cli-workloads"
+  if (Object.keys(row).some(key => !["delegator", "principalSet", "validFrom", "maxGrantDuration", "rules"].includes(key))
+    || Object.keys(record(row.principalSet)).some(key => key !== "kind")
+    || !text(row.delegator) || record(row.principalSet).kind !== "delegator-cli-workloads"
     || !integer(row.validFrom) || !integer(row.maxGrantDuration) || row.maxGrantDuration === 0 || !Array.isArray(row.rules)) throw new Error("Invalid policy");
   const rules = row.rules.map((item): Rule => {
     const capability = parseCapabilities([item])[0]!;
     const effect = record(item).effect;
-    if (effect !== "Permit" && effect !== "RequireApproval" && effect !== "Deny") throw new Error("Invalid rule");
+    if (Object.keys(record(item)).some(key => !["resource", "operation", "effect"].includes(key))
+      || (effect !== "Permit" && effect !== "RequireApproval" && effect !== "Deny")) throw new Error("Invalid rule");
     return { ...capability, effect };
   });
   return { delegator: row.delegator, principalSet: { kind: "delegator-cli-workloads" }, validFrom: row.validFrom, maxGrantDuration: row.maxGrantDuration, rules };

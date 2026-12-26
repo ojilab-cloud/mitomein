@@ -99,6 +99,9 @@ try {
         const body = JSON.parse(init.body);
         const action = { id: body.id, kind: body.kind, actorHumanId: humanId, actorAdministratorId: 'a'.repeat(43), actorSessionId: 's'.repeat(43), targetHumanId: body.targetHumanId, targetId: body.targetId, replacesId: body.replacesId ?? null, payload: JSON.stringify(body.policy ?? { capabilities: body.capabilities ?? [] }), expiresAt: body.expiresAt ?? null, occurredAt: window.authorityState.now };
         window.authorityState.actions.unshift(action);
+        if (body.kind === 'policy_version_create') {
+          window.authorityState.policies.push({ id: body.targetId, policyId: 'human:' + humanId, version: Math.max(...window.authorityState.policies.map(row => row.version)) + 1, content: JSON.stringify(body.policy), expiresAt: body.expiresAt, revokedAt: null });
+        }
         if (body.kind === 'policy_approve') {
           window.authorityState.policies.find(row => row.id === body.replacesId).revokedAt = window.authorityState.now;
           window.authorityState.approvals.push({ id: body.id, policyVersionId: body.targetId, humanId, authorityReference: 'administrator:current', approvedAt: window.authorityState.now, expiresAt: body.expiresAt, revokedAt: null });
@@ -166,6 +169,26 @@ try {
     await wait("window.lastMutation?.kind === 'policy_approve' && document.querySelector('main').textContent.includes('保存済み')");
     assert.equal(await evaluate("window.lastMutation.replacesId"), "approved");
     assert.match(await evaluate("window.lastMutation.id"), /^[A-Za-z0-9_-]{43}$/);
+    const beforePreset = await evaluate("window.calls.filter(([, method]) => method === 'POST').length");
+    await click("組織の全リポジトリの読み取りを追加");
+    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), beforePreset);
+    assert.equal(await evaluate("[...document.querySelectorAll('label')].find(l => l.firstChild?.textContent === 'Repository ID').querySelector('input').value"), "");
+    assert.equal(await evaluate("document.querySelector('main').innerText.includes('今後作成・移管されるリポジトリ')"), true);
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await screenshot(`policy-org-read-${width}`);
+    await click("下書き保存");
+    await wait("window.lastMutation?.kind === 'policy_version_create' && document.querySelector('main').textContent.includes('未承認 1')");
+    assert.deepEqual(await evaluate("window.lastMutation.policy.rules"), [
+      { resource: 'github:repository:123', operation: 'github:contents:read', effect: 'Deny' },
+      { resource: 'github:repository:123', operation: 'github:workflows:write', effect: 'Deny' },
+      { resource: 'github:repositories:88', operation: 'github:metadata:read', effect: 'Permit' },
+      { resource: 'github:repositories:88', operation: 'github:contents:read', effect: 'Permit' },
+    ]);
+    assert.equal(await evaluate("window.authorityState.approvals.length"), 2);
+    await evaluate("[...document.querySelectorAll('summary')].find(s => s.textContent === '未承認 1').click()");
+    await click("ポリシー v3 を承認");
+    await wait("window.lastMutation?.kind === 'policy_approve' && document.querySelector('main').textContent.includes('保存済み')");
+    assert.equal(await evaluate("window.lastMutation.replacesId"), 'draft');
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     if (mobile) await click("ナビゲーションを開く");
     await click("外部連携");
@@ -179,7 +202,7 @@ try {
     await wait("!document.querySelector('main').textContent.includes('example-org')");
     await evaluate("document.querySelector('main article button:last-child').click()");
     await wait("document.querySelector('main').textContent.includes('未連携')");
-    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 3);
+    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 5);
     if (mobile) await click("ナビゲーションを開く");
     await click("判断の履歴");
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");

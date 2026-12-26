@@ -5,6 +5,12 @@ import { approved, capabilityKey, live, parsePolicy, policyStatus, ruleDiff,
   type AuthorityState, type Effect, type Human, type Mutation, type PolicyVersion, type Rule } from "./model.js";
 import type { AuthorityProvider } from "./provider.js";
 
+class EmptyPolicyError extends Error {}
+
+function scopeLabel(resource: string): string {
+  return resource.startsWith("github:repositories:") ? `${resource}（組織の現在・将来の全リポジトリ）` : resource;
+}
+
 export interface AuthorityOptions {
   providers?: AuthorityProvider[];
   onAccessChange?: (allowed: boolean) => void;
@@ -108,7 +114,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     const token = viewVersion;
     return button(document, title, () => {
       if (token !== viewVersion || busy || pending !== undefined || state === undefined) return;
-      try { void send(build()); } catch { status = "入力を確認してください"; showStatus(); }
+      try { void send(build()); } catch (error) { status = error instanceof EmptyPolicyError ? "ルールを1件以上追加してください。空の下書きは保存できません。" : "入力を確認してください"; showStatus(); }
     });
   }
   function submit(parent: HTMLElement, title: string, build: () => Mutation): void {
@@ -142,7 +148,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
       list.replaceChildren();
       for (const row of values) {
         const line = node(document, "div"); line.className = "authority-capability";
-        append(line, node(document, "span", `${row.resource} · ${row.operation}`));
+        append(line, node(document, "span", `${scopeLabel(row.resource)} · ${row.operation}`));
         if (rules) {
           const permit = providers.some(provider => provider.allowsPermit(row) === true);
           const choices: Effect[] = permit ? ["Deny", "RequireApproval", "Permit"] : ["Deny", "RequireApproval"];
@@ -160,9 +166,9 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
       }
     }
     paint();
-    if (!providerFailure) for (const provider of providers) append(parent, provider.editor(document, capability => {
+    if (!providerFailure) for (const provider of providers) append(parent, provider.editor(document, (capability, effect = "Deny") => {
       if (busy || pending !== undefined || context.version !== viewVersion) return;
-      if (!values.some(row => capabilityKey(row) === capabilityKey(capability))) values.push({ ...capability, effect: "Deny" });
+      if (!values.some(row => capabilityKey(row) === capabilityKey(capability))) values.push({ ...capability, effect });
       paint();
     }));
     return () => {
@@ -175,6 +181,7 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     const versions = state!.policies.filter(row => parsePolicy(row.content).delegator === human.id).sort((a, b) => b.version - a.version);
     const active = versions.find(row => approved(state!, row));
     append(container, node(document, "p", active === undefined ? "なし" : `${policyStatus(state!, active)} · v${active.version} · ${time(active.expiresAt)}`));
+    if (active !== undefined && parsePolicy(active.content).rules.length === 0) append(container, node(document, "p", "ルールが空のため、権限を委譲しません。新しい版にルールを追加し、保存後に承認してください。"));
     const unapproved = versions.filter(row => policyStatus(state!, row) === "未承認");
     if (unapproved.length > 0) {
       const pendingDetails = node(document, "details");
@@ -188,7 +195,8 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
       append(details, node(document, "summary", `v${version.version} · ${policyStatus(state!, version)} · ${time(version.expiresAt)}`));
       const content = parsePolicy(version.content);
       meta(details, [["対象者", humanLabel(human)], ["ID", version.id], ["開始", time(content.validFrom)], ["最長 Grant 期間", `${content.maxGrantDuration} 秒`]]); creator(details, version.id);
-      for (const rule of content.rules) append(details, node(document, "p", `${rule.resource} · ${rule.operation} · ${rule.effect}`));
+      if (content.rules.length === 0) append(details, node(document, "p", "ルールが空のため、権限を委譲しません。読み取りルールを追加した新しい版を保存し、明示的に承認してください。"));
+      for (const rule of content.rules) append(details, node(document, "p", `${scopeLabel(rule.resource)} · ${rule.operation} · ${rule.effect}`));
       for (const approval of state!.approvals.filter(row => row.policyVersionId === version.id)) meta(details, [["承認者", approval.humanId], ["承認日時", time(approval.approvedAt)], ["承認根拠", approval.authorityReference]]);
       if (live(version, state!.now)) append(details, action(`ポリシー v${version.version} を取消`, () => ({ ...base(human, version.id), kind: "policy_revoke" })));
       append(history, details);
@@ -196,18 +204,24 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     const latest = versions.find(row => live(row, state!.now));
     editor(container, human, "policy", latest?.id ?? "", "ポリシーを作成", parent => {
       const draft = section(parent, "下書き");
-      const initial = latest === undefined ? [] : parsePolicy(latest.content).rules;
+      const previous = latest === undefined ? undefined : parsePolicy(latest.content);
+      append(draft, node(document, "p", latest === undefined ? "新しいポリシーを作成します。保存だけでは効力を持ちません。" : `v${latest.version} の全ルール・効果・期間を引き継ぎます。不要なルールは削除してください。保存だけでは承認済み版を置き換えません。`));
+      append(draft, node(document, "p", "Permit = 個別承認なしで申請を許可。RequireApproval = 申請ごとに個別承認。Deny = 拒否。一致しない操作は許可しません。組織全体のルールと個別ルールが重なる場合も Deny が優先されます。"));
+      const initial = previous?.rules ?? [];
       const read = capabilityEditor(draft, initial, true);
       const form = node(document, "form");
-      const validFrom = field(document, form, "適用開始", "datetime-local", localDate(state!.now)); validFrom.step = "1";
-      const maxDuration = field(document, form, "最長 Grant 期間（秒）", "number", latest === undefined ? "" : String(parsePolicy(latest.content).maxGrantDuration));
-      const expiry = field(document, form, "ポリシー期限", "datetime-local"); expiry.step = "1";
+      const validFrom = field(document, form, "適用開始", "datetime-local", localDate(previous?.validFrom ?? state!.now)); validFrom.step = "1";
+      const maxDuration = field(document, form, "最長 Grant 期間（秒）", "number", String(previous?.maxGrantDuration ?? 300));
+      const expiry = field(document, form, "ポリシー期限", "datetime-local", localDate(latest?.expiresAt ?? state!.now + 30 * 86400)); expiry.step = "1";
+      append(form, node(document, "p", "日時はこの端末の現地時刻です。最長 Grant 期間は1件の委譲の上限で、発行済み GitHub トークンの有効期間ではありません。"));
       submit(form, "下書き保存", () => {
+        const rules = read();
+        if (rules.length === 0) throw new EmptyPolicyError();
         const expiresAt = deadline(expiry, state!.now);
         const start = Date.parse(validFrom.value) / 1000;
         const duration = Number(maxDuration.value);
         if (!Number.isSafeInteger(start) || start < 0 || start >= expiresAt || !Number.isSafeInteger(duration) || duration <= 0) throw new Error("Invalid policy time");
-        return { ...base(human, id()), kind: "policy_version_create", expiresAt, policy: { delegator: human.id, principalSet: { kind: "delegator-cli-workloads" }, validFrom: start, maxGrantDuration: duration, rules: read() } };
+        return { ...base(human, id()), kind: "policy_version_create", expiresAt, policy: { delegator: human.id, principalSet: { kind: "delegator-cli-workloads" }, validFrom: start, maxGrantDuration: duration, rules } };
       });
       form.addEventListener("submit", event => { event.preventDefault(); }); append(draft, form);
     });
@@ -225,8 +239,9 @@ export function mountAuthority(root: HTMLElement, api: AuthorityApi = createAuth
     }
     append(diff, node(document, "p", `${current === undefined ? "承認済み版なし" : `v${current.version}`} → v${version.version}`));
     const changes = ruleDiff(current === undefined ? [] : parsePolicy(current.content).rules, parsePolicy(version.content).rules);
-    for (const change of changes) append(diff, node(document, "p", `${change.capability.resource} · ${change.capability.operation} · ${change.before ?? "なし"} → ${change.after ?? "なし"}`));
+    for (const change of changes) append(diff, node(document, "p", `${scopeLabel(change.capability.resource)} · ${change.capability.operation} · ${change.before ?? "なし"} → ${change.after ?? "なし"}`));
     if (changes.length === 0) append(diff, node(document, "p", "能力・効果の変更なし"));
+    append(diff, node(document, "p", "この版の対象・操作・効果・期間を承認します。Permit の申請は個別承認なしで進みます。組織全体の対象には今後作成・移管されるリポジトリも含みます。"));
     append(diff, action(`ポリシー v${version.version} を承認`, () => ({ ...base(human, version.id), kind: "policy_approve", expiresAt: version.expiresAt, replacesId: current?.id ?? null })));
   }
   function humanLabel(human: Human): string {

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { Response as RuntimeResponse } from 'miniflare';
 import { applyD1Migrations } from '../support/migrations.js';
 import { createFakeOp, createOpKey } from '../support/fake-op.js';
+import { githubOwnerResponse } from '../support/github-owner.js';
 import { fakeGithub } from '../support/fake-github.js';
 import { createSigner } from '../support/signer.js';
 import { startWorkerd } from '../support/workerd.js';
@@ -16,6 +17,7 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
   const fake = fakeGithub({ installationId: 1, body: { repository_ids: [3], permissions: { metadata: 'read', contents: 'read' } } }, now, githubUserConfig.clientId);
   const userToken = 'ghu_offlinebinding';
   const calls: string[] = [], blocked: string[] = [];
+  let owner = true;
   const runtime = await startWorkerd(new URL('./github-binding-worker.ts', import.meta.url), {
     env: { DB: { type: 'd1', id: 'binding-e2e' }, PEM: { type: 'text', value: fake.pem } },
     outboundService: { type: 'fetcher', async handler(request) {
@@ -26,6 +28,11 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
         return new RuntimeResponse(await response.text(), { status: response.status, headers: Object.fromEntries(response.headers) });
       }
       calls.push(request.method + ' ' + request.url);
+      if (!owner && url.pathname === '/orgs/current-org/memberships/current-user') return new RuntimeResponse(null, { status: 404 });
+      const probe = githubOwnerResponse(request.url, { method: request.method, headers: Object.fromEntries(request.headers),
+        ...(request.method === 'POST' ? { body: await request.clone().text() } : {}) },
+      { installationId: 1, organizationId: 2, repositoryId: 3, userId: 42 });
+      if (probe) return new RuntimeResponse(probe.body ? await probe.text() : null, { status: probe.status });
       if (request.method === 'POST' && request.url === 'https://github.com/login/oauth/access_token') return RuntimeResponse.json({ access_token: userToken });
       if (request.method === 'GET' && request.url === 'https://api.github.com/user') return RuntimeResponse.json({ id: 42, login: 'offline-person' });
       if (request.method === 'GET' && request.url === 'https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=1') {
@@ -37,7 +44,7 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
       }
       if (request.method === 'GET' && ['https://api.github.com/app/installations/1', 'https://api.github.com/repos/org/repo-3/installation'].includes(request.url)) {
         return RuntimeResponse.json({ id: 1, account: { id: 2, login: 'org', type: 'Organization' }, suspended_at: null,
-          permissions: github.permissions, repository_selection: 'all' });
+          permissions: { ...github.permissions, members: 'read' }, repository_selection: 'all' });
       }
       if (request.method === 'POST' && request.url === 'https://api.github.com/app/installations/1/access_tokens') {
         const response = await fake.fetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers),
@@ -78,18 +85,19 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
     expect(await db.prepare('SELECT outcome, token_revocation, code_verifier FROM github_binding_attempts').first())
       .toMatchObject({ outcome: 'bound', token_revocation: 'revoked', code_verifier: null });
 
-    // The CLI session and policy are trusted synthetic fixtures; O2 does not change CLI login.
+    // The CLI session is synthetic. The owner approves the policy through the Console API.
     const signer = await createSigner();
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ?)").bind(now + 1000).run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
     const capabilities = ['metadata:read', 'contents:read'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
-    await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
-      .bind('dp', 'human', JSON.stringify({ capabilities }), 'admin-authority', now + 1000).run();
-    await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
-      .bind(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
-        maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }), now + 1000).run();
-    await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', ?, ?, NULL)").bind(now - 1, now + 1000).run();
+    const policyAction = (command: object) => dispatch('/v1/console/admin/actions', { method: 'POST',
+      headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetHumanId: 'human', targetId: 'pv', expiresAt: now + 1000, ...command }) });
+    const policy = { delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: now,
+      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) };
+    expect((await policyAction({ id: 'A'.repeat(43), kind: 'policy_version_create', policy })).status).toBe(201);
+    expect((await policyAction({ id: 'B'.repeat(43), kind: 'policy_approve' })).status).toBe(201);
     const signed = async (path: string, body: unknown) => {
       const request = await signer.sign(now, { url: origin + path, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(body) });
       return runtime.dispatchFetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body: await request.text(), redirect: 'manual' });
@@ -101,6 +109,11 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
     const credential = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'binding-e2e' });
     expect(credential.status).toBe(201);
     expect(await credential.text()).toContain(fake.token);
+    owner = false;
+    const afterLoss = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'lost-membership' });
+    expect(afterLoss.status).toBe(409);
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM issuances').first()).toEqual({ n: 1 });
+    owner = true;
     const callsBeforeUnbind = calls.length;
     expect((await post('bindings/unbind', { bindingId: binding!.id })).status).toBe(204);
     expect(calls).toHaveLength(callsBeforeUnbind);
@@ -112,7 +125,7 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
     expect(await deniedCredential.text()).not.toContain(fake.token);
     expect(calls).toHaveLength(callsBeforeRetry);
     expect(await db.prepare('SELECT count(*) AS n FROM issuances').first()).toEqual(issuanceCount);
-    expect(calls.filter(call => call.startsWith('DELETE '))).toEqual(Array(2).fill(`DELETE https://api.github.com/applications/${githubUserConfig.clientId}/token`));
+    expect(calls.filter(call => call.startsWith('DELETE https://api.github.com/applications/'))).toEqual(Array(2).fill(`DELETE https://api.github.com/applications/${githubUserConfig.clientId}/token`));
     const tables = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB '_cf_*'").all<{ name: string }>();
     const snapshot = JSON.stringify(await Promise.all(tables.results.map(row => db.prepare(`SELECT * FROM "${row.name}"`).all())));
     for (const secret of [userToken, fake.token, 'offline-binding-code', githubUserConfig.clientSecret]) expect(snapshot).not.toContain(secret);

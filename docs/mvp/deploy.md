@@ -12,7 +12,7 @@
 
 | 判断する対象 | 参照する設計・未決事項 |
 | --- | --- |
-| 最初の管理者、Human・委譲権限・Policy の設定と承認手段 | [セッションの確立、委譲権限と Policy](README.md#実装前に詰める判断) |
+| 唯一の Human の登録、本人による Policy の設定と承認手段 | [セッションの確立、委譲権限と Policy](README.md#実装前に詰める判断) |
 | 許可する Workspace と OAuth クライアント、各期限（CLI ペアリング・CLI セッションを含む）と発行上限、署名の時刻条件 | [Human の本人確認](../design/human.md)、[有効期間と署名](README.md#実装前に詰める判断) |
 | D1 の対象アカウント、配置条件と作成・適用の時期 | [保存の責務](../design/storage.md#保存の責務)、[運用](README.md#実装前に詰める判断) |
 | PUBLIC_ORIGIN のドメイン、HTTP 経路と HSTS、OAuth のリダイレクト URI、CLI の TLS 信頼の起点 | [Console と本人確認](../design/human.md)、[CLI の HTTPS Transport](cli.md#https-transport)、[運用](README.md#実装前に詰める判断) |
@@ -30,6 +30,8 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 `DB` が欠けた認証・申請経路は 503 になります。scheduled ハンドラーも DB 欠落時は保存処理を行わず失敗します。空の DB や不一致のスキーマによる SQL 例外を、設定欠落の 503 と同一視せず、次の適用が成功するまで公開しません。
 
 ## 2. マイグレーションの適用
+
+`0012_self_policy.sql` への移行前に、登録済み Human が本人 1 人だけであることを確認します。複数人を登録したままではログインできません。旧委譲権限と旧ポリシー承認は移行時に取り消されます。履歴は残りますが、Worker を戻すだけでは承認は復活しません。移行後は Console の「ポリシー」で本人が新版を作成し、内容を確認して承認します。
 
 反映担当は対象コミットと UUID を照合して、ルートから順に実行します。cf CLI は DB 名やバインディング名ではなく UUID を受け取ります。
 
@@ -63,7 +65,7 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 整数は 10 進の整数文字列で指定し、安全な整数の範囲に限ります。小数、指数表記、符号、前後の空白は拒否します。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返します。GitHub App 設定または D1 の未解除の連携が利用不可なら対象解決は失敗します。組織・installation ID の不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作りません。これは Policy による Deny と区別します。
 
-対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断します。Console での新規連携と再連携は、本人連携済みの Human が GitHub OAuth で本人 ID と対象組織の admin を示し、callback 成功時だけ確定します。自分が作成した連携の解除は、現在の Console セッションと同一オリジンの JSON 操作で確定し、GitHub 再認可は不要です。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、管理者が期待する本人 ID を先に登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
+対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断します。Console での新規連携と再連携は、本人連携済みの Human が GitHub OAuth で本人 ID と対象組織の admin を示し、callback 成功時だけ確定します。自分が作成した連携の解除は、現在の Console セッションと同一オリジンの JSON 操作で確定し、GitHub 再認可は不要です。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、本人の GitHub user ID を先に登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、別の読み取り用トークンで本人が現在も組織の owner であることを確認します。さらに、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
 
 CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
 
@@ -107,7 +109,7 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 2. `pnpm run check:deploy --mode cli-pairing` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode cli-pairing` を実行します。ローカル検査は合成値だけを使い、実秘密や Secrets ファイルは渡しません。
 3. 前節と同じ成果物を確認します。text vars は計 12 個で、`DB`、`OIDC_CLIENT_SECRET_STORE` の宣言、cron があり、申請・発行用の `APPROVAL_*`、`MAX_GRANT_*`、`PERMIT_*`、`GITHUB_*` と公開 HTTP 経路がないことを確かめます。
 
-このモードは申請・発行用設定を取り込まず、有効な署名で認証した申請・発行経路も 503 のままです。CLI ペアリングには別途、適用済みスキーマと有効な本人・委譲権限が必要です。ビルドはそれらを作成・変更しません。反映担当は第 5 節の prebuilt deploy に `--mode cli-pairing` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
+このモードは申請・発行用設定を取り込まず、有効な署名で認証した申請・発行経路も 503 のままです。CLI ペアリングには別途、適用済みスキーマと本人 1 人の登録が必要です。ビルドはそれらを作成・変更しません。反映担当は第 5 節の prebuilt deploy に `--mode cli-pairing` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 
 ### GitHub 本人連携を配布するモード
 
@@ -136,7 +138,7 @@ Callback URL、Client secret の登録と期待する GitHub user ID の設定�
 
 秘密の値はビルド環境から読みません。反映担当だけが第 3 節と Webhook 配布手順で Store へ登録し、第 5 節の prebuilt deploy に `--mode github-issuance` を加えます。通常モードの再ビルドで成果物が置き換わる注意は前節と同じです。
 
-このモードは設定の宣言だけを追加し、GitHub App の作成・インストール、権限の変更、対象解決器の接続、委譲権限・Policy・承認の登録は行いません。実発行の開始には、それぞれの実装と Human が認めた設定・検証が別途必要です。モードを選んだことだけで実環境の完了条件を満たしたとは判定しません。
+このモードは設定の宣言だけを追加し、GitHub App の作成・インストール、権限の変更、本人・組織の連携、Policy・承認の登録は行いません。実発行の開始には、それぞれの実装と Human が認めた設定・検証が別途必要です。モードを選んだことだけで実環境の完了条件を満たしたとは判定しません。
 
 ## 4. PUBLIC_ORIGIN と公開経路
 
@@ -191,8 +193,6 @@ D1 の過去時点への復元は、取り消した根拠や使用済み nonce �
 ルートから `pnpm exec cf d1 migrations apply <合成UUID> --dir apps/broker/src/store/migrations --local --persist-to .cf/runbook-state` を実行し、0001〜0005 の全五件が成功しました。同じ引数の `migrations list` は空、再度の `migrations apply` も空で、再適用されませんでした。この状態は本番と分離した使い捨てデータです。
 
 同じ UUID とローカル指定で `pnpm exec cf d1 raw` の `--sql` に既存ハーネスの `schemaQuery` を渡し、別のローカル D1 に `test/support/migrations.ts` の `applyD1Migrations` で適用したスキーマと比較しました。CLI だけが追加する `d1_migrations` を除き、表・索引・トリガーの名前、種別、SQL の全 65 オブジェクトが一致しました。ハーネスと同じ Miniflare 5.20261019.2-beta、workerd 1.20261019.1 を使い、外向き通信を拒否しています。
-
-`pnpm exec cf d1 query --help` も確認しましたが、同じローカル照会は 404（local equivalent なし）となったため、成功した `d1 raw` の結果を比較に使いました。リモートへ切り替えてはいません。
 
 同じ環境で `pnpm run check` が成功し、37 ファイル・3098 テスト、Rust のフォーマット・Clippy・テスト・ビルド、CLI/workerd 検査、配布物のビルドと dry run を通過しました。さらに `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision` が成功し、boolean オプションの無効化も確認しました。出力の `worker.config.json` に scheduled trigger が残ることも確認しています。
 

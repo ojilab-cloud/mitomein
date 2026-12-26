@@ -15,7 +15,7 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [GitHub 組織連携だけの配布](deploy-github-org.md) | CLI・申請・発行を有効にせず、組織連携、Webhook、Queue 同期を配布・確認する手順 |
 | [CLI の内部 API](cli.md) | ローカル実行、Broker プロトコル、再試行とオフライン検査の範囲 |
 | [名前付きセッションと再利用](cli-session.md) | `mitomein login`・`run --session`・`logout` の仕様、保存先の保護、束縛と期限、一回完結との違い |
-| [Broker の管理 API](../../apps/broker/admin-contract.md) | 移行前の管理者認証、委譲権限と Policy の設定・承認・取り消し、置き換え時の競合と再試行 |
+| [Broker の管理 API](../../apps/broker/admin-contract.md) | 本人による Policy の設定・承認・取り消し、置き換え時の競合と再試行 |
 | [Delegation Policy](../design/delegation-policy.md) | 事前承認の範囲、個別承認を求める条件、禁止事項、変更と失効 |
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |
 | [GitHub での委譲](github.md) | 本人が委譲できる範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
@@ -58,7 +58,7 @@ CLI のログアウトやセッションの期限切れで、そのセッショ�
 
 | 領域 | 必須の振る舞い |
 | --- | --- |
-| Human | Google Workspace で本人を確認し、Mitomein で委譲権限を照合する。GitHub 個人アカウントの紐付けは不要 |
+| Human | Google Workspace で本人を確認する。GitHub への発行には本人連携と本人が owner の組織への連携が必要 |
 | Workload | 事前登録を求めず、セッションごとに一時的な Principal を作成し、署名・本文・再送を検証する |
 | Broker | 申請内容を固定し、Policy の有効な版を評価する。承認の競合、範囲外の発行、重複発行を防ぐ |
 | Console | 個別承認が必要な申請の一覧、詳細、承認、拒否、判断の履歴を提供する |

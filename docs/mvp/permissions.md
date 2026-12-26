@@ -2,7 +2,7 @@
 
 [MVP](README.md) · [GitHub での委譲](github.md) · [Delegation Policy](../design/delegation-policy.md) · [完了条件](acceptance.md)
 
-Broker は、組織の管理者が対象者とリソースごとに委譲を認めた範囲で、申請全体を評価します。通常の開発や既存の Workflow の実行は、事前承認の条件を満たせば許可します（Permit）。Workflow の編集とリポジトリ・組織の管理には個別承認を求めます（Require Approval）。委譲範囲を超える申請や許可の根拠がない申請は拒否します（Deny）。
+Broker は、本人が対象リソースごとに委譲を認めた範囲で、申請全体を評価します。通常の開発や既存の Workflow の実行は、事前承認の条件を満たせば許可します（Permit）。Workflow の編集とリポジトリ・組織の管理には個別承認を求めます（Require Approval）。委譲範囲を超える申請や許可の根拠がない申請は拒否します（Deny）。
 
 ## 何を基準に分類するか
 
@@ -26,11 +26,11 @@ Broker が取得するのは、組織にインストールした Mitomein 用 Gi
 
 Metadata、Checks、Commit statuses は読み取りだけを扱い、write を含む申請は全体を Deny にします。リポジトリ権限を含む申請で metadata:read が欠けている場合も Deny にし、Broker が補いません。発行応答は metadata を含めて Grant と完全一致で照合し、未申請の追加権限があれば引き渡さず失効を試みます。組織権限だけの申請に metadata を自動追加することもありません。これらの分類は実 GitHub の応答や各 gh コマンドの最小権限を検証した結果ではありません。
 
-管理者は対象リポジトリごとに必要な権限を選び、読み取りで足りる場合は読み取りだけを認めます。通常の Push や既存の Workflow を実行するために発行するトークンには、Workflows の書き込み権限を付けません。
+本人は対象リポジトリごとに必要な権限を選び、読み取りで足りる場合は読み取りだけを認めます。通常の Push や既存の Workflow を実行するために発行するトークンには、Workflows の書き込み権限を付けません。
 
 ### 事前承認を決める前に確認する操作
 
-[下流への波及や業務停止](../threat-model/scenarios.md)を防ぐため、管理者は対象リポジトリの保護設定と、同じ権限で可能な操作を照合します。
+[下流への波及や業務停止](../threat-model/scenarios.md)を防ぐため、本人は対象リポジトリの保護設定と、同じ権限で可能な操作を照合します。
 
 - **Contents の書き込み** は、通常の Push に加え、[リリースの作成](https://docs.github.com/en/rest/releases/releases#create-a-release)や[更新](https://docs.github.com/en/rest/releases/releases#update-a-release)にも使われます。公開された成果物がどの経路で利用者に届くかを確認します。
 - **Actions の書き込み** は、既存の Workflow の実行に加え、[Workflow の無効化](https://docs.github.com/en/rest/actions/workflows#disable-a-workflow)や[成果物の削除](https://docs.github.com/en/rest/actions/artifacts#delete-an-artifact)にも使われます。検証や復旧に及ぶ影響を確認します。
@@ -71,6 +71,6 @@ GitHub ではリポジトリの設定変更と[リポジトリの削除](https:/
 - **アクセス権と鍵** — Console は、実効権限に Deploy Key の登録や Collaborator の追加が含まれる場合、[トークン失効後も別の手段でアクセスが続き得ること（T14）](../threat-model/scenarios.md#t14-privilege-persistence)を示します。本人はこれらの操作も含めて、申請された権限を Workload に委譲してよいか判断します。
 - **Workflow の実行経路** — 変更した Workflow や実行されるコードは、将来のジョブで Secrets、外部サービスの権限、Runner の環境を利用し得ます。[Actions の権限と Secrets](https://docs.github.com/en/actions/reference/security/secure-use)、実行条件、[ブランチ保護や Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) が審査の対象です。
 
-既存の Workflow がリポジトリ内のスクリプトを実行する場合、通常の Push でもジョブの挙動が変わります。管理者は Contents や Actions を事前承認するときにも、実行されるコードと利用可能な認証情報を確認します。
+既存の Workflow がリポジトリ内のスクリプトを実行する場合、通常の Push でもジョブの挙動が変わります。本人は Contents や Actions を事前承認するときにも、実行されるコードと利用可能な認証情報を確認します。
 
-管理者は対象リポジトリごとに、承認の前提となる保護設定と外部の信頼関係を確認します。前提が変わったときは該当する Policy を停止し、再評価します。MVP の Broker が直接制御するのは CLI 向けの発行と引き渡しまでです。[ジョブが実行時に必要とする権限を Mitomein に申請する仕組み](../extensions/github-actions.md)は将来の拡張です。
+本人は対象リポジトリごとに、承認の前提となる保護設定と外部の信頼関係を確認します。前提が変わったときは該当する Policy を停止し、再評価します。MVP の Broker が直接制御するのは CLI 向けの発行と引き渡しまでです。[ジョブが実行時に必要とする権限を Mitomein に申請する仕組み](../extensions/github-actions.md)は将来の拡張です。

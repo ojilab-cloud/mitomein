@@ -15,6 +15,7 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [GitHub 組織連携だけの配布](deploy-github-org.md) | CLI・申請・発行を有効にせず、組織連携、Webhook、Queue 同期を配布・確認する手順 |
 | [CLI の内部 API](cli.md) | ローカル実行、Broker プロトコル、再試行とオフライン検査の範囲 |
 | [名前付きセッションと再利用](cli-session.md) | `mitomein login`・`run --session`・`logout` の仕様、保存先の保護、束縛と期限、一回完結との違い |
+| [Broker の管理 API](../../apps/broker/admin-contract.md) | Console セッションによる管理者認証、委譲権限と Policy の設定・承認・取り消し、置き換え時の競合と再試行 |
 | [Delegation Policy](../design/delegation-policy.md) | 事前承認の範囲、個別承認を求める条件、禁止事項、変更と失効 |
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |
 | [GitHub での委譲](github.md) | 管理者が定めた委譲範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
@@ -28,6 +29,8 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 ## 管理者の事前承認と申請ごとの評価
 
 GitHub Organization の管理者は、GitHub App にアクセスを認めるリポジトリと権限を選びます。Mitomein の管理者は、Human ごとの委譲権限を定め、その範囲内で Policy の特定の版を事前承認します（Policy Approval）。管理者が交代しても、承認済みの版は[失効または置き換え](../design/delegation-policy.md#変更と失効)まで効力を保ちます。
+
+委譲権限の置き換えでは、権限の範囲が同じでも旧権限は失効します。旧権限を根拠とする既存の Grant からの新規発行・再発行と、未引き渡し分の取得も止まります。
 
 | 申請の内容 | 評価結果（Decision） | 開発者の操作 |
 | --- | --- | --- |

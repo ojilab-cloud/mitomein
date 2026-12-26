@@ -37,10 +37,10 @@ describe('authority provider admission and shared Policy grammar', () => {
   it.each([
     { id: 'short' }, { targetHumanId: '' }, { actorHumanId: 'alice' }, { occurredAt: 1 },
     { expiresAt: undefined }, { expiresAt: null }, { expiresAt: 1.5 }, { expiresAt: -1 }, { expiresAt: Number.MAX_SAFE_INTEGER + 1 },
-    { capabilities: [capability, capability] }, { capabilities: [{ ...capability, extra: true }] },
+    { capabilities: [capability] }, { payload: '{}' },
     { replacesId: '' }, { replacesId: 1 },
-  ])('rejects malformed delegation commands %j', overrides => {
-    expect(parseAuthorityCommand({ ...base, kind: 'delegation_set', capabilities: [capability], expiresAt: 1000, ...overrides })).toBeNull();
+  ])('rejects malformed self-policy approval commands %j', overrides => {
+    expect(parseAuthorityCommand({ ...base, kind: 'policy_approve', expiresAt: 1000, ...overrides })).toBeNull();
   });
   it.each([
     { delegator: 'bob' }, { validFrom: -1 }, { validFrom: 1000 }, { validFrom: 1.5 }, { maxGrantDuration: 0 },
@@ -66,6 +66,6 @@ describe('authority provider admission and shared Policy grammar', () => {
     expect(parseAuthorityCommand({ ...base, kind: 'policy_approve', expiresAt: 1000, replacesId: null })?.replacesId).toBeNull();
     expect(parseAuthorityCommand({ ...base, kind: 'policy_revoke', expiresAt: 1000 })).toBeNull();
     expect(parseAuthorityCommand({ ...base, kind: 'administrator_grant' })).toBeNull();
-    expect(parseAuthorityCommand({ ...base, kind: 'administrator_grant', targetId: 'b'.repeat(43) })).not.toBeNull();
+    expect(parseAuthorityCommand({ ...base, kind: 'administrator_grant', targetId: 'b'.repeat(43) })).toBeNull();
   });
 });

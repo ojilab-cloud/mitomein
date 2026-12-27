@@ -12,7 +12,7 @@ These routes are read-only. They do not persist request expiry, issue or revoke 
 
 The overview object contains exactly `now`, `requests`, and `tokens`.
 
-`requests` contains at most five individual approval requests belonging to the Human's original CLI sessions, ordered by creation time descending and then ID descending. Only evaluated `require_approval` Decisions are included, regardless of the request's current state. Each item contains exactly `id`, `intent`, `state`, and `createdAt`. An unresolved request past its approval deadline is projected as `expired` without writing to the database. Intent is the workload's original statement, not a verified provider fact.
+`requests` contains at most five individual approval requests belonging to the Human's original CLI sessions, ordered by creation time descending and then ID descending. The selection matches the first five entries of the pending request list: evaluated `require_approval` Decisions in state `pending` whose approval deadline is strictly later than `now`. Each item contains exactly `id`, `intent`, `state`, `createdAt`, and `approvalExpiresAt`. Intent is the workload's original statement, not a verified provider fact.
 
 `tokens` contains exactly `count`, `uncertain`, and `nextExpiry`:
 

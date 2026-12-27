@@ -1,6 +1,7 @@
 import { canonicalJson, hash, type RequestContent } from '../domain/request-content.js';
 import { githubImpacts } from '../github/impact.js';
 import { prepareInstallationTokenRequest } from '../github/scope.js';
+import { awaitingDecision, individualRequests, newestFirst } from '../store/approval-requests.js';
 import { BrokerStore, type StoreDatabase } from '../store/index.js';
 import { ConsoleLoginStore } from '../store/login.js';
 import { checkConsoleMutation, readConsoleSession, type ConsoleSession } from './console-guard.js';
@@ -50,13 +51,11 @@ export function createConsoleRequestHandlers(deps: ConsoleRequestDependencies) {
   const login = new ConsoleLoginStore(deps.database);
   async function rows(session: ConsoleSession, id?: string,
     page?: { state: ListState; now: number; cursor?: Cursor }): Promise<Row[]> {
-    // Ownership is derived from the original CLI session, never from shared delegation authority
-    // or the self-reported request content. Keep non-individual Decisions indistinguishable from 404.
     const values: (string | number)[] = [session.humanId];
     let filter = '';
     if (id !== undefined) { filter += ' AND r.id = ?'; values.push(id); }
     if (page) {
-      filter += page.state === 'pending' ? " AND r.state = 'pending' AND r.approval_expires_at > ?"
+      filter += page.state === 'pending' ? awaitingDecision
         : " AND (r.state != 'pending' OR r.approval_expires_at <= ?)";
       values.push(page.now);
       if (page.cursor) {
@@ -66,11 +65,7 @@ export function createConsoleRequestHandlers(deps: ConsoleRequestDependencies) {
     }
     const { results } = await deps.database.prepare(`SELECT r.id, r.session_id, r.created_at, h.human_id,
       r.content, r.content_hash, r.state, r.resolved_at, r.approval_expires_at, r.grant_expires_at, r.max_issuances
-      FROM permission_requests r JOIN workload_sessions w ON w.id = r.session_id
-      JOIN human_sessions h ON h.id = w.human_session_id
-      JOIN decisions d ON d.request_id = r.id
-      WHERE h.kind = 'cli' AND h.human_id = ? AND d.status = 'evaluated' AND d.outcome = 'require_approval'
-        ${filter} ORDER BY r.created_at DESC, r.id DESC ${page ? `LIMIT ${PAGE_SIZE + 1}` : ''}`)
+      ${individualRequests}${filter} ${newestFirst} ${page ? `LIMIT ${PAGE_SIZE + 1}` : ''}`)
       .bind(...values).all<Row>();
     return results;
   }

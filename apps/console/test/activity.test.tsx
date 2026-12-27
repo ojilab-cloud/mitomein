@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import { Activity, createActivityApi } from "../src/Activity.js";
 
 const id = "a".repeat(43);
-const home = { now: 100, requests: [{ id, intent: "更新", state: "approved", createdAt: 80 }],
+const home = { now: 100, requests: [{ id, intent: "更新", state: "pending", createdAt: 80, approvalExpiresAt: 150 }],
   tokens: { count: 1, uncertain: 2, nextExpiry: 200 } };
 const token = { id, requestId: id, intent: "更新", repositoryIds: [12345], permissions: { contents: "write" },
   issuedAt: 90, expiresAt: 200, status: "active" };
@@ -17,13 +17,24 @@ function mount(page: "home" | "tokens", transport: typeof fetch) {
   dispose = render(() => <Activity page={page} api={createActivityApi(transport)} onLoggedOut={login} />, root);
   return login;
 }
-it("links the latest decision without expanding scope or loading token details", async () => {
+it("links a pending request without expanding scope or loading token details", async () => {
   const transport = vi.fn(async () => Response.json(home));
   mount("home", transport);
-  await vi.waitFor(() => expect(root.textContent).toContain("承認済み"));
+  await vi.waitFor(() => expect(root.querySelector("li")?.textContent).toContain("承認待ち"));
   expect(root.querySelector(`a[href='/#request=${id}']`)?.textContent).toBe("更新");
   expect(root.querySelector('a[href="/tokens"]')).not.toBeNull();
   expect(transport).toHaveBeenCalledOnce();
+});
+it("removes an expired decision from the open overview without a user refresh", async () => {
+  vi.useFakeTimers();
+  const transport = vi.fn().mockResolvedValueOnce(Response.json(home))
+    .mockResolvedValueOnce(Response.json({ ...home, now: 150, requests: [] }));
+  mount("home", transport);
+  await vi.advanceTimersByTimeAsync(49000);
+  expect(root.querySelector("li")?.textContent).toContain("更新");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(root.textContent).toContain("承認待ちはありません");
+  expect(root.querySelector(`a[href='/#request=${id}']`)).toBeNull();
 });
 it("separates possible issuance from confirmed delivery and keeps scope in collapsed details", async () => {
   mount("tokens", async () => Response.json({ now: 100, tokens: [token, { ...token, id: "b", status: "uncertain", expiresAt: null }] }));

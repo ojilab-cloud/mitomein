@@ -10,7 +10,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | --- | --- |
 | [GitHub Actions のジョブからの権限申請](github-actions.md) | ジョブの身元をどう確認し、Workflow の編集とは独立して実行時の権限を委譲するか |
 | [Delegation Policy の拡張](delegation-policy.md) | #60 の Delegation Assertion、外部属性の条件、複数申請の影響、再委譲の範囲 |
-| [実行基盤と Workload Identity の連携](workload-identity.md) | 事前登録鍵、HSM、WIF、WIMSE を使って身元と鍵の所持をどう確認するか |
+| [実行基盤と Workload Identity の連携](workload-identity.md) | 端末鍵、Federation、Attestation の信頼起点と再認証条件、WIMSE による身元と要求鍵の束縛 |
 | [Workload Authorization Grant（WAG）](wag.md) | Workload ごとの事前登録を省き、外部の OAuth 認可サーバーとどう連携するか |
 | [Proxy と Phantom Token](proxy.md) | 隔離環境に外部サービスの認証情報を渡さずに権限を行使する仕組みと、導入時の判断事項 |
 

@@ -18,7 +18,7 @@ function mount(client = api(), page: "request" | "cli" | "pending" | "resolved" 
   const onLoggedOut = vi.fn(); const onDone = vi.fn(); const onState = vi.fn();
   const dispose = render(() => page === "request" ? <RequestPage api={client} id="request-1" onLoggedOut={onLoggedOut} onState={onState} />
     : page === "cli" ? <CliLoginPage api={client} id="login-id" onLoggedOut={onLoggedOut} onDone={onDone} />
-      : <RequestList api={client} state={page} onLoggedOut={onLoggedOut} open={vi.fn()} />, root);
+      : <RequestList api={client} state={page} onLoggedOut={onLoggedOut} />, root);
   disposals.push(dispose);
   return { root, client, dispose, onLoggedOut, onDone, onState };
 }
@@ -64,7 +64,7 @@ it("removes the approval target after a lost POST response without retrying", as
 it.each([{ ...fixture(), state: "rejected" as const, resolvedAt: 123 }, { ...fixture(), content: { ...fixture().content, approvalExpiresAt: 1 } }])("does not offer decisions for resolved or expired requests", async detail => {
   const client = api(); vi.mocked(client.detail).mockResolvedValue(detail); const { root } = mount(client); await settle(); expect(root.querySelector("button")).toBeNull();
 });
-it.each([null, ["approved"], [["approved"]], ["pending"], 123, {}, { toString: "approved" }])("does not display malformed request states: %j", async state => {
+it.each([null, ["approved"], [["approved"]], ["pending"], 123, {}, { toString: "approved" }].map(state => ({ state })))("does not display malformed request states: %j", async ({ state }) => {
   for (const resolvedAt of [null, 123]) {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...fixture(), state, resolvedAt }));
     const { root } = mount(createConsoleApi(transport)); await settle(); expect(root.querySelector("article")).toBeNull(); expect(root.textContent).not.toContain("human-1"); expect(root.textContent).toContain("最新の状態を確認できません");

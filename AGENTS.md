@@ -11,7 +11,10 @@
 - 委譲の妥当性は Human が判断する。Broker は現在有効な根拠を評価し、監査記録から新たな許可や取り消しを推定しない。
 - 権限の上限、承認条件、信頼の起点、秘密の受領者、失効保証を変える判断は Human に委ねる。未決の判断が必要な箇所は切り分け、独立した検証を進める。
 - 実装者は契約と不変条件を満たす内部構造を選ぶ。MVP と[将来の拡張](docs/extensions/README.md)を分ける。
-- [技術選定](docs/design/platform.md)に従う。TypeScript は pnpm、CLI は Cargo、Cloudflare は cf CLI を使う。Console は [Web Standards First](docs/design/console.md) に従い、ページの構成と状態管理に SolidJS、独立した Web Components に Lit を使う。PWA は Console の提供形態として扱い、コンポーネント名には使わない。
+- [技術選定](docs/design/platform.md)に従う。TypeScript は pnpm、CLI は Cargo、Cloudflare は cf CLI を使う。Console は [Web Standards First の8原則](docs/design/console.md)に従う。標準 HTML、CSS、標準 Web API を優先し、状態と表示の依存が複雑な箇所に SolidJS を使う。再利用や独立性のために Web Components が必要な場合は Lit を使い、公開契約を Web 標準で定義する。PWA は Console の提供形態として扱い、コンポーネント名には使わない。
+
+- Console では [Internationalization by Design](docs/design/console.md#internationalization-by-design) に従い、表示文言をロジックから分け、言語・タイムゾーン・通貨を独立して扱う。
+- [Accessibility by Default](docs/design/console.md#accessibility-by-default) に従い、WCAG 2.2 Level AA を品質目標とする。自動テストに加え、主要操作を実機のキーボードとスクリーンリーダーで検証し、未確認の範囲を記録する。
 
 ## 完了の根拠
 

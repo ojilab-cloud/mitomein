@@ -24,8 +24,14 @@ for (const file of globSync(["package.json", "apps/*/package.json", "packages/*/
   if (dir !== ".") checkSource(dir, pkg);
 }
 
+function consoleDependency(pkg, target) {
+  return pkg.name === "@mitomein/console" && (target === "solid-js" || target === "solid-js/web") &&
+    exact.test(pkg.dependencies?.["solid-js"]);
+}
+
 for (const pkg of manifests.values()) {
   for (const [name, version] of Object.entries(pkg.dependencies ?? {})) {
+    if (name === "solid-js" && consoleDependency(pkg, name)) continue;
     const dep = manifests.get(name);
     if (version !== "workspace:*" || !dep) {
       violations.push(`${pkg.name}: runtime dependency must be local: ${name}`);
@@ -41,6 +47,10 @@ function checkSource(dir, pkg) {
     const path = resolve(src, file);
     const code = ts.createSourceFile(file, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
     function inspect(node) {
+      if (pkg.name === "@mitomein/console" && ts.isIdentifier(node) &&
+          /^(innerHTML|outerHTML|insertAdjacentHTML|localStorage|indexedDB|serviceWorker|setInterval)$/.test(node.text)) {
+        violations.push(`${path}: forbidden Console API: ${node.text}`);
+      }
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
         if (node.moduleSpecifier) checkSpecifier(node.moduleSpecifier);
       } else if (ts.isImportEqualsDeclaration(node)) {
@@ -65,7 +75,7 @@ function checkSource(dir, pkg) {
           return;
         }
         if (rel !== ".." && !rel.startsWith(".." + sep)) return;
-      } else if (pkg.dependencies?.[target] === "workspace:*") {
+      } else if (pkg.dependencies?.[target] === "workspace:*" || consoleDependency(pkg, target)) {
         return;
       }
       violations.push(`${path}: import outside the declared boundary: ${target}`);

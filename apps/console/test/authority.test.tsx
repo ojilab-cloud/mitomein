@@ -27,7 +27,7 @@ class DomNode {
   all(tag?: string): DomNode[] { return [...this.element.querySelectorAll(tag ?? "*")].map(row => new DomNode(row as HTMLElement)); }
   button(title: string): DomNode { const result = this.all("button").find(row => row.textContent === title); if (!result) throw new Error(`Missing button: ${title}`); return result; }
   input(title: string, index = 0): DomNode { const row = this.all("label").filter(row => row.textContent === title)[index]?.element.querySelector("input,select"); if (!row) throw new Error(`Missing field: ${title}`); return new DomNode(row as HTMLElement); }
-  appendChild(child: unknown): void { cleanups.push(render(() => child as JSX.Element, this.element)); }
+  mount(child: () => JSX.Element): void { cleanups.push(render(child, this.element)); }
 }
 function dom(): DomNode { const root = document.createElement("main"); document.body.append(root); return new DomNode(root); }
 function mountAuthority(root: HTMLElement, api: AuthorityApi, options: { providers?: ReturnType<typeof provider>[]; createId?: () => string; onLoggedOut?: () => void; onAccessChange?: (allowed: boolean) => void } = {}) {
@@ -88,6 +88,16 @@ it("preserves absent creators and displays identity and policy details only as t
   expect(root.text).toContain("Permit → Deny"); expect(root.text).toContain("UTC");
 });
 
+it.each([404, 503])("keeps an accessible policy editable when optional presets are unavailable (%i)", async status => {
+  const root = dom(); const client = githubApi(); const onDenied = vi.fn();
+  cleanups.push(render(() => <PolicyPage api={api()} githubApi={client} presetApi={{ read: vi.fn().mockRejectedValue(new ApiError(status)), save: vi.fn() }} onLoggedOut={vi.fn()} onDenied={onDenied} />, root.element));
+  await settle();
+  expect(onDenied).not.toHaveBeenCalled();
+  expect(root.text).toContain("Permission Set を取得できません");
+  expect(client.installations).toHaveBeenCalledOnce();
+  expect(root.element.querySelector("fieldset")?.disabled).toBe(false);
+});
+
 it.each([401, 403, 404])("clears policy and does not load integrations when access is denied %i", async status => {
   const root = dom(); const client = githubApi(); const onLoggedOut = vi.fn(); const onDenied = vi.fn(); const readPresets = vi.fn();
   cleanups.push(render(() => <PolicyPage api={{ read: vi.fn().mockRejectedValue(new ApiError(status)), mutate: vi.fn() }} githubApi={client} presetApi={{ read: readPresets, save: vi.fn() }} onLoggedOut={onLoggedOut} onDenied={onDenied}/>, root.element));
@@ -138,7 +148,7 @@ it("preserves the latest v2 rules, effects and dates when editing", async () => 
 
 it("offers repository writes for organization-wide repositories and rejects unsafe organization IDs", async () => {
   const p = provider(); await p.load(); const root = dom(); const add = vi.fn();
-  root.appendChild(p.editor(root.ownerDocument, add) as unknown as DomNode);
+  root.mount(() => p.editor(root.ownerDocument, add));
   root.input("対象").value = "repositories"; root.input("対象").fire("change");
   expect(root.input("Repository ID").disabled).toBe(true);
   expect(root.input("権限").children.map(row => row.value)).toContain("workflows");
@@ -276,7 +286,7 @@ it("does not silently change an unsupported existing Permit rule", async () => {
 
 it("keeps GitHub choices aligned with supported Broker permission levels", async () => {
   const p = provider(); await p.load(); const root = dom(); const add = vi.fn();
-  root.appendChild(p.editor(root.ownerDocument, add) as unknown as DomNode);
+  root.mount(() => p.editor(root.ownerDocument, add));
   for (const target of ["repository", "organization"]) {
     root.input("対象").value = target; root.input("対象").fire("change");
     for (const option of root.input("権限").children) {
@@ -304,7 +314,7 @@ it("filters inactive/unbound organizations and produces organization capabilitie
     { installationId: 2, accountId: 8, accountLogin: "unbound", suspended: false, removed: false, binding: null },
     { installationId: 3, accountId: 9, accountLogin: "suspended", suspended: true, removed: false, binding: { id: "old", boundAt: 1 } },
   ] }) });
-  await p.load(); const root = dom(); const add = vi.fn(); root.appendChild(p.editor(root.ownerDocument, add) as unknown as DomNode);
+  await p.load(); const root = dom(); const add = vi.fn(); root.mount(() => p.editor(root.ownerDocument, add));
   expect(root.input("組織").children.map(row => row.value)).toEqual(["7"]);
   root.input("対象").value = "organization"; root.input("対象").fire("change"); expect(root.input("Repository ID").disabled).toBe(true);
   root.button("権限を追加").fire(); expect(add).toHaveBeenCalledWith({ resource: "github:organization:7", operation: "github:organization_administration:read" });

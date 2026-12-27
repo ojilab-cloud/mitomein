@@ -18,19 +18,19 @@ h2 { margin: .75rem 0; font-size: 1.35rem; }
 h3 { margin-top: 0; font-size: 1.1rem; }
 p { margin: .5rem 0; color: #625d54; }
 p:empty { margin: 0; }
-article, dd, button, p, summary, .authority-screen span { overflow-wrap: anywhere; }
+article, dd, button, a, p, summary, .authority-screen span { overflow-wrap: anywhere; }
 section { margin: .75rem 0; padding: .75rem; background: white; border: 1px solid #dedad2; border-radius: .75rem; }
 dl { margin: 0; }
 dt { font-weight: 600; }
 dd { margin: 0 0 .5rem; white-space: pre-wrap; }
 dd:last-child { margin-bottom: 0; }
 nav { display: flex; flex-direction: column; gap: .5rem; padding: 1rem .75rem; border-right: 1px solid #d9d5cc; background: #f1eee7; }
-nav button { display: flex; align-items: center; gap: .75rem; width: 100%; margin: 0; padding: .65rem .75rem; text-align: left; background: transparent; color: #625d54; white-space: nowrap; }
-nav button[aria-current="page"] { background: #e7d9cc; color: #782719; }
-nav button:hover { background: #e7e1d7; }
+nav :is(a, button, [aria-label="CLI ログイン"]) { text-decoration: none; font-weight: 600; border-radius: .5rem; min-height: 44px; display: flex; align-items: center; gap: .75rem; width: 100%; margin: 0; padding: .65rem .75rem; text-align: left; background: transparent; color: #625d54; white-space: nowrap; }
+nav [aria-current="page"] { background: #e7d9cc; color: #782719; }
+nav :is(a, button):hover { background: #e7e1d7; }
 .authority-navigation { border-top: 1px solid #d9d5cc; padding-top: .5rem; }
 .authority-navigation > .nav-label { padding-left: .75rem; color: #625d54; font-size: .85rem; }
-.authority-navigation button { margin-top: .25rem; }
+.authority-navigation a { margin-top: .25rem; }
 .nav-icon { display: inline-flex; justify-content: center; width: 1.5rem; flex: 0 0 1.5rem; font-size: 1.25rem; }
 .app-shell[data-expanded="false"] .nav-label { display: none; }
 .navigation-toggle { background: transparent; color: #923020; margin: 0; padding: .5rem .75rem; }

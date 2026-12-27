@@ -1,16 +1,14 @@
-# Console のルーティング調査
+# Console のルーティング
 
 [Console の設計方針](console.md) · [本人の認証と承認](human.md) · [Workload の認証](workload.md)
 
-調査日：2026-12-27。調査対象は Mitomein のコミット `1a336915fbd457b19dfeb0633559116d4b955190` です。以下は実装前の比較で、ルーターの採用や配信設定の変更はまだ決めていません。
+## 画面と URL
 
-## 現状と必要な動作
+[サイドバー](../../apps/console/src/Layout.tsx)には通常のリンクを使います。[Navigation API のハンドラー](../../apps/console/src/routes.ts)は、同じオリジンの既知の画面と申請・ペアリングのリンクだけを処理します。再読み込みやログイン先への移動、フォーム送信、ダウンロードはブラウザに任せます。非対応ブラウザでもリンク先を直接開けます。
 
-現行の [Sidebar](../../apps/console/src/shell.ts) はボタンの操作を[申請画面](../../apps/console/src/requests/app.ts)に渡します。選択した画面をメモリにしか保存しないため、再読み込みすると承認待ち一覧に戻ります。申請の詳細と CLI ログインの確認だけは、起動時に URL のフラグメントから対象を特定し、直後に履歴の当該 URL からフラグメントを除きます。
+[Console](../../apps/console/src/Console.tsx) は認証前にフラグメントを URL から除き、本人のセッションを確認してから Broker に内容を問い合わせます。ログインを挟む場合は、通常画面のパスまたは確認用フラグメントだけを sessionStorage で一度引き継ぎます。明示したリンクを保存済みの復帰先より優先し、既知の形式以外は復帰先に使いません。
 
-通常の画面は URL から復元できるようにします。リンクを別タブで開いたとき、再読み込みしたとき、履歴を戻ったときに同じ画面を表示するには、ブラウザ内での遷移とサーバーへの直接アクセスの両方が必要です。
-
-| 画面 | パスの候補 | 検討事項 |
+| 画面 | パス | 動作 |
 | --- | --- | --- |
 | 承認待ち | `/requests` | `/` からは戻る操作で往復しないよう履歴を置き換える |
 | 判断の履歴 | `/requests/history` | 一覧の絞り込みと詳細の ID を区別する |
@@ -22,7 +20,7 @@
 
 ## 配信側の制約
 
-本番で HTML へのナビゲーションとして GET したところ、`/` は 200 の HTML、`/requests`、`/policies`、`/integrations` は 404 の Problem Details でした。ブラウザ内で履歴だけを書き換えても、直接開いたときには Console が起動しません。[Worker の設定](../../apps/broker/cloudflare.config.ts)と[リリース成果物の検査](../../scripts/lib/release-bundle.mjs)はいずれも、未一致のパスを自動で HTML に置き換えない設定です。配布先の検証条件とも一致させる必要があります。
+移行前の本番（`1a336915fbd4`）で HTML へのナビゲーションとして GET したところ、`/` は 200 の HTML、`/requests`、`/policies`、`/integrations` は 404 の Problem Details でした。ブラウザ内で履歴だけを書き換えても、直接開いたときには Console が起動しません。[Worker の設定](../../apps/broker/cloudflare.config.ts)と[リリース成果物の検査](../../scripts/lib/release-bundle.mjs)はいずれも、未一致のパスを自動で HTML に置き換えない設定です。配布先の検証条件とも一致させる必要があります。
 
 [Cloudflare の SPA 配信](https://developers.cloudflare.com/workers/static-assets/routing/single-page-application/)では、静的なファイルに一致しないナビゲーションにもトップページを返せます。現行の互換日付では、設定次第で Worker より静的な配信が優先されます。ログイン開始とコールバックもブラウザのナビゲーションなので、API への Fetch が成功するだけでは認証の動作を確認できません。
 
@@ -32,7 +30,7 @@
 
 | 配信方式 | 一覧などの固定4パス | 未知のパス | 存在しない JavaScript |
 | --- | --- | --- | --- |
-| 現行設定 | 404 | 404 | 404 |
+| 移行前の設定 | 404 | 404 | 404 |
 | パスごとに HTML を配置 | 200、トップページと同じ HTML | 404 | 404 |
 | 固定パスだけを `/index.html` に内部転送 | 307 で `/` に移動 | 404 | 404 |
 | 固定パスだけを `/` に内部転送 | 200、トップページと同じ HTML | 404 | 404 |
@@ -41,7 +39,7 @@
 
 どの方式でも、未知の API は 404、ヘルスチェックは 200 の JSON、認証設定を与えていないログイン開始とコールバックは 503 の Problem Details でした。SPA 配信のみの結果は Cloudflare の説明から期待した動作と異なります。ローカルの結果を本番の挙動とはみなしません。
 
-固定4パスについては、[Cloudflare の内部転送](https://developers.cloudflare.com/workers/static-assets/redirects/)で `/` の内容を返す方式が第一候補です。アドレスバーのパスを維持し、HTML を複製せず、既存の Content Security Policy と 404 応答も維持できました。現行のリリース処理は静的ファイルを列挙しているため、実装時には `_redirects` を配布対象に追加し、実際のアーカイブでも同じ動作を確認する必要があります。
+固定4パスには、[Cloudflare の内部転送](https://developers.cloudflare.com/workers/static-assets/redirects/)で `/` の内容を返します。配布対象の [_redirects](../../apps/console/public/_redirects) に4件だけを列挙すると、アドレスバーのパスと既存の Content Security Policy、未知のパスの 404 応答を維持できます。
 
 ## ブラウザでの比較
 
@@ -60,11 +58,11 @@
 
 Solid Router を使う場合、`explicitLinks` を有効にし、画面遷移のリンクだけに `link` 属性を付ける方式が候補です。既定設定で個別に除外する方式では、Broker へのリンクを追加するたびに除外指定が必要になります。
 
-## 暫定判断と残る検証
+## 採用理由と検証範囲
 
-現状の画面数では、標準のリンクとサーバー側の直接配信を先に成立させ、対応ブラウザでは Navigation API で画面の再読み込みを省く方式を第一候補とします。非対応のブラウザでも通常のページ移動ができれば、互換用のルーターを別に実装する必要はありません。URLPattern は必須ではなく、固定パスの照合には URL のパス名だけでも足ります。
+標準のリンクとサーバー側の直接配信を基本とし、対応ブラウザでは Navigation API で画面の再読み込みを省きます。非対応のブラウザでも通常のページ移動ができれば、互換用のルーターを別に実装する必要はありません。URLPattern は必須ではなく、固定パスの照合には URL のパス名だけでも足ります。
 
-[MDN の互換性データ](https://github.com/mdn/browser-compat-data/blob/main/api/Navigation.json)では、navigate イベントの対応開始は Chrome 102、Firefox 147、Safari 26.2 です。これは今回の画面遷移を各ブラウザで確認した結果ではありません。次の検証で、標準 API を選んだ場合に独自の履歴管理や状態同期がどれだけ必要かを判断します。
+[MDN の互換性データ](https://github.com/mdn/browser-compat-data/blob/main/api/Navigation.json)では、navigate イベントの対応開始は Chrome 102、Firefox 147、Safari 26.2 です。これは今回の画面遷移を各ブラウザで確認した結果ではありません。[Chrome の検査](../../apps/console/test/browser-shell.mjs)と[配信テスト](../../apps/console/test/headers.test.ts)に加え、本番と他のブラウザで確認する観点は次のとおりです。
 
 1. 内部転送の定義を含むリリース成果物で、直接アクセス、再読み込み、認証用のリダイレクト、セキュリティヘッダー、API のエラー応答を確認する。
 2. ログイン後は検証済みの Console 内の遷移先だけに戻す。既存の申請 URL とペアリング URL を未ログインの状態で開き、対象を一度だけ復元できるか確認する。

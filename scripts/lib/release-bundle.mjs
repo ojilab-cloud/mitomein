@@ -55,7 +55,7 @@ export async function rejectEnvironmentFiles(root) {
     }
   }
   const publicFiles = (await readdir(join(root, "apps/console/public"))).sort();
-  assert.deepEqual(publicFiles, ["_headers", "manifest.webmanifest", "seal.svg"], "Unexpected Console public input");
+  assert.deepEqual(publicFiles, ["_headers", "_redirects", "manifest.webmanifest", "seal.svg"], "Unexpected Console public input");
   for (const name of publicFiles) await regularFile(root, `apps/console/public/${name}`);
 }
 
@@ -76,7 +76,7 @@ export async function collectRelease(root) {
     assert.deepEqual(JSON.parse(entries.get(path).toString()), expected, "Release requires an environment-independent production build");
   }
   await add(`apps/broker/${workerPath}/bundle/index.js`, `${workerPath}/bundle/index.js`);
-  const assets = ["_headers", "index.html", "manifest.webmanifest", "seal.svg"];
+  const assets = ["_headers", "_redirects", "index.html", "licenses.txt", "manifest.webmanifest", "seal.svg"];
   const generated = await readdir(join(root, "apps/console/dist/assets"));
   assert(generated.some((name) => /^index-[A-Za-z0-9_-]+\.js$/.test(name)), "Missing Console script");
   assert(generated.some((name) => /^index-[A-Za-z0-9_-]+\.css$/.test(name)), "Missing Console stylesheet");

@@ -27,8 +27,9 @@ export function PolicyPage(props: { api: AuthorityApi; githubApi: GithubApi; pre
   let previousBasis: string | undefined;
   createEffect(() => { const next = basis(); if (previousBasis !== undefined && next !== undefined && next !== previousBasis && editing()) { setEditing(false); setStatus("競合"); } previousBasis = next; });
   const valid = () => active && !busy() && pending() === undefined && state() !== undefined;
-  function denied(error: unknown): boolean {
-    if (!(error instanceof ApiError) || ![401, 403, 404].includes(error.status)) return false;
+  function denied(error: unknown, source: "policy" | "optional" = "policy"): boolean {
+    if (!(error instanceof ApiError)) return false;
+    if (error.status !== 401 && error.status !== 403 && !(source === "policy" && error.status === 404)) return false;
     generation++; setState(undefined); setCatalog(undefined); setPending(undefined); setEditing(false);
     if (error.status === 401) { setStatus("未ログイン"); props.onLoggedOut(); } else { setStatus(""); props.onDenied(); }
     return true;
@@ -42,8 +43,22 @@ export function PolicyPage(props: { api: AuthorityApi; githubApi: GithubApi; pre
     const token = ++generation; setBusy(true); setPending(undefined);
     try {
       if (!await refresh(token)) return;
-      try { const next = await props.presetApi.read(); if (!active || token !== generation) return; setCatalog(next); } catch (error) { if (!active || token !== generation || denied(error)) return; setCatalog(undefined); }
-      try { await provider.load(); if (!active || token !== generation) return; setProviderFailure(false); } catch (error) { if (!active || token !== generation || denied(error)) return; setProviderFailure(true); }
+      try {
+        const next = await props.presetApi.read();
+        if (!active || token !== generation) return;
+        setCatalog(next);
+      } catch (error) {
+        if (!active || token !== generation || denied(error, "optional")) return;
+        setCatalog(undefined);
+      }
+      try {
+        await provider.load();
+        if (!active || token !== generation) return;
+        setProviderFailure(false);
+      } catch (error) {
+        if (!active || token !== generation || denied(error, "optional")) return;
+        setProviderFailure(true);
+      }
     } finally { if (active) setBusy(false); }
   }
   async function send(body: Mutation): Promise<void> {
@@ -72,7 +87,7 @@ export function PolicyPage(props: { api: AuthorityApi; githubApi: GithubApi; pre
       const next = await props.presetApi.read(); if (!active || token !== generation) return;
       setCatalog(next); setStatus("Permission Set を保存しました。ポリシーは変更していません。");
     } catch (error) {
-      if (!active || token !== generation || denied(error)) return;
+      if (!active || token !== generation || denied(error, "optional")) return;
       if (error instanceof ApiError && error.status === 409) throw new Error("競合: 再取得し、最新の版を確認してから保存してください。");
       if (error instanceof ApiError && error.status === 400) throw new Error("入力を確認してください。利用できない権限や古い提案は保存できません。");
       throw new Error("送信結果不明: 再取得して保存結果を確認してください。自動再送はしません。");

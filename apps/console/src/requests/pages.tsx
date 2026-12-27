@@ -25,7 +25,7 @@ function Failure(): JSX.Element {
   return <><Status>最新の状態を確認できません。</Status><a href="/requests">最新の一覧を取得</a></>;
 }
 
-export function RequestList(props: { api: ConsoleApi; state: ListState; onLoggedOut: () => void; open: (id: string) => void }): JSX.Element {
+export function RequestList(props: { api: ConsoleApi; state: ListState; onLoggedOut: () => void }): JSX.Element {
   const alive = lifetime();
   const [view, setView] = createSignal<View<RequestListPage>>({ kind: "loading", message: "一覧を取得中…" });
   async function load(cursor?: string): Promise<void> {

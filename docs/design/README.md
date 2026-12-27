@@ -25,8 +25,8 @@
 
 | 文書 | 確認できること |
 | --- | --- |
-| [Console の設計方針と技術選定](console.md) | Web 標準を優先する理由、SolidJS と Lit の責務、状態と DOM の管理 |
-| [ルーティングの調査](console-routing.md) | URL と画面の対応、配信と認証の制約、実装方式の比較と未検証事項 |
+| [Console の設計方針と技術選定](console.md) | Web Standards First、Internationalization by Design、Accessibility by Default、SolidJS と Lit の責務 |
+| [Console のルーティング](console-routing.md) | URL と画面の対応、配信と認証の制約、実装方式の比較と未検証事項 |
 
 ## 暗号と実行基盤
 

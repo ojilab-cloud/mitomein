@@ -21,9 +21,9 @@ GitHub Installation の検出には Cloudflare Queues を使います。[Webhook
 
 ## サードパーティ依存
 
-Broker ではサードパーティ製のランタイム依存をゼロに保ちます。Console は [Web Standards First](console.md) に従い、ページの構成と状態管理に SolidJS、独立した UI 部品に Lit を採用します。CLI は鍵管理や暗号処理の安全性を優先し、採用する crate とその推移的依存を精査します。
+Broker ではサードパーティ製のランタイム依存をゼロに保ちます。Console は [Web Standards First](console.md) に従い、状態と表示の依存が複雑な箇所に SolidJS を使い、独立した Web Components が必要な場合に Lit を使います。CLI は鍵管理や暗号処理の安全性を優先し、採用する crate とその推移的依存を精査します。
 
-現行の[依存境界検査](../../scripts/check-boundaries.mjs)は Console でもワークスペース外のランタイム依存を禁止しています。移行時は Console に限って選定済みの依存を許可し、Broker と標準規格のパッケージに対する制約を維持します。ルーターの採否は[調査結果](console-routing.md)をもとに別途決めます。
+[依存境界検査](../../scripts/check-boundaries.mjs)は、Console に限りバージョンを固定した SolidJS の実行時依存を許可します。独立した Web Components が必要になるまで Lit は追加しません。[ルーティング](console-routing.md)には専用のライブラリを使いません。
 
 開発・配布用のツールも依存管理の対象です。TypeScript のパッケージ管理には pnpm を使います。pnpm と Cargo の外部直接依存はバージョンを固定し、推移的依存はロックファイルで固定します。更新時には依存の追加理由、変更差分、ビルド時に実行される処理を確認します。
 

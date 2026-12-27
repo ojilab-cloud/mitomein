@@ -57,7 +57,20 @@ it("serves the built HTML and manifest with security headers in local workerd", 
     host: "127.0.0.1", port: 0,
   });
   try {
-    for (const path of ["/", "/manifest.webmanifest"]) {
+    const health = await runtime.dispatchFetch("http://console.test/healthz");
+    expect(health.status).toBe(200);
+    expect(health.headers.get("content-type")).toContain("application/json");
+    for (const path of ["/v1/console/login", "/v1/console/callback"]) {
+      const response = await runtime.dispatchFetch(`http://console.test${path}`, { headers: { "Sec-Fetch-Mode": "navigate" } });
+      expect(response.status).toBe(503);
+      expect(response.headers.get("content-type")).toContain("application/problem+json");
+    }
+    for (const path of ["/v1/missing", "/missing", "/assets/missing.js"]) {
+      const response = await runtime.dispatchFetch(`http://console.test${path}`, { headers: { "Sec-Fetch-Mode": "navigate" } });
+      expect(response.status).toBe(404);
+      expect(response.headers.get("content-type")).toContain("application/problem+json");
+    }
+    for (const path of ["/", "/requests", "/requests/history", "/integrations", "/policies", "/manifest.webmanifest"]) {
       const response = await runtime.dispatchFetch(`http://console.test${path}`, { redirect: "manual" });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-security-policy")).toBe(
@@ -67,7 +80,7 @@ it("serves the built HTML and manifest with security headers in local workerd", 
       expect(response.headers.get("referrer-policy")).toBe("no-referrer");
       expect(response.headers.get("x-frame-options")).toBe("DENY");
       expect(response.headers.has("strict-transport-security")).toBe(false);
-      expect(await response.text()).toBe(readFileSync(new URL(path === "/" ? "index.html" : "manifest.webmanifest", assets), "utf8"));
+      expect(await response.text()).toBe(readFileSync(new URL(path === "/manifest.webmanifest" ? "manifest.webmanifest" : "index.html", assets), "utf8"));
     }
   } finally {
     await runtime.dispose();

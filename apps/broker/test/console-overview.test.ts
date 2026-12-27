@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { validateAudit } from '../../console/src/audit/model.js';
 import { createBroker } from '../src/app.js';
 import type { ConsoleLoginConfig } from '../src/config/oidc.js';
 import { canonicalJson, hash, type RequestContent } from '../src/domain/request-content.js';
@@ -54,6 +55,96 @@ async function fixture() {
   }
   return { db, store, broker, request, issuance, queries, setNow: (value: number) => { now = value; } };
 }
+
+describe('Console historical audit', () => {
+  it('follows immutable issuance basis after policy and session revocation without writes or secrets', async () => {
+    const { broker, issuance, db } = await fixture();
+    await issuance('h'.repeat(37), 'delivered', 90);
+    db.exec("UPDATE delegation_policies SET revoked_at = 25 WHERE id = 'policy'; UPDATE human_sessions SET revoked_at = 25 WHERE id = 'cli'");
+    const before = db.prepare('SELECT count(*) AS n FROM audit_events').get();
+    const response = await broker.fetch(http('tokens/token-' + 'h'.repeat(37) + '/audit'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    const body = validateAudit(await response.json(), 'token-' + 'h'.repeat(37), 'issuance');
+    expect(body).toMatchObject({ request: { id: 'h'.repeat(37), workload: 'workload', delegator: 'human' },
+      decision: { outcome: 'require_approval' }, approval: { humanId: 'human', sessionId: 'console', at: 20 },
+      policies: [{ id: 'policy', revokedAt: 25, capabilities: pending.content.capabilities,
+        permissionSet: { id: 'set-policy' }, creation: null }],
+      issuances: [{ id: 'token-' + 'h'.repeat(37), state: 'delivered', deliveredAt: 23, revocationState: 'not_requested' }],
+      authorityEvidence: 'not_recorded' });
+    expect(db.prepare('SELECT count(*) AS n FROM audit_events').get()).toEqual(before);
+    for (const secret of [token, 'acquisition-', 'public_key', 'token_hash', 'submission']) expect(JSON.stringify(body)).not.toContain(secret);
+  });
+
+  it('separates policy Deny, evaluation failure and individual rejection, including absent grants', async () => {
+    const { broker, request, store } = await fixture();
+    const rejectedHash = await request('r'.repeat(43));
+    expect(await store.reject('r'.repeat(43), rejectedHash, 'console', 20)).toBe(true);
+    await request('d'.repeat(43), 'deny');
+    for (const id of ['r'.repeat(43), 'd'.repeat(43)]) {
+      const response = await broker.fetch(http(`requests/${id}/audit`));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ request: { id, state: id === 'd'.repeat(43) ? 'pending' : 'rejected' },
+        decision: { outcome: id === 'd'.repeat(43) ? 'deny' : 'require_approval' }, approval: null, grant: null, issuances: [] });
+    }
+  });
+
+  it('reads a large historical composition without per-policy queries or omitted references', async () => {
+    const { broker, db, store, queries } = await fixture();
+    const id = 'm'.repeat(43);
+    const content: RequestContent = { ...pending.content, requestId: id };
+    const refs = Array.from({ length: 120 }, (_, i) => ({ policyId: `many-${i}`, capabilities: pending.content.capabilities }));
+    for (const ref of refs) seedDelegation(db, { policyId: ref.policyId, permissions: ref.capabilities, rule: 'ApprovalRequest' });
+    expect(await store.recordRequest({ id, sessionId: 'workload', contentHash: await hash(canonicalJson(content)),
+      content: canonicalJson(content), createdAt: 10, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 })).toBe(true);
+    expect(await store.recordDecision({ id: `decision-${id}`, requestId: id, status: 'evaluated', outcome: 'require_approval',
+      reason: 'synthetic', evaluatedAt: 11, policies: [refs[0]!, ...refs.slice(1)] })).toBe(true);
+    queries.length = 0;
+    const response = await broker.fetch(http(`requests/${id}/audit`));
+    expect(response.status).toBe(200);
+    expect(validateAudit(await response.json(), id, 'request').policies).toHaveLength(120);
+    expect(queries.length).toBeLessThanOrEqual(4);
+  });
+
+  it('indexes past issuances and denied requests independently of the active token inventory', async () => {
+    const { broker, issuance, request, setNow } = await fixture();
+    await issuance('h'.repeat(37), 'delivered', 90);
+    await request('d'.repeat(43), 'deny');
+    setNow(100);
+    expect(await (await broker.fetch(http('tokens'))).json()).toMatchObject({ tokens: [] });
+    const response = await broker.fetch(http('audit'));
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual({ rows: [
+      { id: 'h'.repeat(37), createdAt: 10, status: 'evaluated', outcome: 'require_approval', issuanceCount: 1 },
+      { id: 'd'.repeat(43), createdAt: 10, status: 'evaluated', outcome: 'deny', issuanceCount: 0 },
+    ], next: null });
+    for (const path of ['audit?before=bad', 'audit?other=1', 'audit?before=0.' + 'x'.repeat(43) + '&before=x']) {
+      expect((await broker.fetch(http(path))).status).toBe(400);
+    }
+    expect((await broker.fetch(http('audit', ''))).status).toBe(401);
+  });
+
+  it('paginates all history with stable timestamp ties and no duplicated request', async () => {
+    const { broker, request } = await fixture();
+    for (let i = 0; i < 101; i++) await request(String(i).padStart(43, '0'), 'deny');
+    const first = await (await broker.fetch(http('audit'))).json() as { rows: { id: string }[]; next: string };
+    expect(first.rows).toHaveLength(100);
+    const second = await (await broker.fetch(http(`audit?before=${encodeURIComponent(first.next)}`))).json() as { rows: { id: string }[]; next: null };
+    expect(second).toMatchObject({ rows: [{ id: '0'.repeat(43) }], next: null });
+    expect(new Set([...first.rows, ...second.rows].map(row => row.id)).size).toBe(101);
+  });
+
+  it('requires a live Console session and historical ownership without exposing existence', async () => {
+    const { broker, issuance, db } = await fixture();
+    await issuance('o'.repeat(37), 'unknown');
+    expect((await broker.fetch(http('tokens/token-' + 'o'.repeat(37) + '/audit', ''))).status).toBe(401);
+    expect((await broker.fetch(http('tokens/token-' + 'o'.repeat(37) + '/audit?humanId=human'))).status).toBe(400);
+    expect((await broker.fetch(http('tokens/' + 'z'.repeat(43) + '/audit'))).status).toBe(404);
+    expect((await broker.fetch(http('requests/' + 'z'.repeat(43) + '/audit'))).status).toBe(404);
+    db.exec("INSERT INTO humans VALUES ('other', 'issuer', 'other')");
+    expect((await broker.fetch(http('tokens/token-' + 'o'.repeat(37) + '/audit'))).status).toBe(401);
+  });
+});
 
 describe('Console read-only overview and token inventory', () => {
   it('returns an empty authenticated inventory with no cache and no writes', async () => {

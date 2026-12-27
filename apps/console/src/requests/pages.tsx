@@ -1,4 +1,5 @@
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { AuditTrail } from "../audit/view.js";
 import { ApiError, type ConsoleApi } from "./api.js";
 import { RequestSummary } from "./RequestSummary.js";
 import { normalizeConfirmationCode, stateLabels, type CliLoginDecision, type CliLoginDetail, type RequestDetail, type RequestPage as RequestListPage } from "./model.js";
@@ -118,6 +119,7 @@ export function RequestPage(props: { api: ConsoleApi; id: string; onLoggedOut: (
       <Show when={current.value.state === "pending"}>
         <Show when={!expired} fallback={<p>承認期限切れ</p>}><div class="actions"><button type="button" on:click={() => void send("approve", current)}>この内容を承認</button><button type="button" class="secondary" on:click={() => void send("reject", current)}>拒否</button></div></Show>
       </Show>
+      <AuditTrail id={props.id} kind="request" onLoggedOut={props.onLoggedOut} />
     </article></>;
   }}</Show>;
 }

@@ -1,9 +1,11 @@
+import { parseBindings, type PresetBinding } from "../presets/model.js";
+
 export interface Capability { resource: string; operation: string }
 export type Effect = "Permit" | "RequireApproval" | "Deny";
 export interface Rule extends Capability { effect: Effect }
 export interface Policy {
   delegator: string; principalSet: { kind: "delegator-cli-workloads" };
-  validFrom: number; maxGrantDuration: number; rules: Rule[];
+  validFrom: number; maxGrantDuration: number; rules: Rule[]; presetBindings?: PresetBinding[];
 }
 export interface Human { id: string; issuer: string; subject: string }
 export interface Delegation {
@@ -64,7 +66,7 @@ export function parseCapabilities(value: unknown): Capability[] {
 }
 export function parsePolicy(content: string): Policy {
   const row = record(JSON.parse(content));
-  if (Object.keys(row).some(key => !["delegator", "principalSet", "validFrom", "maxGrantDuration", "rules"].includes(key))
+  if (Object.keys(row).some(key => !["delegator", "principalSet", "validFrom", "maxGrantDuration", "rules", "presetBindings"].includes(key))
     || Object.keys(record(row.principalSet)).some(key => key !== "kind")
     || !text(row.delegator) || record(row.principalSet).kind !== "delegator-cli-workloads"
     || !integer(row.validFrom) || !integer(row.maxGrantDuration) || row.maxGrantDuration === 0 || !Array.isArray(row.rules)) throw new Error("Invalid policy");
@@ -75,7 +77,8 @@ export function parsePolicy(content: string): Policy {
       || (effect !== "Permit" && effect !== "RequireApproval" && effect !== "Deny")) throw new Error("Invalid rule");
     return { ...capability, effect };
   });
-  return { delegator: row.delegator, principalSet: { kind: "delegator-cli-workloads" }, validFrom: row.validFrom, maxGrantDuration: row.maxGrantDuration, rules };
+  return { delegator: row.delegator, principalSet: { kind: "delegator-cli-workloads" }, validFrom: row.validFrom, maxGrantDuration: row.maxGrantDuration, rules,
+    ...(row.presetBindings === undefined ? {} : { presetBindings: parseBindings(row.presetBindings) }) };
 }
 export function parseAuthorityState(value: unknown): AuthorityState {
   const data = record(value);

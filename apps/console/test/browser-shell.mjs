@@ -71,6 +71,66 @@ try {
     const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
     await writeFile(resolve(output, `${name}.png`), Buffer.from(image.data, "base64"));
   }
+  async function exercisePresets(width) {
+    const manage = () => evaluate("[...document.querySelectorAll('summary')].find(s => s.textContent === 'Permission Set 管理').click()");
+    async function input(label, value, change = false) {
+      await evaluate(`(() => { const input = [...document.querySelectorAll('label')].find(l => l.firstChild?.textContent === ${JSON.stringify(label)}).querySelector('input, select'); input.value = ${JSON.stringify(value)}; ${change ? "input.dispatchEvent(new Event('change'));" : ""} })()`);
+    }
+    await manage();
+    assert.equal(await evaluate("document.querySelector('main').textContent.includes('future_permission · unknown · 上限 write · 利用不可')"), true);
+    await click("repository-writer を複製");
+    await input("Permission Set 名", "team-writer"); await click("Permission Set を保存");
+    await wait("window.presetCatalog.presets.some(row => row.name === 'team-writer') && document.querySelector('main').textContent.includes('Permission Set を保存しました')");
+    assert.deepEqual(await evaluate("window.lastPresetMutation.permissions"), ['metadata:read', 'contents:read', 'contents:write']);
+    await manage(); await click("team-writer を更新");
+    await evaluate("[...document.querySelectorAll('label')].find(l => l.firstChild?.textContent.startsWith('contents:read (')).querySelector('input').checked = false; window.presetFailure = 409");
+    await click("Permission Set を保存"); await wait("document.querySelector('main').textContent.includes('競合: 再取得')");
+    assert.equal(await evaluate("window.presetCatalog.presets.find(row => row.name === 'team-writer').version"), 1);
+    await evaluate("window.presetFailure = 400"); await click("Permission Set を保存");
+    await wait("document.querySelector('main').textContent.includes('古い提案は保存できません')");
+    await evaluate("window.presetFailure = 0"); await click("Permission Set を保存");
+    await wait("window.presetCatalog.presets.some(row => row.name === 'team-writer' && row.version === 2) && document.querySelector('main').textContent.includes('Permission Set を保存しました')");
+    assert.deepEqual(await evaluate("window.lastPresetMutation.permissions"), ['metadata:read', 'contents:write']);
+    await manage();
+    const beforeProposal = await evaluate("window.calls.filter(([, method]) => method === 'POST').length");
+    await click("提案 1 を確認");
+    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), beforeProposal);
+    await click("Permission Set を保存");
+    await wait("window.presetCatalog.presets.some(row => row.name === 'workflow-only') && document.querySelector('main').textContent.includes('Permission Set を保存しました')");
+    assert.deepEqual(await evaluate("window.lastPresetMutation.permissions"), ['workflows:write']);
+    await manage(); await click("team-writer を削除");
+    assert.equal(await evaluate("window.presetCatalog.presets.some(row => row.name === 'team-writer')"), true);
+    await click("Permission Set の削除を確定");
+    await wait("!window.presetCatalog.presets.some(row => row.name === 'team-writer') && document.querySelector('main').textContent.includes('Permission Set を保存しました')");
+    await click("ポリシーを作成");
+    await input("Permission Set", "GitHub / workflow-only v1", true);
+    assert.equal(await evaluate("[...document.querySelectorAll('label')].find(l => l.firstChild?.textContent === 'Permission Set 効果').querySelector('option[value=Permit]') === null"), true);
+    await input("Permission Set", "GitHub / repository-writer v1", true);
+    await input("Permission Set 対象", "repositories", true);
+    assert.equal(await evaluate("[...document.querySelectorAll('label')].find(l => l.firstChild?.textContent === 'Permission Set 組織').querySelector('select').value"), 'example-org (88)');
+    assert.equal(await evaluate("[...document.querySelectorAll('label')].find(l => l.firstChild?.textContent === 'Permission Set 対象 ID').querySelector('input').value"), '');
+    assert.equal(await evaluate("[...document.querySelectorAll('label')].find(l => l.firstChild?.textContent === 'Permission Set 対象 ID').querySelector('input').required"), false);
+    await input("Permission Set 効果", "Deny");
+    await click("Permission Set を下書きに追加");
+    assert.equal(await evaluate("document.querySelector('main').textContent.includes('効果が競合')"), true);
+    await input("Permission Set 効果", "Permit"); await click("Permission Set を下書きに追加");
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true); await screenshot(`presets-${width}`);
+    await click("下書き保存");
+    await wait("window.lastMutation?.kind === 'policy_version_create' && document.querySelector('main').textContent.includes('未承認 1')");
+    assert.deepEqual(await evaluate("window.lastMutation.policy.presetBindings"), [{ provider: 'github', name: 'repository-writer', version: 1, resource: 'github:repositories:88', effect: 'Permit' }]);
+    assert.equal(await evaluate("window.lastMutation.policy.rules.some(row => row.resource === 'github:repositories:88' && row.operation === 'github:contents:write' && row.effect === 'Permit')"), true);
+    assert.equal(await evaluate("window.authorityState.approvals.length"), 3);
+    await evaluate("[...document.querySelectorAll('summary')].find(s => s.textContent === '未承認 1').click()");
+    assert.equal(await evaluate("document.querySelector('main').innerText.includes('セット参照を追加: GitHub / repository-writer v1')"), true); await screenshot(`presets-approval-${width}`);
+    await evaluate("window.presetCatalog.presets = window.presetCatalog.presets.filter(row => row.name !== 'repository-writer')");
+    await click("再取得"); await wait("document.querySelector('main').textContent.includes('GitHub / repository-writer v1')");
+    await click("ポリシーを作成");
+    await evaluate("[...document.querySelectorAll('.authority-capability')].find(row => row.textContent.includes('github:repositories:88') && row.textContent.includes('github:contents:write')).querySelector('button').click()");
+    await click("下書き保存");
+    await wait("window.authorityState.policies.length === 5 && document.querySelector('main').textContent.includes('未承認 2')");
+    assert.deepEqual(await evaluate("window.lastMutation.policy.presetBindings"), []);
+    assert.equal(await evaluate("window.lastMutation.policy.rules.some(row => row.operation === 'github:metadata:read' && row.resource === 'github:repositories:88')"), true);
+  }
   await send("Page.enable");
   await send("Page.bringToFront");
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -79,6 +139,17 @@ try {
     window.expired = false;
     window.linked = true;
     window.bound = true;
+    window.presetCatalog = {
+      presets: [{ provider: 'github', name: 'repository-writer', version: 1, builtin: true, permissions: ['metadata:read', 'contents:read', 'contents:write'] }],
+      permissions: [
+        { name: 'metadata', level: 'read', resource: 'repository', levels: ['read'], mandatory: false },
+        { name: 'contents', level: 'write', resource: 'repository', levels: ['read', 'write'], mandatory: false },
+        { name: 'workflows', level: 'write', resource: 'repository', levels: ['write'], mandatory: true },
+        { name: 'members', level: 'write', resource: 'organization', levels: ['read', 'write'], mandatory: true },
+        { name: 'future_permission', level: 'write', resource: 'unknown', levels: [], mandatory: true },
+      ],
+      proposals: [{ provider: 'github', name: 'workflow-only', baseVersion: 0, permissions: ['workflows:write'] }],
+    };
     window.adminStatus = Number(location.hash.split('admin-status=')[1]) || 200;
     const humanId = 'h'.repeat(43);
     const capability = { resource: 'github:repository:123', operation: 'github:contents:read' };
@@ -108,6 +179,20 @@ try {
         }
         window.lastMutation = body;
         return Response.json({ action }, { status: 201 });
+      }
+      if (path.endsWith('/presets')) {
+        if (init.method === 'POST') {
+          const change = JSON.parse(init.body);
+          window.lastPresetMutation = change;
+          if (window.presetFailure) return new Response(null, { status: window.presetFailure });
+          const current = window.presetCatalog.presets.find(row => row.name === change.name);
+          if ((current?.version ?? 0) !== change.baseVersion) return new Response(null, { status: 409 });
+          window.presetCatalog.presets = window.presetCatalog.presets.filter(row => row.name !== change.name);
+          if (change.permissions.length) window.presetCatalog.presets.push({ provider: 'github', name: change.name, version: change.baseVersion + 1, builtin: false, permissions: change.permissions });
+          window.presetCatalog.proposals = window.presetCatalog.proposals.filter(row => row.name !== change.name);
+          return Response.json({ ok: true }, { status: 201 });
+        }
+        return Response.json(window.presetCatalog);
       }
       if (path.endsWith('/session')) return Response.json({ authenticated: true });
       if (path.includes('/cli-logins/')) return Response.json({ label: 'ssh-build-host', initiatorIp: '192.0.2.1', initiatorCountry: 'JP', createdAt: 1797854400, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 });
@@ -190,6 +275,8 @@ try {
     await wait("window.lastMutation?.kind === 'policy_approve' && document.querySelector('main').textContent.includes('保存済み')");
     assert.equal(await evaluate("window.lastMutation.replacesId"), 'draft');
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await exercisePresets(width);
+    const postBeforeIntegration = await evaluate("window.calls.filter(([, method]) => method === 'POST').length");
     if (mobile) await click("ナビゲーションを開く");
     await click("外部連携");
     await wait("document.querySelector('main').textContent.includes('octocat')");
@@ -202,7 +289,7 @@ try {
     await wait("!document.querySelector('main').textContent.includes('example-org')");
     await evaluate("document.querySelector('main article button:last-child').click()");
     await wait("document.querySelector('main').textContent.includes('未連携')");
-    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), 5);
+    assert.equal(await evaluate("window.calls.filter(([, method]) => method === 'POST').length"), postBeforeIntegration + 2);
     if (mobile) await click("ナビゲーションを開く");
     await click("判断の履歴");
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");

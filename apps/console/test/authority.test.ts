@@ -138,17 +138,18 @@ it("preserves the latest v2 rules, effects and dates when editing", async () => 
   expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expiresAt: 1950000000, policy: JSON.parse(fixture().policies[1]!.content) }));
 });
 
-it("offers only read operations for organization-wide repositories and rejects unsafe organization IDs", async () => {
+it("offers repository writes for organization-wide repositories and rejects unsafe organization IDs", async () => {
   const p = provider(); await p.load(); const root = dom(); const add = vi.fn();
   root.appendChild(p.editor(root.ownerDocument, add) as unknown as DomNode);
   root.input("対象").value = "repositories"; root.input("対象").fire("change");
   expect(root.input("Repository ID").disabled).toBe(true);
-  expect(root.input("権限").children.map(row => row.value)).toEqual(["metadata", "contents"]);
-  root.input("水準").value = "write"; root.button("権限を追加").fire(); expect(add).not.toHaveBeenCalled();
-  root.input("水準").value = "read"; root.button("権限を追加").fire();
-  expect(add).toHaveBeenCalledExactlyOnceWith({ resource: "github:repositories:7", operation: "github:metadata:read" });
+  expect(root.input("権限").children.map(row => row.value)).toContain("workflows");
+  root.input("権限").value = "contents"; root.input("権限").fire("change");
+  root.input("水準").value = "write"; root.button("権限を追加").fire();
+  expect(add).toHaveBeenCalledExactlyOnceWith({ resource: "github:repositories:7", operation: "github:contents:write" });
   for (const resource of ["github:repositories:0", "github:repositories:-1", "github:repositories:9007199254740992"]) expect(p.allowsPermit({ resource, operation: "github:contents:read" })).toBe(false);
-  expect(p.allowsPermit({ resource: "github:repositories:7", operation: "github:contents:write" })).toBe(false);
+  expect(p.allowsPermit({ resource: "github:repositories:7", operation: "github:contents:write" })).toBe(true);
+  expect(p.allowsPermit({ resource: "github:repositories:7", operation: "github:workflows:write" })).toBe(false);
   root.input("組織").value = "9007199254740992"; root.button("組織の全リポジトリの読み取りを追加").fire(); expect(add).toHaveBeenCalledTimes(1);
 });
 

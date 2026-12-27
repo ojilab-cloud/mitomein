@@ -61,6 +61,38 @@ beforeEach(async () => {
 });
 afterEach(() => db.close());
 
+describe('permission sets', () => {
+  const preset = { provider: 'github', name: 'review', permissions: ['metadata:read', 'contents:read'], baseVersion: 0 };
+  const binding = { provider: 'github', name: 'review', version: 1, resource: read.resource, effect: 'Permit' };
+  const frozen = { ...policy(preset.permissions.map(p => ({ ...read, operation: `github:${p}`, effect: 'Permit' }))), presetBindings: [binding] };
+  const presets = (body?: unknown, credential = token) => broker.fetch(new Request(`${origin}/v1/console/presets`, request(body, credential)));
+  it('retains the exact approved permissions across replacement and archival of the preset', async () => {
+    expect((await presets(preset)).status).toBe(201);
+    const draft = command('policy_version_create', { policy: frozen });
+    expect((await send(draft)).status).toBe(201);
+    expect((await presets({ ...preset, baseVersion: 1, permissions: ['metadata:read', 'contents:write'] })).status).toBe(201);
+    expect((await presets({ ...preset, baseVersion: 1 })).status).toBe(409);
+    expect((await presets({ ...preset, baseVersion: 2, permissions: [] })).status).toBe(201);
+    expect((await presets(preset)).status).toBe(409);
+    expect((await send(command('policy_approve', { targetId: draft.targetId }))).status).toBe(201);
+    const stored = db.prepare('SELECT content FROM policy_versions').get()!;
+    expect(JSON.parse(stored.content as string)).toEqual(frozen);
+    const scope = JSON.parse(db.prepare('SELECT scope FROM delegation_permissions').get()!.scope as string);
+    expect(scope.capabilities.map((c: typeof read) => c.operation).sort()).toEqual(['github:contents:read', 'github:metadata:read']);
+    expect((await (await presets()).json() as {presets: unknown[]}).presets).not.toContainEqual(expect.objectContaining({ name: 'review' }));
+  });
+  it('rejects mislabelled rules, fabricated references and tampering with builtins', async () => {
+    expect((await presets(preset, 'b'.repeat(43))).status).toBe(401);
+    expect((await presets({ ...preset, name: 'developer', baseVersion: 1 })).status).toBe(409);
+    expect((await presets(preset)).status).toBe(201);
+    for (const changes of [{ version: 2 }, { name: 'developer' }, { effect: 'Deny' }, { resource: 'github:repository:2' }]) {
+      const content = { ...frozen, presetBindings: [{ ...binding, ...changes }] };
+      expect((await send(command('policy_version_create', { policy: content }))).status).toBe(400);
+    }
+    expect(count('policy_versions')).toBe(0);
+  });
+});
+
 describe('single Human self-policy HTTP boundary', () => {
   it('allows the sole Human without administrator or delegation rows and preserves the UI shape', async () => {
     const response = await broker.fetch(request());

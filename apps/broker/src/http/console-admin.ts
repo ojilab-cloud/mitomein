@@ -6,8 +6,12 @@ import type { StoreDatabase } from '../store/index.js';
 import { ConsoleLoginStore } from '../store/login.js';
 import { checkConsoleMutation, readConsoleSession } from './console-guard.js';
 import { problem } from './problem.js';
+import { parseChange, PresetStore } from '../store/presets.js';
+import { discoverGithubPermissions } from '../github/permissions.js';
+import type { BrokerDependencies } from '../app.js';
+import type { VerifiedCaller } from './signature.js';
 
-interface Dependencies { database: StoreDatabase; config?: ConsoleLoginConfig; now(): number }
+interface Dependencies extends Pick<BrokerDependencies, 'githubApp' | 'fetch'> { database: StoreDatabase; config?: ConsoleLoginConfig; now(): number }
 const reply = (response: Response): Response => {
   response.headers.set('Cache-Control', 'no-store');
   response.headers.set('Referrer-Policy', 'no-referrer');
@@ -35,7 +39,36 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
     if (!await store.isSoleHuman(session.humanId)) return problem(403);
     return { now, session };
   }
+  const sets = new PresetStore(deps.database);
+  async function catalog(humanId: string, now: number) {
+    const bindings = await sets.bindings(humanId);
+    const app = await deps.githubApp;
+    if (bindings.length && !app) return problem(503);
+    const permissions = app ? await discoverGithubPermissions({ app, humanId, bindings, now, fetch: deps.fetch ?? globalThis.fetch }) : [];
+    if (bindings.length && JSON.stringify(bindings) !== JSON.stringify(await sets.bindings(humanId))) return problem(409);
+    return Response.json({ ...await sets.catalog(humanId, now), permissions });
+  }
   return {
+    async presets(request: Request, caller?: VerifiedCaller): Promise<Response> {
+      try {
+        const mutation = request.method === 'POST';
+        const ctx = caller ? { session: { id: caller.humanSessionId, humanId: caller.humanId }, now: deps.now() }
+          : await context(request, mutation);
+        if (ctx instanceof Response) return reply(ctx);
+        const { humanId, id } = ctx.session;
+        if (caller && !await store.isSoleHuman(humanId)) return reply(problem(403));
+        if (!mutation) return reply(await catalog(humanId, ctx.now));
+        const change = parseChange(await request.json().catch(() => null));
+        if (!change) return reply(problem(400));
+        if (caller) return reply(await sets.propose(humanId, change, ctx.now)
+          ? Response.json({ pending: true }, { status: 202 }) : problem(409));
+        await sets.save(id, change, ctx.now);
+        return reply(Response.json({ ok: true }, { status: 201 }));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        return reply(problem(message.includes('preset conflict') ? 409 : message.includes('authority actor forbidden') ? 403 : 503));
+      }
+    },
     async state(request: Request): Promise<Response> {
       try {
         const ctx = await context(request, false);
@@ -72,6 +105,7 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
         } catch (error) {
           const message = error instanceof Error ? error.message : '';
           if (message.includes('authority actor forbidden')) return reply(problem(403));
+          if (message.includes('invalid preset binding')) return reply(problem(400));
           // A concurrent identical submission may have committed after the first lookup.
           const concurrent = await store.action(command.id);
           if (concurrent) return reply(replay(concurrent, command, ctx.session.humanId, ctx.session.humanId));

@@ -8,7 +8,7 @@
 
 | 対象 | 期限が過ぎるとできなくなること | 判定する主体 |
 | --- | --- | --- |
-| Delegation Policy | 失効した版に基づく委譲と追加発行 | Broker |
+| Delegation Policy | 取り消し済み・期限切れの Policy に基づく委譲と追加発行 | Broker |
 | CLI の Human Session | そのセッションからの Workload Session の開始、配下の申請、発行・再発行と取得 | Broker |
 | Console の Human Session | 再ログインするまでの個別承認・拒否 | Broker |
 | Workload Session | そのセッションからの申請や取得 | Broker |
@@ -65,6 +65,6 @@ Mitomein が自身の API で検証するトークンには、その API で受�
 
 ## 監査の範囲
 
-セッションの開始、申請、承認判断、Grant、発行、引き渡し、失効を関連付け、主体、対象、権限、時刻、結果を残します。セッションを開始した Delegator、適用した Policy の版と管理者の事前承認（Policy Approval）、Broker の評価結果（Decision）を区別します。個別承認を求めた場合は、判断した Approver とその回答も残し、承認時には個別承認（Request Approval）を Grant に紐付けます。再発行も一件ずつ元の Grant に紐付けます。秘密鍵、トークン本体、認証ヘッダー、セッションの秘密情報はログや監査記録から除外します。
+セッションの開始、申請、承認判断、Grant、発行、引き渡し、失効を関連付け、主体、対象、権限、時刻、結果を残します。セッションを開始した Delegator、適用した不変の Policy と Permission Set、各 Policy が支えた具体的な権限、本人による作成・確定、Broker の評価結果（Decision）を区別します。個別承認を求めた場合は、判断した Approver とその回答も残し、承認時には個別承認（Request Approval）を Grant に紐付けます。再発行も一件ずつ元の Grant に紐付けます。秘密鍵、トークン本体、認証ヘッダー、セッションの秘密情報はログや監査記録から除外します。
 
 権限行使から意思決定まで遡るには、利用先の操作記録と Broker の発行記録を結び付ける情報が必要です。直接引き渡した Credential の利用回数や操作の成否は Broker の記録だけでは分かりません。[GitHub の MVP](../mvp/github.md) では、複数の Workload が同じ App の Bot として操作するため、Bot 名だけで個々の操作を特定の Grant に帰属させることはできません。

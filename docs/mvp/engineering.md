@@ -2,19 +2,25 @@
 
 [プロジェクト概要](../../README.md) · [MVP](README.md) · [技術選定](../design/platform.md) · [完了条件](acceptance.md)
 
+## 委譲モデル改訂と検証証拠
+
+現在の委譲契約は、[不変の Permission Set](permission-sets.md) と、一つの Condition × 一つの集合 × 一つの Rule からなる[版を持たない Policy](../design/delegation-policy.md)です。CLI は提案だけを作成し、Console の直接作成または提案受理を本人の最終承認とします。独立した Policy Approval オブジェクトや旧設定の自動承認はありません。
+
+この文書のコミット・日付を伴う検証記録は、その時点の実装に対する履歴です。旧モデルの成功結果を新しい委譲モデルの証拠に流用しません。改訂後は[完了条件](acceptance.md)の加算的評価、条件の ID 束縛、提案の再検証・単回受理、不変性、取り消し後の発行停止を改めて検証します。実環境の確認はローカル検査と区別します。
+
 ## 現在動く範囲
 
 | 場所 | 確認できる動作 |
 | --- | --- |
 | [Broker](../../apps/broker/) | GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請作成・取得・取り消し、Grant 照会・Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503。未定義のパスは 404、メソッド違いは 405 を認証前に返す |
-| [Console](../../apps/console/README.md) | 折りたたみ式サイドバーから、本人の申請一覧・詳細・承認・拒否・判断履歴と外部連携を選ぶ。Vanilla TypeScript で同じオリジンの Broker に接続し、通信失敗後に再試行できる。ローカルのブラウザ検査手順はリンク先に記載する |
+| [Console](../../apps/console/README.md) | 折りたたみ式サイドバーから、本人の申請一覧・詳細・承認・拒否・判断履歴と外部連携を選ぶ。SolidJS と標準 Web API で同じオリジンの Broker に接続し、通信失敗後に再試行できる。ローカルのブラウザ検査手順はリンク先に記載する |
 | [CLI](cli.md) | 公開コマンドはヘルプ・バージョン、1 起動 1 セッションの `mitomein run`、名前付きセッションの [`mitomein login`・`run --session`・`logout`](cli-session.md)（明示的トラストアンカーの HTTPS Transport 使用）を提供する。実バイナリのローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスで確認済み。本番接続、セッション有効期間、同一 UID 共有の判断は未完了 |
 
 Broker の[保存層](../design/storage.md)には D1 用マイグレーションと原子操作があります。`pnpm exec vitest run apps/broker/test/store.test.ts` で、同じ SQL を node:sqlite 上で検査できます。本番入口は `DB` バインディングを読む実装ですが、D1 の作成・設定・マイグレーション適用は行っていません。
 
 本番の設定と D1 を用意するまでは実際の認証情報や申請を扱いません。`mitomein run` および名前付きセッションを含むローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスと試験専用 TLS によるオフライン検査であり、認証・承認・発行・GitHub での操作に対する実環境での検証は[完了条件](acceptance.md)に沿って進めます。
 
-CLI の公開コマンド契約、HTTPS Transport と依存審査、ローカル実行 API、Broker プロトコル、再試行と検査の範囲は [CLI の内部 API](cli.md) にまとめています。`cargo test --locked -p mitomein` は合成トークン・合成 TLS フィクスチャ・偽 Transport で実行でき、本番の通信や資格情報は不要です。
+[CLI の委譲管理](cli-presets.md)は権限・集合・Policy の照会と変更提案を扱い、Console 受理なしに権限を変更しません。CLI の実行コマンド契約、HTTPS Transport と依存審査、ローカル実行 API、Broker プロトコル、再試行と検査の範囲は [CLI の内部 API](cli.md) にまとめています。`cargo test --locked -p mitomein` は合成トークン・合成 TLS フィクスチャ・偽 Transport で実行でき、本番の通信や資格情報は不要です。
 
 ## Broker の本番設定
 

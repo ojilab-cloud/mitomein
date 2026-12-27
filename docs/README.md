@@ -64,17 +64,17 @@ Broker は [Grant の作成時](design/delegation.md) に委譲の上限を確�
 
 委譲者（Delegator）は、インスタンスに登録した本人です。本人がどの GitHub Organization やリポジトリのどの操作を Workload に認めるかを決めます。Google Workspace による本人確認は、GitHub 上の権限の根拠にはなりません。
 
-人の承認（Approval）は、何を承認したかで区別します。
+本人が Policy を確定する操作と、具体的な申請への個別承認は区別します。Policy に版、置き換え関係、独立した Policy Approval オブジェクトはありません。CLI の変更要求は 15 分間の提案として保存し、Console で本人が受理するまで有効になりません。
 
 | 承認 | 対象 | MVP での承認者 |
 | --- | --- | --- |
-| 事前承認（Policy Approval） | 対象者、リソース、権限、適用条件を定めた [Delegation Policy](design/delegation-policy.md) の特定の版 | Delegator 本人 |
+| Policy の作成・確定 | 一つの Condition × 一つの Permission Set × 一つの Rule からなる不変の [Delegation Policy](design/delegation-policy.md)。Console の作成を最終承認とする | Delegator 本人 |
 | 個別承認（Request Approval） | 対象と実効権限を確定した一件の権限申請（Permission Request） | CLI にログインした Delegator 本人 |
 
-Broker は、承認済みの Policy を申請ごとに評価します（Policy Evaluation）。評価結果（Decision）に応じて、[Grant](design/delegation.md) が成立する条件が決まります。
+Broker は、条件に一致する複数の Policy を具体的な権限ごとに合算します（Policy Evaluation）。Rule は Permit と ApprovalRequest で、同じ権限には Permit が優先し、一致なしは未委譲です。明示的な Deny Rule はありません。GitHub アダプターは Provider 必須承認と本人・Installation・セッションの上限を保ち、申請全体の Decision を決めます。
 
-- **Permit（許可）** なら、事前承認と評価結果を根拠に Grant を作成します。
-- **Require Approval（承認要求）** なら、さらに本人が Console でその申請を個別承認したときに Grant を作成します。
+- **Permit（許可）** なら、確定済み Policy と評価結果を根拠に Grant を作成します。
+- **RequireApproval（承認要求）** なら、さらに本人が Console でその申請を個別承認したときに Grant を作成します。
 - **Deny（拒否）** なら、申請を拒否します。本人に承認を求めることも、Grant を作成することもありません。
 
 [GitHub 向けの初期方針](mvp/permissions.md)では、通常の開発や既存の Workflow の実行に事前承認を適用できます。Workflow ファイルの変更とリポジトリや組織の管理には個別承認が必要です。同じ Workload Session でも、ある申請への個別承認が他の Grant の範囲を広げることはありません。
@@ -124,7 +124,7 @@ Human の Identity Provider と Credential Provider は独立して選べます�
 
 将来は、実行基盤で Workload の身元を証明する **Workload Identity Provider** を信頼する構成も検討します。発行者が安定した識別子を提供すれば、個々の Workload をあらかじめ Broker に登録せずに、同じ主体の複数のセッションを追跡できます。
 
-[実行基盤との連携と鍵の所持証明](extensions/workload-identity.md)では WIF と WIMSE を、[外部の OAuth 認可サーバーとの連携](extensions/wag.md)では WAG を扱います。いずれも MVP 後の検討対象です。
+[実行基盤との連携と鍵の所持証明](extensions/workload-identity.md)では WIF と WIMSE を、[外部の OAuth 認可サーバーとの連携](extensions/wag.md)では WAG を扱います。#60 の Delegation Assertion による委譲証明も[将来の拡張](extensions/delegation-policy.md#委譲の証明delegation-assertion)です。いずれも MVP では実装しません。現在の GitHub トークンは Provider 固有の資格情報であり、汎用の委譲証明ではありません。
 
 [GitHub Actions との連携](extensions/github-actions.md)では、実行中のジョブを独立した申請者として扱う予定です。Workflow を編集するための承認と、ジョブが実行時に外部サービスを利用するための承認は別々に判断します。
 

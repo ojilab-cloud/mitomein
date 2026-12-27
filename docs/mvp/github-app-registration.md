@@ -6,7 +6,7 @@
 
 ## 現在の実装と本人認可の区別
 
-現在の [GitHub 連携](github.md)は App JWT と Installation Access Token を使い、開発者個人の GitHub 権限を上限にしません。一方、[Issue #27](https://github.com/ojilab-cloud/mitomein/issues/27) は本人・App・申請の範囲を超えない Scoped User Access Token の実測です。登録だけで本人の認可が成立したり、現在の Broker が本人権限を強制したりするわけではありません。#27 の結果と Human の判断前に発行方式を置き換えません。
+現在の [GitHub 連携](github.md)は App JWT と Installation Access Token を使います。トークン自体は個人の権限を引き継がないため、Broker が本人の現在の Organization owner 権限、Installation、Policy、申請の上限を別々に確認します。App の登録だけでは認可も委譲も成立しません。[Issue #27](https://github.com/ojilab-cloud/mitomein/issues/27) の Scoped User Access Token の実測は別の検討であり、この改訂では発行方式を置き換えません。
 
 Console からの GitHub 本人連携とその解除、組織の連携・解除は実装済みです。本人連携と組織の新規連携・再連携には GitHub の Web 認可を使い、本人連携と自分が作成した組織連携の解除には使いません。取得した User Access Token はその場で個別失効を試み、保存しません。本人連携は GitHub 上の個人権限を Workload に渡すものではありません。Webhook と定期検出の実配布は[Webhook 配布手順](github-webhook.md)に従います。ローカル検証の成功と、実 GitHub での認可・検出の成功は区別します。
 
@@ -27,7 +27,7 @@ Console からの GitHub 本人連携とその解除、組織の連携・解除�
 
 ## 2. ブラウザの登録フォーム用テンプレート
 
-manifest でも登録できます。[開発ツールによる登録手順](github-app-manifest.md)の読み取り専用 JSON 例、SSH 転送、stdout の受領と復旧に従います。開発ツールは保存先に依存せず、秘密の保存は承認済みの後段操作で行います。以下の表はどちらの方法でも照合する設定です。
+manifest でも登録できます。[開発ツールによる登録手順](github-app-manifest.md)の読み取り構成の入力要件、SSH 転送、stdout の受領と復旧に従います。開発ツールは保存先に依存せず、秘密の保存は承認済みの後段操作で行います。以下の表はどちらの方法でも照合する設定です。
 
 [公式の登録手順](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)に従い、所有 Organization の Settings → Developer settings → GitHub Apps → New GitHub App を開きます。以下の山括弧は未決の入力欄であり、そのまま登録する値ではありません。
 

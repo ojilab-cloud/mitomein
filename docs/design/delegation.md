@@ -40,14 +40,14 @@ Broker は発行・再発行時に、申請対象について本人が現在持�
 
 承認（Approval）は、承認権限を持つ主体が、特定の対象について委譲を認めた記録です。Broker は、承認者がその判断を行う権限と、Delegator が対象の権限を委譲できる根拠を確認します。
 
-- **事前承認（Policy Approval）** の対象は、[Delegation Policy](delegation-policy.md) の特定の版です。同じ版を複数の申請の評価に使えます。承認した時点では、個々の Workload への委譲は成立しません。
+- **Policy の確定**は、不変の [Delegation Policy](delegation-policy.md) を Console で本人が作成する操作です。作成を最終承認とし、独立した Policy Approval オブジェクトや版は持ちません。同じ Policy を複数の申請に適用できますが、作成だけで個々の Grant は成立しません。CLI からは提案だけを作れます。
 - **個別承認（Request Approval）** の対象は、一件の権限申請（Permission Request）です。MVP では、Broker が個別承認を求めたときに Delegator 本人が申請全体を審査します。
 
-Broker が申請を評価した結果を Decision と呼びます。Permit なら事前承認と評価結果が委譲の根拠になります。Require Approval なら、その申請に対する個別承認も必要です。委譲が成立したときに、その内容を Grant として記録します。
+Broker は条件に一致する Policy の Permission を具体的な対象と操作ごとに合算し、同じ権限では Permit を ApprovalRequest より優先します。未一致は未委譲です。GitHub アダプターによる申請全体の評価結果を Decision と呼びます。Permit なら確定済み Policy と評価結果が委譲の根拠となり、RequireApproval ならその申請に対する個別承認も必要です。Provider 必須承認は省略できません。委譲が成立したときに、その内容を Grant として記録します。
 
 ```mermaid
 flowchart TB
-    H["本人の Policy Approval"] --> P["有効な Delegation Policy"]
+    H["本人が Console で作成・確定"] --> P["有効な Delegation Policy の集合"]
     P --> E["申請全体の評価（Policy Evaluation）"]
     R["署名を検証した申請"] --> E
     E -->|"Permit"| G["申請ごとに Grant を作成"]
@@ -64,12 +64,12 @@ flowchart TB
 
 委譲を認めた Human は、自分の判断について説明責任（Accountability）を負います。本人が Policy を事前承認し、個別承認が必要な申請も自分で審査します。
 
-Grant から委譲権限の設定と必要な承認をたどり、それぞれについて次の二点を確認できれば、追跡は完了します。
+Grant から、依存した Policy と Permission Set、各 Policy が支えた具体的な権限、必要な個別承認をたどり、それぞれについて次の二点を確認できれば、追跡は完了します。
 
 - どの Human が、いつ、どの対象に何を認めたか。
 - その Human が当時、その判断を行う権限を持っていた根拠は何か。
 
-導入時にそのインスタンスを利用する本人を登録します。導入を代行した人には、本人に代わって承認する権限はありません。[承認済みの版の見直しや取り消し](delegation-policy.md#変更と失効)も本人が行います。
+導入時にそのインスタンスを利用する本人を登録します。導入を代行した人には、本人に代わって承認する権限はありません。[Policy の見直しや取り消し](delegation-policy.md#変更と失効)も本人が行います。
 
 ## 権限昇格の防止
 
@@ -119,7 +119,7 @@ Permission Request は、特定の Workload があるセッションから提出
 
 評価結果が Require Approval の場合、Broker は対象と権限を外部サービスの単位で解釈し、承認者が判断する内容を固定します。人はその内容全体を承認するか拒否します。対象、権限、制約、受領者が変わる場合は新たな申請を求めます。
 
-MVP の個別承認時に Broker は、申請が有効であること、[Console で認証した本人](human.md)が申請元の Delegator と一致すること、本人に対象範囲の委譲権限があることを確認します。[GitHub App](../mvp/github.md) に付与された権限は、トークンに含められる権限の上限です。Human の委譲権限には別途、Mitomein 上の根拠が必要です。
+MVP の個別承認時に Broker は、申請が有効であること、[Console で認証した本人](human.md)が申請元の Delegator と一致すること、本人に対象範囲の委譲権限があることを確認します。[GitHub App](../mvp/github.md) に付与された権限は、トークンに含められる権限の上限です。Human の上限は本人の現在の GitHub 権限で別途確認し、Workload への委譲には有効な Policy の根拠を必要とします。
 
 ```mermaid
 stateDiagram-v2
@@ -139,7 +139,7 @@ stateDiagram-v2
 
 ## Grant の効力
 
-Grant には、誰の権限で、誰に、どの対象と操作を、どの条件で許可したかを記録します。判断時の委譲権限と承認権限の根拠も、後から確認できるようにします。すべての Grant を申請、適用した Policy の版、Policy Approval、Decision に紐付けます。Require Approval の場合は、その申請への Request Approval も紐付けます。
+Grant には、誰の権限で、誰に、どの対象と操作を、どの条件で許可したかを記録します。判断時の委譲権限と承認権限の根拠も、後から確認できるようにします。すべての Grant を申請、適用した Policy と Permission Set、各 Policy が支えた具体的な権限、Decision に紐付けます。Require Approval の場合は、その申請への Request Approval も紐付けます。
 
 Broker は Credential を発行するたびに、Grant の有効性、受領者、実効権限を確認します。申請者が後から指定した情報で承認範囲を広げることはできません。
 

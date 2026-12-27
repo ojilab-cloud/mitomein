@@ -22,7 +22,7 @@ const mandatory = [
   "organization_secrets", "repository_hooks", "organization_hooks", "organization_self_hosted_runners",
 ];
 
-function decision(value: ResolvedScope, omitFrom?: "authority" | "policy") {
+function decision(value: ResolvedScope, omitMetadata = false) {
   const prepared = prepareInstallationTokenRequest(verified(value));
   if (prepared.status !== "prepared") return prepared;
   const capabilities = prepared.capabilities;
@@ -32,12 +32,9 @@ function decision(value: ResolvedScope, omitFrom?: "authority" | "policy") {
       recipient: "cli", expiresAt: 10, grantExpiresAt: 10, effectiveCapabilities: verified(capabilities) }),
     session: verified({ id: "session", delegator: "human", workload: "workload", recipient: "cli",
       active: true, loginActive: true, expiresAt: 20 }),
-    authority: verified({ id: "authority", delegator: "human", active: true,
-      capabilities: omitFrom === "authority" ? capabilities.filter(c => c.operation !== "github:metadata:read") : capabilities }),
-    policies: verified([{ id: "policy", version: "1", approvalId: "approval", active: true,
-      validFrom: 0, validUntil: 20, delegator: "human", principalSet: { kind: "delegator-cli-workloads" }, maxGrantDuration: 15,
-      rules: capabilities.filter(c => omitFrom !== "policy" || c.operation !== "github:metadata:read")
-        .map((c) => ({ ...c, effect: "Permit" })) }]),
+    policies: verified([{ id: "policy", permissionSetId: "set", condition: { kind: "cli" }, rule: "Permit",
+      validFrom: 0, validUntil: 20, delegator: "human", maxGrantDuration: 15,
+      permissions: capabilities.filter(c => !omitMetadata || c.operation !== "github:metadata:read") }]),
     mandatoryApproval: prepared.mandatoryApproval,
   });
 }
@@ -62,8 +59,8 @@ describe("GitHub permission policy table", () => {
     expect(decision({ ...value, permissions: { ...value.permissions, [name]: "write" } })).toMatchObject({ decision: "Deny" });
   });
 
-  it.each(["authority", "policy"] as const)("requires explicit metadata coverage in %s", (source) => {
-    expect(decision(scope, source)).toMatchObject({ decision: "Deny" });
+  it("requires explicit delegated metadata coverage", () => {
+    expect(decision(scope, true)).toMatchObject({ decision: "Deny", reason: "authority-out-of-scope" });
   });
 
   it.each([...preapproved, ...mandatory.filter(name => !name.startsWith("organization_") && name !== "members"), "checks", "statuses"])(

@@ -1,45 +1,22 @@
-import type { Capability, PolicyVersion } from './policy.js';
+import type { Capability, PolicyCondition } from './policy.js';
 import { exactKeys, isObject } from './request-content.js';
 
-export interface PresetBinding {
-  provider: 'github'; name: string; version: number; resource: string;
-  effect: PolicyVersion['rules'][number]['effect'];
-}
-export const presetName = (value: unknown): value is string => typeof value === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(value);
-function validBindings(value: unknown): value is PresetBinding[] {
-  return Array.isArray(value) && value.every(b => isObject(b) && exactKeys(b, ['provider', 'name', 'version', 'resource', 'effect'])
-    && b.provider === 'github' && presetName(b.name) && integer(b.version) && b.version > 0 && typeof b.resource === 'string'
-    && typeof b.effect === 'string' && ['Permit', 'Deny', 'RequireApproval'].includes(b.effect));
-}
+/** Exact atom grammar. Provider admission belongs to the provider adapter. */
+export const isCapability = (value: unknown): value is Capability => isObject(value)
+  && exactKeys(value, ['resource', 'operation'])
+  && typeof value.resource === 'string' && value.resource.length > 0
+  && typeof value.operation === 'string' && value.operation.length > 0;
 
-export interface PolicyContent {
-  presetBindings?: readonly PresetBinding[];
-  delegator: string;
-  principalSet: { kind: 'delegator-cli-workloads' };
-  validFrom: number;
-  maxGrantDuration: number;
-  rules: PolicyVersion['rules'];
-}
-export const isCapability = (c: unknown): c is Capability => isObject(c)
-  && typeof c.resource === 'string' && c.resource.length > 0 && typeof c.operation === 'string' && c.operation.length > 0;
-const integer = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n);
-
-/** Shared storage grammar: accepting a Policy for writing must not poison evaluation.
- * Provider-specific admission restrictions do not reinterpret legacy stored policies.
+/** Labels are deliberately not accepted as session identifiers. The management
+ * boundary must additionally resolve this ID to an active session of the owner.
  */
-export function parsePolicyContent(p: unknown): PolicyContent | null {
-  if (!isObject(p)) return null;
-  const keys = ['delegator', 'principalSet', 'validFrom', 'maxGrantDuration', 'rules'];
-  if (Object.hasOwn(p, 'presetBindings')) {
-    if (!validBindings(p.presetBindings)) return null;
-    keys.push('presetBindings');
+export function parsePolicyCondition(value: unknown): PolicyCondition | null {
+  if (!isObject(value)) return null;
+  if (value.kind === 'cli' && exactKeys(value, ['kind'])) return { kind: 'cli' };
+  if (value.kind === 'cli-session' && exactKeys(value, ['kind', 'sessionId'])
+    && typeof value.sessionId === 'string' && value.sessionId.length > 0 && value.sessionId.length <= 512
+    && value.sessionId.isWellFormed() && !/[\u0000-\u001f\u007f-\u009f]/u.test(value.sessionId)) {
+    return { kind: 'cli-session', sessionId: value.sessionId };
   }
-  if (!exactKeys(p, keys)
-    || typeof p.delegator !== 'string' || !isObject(p.principalSet)
-    || !exactKeys(p.principalSet, ['kind']) || p.principalSet.kind !== 'delegator-cli-workloads'
-    || !integer(p.validFrom) || !integer(p.maxGrantDuration) || p.maxGrantDuration <= 0
-    || !Array.isArray(p.rules) || !p.rules.every(r => isCapability(r)
-      && isObject(r) && exactKeys(r, ['resource', 'operation', 'effect'])
-      && typeof r.effect === 'string' && ['Permit', 'Deny', 'RequireApproval'].includes(r.effect))) return null;
-  return p as unknown as PolicyContent;
+  return null;
 }

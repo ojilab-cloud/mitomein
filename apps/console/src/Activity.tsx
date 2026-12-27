@@ -29,8 +29,8 @@ function Overview(props: { data: ReturnType<typeof parseOverview> }) {
   return <div class="overview">
     <section>
       <h2>承認申請</h2>
-      <ul class="summary-list"><For each={requests} fallback={<li>申請はありません</li>}>{row => <RequestSummary {...row} />}</For></ul>
-      <div class="actions"><a href={paths.pending}>承認待ち</a><a href={paths.resolved}>判断の履歴</a></div>
+      <ul class="summary-list"><For each={requests} fallback={<li>承認待ちはありません</li>}>{row => <RequestSummary {...row} />}</For></ul>
+      <a href={paths.pending}>承認待ち一覧</a>
     </section>
     <section>
       <h2>{labels.tokens}</h2>
@@ -70,9 +70,10 @@ export function Activity(props: { page: "home" | "tokens"; api: ActivityApi; onL
     try {
       const data = await props.api[props.page]();
       if (!active) return;
-      const deadline = "requests" in data ? data.tokens.nextExpiry : data.tokens.reduce<number | null>((min, token) =>
-        token.expiresAt === null ? min : Math.min(min ?? Infinity, token.expiresAt), null);
-      if (deadline !== null) timer = setTimeout(() => void load(), Math.min(2147483647, (deadline - data.now) * 1000));
+      const deadline = "requests" in data
+        ? Math.min(data.tokens.nextExpiry ?? Infinity, ...data.requests.map(row => row.approvalExpiresAt))
+        : data.tokens.reduce((min, token) => Math.min(min, token.expiresAt ?? Infinity), Infinity);
+      if (Number.isFinite(deadline)) timer = setTimeout(() => void load(), Math.min(2147483647, (deadline - data.now) * 1000));
       setData(data);
     } catch (error) {
       if (!active) return;

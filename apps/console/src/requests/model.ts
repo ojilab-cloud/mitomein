@@ -153,9 +153,10 @@ export function parseOverview(value: unknown) {
   const now = timestamp(data.now);
   const requests = array(data.requests, item => {
     const row = record(item);
-    keys(row, ["id", "intent", "createdAt", "state"]);
-    if (!Object.hasOwn(stateLabels, text(row.state))) throw Error("Invalid state");
-    return { id: requestId(row.id), intent: text(row.intent), createdAt: timestamp(row.createdAt), state: row.state as RequestState };
+    keys(row, ["id", "intent", "createdAt", "state", "approvalExpiresAt"]);
+    const approvalExpiresAt = timestamp(row.approvalExpiresAt);
+    if (row.state !== "pending" || approvalExpiresAt <= now) throw Error("Not awaiting approval");
+    return { id: requestId(row.id), intent: text(row.intent), createdAt: timestamp(row.createdAt), state: row.state, approvalExpiresAt } as const;
   }, 5);
   const tokens = record(data.tokens);
   keys(tokens, ["count", "uncertain", "nextExpiry"]);

@@ -1,5 +1,6 @@
 import { canonicalJson, hash, type RequestContent } from '../domain/request-content.js';
 import { prepareInstallationTokenRequest } from '../github/scope.js';
+import { awaitingDecision, individualRequests, newestFirst } from '../store/approval-requests.js';
 import type { StoreDatabase } from '../store/index.js';
 import { ConsoleLoginStore } from '../store/login.js';
 import { readConsoleSession, type ConsoleSession } from './console-guard.js';
@@ -10,7 +11,7 @@ interface ContentRow {
   requestId: string; sessionId: string; humanId: string; content: string; contentHash: string;
   approvalExpiresAt: number; grantExpiresAt: number; maxIssuances: number;
 }
-interface RequestRow extends ContentRow { state: string; createdAt: number }
+interface RequestRow extends ContentRow { state: 'pending'; createdAt: number }
 interface TokenRow extends ContentRow {
   id: string; issuedAt: number; expiresAt: number | null; status: 'active' | 'uncertain';
 }
@@ -65,10 +66,7 @@ export function createConsoleOverviewHandlers(deps: Dependencies) {
           h.human_id AS humanId, r.content, r.content_hash AS contentHash, r.state,
           r.created_at AS createdAt, r.approval_expires_at AS approvalExpiresAt,
           r.grant_expires_at AS grantExpiresAt, r.max_issuances AS maxIssuances
-          FROM permission_requests r JOIN workload_sessions w ON w.id = r.session_id
-          JOIN human_sessions h ON h.id = w.human_session_id JOIN decisions d ON d.request_id = r.id
-          WHERE h.kind = 'cli' AND h.human_id = ? AND d.status = 'evaluated' AND d.outcome = 'require_approval'
-          ORDER BY r.created_at DESC, r.id DESC LIMIT 5`).bind(session.humanId).all<RequestRow>();
+          ${individualRequests}${awaitingDecision} ${newestFirst} LIMIT 5`).bind(session.humanId, now).all<RequestRow>();
         // Aggregate in SQL: the home page does not load the full token inventory or its scopes.
         const { results } = await deps.database.prepare(`${possibleIssuances}
           SELECT count(CASE WHEN status = 'active' THEN 1 END) AS count,
@@ -79,8 +77,7 @@ export function createConsoleOverviewHandlers(deps: Dependencies) {
         if (!results[0]) throw new Error('Unavailable inventory');
         return json({ now, requests: await Promise.all(requests.map(async row => ({
           id: row.requestId, intent: (await content(row)).intent,
-          state: row.state === 'pending' && row.approvalExpiresAt <= now ? 'expired' : row.state,
-          createdAt: row.createdAt,
+          state: row.state, createdAt: row.createdAt, approvalExpiresAt: row.approvalExpiresAt,
         }))), tokens: results[0] });
       });
     },

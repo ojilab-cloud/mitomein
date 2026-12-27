@@ -58,7 +58,7 @@ try {
     await page.locator('main a[href="/tokens"]').waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await page.locator('nav [aria-current=page]').getAttribute('aria-label'), '概要');
     assert.equal(await page.locator('main a[href="/requests"]').count(), 1);
-    assert.equal(await page.locator('main a[href="/requests/history"]').count(), 1);
+    assert.equal(await page.locator('main a[href="/requests/history"]').count(), 0);
     assert.equal(await page.locator('main a[href="/tokens"]').count(), 1);
     assert.equal(await page.locator('main form, main mitomein-drawer').count(), 0);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
@@ -127,6 +127,7 @@ try {
       const browserChrome = await evaluate('document.activeElement === document.body');
       assert.equal(inside || browserChrome, true, `Tab and Shift+Tab cannot focus background Console controls (${key})`);
     }
+    await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'The open drawer does not widen the page');
     assert.equal(await dialog.evaluate(element => {
       const bounds = element.getBoundingClientRect();
@@ -295,7 +296,7 @@ try {
     window.mutationStatus = 0;
     window.overviewStatus = Number(location.hash.split('overview-status=')[1]) || 200;
     window.tokensStatus = Number(location.hash.split('tokens-status=')[1]) || 200;
-    window.overviewState = { now: 1797854400, requests: [{ id: request.content.requestId, intent: request.content.intent, state: 'pending', createdAt: 1797854300 }, { id: 'C'.repeat(43), intent: '判断済みの申請', state: 'approved', createdAt: 1797854200 }], tokens: { count: 1, uncertain: 1, nextExpiry: 1797858000 } };
+    window.overviewState = { now: 1797854400, requests: [{ id: request.content.requestId, intent: request.content.intent, state: 'pending', createdAt: 1797854300, approvalExpiresAt: 1797854700 }], tokens: { count: 1, uncertain: 1, nextExpiry: 1797858000 } };
     window.tokensState = { now: 1797854400, tokens: [
       { id: 'i'.repeat(43), requestId: request.content.requestId, intent: 'ソースを確認する', repositoryIds: [30], permissions: { contents: 'read', metadata: 'read' }, issuedAt: 1797854400, expiresAt: 1797858000, status: 'active' },
       { id: 'j'.repeat(43), requestId: 'C'.repeat(43), intent: '失効を確認中の作業', repositoryIds: [31], permissions: { contents: 'write' }, issuedAt: 1797854400, expiresAt: null, status: 'uncertain' },
@@ -364,9 +365,9 @@ try {
   assert.equal(await page.getByRole('heading', { name: '承認申請', exact: true }).count(), 1);
   assert.equal(await page.getByRole('heading', { name: 'トークン', exact: true }).count(), 1);
   assert.equal(await page.locator('main a[href="/requests"]').count(), 1);
-  assert.equal(await page.locator('main a[href="/requests/history"]').count(), 1);
+  assert.equal(await page.locator('main a[href="/requests/history"]').count(), 0);
   assert.equal(await page.locator('main a[href="/tokens"]').count(), 1);
-  assert.equal(await page.getByText('判断済みの申請', { exact: true }).count(), 1, 'The home page includes resolved individual approval requests');
+  assert.equal(await page.locator('main a[href^="/#request="]').count(), 1);
   const detail = page.locator(`main a[href="/#request=${request.content.requestId}"]`);
   assert.equal(await detail.getAttribute('href'), `/#request=${request.content.requestId}`);
   await detail.press('Enter');
@@ -485,7 +486,7 @@ try {
   await wait("document.querySelector('main h1')?.textContent === 'Permission Sets'");
   assert.equal(await postCount(), 0, 'Discovery failure and direct-route reload never mutate delegation');
   results.push({ permissionsStatus: 503, width: 390, status: 'passed' });
-  for (const [path, state, readyText] of [['', 'overview', '判断済みの申請'], ['tokens', 'tokens', 'ソースを確認する']]) {
+  for (const [path, state, readyText] of [['', 'overview', request.content.intent], ['tokens', 'tokens', 'ソースを確認する']]) {
     await page.goto('about:blank');
     await page.goto(`${origin}${path}#${state}-status=503`);
     await page.getByText('取得できませんでした', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
@@ -500,7 +501,7 @@ try {
     await page.goto('about:blank');
     await page.goto(`${origin}${path}#empty=1`);
     await wait(`document.querySelector('main h1')?.textContent === ${JSON.stringify(path ? 'トークン' : '概要')}`);
-    await page.getByText(path ? '該当するトークンはありません' : '申請はありません', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    await page.getByText(path ? '該当するトークンはありません' : '承認待ちはありません', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await page.getByText(readyText, { exact: true }).count(), 0);
     assert.equal(await page.locator('main details').count(), 0, 'Empty overviews have no fabricated detail rows');
     assert.equal(await postCount(), 0);
@@ -514,7 +515,7 @@ try {
     await wait("document.querySelector('main').textContent.includes('未ログイン')");
     assert.equal(await evaluate("document.querySelector('nav').hidden"), true, 'Unauthenticated direct routes hide Console navigation');
     assert.equal(await page.getByText('ソースを確認する', { exact: true }).count(), 0);
-    assert.equal(await page.getByText('判断済みの申請', { exact: true }).count(), 0);
+    assert.equal(await page.locator('main a[href^="/#request="]').count(), 0);
     assert.equal(await postCount(), 0, 'Unauthenticated routes never submit authority changes');
     results.push({ route: `/${path}`, authenticated: false, status: 'passed' });
   }

@@ -70,22 +70,23 @@ describe('Console read-only overview and token inventory', () => {
     expect(db.prepare('SELECT count(*) AS n FROM audit_events').get()).toEqual(before);
   });
 
-  it('lists the latest five individual requests across states with deterministic ties and projected expiry', async () => {
+  it('matches the first five pending approvals despite newer resolved requests, ties and expiry', async () => {
     const { broker, db, request, store, setNow } = await fixture();
     for (let i = 0; i < 7; i++) await request(`request-${i}`, 'require_approval', 10 + Math.floor(i / 2));
     await request('hidden-permit', 'permit', 15);
     await request('hidden-deny', 'deny', 15);
     await store.cancel('request-6', 'workload', 20);
     await store.reject('request-5', await hash(canonicalJson({ ...pending.content, requestId: 'request-5', intent: 'intent-request-5' })), 'console', 20);
+    expect(await store.approve('approved', await request('approved', 'require_approval', 16), 'console', 20)).toBe(true);
+    await request('earlier', 'require_approval', 9);
+    const result = await (await broker.fetch(http('overview'))).json() as { requests: { id: string }[] };
+    expect(result.requests).toEqual([4, 3, 2, 1, 0].map(i => ({
+      id: `request-${i}`, intent: `intent-request-${i}`, state: 'pending', createdAt: 10 + Math.floor(i / 2), approvalExpiresAt: 100,
+    })));
+    const list = await (await broker.fetch(http('requests?state=pending'))).json() as { requests: { content: RequestContent }[] };
+    expect(result.requests.map(row => row.id)).toEqual(list.requests.slice(0, 5).map(row => row.content.requestId));
     setNow(100);
-    const result = await (await broker.fetch(http('overview'))).json() as { requests: unknown[] };
-    expect(result.requests).toEqual([
-      { id: 'request-6', intent: 'intent-request-6', state: 'cancelled', createdAt: 13 },
-      { id: 'request-5', intent: 'intent-request-5', state: 'rejected', createdAt: 12 },
-      { id: 'request-4', intent: 'intent-request-4', state: 'expired', createdAt: 12 },
-      { id: 'request-3', intent: 'intent-request-3', state: 'expired', createdAt: 11 },
-      { id: 'request-2', intent: 'intent-request-2', state: 'expired', createdAt: 11 },
-    ]);
+    expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ requests: [] });
     expect(db.prepare("SELECT state FROM permission_requests WHERE id = 'request-4'").get()!['state']).toBe('pending');
   });
 
@@ -165,13 +166,15 @@ describe('Console read-only overview and token inventory', () => {
       content: canonicalJson(content), createdAt: 10, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 })).toBe(true);
     expect(await store.recordDecision({ id: 'decision-altered', requestId: 'altered', status: 'evaluated', outcome: 'require_approval',
       reason: 'synthetic', evaluatedAt: 10, policies: [{ policyId: 'policy', capabilities: pending.content.capabilities }] })).toBe(true);
+    const overview = await broker.fetch(http('overview'));
+    expect(overview.status).toBe(503);
+    expect(await overview.text()).not.toContain(content.intent);
     expect(await store.approve('altered', 'incorrect', 'console', 20)).toBe(true);
     expect(await store.claim('token-altered', 'altered', 'acquisition-altered', 'workload', 21)).toBe(true);
-    for (const path of ['overview', 'tokens']) {
-      const response = await broker.fetch(http(path));
-      expect(response.status).toBe(503);
-      expect(await response.text()).not.toContain(content.intent);
-    }
+    expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ requests: [] });
+    const response = await broker.fetch(http('tokens'));
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain(content.intent);
   });
 
   it('returns generic noncacheable errors without storage diagnostics or HEAD bodies', async () => {

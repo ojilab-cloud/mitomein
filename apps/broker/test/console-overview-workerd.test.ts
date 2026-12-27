@@ -58,7 +58,7 @@ it('reads consistent token lifetime projections with real local D1 and cookie gu
     expect(overview.status).toBe(200);
     expect(overview.headers.get('Cache-Control')).toBe('no-store');
     expect(await overview.json()).toMatchObject({ now: 30, tokens: { count: 1, uncertain: 3, nextExpiry: 90 },
-      requests: [{ id: 'unknown' }, { id: 'revoked' }, { id: 'issued' }, { id: 'failed' }, { id: 'delivered' }] });
+      requests: [] });
     const inventory = await dispatch('tokens');
     expect(inventory.status).toBe(200);
     const inventoryBody = await inventory.json() as { now: number; tokens: Record<string, unknown>[] };

@@ -23,6 +23,15 @@ export class MitomeinDrawer extends LitElement {
     }
     dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
     dialog::backdrop { background: #211e1966; }
+    @media (prefers-reduced-motion: no-preference) {
+      dialog[open] { transition: transform 200ms ease-out; }
+      dialog[open]::backdrop { transition: opacity 200ms ease-out; }
+      @starting-style {
+        dialog[open] { transform: translateX(100%); }
+        dialog[open]:dir(rtl) { transform: translateX(-100%); }
+        dialog[open]::backdrop { opacity: 0; }
+      }
+    }
     .heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
       padding: .8rem clamp(1rem, 4vw, 1.5rem); border-block-end: 1px solid #dedad2; }
     h2 { margin: 0; font-size: 1.2rem; overflow-wrap: anywhere; }

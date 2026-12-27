@@ -4,5 +4,6 @@
     "lib": ["ES2024", "DOM"],
     "types": ["node", "@cloudflare/workers-types"]
   },
+  "exclude": ["apps/console/test/**/*.tsx"],
   "include": ["apps/*/test", "packages/*/test", "apps/*/*.config.ts", "*.config.ts"]
 }

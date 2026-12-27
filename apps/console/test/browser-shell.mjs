@@ -1,71 +1,40 @@
 // Optional real-Chrome check with synthetic API responses; no Broker or external services.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { fixture } from "./fixtures.ts";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const output = resolve("target/console-shell-browser");
 await mkdir(output, { recursive: true });
-const profile = await mkdtemp(resolve(output, "chrome-"));
 const dist = resolve("apps/console/dist");
 const html = await readFile(resolve(dist, "index.html"), "utf8");
 const jsPath = /src="([^"]+\.js)"/.exec(html)[1];
 const cssPath = /href="([^"]+\.css)"/.exec(html)[1];
-const seal = `data:image/svg+xml;base64,${(await readFile(resolve(dist, "seal.svg"))).toString("base64")}`;
-const js = (await readFile(resolve(dist, `.${jsPath}`), "utf8")).replaceAll('/seal.svg', seal);
-const css = await readFile(resolve(dist, `.${cssPath}`), "utf8");
-const offlineHtml = html.replace(/<script[^>]+src="[^"]+\.js"[^>]*><\/script>/, () => `<script type="module">${js}</script>`)
-  .replace(/<link[^>]+href="[^"]+\.css"[^>]*>/, () => `<style>${css}</style>`)
-  .replace(/<link[^>]+(?:manifest|icon)[^>]*>/g, "");
-const origin = `data:text/html;base64,${Buffer.from(offlineHtml).toString("base64")}`;
-const chrome = spawn(process.env.CHROME_BIN ?? "google-chrome", ["--headless", "--no-sandbox",  "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-const exited = once(chrome, "exit");
-let socket;
+const files = new Map();
+for (const [path, type] of [[jsPath, 'text/javascript'], [cssPath, 'text/css'], ['/seal.svg', 'image/svg+xml'], ['/manifest.webmanifest', 'application/manifest+json']]) {
+  files.set(path, [type, await readFile(resolve(dist, `.${path}`))]);
+}
+const csp = /Content-Security-Policy: (.+)/i.exec(await readFile(resolve(dist, '_headers'), 'utf8'))[1];
+const origin = 'https://console.test/';
+for (const path of ['/', '/requests', '/requests/history', '/policies', '/integrations']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
+const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
 try {
-  const endpoint = await new Promise((done, fail) => {
-    const timer = setTimeout(() => fail(new Error("Chrome startup timeout")), 15000);
-    let log = "";
-    chrome.stderr.on("data", chunk => {
-      log += chunk;
-      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(log);
-      if (match) { clearTimeout(timer); done(match[1]); }
-    });
-    chrome.once("error", fail);
+  const page = await browser.newPage();
+  page.on('pageerror', error => console.error(error));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const file = url.origin === new URL(origin).origin && files.get(url.pathname);
+    return file ? route.fulfill({ contentType: file[0], body: file[1], headers: { 'Content-Security-Policy': csp } }) : route.abort();
   });
-  const browserPort = new URL(endpoint).port;
-  const target = await fetch(`http://127.0.0.1:${browserPort}/json/new?about:blank`, { method: "PUT" }).then(r => r.json());
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await once(socket, "open");
-  let sequence = 0;
-  const pending = new Map();
-  socket.addEventListener("message", event => {
-    const message = JSON.parse(event.data);
-    if (message.id) {
-      const completion = pending.get(message.id);
-      pending.delete(message.id);
-      clearTimeout(completion.timer);
-      if (message.error) completion.reject(message.error); else completion.resolve(message.result);
-    }
-  });
-  function send(method, params = {}) {
-    return new Promise((resolve, reject) => {
-      const id = ++sequence;
-      const timer = setTimeout(() => reject(new Error(`CDP timeout: ${method}`)), 10000);
-      pending.set(id, { resolve, reject, timer });
-      socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async function evaluate(expression) {
-    const response = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails));
-    return response.result.value;
-  }
+  const session = await page.context().newCDPSession(page);
+  const send = session.send.bind(session);
+  const evaluate = expression => page.evaluate(expression);
   async function wait(expression) {
     await evaluate(`new Promise((resolve, reject) => { const end = Date.now() + 5000; function check() { if (${expression}) resolve(); else if (Date.now() > end) reject(new Error('UI timeout')); else requestAnimationFrame(check); } check(); })`);
   }
   async function click(label) {
-    await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === ${JSON.stringify(label)} || b.textContent === ${JSON.stringify(label)}); if (!button || !button.getClientRects().length) throw new Error('Missing visible button: ${label}'); button.focus(); button.click(); })()`);
+    await evaluate(`(() => { const button = [...document.querySelectorAll('button, a')].find(b => b.getAttribute('aria-label') === ${JSON.stringify(label)} || b.textContent === ${JSON.stringify(label)}); if (!button || !button.getClientRects().length) throw new Error('Missing visible button: ${label}'); button.focus(); button.click(); })()`);
   }
   async function screenshot(name) {
     const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
@@ -123,9 +92,9 @@ try {
     await evaluate("[...document.querySelectorAll('summary')].find(s => s.textContent === '未承認 1').click()");
     assert.equal(await evaluate("document.querySelector('main').innerText.includes('セット参照を追加: GitHub / repository-writer v1')"), true); await screenshot(`presets-approval-${width}`);
     await evaluate("window.presetCatalog.presets = window.presetCatalog.presets.filter(row => row.name !== 'repository-writer')");
-    await click("再取得"); await wait("document.querySelector('main').textContent.includes('GitHub / repository-writer v1')");
+    await click("再取得"); await wait("!document.querySelector('.authority-screen fieldset').disabled && document.querySelector('main').textContent.includes('GitHub / repository-writer v1')");
     await click("ポリシーを作成");
-    await evaluate("[...document.querySelectorAll('.authority-capability')].find(row => row.textContent.includes('github:repositories:88') && row.textContent.includes('github:contents:write')).querySelector('button').click()");
+    await page.locator('.authority-capability').filter({ hasText: 'github:repositories:88' }).filter({ hasText: 'github:contents:write' }).getByRole('button', { name: '削除' }).click({ timeout: 3000 });
     await click("下書き保存");
     await wait("window.authorityState.policies.length === 5 && document.querySelector('main').textContent.includes('未承認 2')");
     assert.deepEqual(await evaluate("window.lastMutation.policy.presetBindings"), []);
@@ -134,7 +103,10 @@ try {
   await send("Page.enable");
   await send("Page.bringToFront");
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const request = fixture();
+  request.content.requestId = 'B'.repeat(43);
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    const request = ${JSON.stringify(request)};
     window.calls = [];
     window.expired = false;
     window.linked = true;
@@ -195,6 +167,8 @@ try {
         return Response.json(window.presetCatalog);
       }
       if (path.endsWith('/session')) return Response.json({ authenticated: true });
+      if (path.endsWith('/requests?state=pending')) return Response.json({ requests: [request], nextCursor: null });
+      if (path.endsWith('/requests/' + request.content.requestId)) return Response.json(request);
       if (path.includes('/cli-logins/')) return Response.json({ label: 'ssh-build-host', initiatorIp: '192.0.2.1', initiatorCountry: 'JP', createdAt: 1797854400, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 });
       if (path.endsWith('/github/unlink')) { window.linked = false; return Response.json({ expectedUserId: 123, linked: null }); }
       if (path.endsWith('/bindings/unbind')) { window.bound = false; return new Response(null, { status: 204 }); }
@@ -204,11 +178,42 @@ try {
     };
   ` });
   const results = [];
+  await page.goto(origin);
+  await wait("location.pathname === '/requests' && document.querySelector('main li a')");
+  const detail = page.locator('main li a');
+  assert.equal(await detail.getAttribute('href'), `/#request=${request.content.requestId}`);
+  await detail.press('Enter');
+  await wait("location.pathname === '/requests' && !location.hash && document.querySelector('main h1')?.textContent === '申請の確認'");
+  assert.equal(await evaluate('document.activeElement.id'), 'console-content');
+  await click('承認待ち');
+  await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請'");
+  await page.goto(`${origin}requests/history`);
+  await page.reload();
+  await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
+  await evaluate('window.sameDocument = true');
+  await click('外部連携');
+  await wait("location.pathname === '/integrations' && document.querySelector('main').textContent.includes('octocat')");
+  await evaluate('history.back()');
+  await wait("location.pathname === '/requests/history' && document.querySelector('main h1')?.textContent === '判断の履歴'");
+  await evaluate('history.forward()');
+  await wait("location.pathname === '/integrations' && document.querySelector('main').textContent.includes('octocat')");
+  assert.equal(await evaluate('window.sameDocument'), true);
+  assert.equal(await evaluate("window.calls.some(([, method]) => method === 'POST')"), false);
+  await page.goto('about:blank');
+  const fallback = await send('Page.addScriptToEvaluateOnNewDocument', { source: 'Object.defineProperty(window, "navigation", { value: undefined })' });
+  await page.goto(`${origin}policies`);
+  await wait("document.querySelector('main h1')?.textContent === 'ポリシー'");
+  await evaluate('window.sameDocument = true');
+  await click('判断の履歴');
+  await page.waitForURL(`${origin}requests/history`);
+  await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
+  assert.equal(await evaluate("!window.sameDocument && document.querySelector('main h1')?.textContent === '判断の履歴'"), true);
+  await send('Page.removeScriptToEvaluateOnNewDocument', fallback);
   for (const [width, height] of [[1365, 900], [390, 844], [320, 700]]) {
     const mobile = width <= 640;
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-    await send("Page.navigate", { url: "about:blank" });
-    await send("Page.navigate", { url: `${origin}#cli-login=${"A".repeat(43)}` });
+    await page.goto('about:blank');
+    await page.goto(`${origin}#cli-login=${"A".repeat(43)}`);
     await wait("document.querySelector('input') && document.querySelector('header img').naturalWidth > 0");
     assert.equal(await evaluate("document.querySelectorAll('h1').length"), 1);
     assert.equal(await evaluate("document.querySelector('nav').hidden"), mobile);
@@ -237,7 +242,7 @@ try {
     assert.equal(await evaluate("document.querySelector('article') === window.approval && document.querySelector('input').value === 'ABCD-1234'"), true);
     assert.equal(await evaluate("window.calls.length"), 3);
     if (mobile) await click("ナビゲーションを開く");
-    assert.equal(await evaluate("document.querySelector('nav button[aria-label=委譲権限]') === null"), true);
+    assert.equal(await evaluate("document.querySelector('nav a[aria-label=委譲権限]') === null"), true);
     await click("ポリシー");
     await wait("document.querySelector('main h1')?.textContent === 'ポリシー'");
     assert.equal(await evaluate("document.querySelectorAll('main form').length"), 0);
@@ -303,10 +308,10 @@ try {
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   for (const status of [403, 404, 503]) {
-    await send("Page.navigate", { url: "about:blank" });
-    await send("Page.navigate", { url: `${origin}#admin-status=${status}` });
+    await page.goto('about:blank');
+    await page.goto(`${origin}#admin-status=${status}`);
     await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請' && window.calls.some(([path]) => path.endsWith('/admin'))");
-    assert.equal(await evaluate("document.querySelector('nav button[aria-label=ポリシー]').hidden"), true);
+    assert.equal(await evaluate("document.querySelector('nav a[aria-label=ポリシー]').hidden"), true);
     await click("ナビゲーションを開く"); await click("外部連携");
     await wait("document.querySelector('main').textContent.includes('octocat')");
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
@@ -315,8 +320,5 @@ try {
   await writeFile(resolve(output, "results.json"), JSON.stringify({ browser: await send("Browser.getVersion"), results }, null, 2));
   console.log(JSON.stringify(results));
 } finally {
-  socket?.close();
-  chrome.kill();
-  await exited.catch(() => {});
-  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await browser.close();
 }

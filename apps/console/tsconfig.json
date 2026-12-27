@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "lib": ["ES2024", "DOM", "DOM.Iterable"] },
-  "include": ["src"]
+  "compilerOptions": { "lib": ["ES2024", "DOM", "DOM.Iterable"], "jsx": "preserve", "jsxImportSource": "solid-js" },
+  "include": ["src", "test/**/*.tsx"]
 }

@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { Console } from "../src/Console.js";
+import { ApiError, type ConsoleApi } from "../src/requests/api.js";
+import type { AuthorityApi, AuthorityState } from "../src/authority/index.js";
+import { fixture } from "./fixtures.js";
+
+const id = "A".repeat(43);
+const cli = { label: "ssh-host", initiatorIp: null, initiatorCountry: null, createdAt: 100, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 };
+const key = "mitomein.console.return-fragment";
+const root = document.createElement("div");
+let dispose = () => {};
+beforeEach(() => {
+  document.body.append(root);
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+});
+afterEach(() => { dispose(); root.remove(); sessionStorage.clear(); vi.restoreAllMocks(); });
+async function start(url: string, authenticated = true, read: AuthorityApi["read"] = vi.fn().mockResolvedValue({})) {
+  dispose();
+  history.replaceState(null, "", url);
+  const api: ConsoleApi = { session: vi.fn().mockResolvedValue(authenticated), logout: vi.fn().mockResolvedValue(undefined),
+    list: vi.fn().mockResolvedValue({ requests: [], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()),
+    cliLogin: vi.fn().mockResolvedValue(cli), decide: vi.fn(), decideCliLogin: vi.fn() };
+  dispose = render(() => <Console api={api} authority={{ read, mutate: vi.fn() }} />, root);
+  await vi.waitFor(() => expect(root.textContent).toMatch(/ssh-host|申請の確認|判断の履歴|承認待ちの申請|未ログイン/));
+  return api;
+}
+
+it.each(["request", "cli-login"])("consumes %s once, never before authentication", async kind => {
+  const fragment = `#${kind}=${id}`;
+  const before = await start(`/${fragment}`, false);
+  expect(before.detail).not.toHaveBeenCalled(); expect(before.cliLogin).not.toHaveBeenCalled();
+  expect(root.querySelector("main a")?.getAttribute("href")).toBe("/v1/console/login");
+  expect(location.hash).toBe(""); expect(sessionStorage.getItem(key)).toBe(fragment);
+  const after = await start("/");
+  expect(kind === "request" ? after.detail : after.cliLogin).toHaveBeenCalledWith(id);
+  expect(sessionStorage.length).toBe(0);
+  expect((await start("/")).list).toHaveBeenCalledOnce();
+});
+it.each(["#request=bad", `#cli-login=${id}&extra`, "#request=%2F..", "#other=value"])("does not open malformed %s", async hash => {
+  const api = await start(`/${hash}`);
+  expect(api.list).toHaveBeenCalledOnce(); expect(api.detail).not.toHaveBeenCalled(); expect(api.cliLogin).not.toHaveBeenCalled();
+});
+it("restores only a known page after login", async () => {
+  await start("/requests/history?discard=1", false); await start("/");
+  expect(location.pathname).toBe("/requests/history"); expect(root.querySelector("h1")?.textContent).toBe("判断の履歴");
+  sessionStorage.setItem(key, "//external.invalid"); await start("/"); expect(location.pathname).toBe("/requests");
+});
+it("resolves explicit links before stale handoffs even when history replacement is blocked", async () => {
+  sessionStorage.setItem(key, `#request=${id}`);
+  const replace = history.replaceState.bind(history);
+  vi.spyOn(history, "replaceState").mockImplementationOnce(replace).mockImplementation(() => { throw Error("sandbox"); });
+  expect((await start(`/#cli-login=${id}`)).cliLogin).toHaveBeenCalledWith(id);
+  expect(sessionStorage.length).toBe(0);
+});
+it("does not require storage to load a direct link", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("disabled"); });
+  expect((await start(`/#request=${id}`)).detail).toHaveBeenCalledWith(id);
+});
+it.each([401, 403, 404, 503])("handles policy discovery failure %i without revealing controls", async status => {
+  await start("/", true, vi.fn().mockRejectedValue(new ApiError(status)));
+  expect(root.querySelector<HTMLAnchorElement>('a[href="/policies"]')?.hidden).toBe(true);
+  expect(root.querySelector("main")?.textContent).toContain(status === 401 ? "未ログイン" : "承認待ちの申請");
+});
+it.each([true, false])("preserves inputs and ignores stale discovery (logout %s)", async logout => {
+  const pending = Promise.withResolvers<AuthorityState>();
+  const api = await start(`/#cli-login=${id}`, true, () => pending.promise);
+  const input = root.querySelector("input")!; input.value = "ABCD-1234";
+  if (logout) root.querySelector<HTMLButtonElement>('[aria-label="ログアウト"]')!.click();
+  pending.resolve({} as AuthorityState);
+  await vi.waitFor(() => expect(root.querySelector<HTMLAnchorElement>('a[href="/policies"]')?.hidden).toBe(logout));
+  if (logout) { await vi.waitFor(() => expect(root.textContent).toContain("未ログイン")); expect(sessionStorage.length).toBe(0); }
+  else { expect(root.querySelector("input")).toBe(input); expect(input.value).toBe("ABCD-1234"); }
+  expect(api.cliLogin).toHaveBeenCalledOnce(); expect(api.list).not.toHaveBeenCalled();
+});

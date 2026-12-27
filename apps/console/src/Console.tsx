@@ -84,7 +84,10 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
         <Show when={session() === "checking"}>セッションを確認中…</Show>
         <Show when={session() === "leaving"}>ログアウト中…</Show>
         <Show when={session() === "failed"}>最新の状態を確認できません。<button type="button" on:click={() => void start()}>再取得</button></Show>
-        <Show when={session() === "login"}>未ログイン <a href="/v1/console/login">ログイン</a></Show>
+        <Show when={session() === "login"}>
+          <span class="visually-hidden">未ログイン</span>
+          <a class="login-action" href="/v1/console/login">ログイン</a>
+        </Show>
       </div>
     }><Show when={route()} keyed>{page}</Show></Show>
   </Layout>;

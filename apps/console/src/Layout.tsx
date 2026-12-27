@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, type JSX } from "solid-js";
-import { paths } from "./routes.js";
+import { paths, remember } from "./routes.js";
 
 export function Layout(props: { authenticated: boolean; view: keyof typeof paths | "cli-login"; policyAvailable: boolean; logout: () => void; children: JSX.Element }) {
   const media = window.matchMedia?.("(max-width: 640px)");
@@ -16,8 +16,10 @@ export function Layout(props: { authenticated: boolean; view: keyof typeof paths
   createEffect(() => { if (!props.authenticated) setExpanded(!mobile()); });
   const label = () => mobile() ? (expanded() ? "ナビゲーションを閉じる" : "ナビゲーションを開く") : (expanded() ? "サイドバーを折りたたむ" : "サイドバーを展開");
   function selected(event: MouseEvent): void {
-    if (!active || !props.authenticated || !mobile() || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    close(); content.focus();
+    if (!active || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    // An explicit trip home is not the return from the login provider.
+    if (!props.authenticated) remember(null);
+    else if (mobile()) { close(); content.focus(); }
   }
   const item = (view: keyof typeof paths, name: string, icon: string) => <a
     href={paths[view]} aria-label={name} title={name} aria-current={props.view === view ? "page" : "false"}
@@ -30,7 +32,9 @@ export function Layout(props: { authenticated: boolean; view: keyof typeof paths
     <a href="#console-content" class="skip-link" hidden={modal()}>本文へ移動</a>
     <header>
       <button ref={toggle} type="button" class="navigation-toggle" aria-controls="console-navigation" aria-expanded={expanded()} aria-label={label()} hidden={!props.authenticated} on:click={() => { if (active && props.authenticated) setExpanded(value => !value); }}>☰</button>
-      <img src="/seal.svg" alt="" width="40" height="40" /><strong>Mitomein</strong>
+      <a class="brand" href={paths.home} on:click={selected}>
+        <img src="/seal.svg" alt="" width="40" height="40" /><strong>Mitomein</strong>
+      </a>
     </header>
     <nav id="console-navigation" aria-label="Console の表示" hidden={!props.authenticated || (mobile() && !expanded())}>
       {item("home", "概要", "⌂")}{item("pending", "承認待ち", "○")}{item("resolved", "判断の履歴", "◷")}

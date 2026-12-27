@@ -96,6 +96,8 @@ try {
     await page.getByText('ソースを確認する', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await postCount(), 0, 'Reloading the token route does not submit changes');
     assert.equal(await evaluate("window.calls.some(([path, method]) => method === 'GET' && (path.endsWith('/delegation') || path.endsWith('/permissions')))"), false, 'The token overview does not load authority-management catalogs');
+    await page.getByRole('link', { name: 'Mitomein', exact: true }).click();
+    await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
   }
   async function drawerAction(title, action) {
     await page.getByRole('dialog', { name: title, exact: true }).waitFor({ state: 'visible', timeout: 5000 });
@@ -462,7 +464,16 @@ try {
     await navigate('外部連携', mobile);
     await wait("document.querySelector('main').textContent.includes('未ログイン')");
     assert.equal(await evaluate("document.querySelector('nav').hidden"), true);
-    assert.equal(await evaluate("document.querySelector('main').getBoundingClientRect().width > 250"), true);
+    const login = page.getByRole('link', { name: 'ログイン', exact: true });
+    const box = await login.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44);
+    assert.ok(Math.abs(box.x + box.width / 2 - width / 2) <= 1);
+    assert.ok(Math.abs(box.y + box.height / 2 - height / 2) <= 1);
+    await screenshot(`login-${width}`);
+    const brand = page.getByRole('link', { name: 'Mitomein', exact: true });
+    if (mobile) await brand.locator('img').click();
+    else await brand.press('Enter');
+    await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
     results.push({ width, height, status: "passed" });
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });

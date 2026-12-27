@@ -90,7 +90,7 @@ describe('production-routed remote CLI pairing', () => {
     const detail = await f.console.detail(f.browser(a.loginId), a.loginId);
     expect(detail.status).toBe(200);
     expect(await detail.json()).toEqual({ label: 'ssh host', initiatorIp: null, initiatorCountry: null,
-      createdAt: initialTime, expiresAt: initialTime + 600, sessionLifetimeSeconds: 300 });
+      createdAt: initialTime, expiresAt: initialTime + 600, sessionLifetimeSeconds: 300, maxSessionHours: 0 });
     expect((await f.decision(a, a.confirmationCode.toLowerCase().replaceAll('-', ''))).status).toBe(200);
     noCliSessions(f.db);
     expect((await f.console.detail(f.browser(a.loginId), a.loginId)).status).toBe(404);
@@ -116,6 +116,59 @@ describe('production-routed remote CLI pairing', () => {
     expect(current.status).toBe(200);
     expect(await current.json()).toEqual({ workloadSessionId: session.workloadSessionId, humanSessionId: session.humanSessionId,
       humanId: 'human', keyThumbprint: keys[0]!.thumbprint, expiresAt: session.expiresAt });
+  });
+
+  it.each([1, 6, 24])('fixes an explicit %i-hour choice to both session expiries', async hours => {
+    const settings = { ...lifetimes, cliSessionLifetimeSeconds: 21600, workloadSessionLifetimeSeconds: 21600, maxSessionHours: 24 };
+    const f = await fixture({ lifetimes: settings }), a = await f.begin();
+    const detail = await f.console.detail(f.browser(a.loginId), a.loginId);
+    expect(await detail.json()).toMatchObject({ sessionLifetimeSeconds: 21600, maxSessionHours: 24 });
+    expect((await f.console.decision(f.browser(a.loginId, { decision: 'approve', confirmationCode: a.confirmationCode, sessionHours: hours }), a.loginId)).status).toBe(200);
+    expect((await f.store.find(a.loginId))?.approvedWorkloadLifetimeSeconds).toBe(hours * 3600);
+    // Changing defaults or the explicit-selection ceiling must not reinterpret an approval.
+    settings.cliSessionLifetimeSeconds = 3600; settings.workloadSessionLifetimeSeconds = 3600; settings.maxSessionHours = 1;
+    f.controls.time += 10;
+    const response = await f.poll(a);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ expiresAt: initialTime + 10 + hours * 3600 });
+    expect(f.db.prepare("SELECT expires_at FROM human_sessions WHERE kind = 'cli'").get()).toEqual({ expires_at: initialTime + 10 + hours * 3600 });
+    expect(f.db.prepare('SELECT expires_at FROM workload_sessions').get()).toEqual({ expires_at: initialTime + 10 + hours * 3600 });
+    expect(count(f.db, 'grants')).toBe(0); expect(count(f.db, 'issuances')).toBe(0);
+    expect(() => f.db.exec('UPDATE cli_logins SET approved_workload_lifetime_seconds = 3601')).toThrow();
+  });
+
+  it('keeps omitted durations at the legacy defaults even when 24 hours are enabled', async () => {
+    const f = await fixture({ lifetimes: { ...lifetimes, maxSessionHours: 24 } }), a = await f.begin();
+    expect((await f.decision(a)).status).toBe(200);
+    expect((await f.poll(a)).status).toBe(201);
+    expect(f.db.prepare("SELECT expires_at FROM human_sessions WHERE kind = 'cli'").get()).toEqual({ expires_at: initialTime + 450 });
+    expect(f.db.prepare('SELECT expires_at FROM workload_sessions').get()).toEqual({ expires_at: initialTime + 300 });
+  });
+
+  it.each([0, 25, -1, 1.5, '6', null, true, {}, []])('rejects invalid explicit duration %j without recording approval or a wrong code', async sessionHours => {
+    const f = await fixture({ lifetimes: { ...lifetimes, maxSessionHours: 24 } }), a = await f.begin();
+    expect((await f.console.decision(f.browser(a.loginId, { decision: 'approve', confirmationCode: 'wrong', sessionHours }), a.loginId)).status).toBe(400);
+    expect(await f.store.find(a.loginId)).toMatchObject({ approvedAt: null, failedAttempts: 0, approvedCliLifetimeSeconds: null });
+    noCliSessions(f.db);
+  });
+
+  it('does not open longer selections without the operator opting in', async () => {
+    const f = await fixture({ lifetimes: { ...lifetimes, cliSessionLifetimeSeconds: 21600, workloadSessionLifetimeSeconds: 21600 } }), a = await f.begin();
+    expect(await (await f.console.detail(f.browser(a.loginId), a.loginId)).json()).toMatchObject({ maxSessionHours: 6 });
+    expect((await f.console.decision(f.browser(a.loginId, { decision: 'approve', confirmationCode: a.confirmationCode, sessionHours: 7 }), a.loginId)).status).toBe(400);
+    expect((await f.console.decision(f.browser(a.loginId, { decision: 'deny', sessionHours: 24 }), a.loginId)).status).toBe(400);
+    expect((await f.decision(a)).status).toBe(200);
+  });
+
+  it('resolves conflicting duration approvals once without replacing the winning duration', async () => {
+    const f = await fixture({ lifetimes: { ...lifetimes, maxSessionHours: 24 } }), a = await f.begin();
+    const responses = await Promise.all([1, 24].map(sessionHours => f.console.decision(f.browser(a.loginId,
+      { decision: 'approve', confirmationCode: a.confirmationCode, sessionHours }), a.loginId)));
+    expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+    const winning = responses[0]!.status === 200 ? 3600 : 86400;
+    expect((await f.store.find(a.loginId))?.approvedCliLifetimeSeconds).toBe(winning);
+    expect((await f.poll(a)).status).toBe(201);
+    expect(f.db.prepare('SELECT expires_at FROM workload_sessions').get()).toEqual({ expires_at: initialTime + winning });
   });
 
   it('rejects substituted keys, missing signatures and tampered bodies', async () => {
@@ -218,7 +271,7 @@ describe('production-routed remote CLI pairing', () => {
       if (scenario !== 'zero') f.db.prepare('INSERT INTO humans VALUES (?, ?, ?)').run('other', 'https://op.test', 'other');
       expect((stage === 'approval' ? await f.decision(a) : await f.poll(a)).status).toBe(401);
       expect(await f.store.approve(a.loginId, (await f.store.find(a.loginId))!.confirmationHash,
-        'human', 'human-console', initialTime)).toBe(false);
+        'human', 'human-console', initialTime, 450, 300)).toBe(false);
       noCliSessions(f.db);
       const row = await f.store.find(a.loginId);
       expect(row?.consumedAt).toBeNull();

@@ -126,7 +126,8 @@ function CliEvidence(props: { detail: CliLoginDetail }): JSX.Element {
   const detail = props.detail;
   return <><h1>CLI ログインの確認</h1><Section title="開始元の情報" rows={[
     ["端末名（自己申告・未検証）", detail.label], ["開始元 IP", detail.initiatorIp ?? "情報なし"], ["開始元の国", detail.initiatorCountry ?? "情報なし"],
-    ["開始時刻", time(detail.createdAt)], ["ログイン手続きの期限", time(detail.expiresAt)], ["Workload Session の有効期間", `${detail.sessionLifetimeSeconds} 秒`],
+    ["開始時刻", time(detail.createdAt)], ["ログイン手続きの期限", time(detail.expiresAt)],
+    ...((detail.maxSessionHours ?? 0) > 0 ? [] : [["Workload Session の有効期間", `${detail.sessionLifetimeSeconds} 秒`]] as [string, string][]),
   ]} /></>;
 }
 
@@ -178,19 +179,33 @@ export function CliLoginPage(props: { api: ConsoleApi; id: string; onLoggedOut: 
     if (current.kind !== "ready") return <Failure />;
     const [validation, setValidation] = createSignal("");
     let code!: HTMLInputElement;
+    let duration: HTMLSelectElement | undefined;
+    const hoursFormat = new Intl.NumberFormat("ja", { style: "unit", unit: "hour", unitDisplay: "long" });
     const submit = (decision: "approve" | "deny"): void => {
       if (!alive.current(current.token)) return;
       let payload: CliLoginDecision = { decision: "deny" };
       if (decision === "approve") {
         const normalized = normalizeConfirmationCode(code.value);
         if (normalized === null) { setValidation("確認コードが不正です（8 文字）。"); return; }
-        payload = { decision: "approve", confirmationCode: normalized };
+        const sessionHours = duration === undefined ? undefined : Number(duration.value);
+        if (sessionHours !== undefined && (!Number.isInteger(sessionHours) || sessionHours < 1
+          || sessionHours > (current.value.maxSessionHours ?? 0))) {
+          setValidation("ログインの有効期間を選択してください。"); return;
+        }
+        payload = { decision: "approve", confirmationCode: normalized,
+          ...(sessionHours === undefined ? {} : { sessionHours }) };
       }
       code.value = "";
       void send(payload, current.token);
     };
     return <><Show when={current.notice}><Status>{current.notice}</Status></Show><article><CliEvidence detail={current.value} />
       <Show when={current.value.expiresAt > Math.floor(Date.now() / 1000)} fallback={<p>ログイン手続きの期限切れ</p>}>
+        <Show when={(current.value.maxSessionHours ?? 0) > 0}>
+          <label>ログインの有効期間<select ref={duration}>
+            {Array.from({ length: 24 }, (_, i) => i + 1).map(hours =>
+              <option value={hours} selected={hours === 6} disabled={hours > current.value.maxSessionHours!}>{hoursFormat.format(hours)}</option>)}
+          </select></label>
+        </Show>
         <label>CLI 確認コード<input ref={code} type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} /></label>
         <Status>{validation()}</Status><div class="actions"><button type="button" on:click={() => submit("approve")}>CLI ログインを承認</button><button type="button" class="secondary" on:click={() => submit("deny")}>CLI ログインを拒否</button></div>
       </Show>

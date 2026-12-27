@@ -68,9 +68,7 @@ const permissionTargets = {
   organization_administration: 'organization', members: 'organization', organization_secrets: 'organization',
   organization_hooks: 'organization', organization_self_hosted_runners: 'organization',
 } as const;
-function githubScope(value: unknown, verified: boolean): GithubScope {
-  const github = record(value);
-  keys(github, ["installationId", "organizationId", "repositoryIds", "permissions"]);
+function repositoryScope(github: Record<string, unknown>, verified: boolean) {
   const permissions: Record<string, "read" | "write"> = Object.create(null) as Record<string, "read" | "write">;
   for (const [name, level] of Object.entries(record(github.permissions))) {
     text(name, 100);
@@ -81,7 +79,12 @@ function githubScope(value: unknown, verified: boolean): GithubScope {
   }
   const repositoryIds = array(github.repositoryIds, integer);
   if (!Object.keys(permissions).length || !repositoryIds.length || new Set(repositoryIds).size !== repositoryIds.length) throw new Error("Missing or duplicate scope");
-  return { installationId: integer(github.installationId), organizationId: integer(github.organizationId), repositoryIds, permissions };
+  return { repositoryIds, permissions };
+}
+function githubScope(value: unknown, verified: boolean): GithubScope {
+  const github = record(value);
+  keys(github, ["installationId", "organizationId", "repositoryIds", "permissions"]);
+  return { installationId: integer(github.installationId), organizationId: integer(github.organizationId), ...repositoryScope(github, verified) };
 }
 export function parseRequest(value: unknown): RequestDetail {
   const detail = record(value);
@@ -133,6 +136,49 @@ export function parseRequest(value: unknown): RequestDetail {
     },
   };
 }
+function count(value: unknown): number { return value === 0 ? 0 : integer(value); }
+function timestamp(value: unknown): number {
+  const seconds = count(value);
+  if (seconds > 8640000000000) throw Error("Invalid date");
+  return seconds;
+}
+function requestId(value: unknown): string {
+  const id = text(value);
+  if (!parseLocator(`#request=${id}`)) throw Error("Invalid request ID");
+  return id;
+}
+export function parseOverview(value: unknown) {
+  const data = record(value);
+  keys(data, ["now", "requests", "tokens"]);
+  const now = timestamp(data.now);
+  const requests = array(data.requests, item => {
+    const row = record(item);
+    keys(row, ["id", "intent", "createdAt", "state"]);
+    if (!Object.hasOwn(stateLabels, text(row.state))) throw Error("Invalid state");
+    return { id: requestId(row.id), intent: text(row.intent), createdAt: timestamp(row.createdAt), state: row.state as RequestState };
+  }, 5);
+  const tokens = record(data.tokens);
+  keys(tokens, ["count", "uncertain", "nextExpiry"]);
+  const nextExpiry = tokens.nextExpiry === null ? null : timestamp(tokens.nextExpiry);
+  if ((nextExpiry === null) !== (tokens.count === 0) || nextExpiry !== null && nextExpiry <= now) throw Error("Invalid expiry");
+  return { now, requests, tokens: { count: count(tokens.count), uncertain: count(tokens.uncertain), nextExpiry } };
+}
+export function parseTokens(value: unknown) {
+  const data = record(value);
+  keys(data, ["now", "tokens"]);
+  const now = timestamp(data.now);
+  const tokens = array(data.tokens, item => {
+    const row = record(item);
+    keys(row, ["id", "requestId", "intent", "repositoryIds", "permissions", "issuedAt", "expiresAt", "status"]);
+    const status = row.status;
+    const expiresAt = row.expiresAt === null ? null : timestamp(row.expiresAt);
+    if (status !== "active" && status !== "uncertain" || (expiresAt === null ? status === "active" : expiresAt <= now)) throw Error("Invalid token state");
+    return { id: text(row.id), requestId: requestId(row.requestId), intent: text(row.intent), issuedAt: timestamp(row.issuedAt),
+      status, expiresAt, ...repositoryScope(row, true) };
+  });
+  return { now, tokens };
+}
+
 export function parseList(value: unknown): RequestPage {
   const page = record(value);
   keys(page, ["requests", "nextCursor"]);

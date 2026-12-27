@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Activity, createActivityApi, type ActivityApi } from "./Activity.js";
 import { Layout } from "./Layout.js";
 import { PolicyPage, type AuthorityApi } from "./authority/index.js";
 import { createGithubApi } from "./github/api.js";
@@ -7,7 +8,8 @@ import { ApiError, type ConsoleApi } from "./requests/api.js";
 import { CliLoginPage, RequestList, RequestPage } from "./requests/pages.js";
 import { initialRoute, listen, paths, remember, replacePath, type Route } from "./routes.js";
 
-export function Console(props: { api: ConsoleApi; authority: AuthorityApi }): JSX.Element {
+export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activity?: ActivityApi }): JSX.Element {
+  const activity = props.activity ?? createActivityApi();
   const github = createGithubApi();
   const [route, setRoute] = createSignal(initialRoute());
   const [session, setSession] = createSignal<"checking" | "active" | "login" | "leaving" | "failed">("checking");
@@ -45,7 +47,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi }): JS
   async function discover(): Promise<void> {
     const token = ++probe;
     try {
-      await props.authority.read();
+      await activity.probe();
       if (token === probe && session() === "active") setAvailable(true);
     } catch (error) {
       if (token === probe && session() === "active" && error instanceof ApiError && error.status === 401) login();
@@ -68,6 +70,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi }): JS
   });
   function page(target: Route): JSX.Element {
     switch (target.kind) {
+      case "home": case "tokens": return <Activity api={activity} page={target.kind} onLoggedOut={login} />;
       case "request": return <RequestPage api={props.api} id={target.id} onLoggedOut={login} onState={setList} />;
       case "cli-login": return <CliLoginPage api={props.api} id={target.id} onLoggedOut={login} onDone={() => { finished = true; }} />;
       case "integrations": return <GithubPage api={github} onLoggedOut={login} navigate={url => { remember(paths.integrations); location.assign(url); }} />;

@@ -25,13 +25,13 @@ for (const file of globSync(["package.json", "apps/*/package.json", "packages/*/
 }
 
 function consoleDependency(pkg, target) {
-  return pkg.name === "@mitomein/console" && (target === "solid-js" || target === "solid-js/web") &&
-    exact.test(pkg.dependencies?.["solid-js"]);
+  const name = target === "solid-js/web" ? "solid-js" : target;
+  return pkg.name === "@mitomein/console" && (name === "solid-js" || name === "lit") && exact.test(pkg.dependencies?.[name]);
 }
 
 for (const pkg of manifests.values()) {
   for (const [name, version] of Object.entries(pkg.dependencies ?? {})) {
-    if (name === "solid-js" && consoleDependency(pkg, name)) continue;
+    if (name !== "solid-js/web" && consoleDependency(pkg, name)) continue;
     const dep = manifests.get(name);
     if (version !== "workspace:*" || !dep) {
       violations.push(`${pkg.name}: runtime dependency must be local: ${name}`);

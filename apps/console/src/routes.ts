@@ -1,6 +1,6 @@
 import { parseLocator } from "./requests/model.js";
 
-export const paths = { pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies", "permission-sets": "/permission-sets" } as const;
+export const paths = { home: "/", tokens: "/tokens", pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies", "permission-sets": "/permission-sets" } as const;
 type Page = keyof typeof paths;
 export type Route = { kind: Page } | NonNullable<ReturnType<typeof parseLocator>>;
 const pages = new Map<string, Page>(Object.entries(paths).map(([page, path]) => [path, page as Page]));
@@ -25,7 +25,7 @@ export function initialRoute(): Route {
   const { pathname, hash, search } = location;
   const resume = pathname === "/" && !hash && !search ? saved ?? "" : "";
   const target = parseLocator(hash || resume);
-  const page = pages.get(resume) ?? pages.get(pathname) ?? "pending";
+  const page = target ? "pending" : pages.get(resume) ?? pages.get(pathname) ?? "home";
   if (pathname === "/" || hash && hash !== "#console-content") {
     replacePath(paths[page] + search + (hash === "#console-content" ? hash : ""));
   }
@@ -48,6 +48,19 @@ export function listen(show: (route: Route) => void): () => void {
       document.getElementById("console-content")?.focus({ preventScroll: true });
     } });
   }
-  navigation?.addEventListener("navigate", navigate);
-  return () => navigation?.removeEventListener("navigate", navigate);
+  // From /, a fragment-only request link does not reload the document.
+  function followFragment(): void {
+    if (location.pathname !== "/") return;
+    const locator = parseLocator(location.hash);
+    if (!locator) return;
+    replacePath(paths.pending);
+    show(locator);
+    document.getElementById("console-content")?.focus();
+  }
+  if (!navigation) {
+    window.addEventListener("hashchange", followFragment);
+    return () => window.removeEventListener("hashchange", followFragment);
+  }
+  navigation.addEventListener("navigate", navigate);
+  return () => navigation.removeEventListener("navigate", navigate);
 }

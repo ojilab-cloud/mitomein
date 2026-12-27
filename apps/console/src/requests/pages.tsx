@@ -1,5 +1,6 @@
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { ApiError, type ConsoleApi } from "./api.js";
+import { RequestSummary } from "./RequestSummary.js";
 import { normalizeConfirmationCode, stateLabels, type CliLoginDecision, type CliLoginDetail, type RequestDetail, type RequestPage as RequestListPage } from "./model.js";
 
 type ListState = "pending" | "resolved";
@@ -16,7 +17,7 @@ function time(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString("ja-JP", { timeZone: "UTC" }) + " UTC";
 }
 function Section(props: { title: string; rows: [string, string][] }): JSX.Element {
-  return <section><h3>{props.title}</h3><dl><For each={props.rows}>{row => <><dt>{row[0]}</dt><dd>{row[1]}</dd></>}</For></dl></section>;
+  return <section><h2>{props.title}</h2><dl><For each={props.rows}>{row => <><dt>{row[0]}</dt><dd>{row[1]}</dd></>}</For></dl></section>;
 }
 function Status(props: { children: JSX.Element }): JSX.Element {
   return <p role="status">{props.children}</p>;
@@ -48,7 +49,7 @@ export function RequestList(props: { api: ConsoleApi; state: ListState; onLogged
       return <><Status>最新の状態を確認できません。</Status><button type="button" on:click={() => { if (alive.current(token)) void load(); }}>最新の一覧を取得</button></>;
     }
     return <><h1>{props.state === "pending" ? "承認待ちの申請" : "判断の履歴"}</h1>
-      <ul><For each={current.value.requests}>{request => <li><a href={`/#request=${encodeURIComponent(request.content.requestId)}`}>{request.content.intent} · {stateLabels[request.state]}</a></li>}</For></ul>
+      <ul class="summary-list"><For each={current.value.requests}>{request => <RequestSummary id={request.content.requestId} intent={request.content.intent} state={request.state} />}</For></ul>
       <Show when={current.value.nextCursor}>{cursor => <button type="button" on:click={() => { if (alive.current(current.token)) void load(cursor()); }}>次のページ</button>}</Show>
       <Show when={current.value.requests.length === 0}><p>該当する申請はありません。</p></Show>
     </>;
@@ -58,23 +59,25 @@ export function RequestList(props: { api: ConsoleApi; state: ListState; onLogged
 function RequestEvidence(props: { detail: RequestDetail }): JSX.Element {
   const detail = props.detail;
   const c = detail.content;
-  return <><h1>申請の確認</h1><p>{stateLabels[detail.state]}</p>
-    <Section title="Broker が確認した主体" rows={[
-      ["申請者（Workload）", c.workload], ["委譲者（Delegator）", c.delegator], ["委譲先", c.workload], ["認証情報の受領者", c.recipient],
-    ]} />
+  return <><div class="toolbar"><h1>申請の確認</h1><p class="status-chip" data-status={detail.state}>{stateLabels[detail.state]}</p></div>
     <Section title="Workload の自己申告（未検証）" rows={[["作業の目的", c.intent], ["実行環境", c.environment]]} />
     <Section title="Broker が確認した対象・実効権限" rows={[
       ["GitHub Installation ID", String(c.github.installationId)], ["Organization ID", String(c.github.organizationId)], ["Repository IDs", c.github.repositoryIds.join(", ")],
       ...Object.entries(c.github.permissions).map(([name, level]): [string, string] => [name, level]),
-      ...c.capabilities.flatMap((capability): [string, string][] => [["Capability の対象", capability.resource], ["Capability の操作", capability.operation]]),
     ]} />
-    <Section title="付随する操作と影響（Broker の補足）" rows={detail.impacts.map(impact => ["影響", impact])} />
+    <Show when={detail.impacts.length > 0}><Section title="操作の影響" rows={detail.impacts.map(impact => ["影響", impact])} /></Show>
+    <Section title="Broker が確認した主体" rows={[
+      ["申請者・委譲先（Workload）", c.workload], ["委譲者（Delegator）", c.delegator], ["認証情報の受領者", c.recipient],
+    ]} />
     <Section title="期限と発行条件" rows={[
       ["承認期限", time(c.approvalExpiresAt)], ["認証情報を取得できる期間の上限（Grant 期限）", time(c.grantExpiresAt)],
       ["取得後のトークン自体の最長有効期間", `${c.providerMaxDurationSeconds} 秒（Provider の上限）`], ["発行回数の上限", String(c.maxIssuances)],
       ["失効の限界", "発行済みトークンの早期失効保証なし・利用先の鍵やアクセス権は残存し得る"],
     ]} />
     <Show when={detail.resolvedAt !== null}><p>判断・終了日時: {time(detail.resolvedAt!)}</p></Show>
+    <details><summary>対象別の権限</summary><ul><For each={c.capabilities}>{item =>
+      <li><code>{item.resource}</code> · <code>{item.operation}</code></li>
+    }</For></ul></details>
     <details><summary>識別情報</summary><p>申請 ID: {c.requestId}</p><p>表示内容のハッシュ: {detail.contentHash}</p></details>
   </>;
 }
@@ -113,7 +116,7 @@ export function RequestPage(props: { api: ConsoleApi; id: string; onLoggedOut: (
     const expired = current.value.content.approvalExpiresAt <= Math.floor(Date.now() / 1000);
     return <><Show when={current.notice}><Status>{current.notice}</Status></Show><article><RequestEvidence detail={current.value} />
       <Show when={current.value.state === "pending"}>
-        <Show when={!expired} fallback={<p>承認期限切れ</p>}><button type="button" on:click={() => void send("approve", current)}>この内容を承認</button><button type="button" on:click={() => void send("reject", current)}>拒否</button></Show>
+        <Show when={!expired} fallback={<p>承認期限切れ</p>}><div class="actions"><button type="button" on:click={() => void send("approve", current)}>この内容を承認</button><button type="button" class="secondary" on:click={() => void send("reject", current)}>拒否</button></div></Show>
       </Show>
     </article></>;
   }}</Show>;
@@ -189,7 +192,7 @@ export function CliLoginPage(props: { api: ConsoleApi; id: string; onLoggedOut: 
     return <><Show when={current.notice}><Status>{current.notice}</Status></Show><article><CliEvidence detail={current.value} />
       <Show when={current.value.expiresAt > Math.floor(Date.now() / 1000)} fallback={<p>ログイン手続きの期限切れ</p>}>
         <label>CLI 確認コード<input ref={code} type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} /></label>
-        <Status>{validation()}</Status><button type="button" on:click={() => submit("approve")}>CLI ログインを承認</button><button type="button" on:click={() => submit("deny")}>CLI ログインを拒否</button>
+        <Status>{validation()}</Status><div class="actions"><button type="button" on:click={() => submit("approve")}>CLI ログインを承認</button><button type="button" class="secondary" on:click={() => submit("deny")}>CLI ログインを拒否</button></div>
       </Show>
     </article></>;
   }}</Show>;

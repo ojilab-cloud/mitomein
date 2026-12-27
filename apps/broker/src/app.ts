@@ -99,6 +99,7 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
     { method: 'GET', pattern: '/v1/console/overview', auth: 'cookie', handle: request => consoleOverview?.overview(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/audit', auth: 'cookie', handle: request => consoleAudit?.history(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/tokens/:id/audit', auth: 'cookie', handle: (request, params) => consoleAudit?.detail(request, params.id!, 'issuance') ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/requests/:id/audit', auth: 'cookie', handle: (request, params) => consoleAudit?.detail(request, params.id!, 'request') ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/tokens', auth: 'cookie', handle: request => consoleOverview?.tokens(request) ?? problem(503) },

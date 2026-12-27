@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { validateAudit } from '../../console/src/audit/model.js';
 import { createBroker } from '../src/app.js';
 import type { ConsoleLoginConfig } from '../src/config/oidc.js';
 import { canonicalJson, hash, type RequestContent } from '../src/domain/request-content.js';
@@ -64,7 +65,7 @@ describe('Console historical audit', () => {
     const response = await broker.fetch(http('tokens/token-' + 'h'.repeat(37) + '/audit'));
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
-    const body = await response.json();
+    const body = validateAudit(await response.json(), 'token-' + 'h'.repeat(37), 'issuance');
     expect(body).toMatchObject({ request: { id: 'h'.repeat(37), workload: 'workload', delegator: 'human' },
       decision: { outcome: 'require_approval' }, approval: { humanId: 'human', sessionId: 'console', at: 20 },
       policies: [{ id: 'policy', revokedAt: 25, capabilities: pending.content.capabilities,
@@ -86,6 +87,51 @@ describe('Console historical audit', () => {
       expect(await response.json()).toMatchObject({ request: { id, state: id === 'd'.repeat(43) ? 'pending' : 'rejected' },
         decision: { outcome: id === 'd'.repeat(43) ? 'deny' : 'require_approval' }, approval: null, grant: null, issuances: [] });
     }
+  });
+
+  it('reads a large historical composition without per-policy queries or omitted references', async () => {
+    const { broker, db, store, queries } = await fixture();
+    const id = 'm'.repeat(43);
+    const content: RequestContent = { ...pending.content, requestId: id };
+    const refs = Array.from({ length: 120 }, (_, i) => ({ policyId: `many-${i}`, capabilities: pending.content.capabilities }));
+    for (const ref of refs) seedDelegation(db, { policyId: ref.policyId, permissions: ref.capabilities, rule: 'ApprovalRequest' });
+    expect(await store.recordRequest({ id, sessionId: 'workload', contentHash: await hash(canonicalJson(content)),
+      content: canonicalJson(content), createdAt: 10, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 })).toBe(true);
+    expect(await store.recordDecision({ id: `decision-${id}`, requestId: id, status: 'evaluated', outcome: 'require_approval',
+      reason: 'synthetic', evaluatedAt: 11, policies: [refs[0]!, ...refs.slice(1)] })).toBe(true);
+    queries.length = 0;
+    const response = await broker.fetch(http(`requests/${id}/audit`));
+    expect(response.status).toBe(200);
+    expect(validateAudit(await response.json(), id, 'request').policies).toHaveLength(120);
+    expect(queries.length).toBeLessThanOrEqual(4);
+  });
+
+  it('indexes past issuances and denied requests independently of the active token inventory', async () => {
+    const { broker, issuance, request, setNow } = await fixture();
+    await issuance('h'.repeat(37), 'delivered', 90);
+    await request('d'.repeat(43), 'deny');
+    setNow(100);
+    expect(await (await broker.fetch(http('tokens'))).json()).toMatchObject({ tokens: [] });
+    const response = await broker.fetch(http('audit'));
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual({ rows: [
+      { id: 'h'.repeat(37), createdAt: 10, status: 'evaluated', outcome: 'require_approval', issuanceCount: 1 },
+      { id: 'd'.repeat(43), createdAt: 10, status: 'evaluated', outcome: 'deny', issuanceCount: 0 },
+    ], next: null });
+    for (const path of ['audit?before=bad', 'audit?other=1', 'audit?before=0.' + 'x'.repeat(43) + '&before=x']) {
+      expect((await broker.fetch(http(path))).status).toBe(400);
+    }
+    expect((await broker.fetch(http('audit', ''))).status).toBe(401);
+  });
+
+  it('paginates all history with stable timestamp ties and no duplicated request', async () => {
+    const { broker, request } = await fixture();
+    for (let i = 0; i < 101; i++) await request(String(i).padStart(43, '0'), 'deny');
+    const first = await (await broker.fetch(http('audit'))).json() as { rows: { id: string }[]; next: string };
+    expect(first.rows).toHaveLength(100);
+    const second = await (await broker.fetch(http(`audit?before=${encodeURIComponent(first.next)}`))).json() as { rows: { id: string }[]; next: null };
+    expect(second).toMatchObject({ rows: [{ id: '0'.repeat(43) }], next: null });
+    expect(new Set([...first.rows, ...second.rows].map(row => row.id)).size).toBe(101);
   });
 
   it('requires a live Console session and historical ownership without exposing existence', async () => {

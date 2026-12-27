@@ -1,6 +1,6 @@
 # Console の設計方針と技術選定
 
-[詳細設計](README.md) · [技術選定と依存管理](platform.md) · [Console のルーティング](console-routing.md)
+[詳細設計](README.md) · [技術選定と依存管理](platform.md) · [Console のルーティング](console-routing.md) · [発行・判断履歴](console-audit.md)
 
 ## Web Standards First
 

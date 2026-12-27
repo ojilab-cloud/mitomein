@@ -9,12 +9,12 @@ import { startWorkerd } from '../support/workerd.js';
 import { consoleConfig } from './worker.js';
 import { githubUserConfig, identityTime as now } from '../support/github-identity-config.js';
 
-it('runs OP login, identity, active-admin binding, issuance and post-unbind issuance rejection offline in workerd/D1', async () => {
+it.each(['read', 'write'] as const)('runs login, binding, CLI proposal, Console approval, contents:%s issuance and unbind in workerd/D1', async level => {
   const origin = consoleConfig.consoleOrigin;
   const op = createFakeOp(consoleConfig, now, await createOpKey('binding-e2e'), [`${origin}/v1/console/callback`]);
   op.controls.metadata = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
-  const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'read' } };
-  const fake = fakeGithub({ installationId: 1, body: { repository_ids: [3], permissions: { metadata: 'read', contents: 'read' } } }, now, githubUserConfig.clientId);
+  const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read' as const, contents: level } };
+  const fake = fakeGithub({ installationId: 1, body: { repository_ids: [3], permissions: github.permissions } }, now, githubUserConfig.clientId);
   const userToken = 'ghu_offlinebinding';
   const calls: string[] = [], blocked: string[] = [];
   let owner = true;
@@ -90,13 +90,26 @@ it('runs OP login, identity, active-admin binding, issuance and post-unbind issu
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ?)").bind(now + 1000).run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
-    const capabilities = ['metadata:read', 'contents:read'].map(operation => ({ resource: 'github:repositories:2', operation: `github:${operation}` }));
+    const proposal = { provider: 'github', name: 'code-review', permissions: ['metadata:read', `contents:${level}`], baseVersion: 0 };
+    const proposed = await signer.sign(now, { url: `${origin}/v1/presets`, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(proposal) });
+    expect((await runtime.dispatchFetch(proposed.url, { method: 'POST', headers: Object.fromEntries(proposed.headers), body: await proposed.text() })).status).toBe(202);
+    const catalog = () => dispatch('/v1/console/presets', { headers: { Cookie: session } }).then(r => r.json());
+    expect(await catalog()).toMatchObject({ proposals: [proposal], permissions: expect.arrayContaining([
+      expect.objectContaining({ name: 'contents', levels: level === 'read' ? ['read'] : ['read', 'write'] }),
+    ]) });
+    expect((await dispatch('/v1/console/presets', { method: 'POST', headers: { Cookie: session, Origin: origin,
+      'Content-Type': 'application/json' }, body: JSON.stringify(proposal) })).status).toBe(201);
+    expect(await catalog()).toMatchObject({ proposals: [], presets: expect.arrayContaining([
+      expect.objectContaining({ name: 'code-review', version: 1, builtin: false, permissions: proposal.permissions }),
+    ]) });
+    const capabilities = proposal.permissions.map(operation => ({ resource: 'github:repositories:2', operation: `github:${operation}` }));
     const policyAction = (command: object) => dispatch('/v1/console/admin/actions', { method: 'POST',
       headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' },
       body: JSON.stringify({ targetHumanId: 'human', targetId: 'pv', expiresAt: now + 1000, ...command }) });
     const policy = { delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: now,
-      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) };
-    for (const operation of ['github:contents:write', 'github:members:read']) {
+      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })),
+      presetBindings: [{ provider: 'github', name: 'code-review', version: 1, resource: 'github:repositories:2', effect: 'Permit' }] };
+    for (const operation of ['github:workflows:write', 'github:members:read']) {
       const invalid = { ...policy, rules: [{ ...policy.rules[0], operation }] };
       expect((await policyAction({ id: 'X'.repeat(43), kind: 'policy_version_create', policy: invalid })).status).toBe(400);
     }

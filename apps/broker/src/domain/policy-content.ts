@@ -1,7 +1,19 @@
 import type { Capability, PolicyVersion } from './policy.js';
 import { exactKeys, isObject } from './request-content.js';
 
+export interface PresetBinding {
+  provider: 'github'; name: string; version: number; resource: string;
+  effect: PolicyVersion['rules'][number]['effect'];
+}
+export const presetName = (value: unknown): value is string => typeof value === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(value);
+function validBindings(value: unknown): value is PresetBinding[] {
+  return Array.isArray(value) && value.every(b => isObject(b) && exactKeys(b, ['provider', 'name', 'version', 'resource', 'effect'])
+    && b.provider === 'github' && presetName(b.name) && integer(b.version) && b.version > 0 && typeof b.resource === 'string'
+    && typeof b.effect === 'string' && ['Permit', 'Deny', 'RequireApproval'].includes(b.effect));
+}
+
 export interface PolicyContent {
+  presetBindings?: readonly PresetBinding[];
   delegator: string;
   principalSet: { kind: 'delegator-cli-workloads' };
   validFrom: number;
@@ -16,7 +28,13 @@ const integer = (n: unknown): n is number => typeof n === 'number' && Number.isS
  * Provider-specific admission restrictions do not reinterpret legacy stored policies.
  */
 export function parsePolicyContent(p: unknown): PolicyContent | null {
-  if (!isObject(p) || !exactKeys(p, ['delegator', 'principalSet', 'validFrom', 'maxGrantDuration', 'rules'])
+  if (!isObject(p)) return null;
+  const keys = ['delegator', 'principalSet', 'validFrom', 'maxGrantDuration', 'rules'];
+  if (Object.hasOwn(p, 'presetBindings')) {
+    if (!validBindings(p.presetBindings)) return null;
+    keys.push('presetBindings');
+  }
+  if (!exactKeys(p, keys)
     || typeof p.delegator !== 'string' || !isObject(p.principalSet)
     || !exactKeys(p.principalSet, ['kind']) || p.principalSet.kind !== 'delegator-cli-workloads'
     || !integer(p.validFrom) || !integer(p.maxGrantDuration) || p.maxGrantDuration <= 0

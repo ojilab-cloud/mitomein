@@ -57,10 +57,10 @@ function fixture(options: { rules?: readonly { resource: string; operation: stri
   return { db, handlers, count, advance: () => { now++; }, setNow: (value: number) => { now = value; } };
 }
 
-describe('GitHub organization repository read policies', () => {
+describe('GitHub organization repository policies', () => {
   const read = { metadata: 'read', contents: 'read' };
   const group = ['metadata', 'contents'].map(name => ({ resource: 'github:repositories:2', operation: `github:${name}:read`, effect: 'Permit' }));
-  const query = (organizationId: number, permissions = read) => post({ ...body, github: { ...github, organizationId, repositoryIds: [3, 57], permissions } });
+  const query = (organizationId: number, permissions: Record<string, string> = read) => post({ ...body, github: { ...github, organizationId, repositoryIds: [3, 57], permissions } });
   it('covers newly selected repositories but stores only exact rights for this request', async () => {
     const { handlers, db } = fixture({ rules: group });
     expect(await (await handlers.create(query(2), caller)).json()).toMatchObject({ decision: 'permit' });
@@ -68,6 +68,26 @@ describe('GitHub organization repository read policies', () => {
     expect(content.github.repositoryIds).toEqual([3, 57]);
     expect(content.capabilities).toHaveLength(4);
     expect(content.capabilities.every((c: typeof metadata) => ['github:repository:3', 'github:repository:57'].includes(c.resource))).toBe(true);
+  });
+  it('narrows organization-wide write rules to exact requested repositories and permissions', async () => {
+    const rules = [{ resource: 'github:repositories:2', operation: 'github:metadata:read', effect: 'Permit' },
+      { resource: 'github:repositories:2', operation: 'github:contents:write', effect: 'Permit' },
+      { resource: 'github:repositories:2', operation: 'github:issues:write', effect: 'Permit' }];
+    const { handlers, db } = fixture({ rules });
+    expect(await (await handlers.create(query(2, { ...read, contents: 'write' }), caller)).json()).toMatchObject({ decision: 'permit' });
+    const grant = JSON.parse(db.prepare('SELECT r.content FROM grants g JOIN permission_requests r ON r.id = g.request_id').get()!.content as string);
+    expect(grant.capabilities).toEqual([
+      { resource: 'github:repository:3', operation: 'github:metadata:read' },
+      { resource: 'github:repository:57', operation: 'github:metadata:read' },
+      { resource: 'github:repository:3', operation: 'github:contents:write' },
+      { resource: 'github:repository:57', operation: 'github:contents:write' },
+    ]);
+  });
+  it.each(['Permit', 'RequireApproval'])('retains mandatory approval for organization-wide workflows with %s', async effect => {
+    const rules = [...group, { resource: 'github:repositories:2', operation: 'github:workflows:write', effect }];
+    const { handlers, count } = fixture({ rules });
+    expect(await (await handlers.create(query(2, { ...read, workflows: 'write' }), caller)).json()).toMatchObject({ decision: 'require_approval' });
+    expect(count('grants')).toBe(0);
   });
   it.each([[27, read], [2, { ...read, contents: 'write' }]] as const)('does not cover organization %i with %j', async (org, permissions) => {
     const { handlers, count } = fixture({ rules: group });

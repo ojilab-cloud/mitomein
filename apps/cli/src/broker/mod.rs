@@ -329,6 +329,21 @@ impl<'k, T: Transport, C: Clock, E: Entropy> BrokerClient<'k, T, C, E> {
         }
         unreachable!()
     }
+    pub fn presets(&mut self) -> Result<crate::presets::Catalog, Error> {
+        let response = self.send(Method::Get, "/v1/presets", None)?;
+        crate::presets::Catalog::parse(wire::success(&response, 200)?)
+    }
+    /// Proposes a change for explicit Human saving in Console. Does not retry
+    /// because a lost response must not silently duplicate a proposal.
+    pub fn propose_preset(&mut self, change: &crate::presets::Change) -> Result<(), Error> {
+        let body = change.json().to_string().into_bytes();
+        let response = self.send_with_attempts(Method::Post, "/v1/presets", Some(body), 1)?;
+        let value = wire::success(&response, 202)?;
+        if value.get("pending").and_then(Value::as_bool) != Some(true) {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(())
+    }
     pub fn session(&mut self) -> Result<SessionView, Error> {
         let response = self.send(Method::Get, "/v1/session", None)?;
         let value = wire::success(&response, 200)?;

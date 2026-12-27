@@ -4,6 +4,7 @@ import type { Capability, Effect } from "./model.js";
 export interface AuthorityProvider {
   title: string;
   load(): Promise<void>;
+  resources?(): { resource: string; label: string }[];
   editor(document: Document, add: (capability: Capability, effect?: Effect) => void): HTMLElement;
   allowsPermit(capability: Capability): boolean | undefined;
 }

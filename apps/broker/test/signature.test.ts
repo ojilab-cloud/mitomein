@@ -94,6 +94,20 @@ describe("signature profile and supplied-key verification", () => {
 });
 
 describe("signed Broker session boundary", () => {
+  it('only proposes a preset and expires it without creating authority', async () => {
+    const { dependencies, db } = setup();
+    let time = now;
+    const broker = createBroker({ ...dependencies, now: () => time });
+    const url = 'https://broker.example/v1/presets';
+    const proposal = { provider: 'github', name: 'git-push', baseVersion: 0, permissions: ['metadata:read', 'contents:write'] };
+    expect((await broker.fetch(await signed({ url, method: 'POST', body: JSON.stringify(proposal) }))).status).toBe(202);
+    const get = async (nonce: string) => (await broker.fetch(await signed({ url, nonce, created: time, expires: time + 60 }))).json();
+    expect(await get('pending')).toMatchObject({ proposals: [proposal] });
+    time += 900;
+    expect(await get('expired')).toMatchObject({ proposals: [] });
+    expect(db.prepare("SELECT * FROM permission_sets WHERE name='git-push'").get()).toBeUndefined();
+    expect(db.prepare('SELECT * FROM delegation_permissions').get()).toBeUndefined();
+  });
   it("accepts the three Rust fixtures and rejects all six tamperings with isolated sessions", async () => {
     for (const fixture of fixtures.cases) {
       const { db, dependencies } = setup(fixtures.publicJwk, fixtures.keyId);

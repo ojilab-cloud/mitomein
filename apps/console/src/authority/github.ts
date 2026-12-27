@@ -20,11 +20,14 @@ export function createGithubAuthorityProvider(api: Pick<GithubApi, "installation
       const result = await api.installations();
       if (token === generation) installations = result.installations.filter(row => row.binding !== null && !row.removed && !row.suspended);
     },
+    resources() {
+      return installations.map(row => ({ resource: `github:organization:${row.accountId}`, label: `${row.accountLogin} (${row.accountId})` }));
+    },
     allowsPermit(capability) {
       if (!capability.resource.startsWith("github:") || !capability.operation.startsWith("github:")) return undefined;
       if (capability.resource.startsWith("github:repositories:")) return /^github:repositories:[1-9][0-9]*$/.test(capability.resource)
         && Number.isSafeInteger(Number(capability.resource.split(":")[2]))
-        && repositoryReads.some(permission => capability.operation === `github:${permission}:read`);
+        && repository.some(permission => preapproved.has(permission) && levels(permission).some(level => capability.operation === `github:${permission}:${level}`));
       const permission = capability.operation.split(":")[1] ?? "";
       return preapproved.has(permission);
     },
@@ -51,13 +54,13 @@ export function createGithubAuthorityProvider(api: Pick<GithubApi, "installation
       const manual = node(document, "details");
       append(manual, node(document, "summary", "権限を個別に追加（詳細）")); append(section, manual);
       const target = select(document, manual, "対象", ["repository", "organization", "repositories"]);
-      append(manual, node(document, "p", "repository = 個別リポジトリ、organization = 組織の操作、repositories = 組織の現在・将来の全リポジトリ（読み取りのみ）。"));
+      append(manual, node(document, "p", "repository = 個別リポジトリ、organization = 組織の操作、repositories = 組織の現在・将来の全リポジトリ（書き込みを含む）。"));
       const repo = field(document, manual, "Repository ID", "number");
       const permission = select(document, manual, "権限", repository);
       const level = select(document, manual, "水準", levels(permission.value));
       function updateLevel(): void {
         level.replaceChildren();
-        for (const value of target.value === "repositories" ? ["read"] : levels(permission.value)) { const option = node(document, "option", value); option.value = value; append(level, option); }
+        for (const value of levels(permission.value)) { const option = node(document, "option", value); option.value = value; append(level, option); }
         level.value = levels(permission.value)[0]!;
       }
       permission.addEventListener("change", updateLevel);
@@ -65,8 +68,8 @@ export function createGithubAuthorityProvider(api: Pick<GithubApi, "installation
         repo.disabled = target.value !== "repository";
         repo.required = !repo.disabled;
         permission.replaceChildren();
-        for (const value of target.value === "organization" ? organization : target.value === "repositories" ? repositoryReads : repository) { const option = node(document, "option", value); option.value = value; append(permission, option); }
-        permission.value = (target.value === "organization" ? organization : target.value === "repositories" ? repositoryReads : repository)[0]!;
+        for (const value of target.value === "organization" ? organization : repository) { const option = node(document, "option", value); option.value = value; append(permission, option); }
+        permission.value = (target.value === "organization" ? organization : repository)[0]!;
         updateLevel();
       });
       const status = node(document, "p"); status.setAttribute("role", "status");
@@ -74,8 +77,8 @@ export function createGithubAuthorityProvider(api: Pick<GithubApi, "installation
         const id = Number(target.value === "repository" ? repo.value : org.value);
         if (!["repository", "organization", "repositories"].includes(target.value)
           || !installations.some(row => String(row.accountId) === org.value) || !Number.isSafeInteger(id) || id <= 0
-          || !(target.value === "organization" ? organization : target.value === "repositories" ? repositoryReads : repository).includes(permission.value)
-          || !(target.value === "repositories" ? ["read"] : levels(permission.value)).includes(level.value)) {
+          || !(target.value === "organization" ? organization : repository).includes(permission.value)
+          || !levels(permission.value).includes(level.value)) {
           status.textContent = "入力を確認してください"; return;
         }
         status.textContent = "";

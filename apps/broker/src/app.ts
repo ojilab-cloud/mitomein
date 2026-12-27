@@ -90,9 +90,13 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.githubAppSlug ? { slug: dependencies.githubAppSlug } : {}),
     store: new GithubBindingStore(dependencies.database), identities: new GithubIdentityStore(dependencies.database),
     humans: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
-  const consoleAdmin = dependencies.database ? createConsoleAdminHandlers({ database: dependencies.database,
+  const consoleAdmin = dependencies.database ? createConsoleAdminHandlers({ ...dependencies, database: dependencies.database,
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/presets', auth: 'cookie', handle: request => consoleAdmin?.presets(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/presets', auth: 'cookie', handle: request => consoleAdmin?.presets(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/presets', auth: 'signed', handle: (request, caller) => consoleAdmin?.presets(request, caller) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/presets', auth: 'signed', handle: (request, caller) => consoleAdmin?.presets(request, caller) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/admin', auth: 'cookie', handle: request => consoleAdmin?.state(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/admin/actions', auth: 'cookie', handle: request => consoleAdmin?.action(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/github/installations', auth: 'cookie', handle: request => consoleBindings?.installations(request) ?? problem(503) },

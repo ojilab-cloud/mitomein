@@ -17,6 +17,8 @@ Delegation Policy は、どの Workload の申請をどの条件で許可する�
 | 適用条件（Conditions） | 申請元とセッション鍵の対応、CLI のログイン状態、Policy の有効期間 |
 | 制約（Constraints） | Grant の期限、受領者、発行を繰り返せる範囲 |
 
+[Permission Set](../mvp/permission-sets.md) は、一つの Provider の操作をまとめた集合です。名前を付けて保存した集合を Preset と呼びます。Policy は対象と効果を指定して Preset の特定の版を参照し、その操作をルールとして保持します。Preset の編集や削除は承認済みのルールを変更しません。
+
 設定の作成・編集と、その版を有効にする承認を区別します。事前承認の記録には、承認した本人、委譲権限の根拠、承認日時、対象の版と内容を残します。ログイン、Policy の承認、セッションの開始だけで Grant や Credential は発生しません。個別の Workload を事前登録する必要もありません。
 
 ### 事前承認でどこまで到達できるか

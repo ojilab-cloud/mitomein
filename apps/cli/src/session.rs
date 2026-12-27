@@ -297,10 +297,10 @@ pub fn load_stored(
     })
 }
 
-/// Uses an existing named session for Permission Set reads and proposals only.
+/// Uses an existing named session for delegation reads and proposals only.
 /// Returns CLI exit codes; rejected sessions are removed only if unchanged.
 #[allow(clippy::too_many_arguments)]
-pub fn presets_stored<T: Transport, C: Clock, E: Entropy>(
+pub fn delegation_stored<T: Transport, C: Clock, E: Entropy>(
     loaded: LoadedSession,
     store: &RuntimeStore,
     name: &SessionName,
@@ -308,7 +308,7 @@ pub fn presets_stored<T: Transport, C: Clock, E: Entropy>(
     clock: &C,
     entropy: &mut E,
     config: &RunConfig,
-    action: &crate::presets::Action,
+    action: &crate::delegation::Action,
     out: &mut impl Write,
 ) -> Result<serde_json::Value, u8> {
     if !binding(config).is_ok_and(|binding| loaded.session.binding.matches(&binding)) {
@@ -326,7 +326,8 @@ pub fn presets_stored<T: Transport, C: Clock, E: Entropy>(
         config.broker_config(),
     )
     .map_err(|_| 2)?;
-    let result = crate::presets::execute(&mut client, action);
+    let result =
+        crate::delegation::execute(&mut client, action, &loaded.session.workload_session_id);
     match result {
         Ok(value) => Ok(value),
         Err(error) => {

@@ -25,10 +25,10 @@ impl SessionName {
 pub enum Command {
     Help,
     Version,
-    Presets {
+    Delegation {
         config: PathBuf,
         session: SessionName,
-        action: crate::presets::Action,
+        action: crate::delegation::Action,
     },
     Login {
         config: PathBuf,
@@ -62,8 +62,8 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
             Command::Version
         });
     }
-    if first == "preset" || first == "permissions" {
-        return parse_presets(first == "permissions", args);
+    if first == "permission-set" || first == "policy" || first == "permissions" {
+        return parse_delegation(first.to_str().ok_or(UsageError)?, args);
     }
     let run = first == "run";
     if !run && first != "login" && first != "logout" {
@@ -127,74 +127,134 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
     })
 }
 
-fn parse_presets(
-    permissions_command: bool,
+fn parse_delegation(
+    noun: &str,
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<Command, UsageError> {
-    use crate::presets::{Action, valid_name};
+    use crate::delegation::{Action, Target, valid_id, valid_name, validate_change};
+    use serde_json::json;
     let verb = args.next().ok_or(UsageError)?;
     let verb = verb.to_str().ok_or(UsageError)?;
-    if permissions_command && verb != "list" {
-        return Err(UsageError);
-    }
-    let (mut config, mut session, mut provider) = (None, None, None);
+    let target = if noun == "policy" {
+        Target::Policy
+    } else {
+        Target::Set
+    };
+    let (mut config, mut session) = (None, None);
     let mut names = Vec::new();
     let mut permissions = Vec::new();
+    let mut options = std::collections::HashMap::new();
     while let Some(option) = args.next() {
-        if option.to_str().is_some_and(|v| !v.starts_with('-')) {
-            let name = option.to_str().ok_or(UsageError)?;
-            if !valid_name(name) {
+        let Some(flag) = option.to_str() else {
+            return Err(UsageError);
+        };
+        if !flag.starts_with('-') {
+            names.push(flag.to_owned());
+            continue;
+        }
+        if flag == "--cli" {
+            if options.insert(flag.to_owned(), "true".to_owned()).is_some() {
                 return Err(UsageError);
             }
-            names.push(name.to_owned());
             continue;
         }
         let value = args.next().ok_or(UsageError)?;
         if value.is_empty() || value.to_str().is_some_and(|v| v.starts_with('-')) {
             return Err(UsageError);
         }
-        match option.to_str() {
-            Some("--config") if config.is_none() => config = Some(PathBuf::from(value)),
-            Some("--session") if session.is_none() => {
+        match flag {
+            "--config" if config.is_none() => config = Some(PathBuf::from(value)),
+            "--session" if session.is_none() => {
                 session = Some(SessionName::parse(value.to_str().ok_or(UsageError)?)?)
             }
-            Some("--provider") if provider.is_none() && value == "github" => provider = Some(()),
-            Some("--permission") => permissions.push(value.to_str().ok_or(UsageError)?.to_owned()),
-            Some("--permissions") => permissions.extend(
-                value
+            "--permission" if noun == "permission-set" && verb == "create" => {
+                let (resource, operation) = value
                     .to_str()
                     .ok_or(UsageError)?
-                    .split(',')
-                    .map(str::to_owned),
-            ),
+                    .split_once('=')
+                    .ok_or(UsageError)?;
+                permissions
+                    .push(json!({"provider":"github","resource":resource,"operation":operation}));
+            }
+            "--description"
+            | "--permission-set"
+            | "--cli-session"
+            | "--rule"
+            | "--expires-at"
+            | "--max-grant-duration"
+                if verb == "create" =>
+            {
+                if options
+                    .insert(
+                        flag.to_owned(),
+                        value.to_str().ok_or(UsageError)?.to_owned(),
+                    )
+                    .is_some()
+                {
+                    return Err(UsageError);
+                }
+            }
             _ => return Err(UsageError),
         }
     }
-    provider.ok_or(UsageError)?;
-    let takes_permissions = !permissions_command && matches!(verb, "create" | "update");
-    if takes_permissions == permissions.is_empty() {
+    if noun == "permissions" && (verb != "list" || !names.is_empty() || !options.is_empty()) {
+        return Err(UsageError);
+    }
+    if verb != "create" && !options.is_empty() {
         return Err(UsageError);
     }
     let action = match (verb, names.as_slice()) {
-        ("list", []) if permissions_command => Action::Permissions,
-        ("list", []) => Action::List,
-        ("show", [name]) => Action::Show { name: name.clone() },
-        ("create", [name]) => Action::Create {
-            name: name.clone(),
-            permissions,
+        ("list", []) if noun == "permissions" => Action::Permissions,
+        ("list", []) => Action::List(target),
+        ("show", [id]) if valid_id(id) => Action::Show {
+            target,
+            id: id.clone(),
         },
-        ("update", [name]) => Action::Update {
-            name: name.clone(),
-            permissions,
+        ("delete", [id]) if target == Target::Set && valid_id(id) => Action::Remove {
+            target,
+            id: id.clone(),
         },
-        ("delete", [name]) => Action::Delete { name: name.clone() },
-        ("clone", [source, name]) => Action::Clone {
+        ("revoke", [id]) if target == Target::Policy && valid_id(id) => Action::Remove {
+            target,
+            id: id.clone(),
+        },
+        ("clone", [source, name]) if valid_id(source) && valid_name(name.trim()) => Action::Clone {
+            target,
             source: source.clone(),
-            name: name.clone(),
+            name: name.trim().to_owned(),
         },
+        ("create", [name]) => {
+            let description = options.remove("--description").unwrap_or_default();
+            let change = if target == Target::Set {
+                json!({"kind":"set_create","name":name.trim(),"description":description,"permissions":permissions})
+            } else {
+                let permission_set = options.remove("--permission-set").ok_or(UsageError)?;
+                let rule = options.remove("--rule").ok_or(UsageError)?;
+                let condition = match (options.remove("--cli"), options.remove("--cli-session")) {
+                    (Some(_), None) => json!({"kind":"cli"}),
+                    (None, Some(id)) => json!({"kind":"cli-session","sessionId":id}),
+                    _ => return Err(UsageError),
+                };
+                let expires = options
+                    .remove("--expires-at")
+                    .map(|v| v.parse::<u64>().map_err(|_| UsageError))
+                    .transpose()?;
+                let duration = options
+                    .remove("--max-grant-duration")
+                    .map(|v| v.parse::<u64>().map_err(|_| UsageError))
+                    .transpose()?
+                    .unwrap_or(600);
+                json!({"kind":"policy_create","name":name.trim(),"description":description,"condition":condition,"permissionSetId":permission_set,"rule":rule,"expiresAt":expires,"maxGrantDuration":duration})
+            };
+            if !options.is_empty() {
+                return Err(UsageError);
+            }
+            validate_change(&change).map_err(|_| UsageError)?;
+            Action::Create { change }
+        }
         _ => return Err(UsageError),
     };
-    Ok(Command::Presets {
+    Ok(Command::Delegation {
         config: config.ok_or(UsageError)?,
         session: session.ok_or(UsageError)?,
         action,

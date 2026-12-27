@@ -14,8 +14,11 @@ Mitomein CLI は、一回の起動で完結する `mitomein run` に加え、セ
 | `mitomein run --config <path> --request <path> --session <name> -- <program> [args...]` | 保存済みの `<name>` を使って申請、取得、子プロセスの実行、失効報告を行う | 保存記録を読み、ペアリングとログアウトを行わない |
 | `mitomein run --config <path> --request <path> -- <program> [args...]` | 従来どおりの一回完結実行。起動ごとに新しい鍵をメモリー上だけで生成して申請・実行し、終了時にログアウトする | `XDG_RUNTIME_DIR` を参照せず、保存領域を読まず書かない |
 | `mitomein logout --config <path> --session <name>` | ローカルの記録を削除し、束縛が一致すれば Broker へログアウトを送る | 記録を削除してから通信する |
+| `mitomein policy`・`permission-set`・`permissions list` と `--config <path> --session <name>` | [委譲設定の参照と提案](cli-presets.md)を行う。設定の確定は Console の本人操作に限る | 保存記録を使い、自動ログイン・ログアウトを行わない |
 
 `providerRevocation` は `"not-requested"` と `"recipient"` を受け付けます。後者では子の終了後に CLI が GitHub トークンの失効を一回要求し、その結果を Broker に受領者として報告します。接続先と失敗分類は [CLI の失効仕様](cli.md#cli-による-github-トークンの失効)に従います。この設定は保存記録の束縛に含めないため、既存の保存セッションを作り直さずに切り替えられます。記録形式と必須キー数は変わりません。
+
+Policy の CLI 条件は、本人のすべての認証済み CLI Workload セッションに適用します。CLI Session 条件はラベルや保存名でなく Workload Session ID 一つに束縛します。`policy create --cli-session self` は保存記録の実 ID を提案に使い、同じ保存名で再ログインしても新しいセッションへ引き継ぎません。Policy 自体の期限がなくてもセッションや Grant の期限は延びません。
 
 セッション名 `<name>` は既定値を持たず、`--session` で一回だけ指定します。許可する文字は `[a-z0-9][a-z0-9-]{0,31}`（1〜32 文字）に限り、空文字列や `--` で始まる値は拒否します。`login` と `logout` は `--request` と `--` 以降を受け付けません。
 
@@ -37,7 +40,7 @@ Mitomein CLI は、一回の起動で完結する `mitomein run` に加え、セ
 
 保存記録には `login` 時の `brokerOrigin` の文字列と、`trustAnchorsFile` から読み込んだ PEM バイト列全体の SHA-256 ハッシュを書き留めます。ファイルパスではなく PEM の内容そのものを比較するため、同じパスで別の CA 証明書へ差し替えられた場合も不一致を検出できます。
 
-`run --session` と `logout` は実行時の `--config` から同じ二つの値を計算し、記録と完全一致するか確認します。送信先オリジンと TLS 信頼の起点の正は常に `--config` 側であり、保存記録の値を接続先として採用することはありません。
+`run --session`、委譲設定の参照・提案、`logout` は実行時の `--config` から同じ二つの値を計算し、記録と完全一致するか確認します。送信先オリジンと TLS 信頼の起点の正は常に `--config` 側であり、保存記録の値を接続先として採用することはありません。
 
 束縛が一致しない場合、`run --session` は HTTPS 初期化や通信を行わず終了コード `2` で停止します。`logout` は利用者が指定名の記録を消したい意図を優先してローカルの記録を削除し、Broker へは送らず終了コード `4` を返します。`login` による上書き時も、束縛が一致しない旧記録の鍵を現在の設定先 Broker へ送ってログアウトしようとはせず、そのまま破棄します。なお、CA 証明書を更新した後は再 `login` が必要になります。
 
@@ -67,6 +70,7 @@ CLI は自分の時計で `now >= expiresAt` となった記録を使いませ�
 | `mitomein login` | 確立と保存に成功（旧セッションのログアウト成否を問わない） | 使用法・設定・保存領域の不備（通信前） | ペアリング失敗、または確立後の保存失敗 | — | — |
 | `mitomein run --session` | — | 使用法・設定・保存領域・束縛不一致（通信前） | 使える記録がない（不在・破損・期限切れ。掃除に失敗した場合は `2`） | 既存どおり（セッション照会失敗・拒否・取得失敗など） | 子の終了コード（シグナル時は `128 + シグナル番号`）、起動・待機失敗は `5` |
 | `mitomein logout` | ローカル削除と Broker のログアウト確認に成功 | 使用法・設定・保存領域の不備（何も消さない） | 記録が存在しない（通信なし） | ローカルは削除したが Broker でのログアウトを確認できない | — |
+| `mitomein policy`・`permission-set`・`permissions list` | 参照または提案の受け付けに成功。適用済みではない | 使用法・設定・保存領域・束縛不一致 | 使える保存セッションがない、または Broker がセッションを拒否した | 参照・提案に失敗した | — |
 
 ログイン失敗時は、名前付き `login` と一回完結の `run` で同じ固定文を使います。拒否・ロック・期限切れの 401 は `Login was denied, locked, or expired.`、待機上限は `Login was not approved within the wait limit.`、未送信・応答喪失・503 は `Broker could not be reached.`、その他は `Login failed.` と表示します。Broker が区別しない拒否理由を推測せず、内部エラーの Debug 表現は出力しません。診断文の変更によって終了コードは変わりません。
 

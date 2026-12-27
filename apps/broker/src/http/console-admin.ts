@@ -87,6 +87,7 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
     },
     async sessions(request: Request): Promise<Response> {
       try {
+        if (request.method !== 'GET' && request.method !== 'POST') return reply(problem(405));
         const mutation = request.method === 'POST', ctx = await context(request, mutation);
         if (ctx instanceof Response) return reply(ctx);
         const sessions = await store.sessions(ctx.session.humanId, ctx.now);

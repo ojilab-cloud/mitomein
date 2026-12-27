@@ -4,11 +4,17 @@
 
 ## 表示とナビゲーション
 
-[SolidJS のページ](src/Console.tsx)を[標準リンク](src/Layout.tsx)で移動します。概要は `/`、トークンは `/tokens`、承認待ちは `/requests`、判断の履歴は `/requests/history`、外部連携は `/integrations`、ポリシーは `/policies`、独立した Permission Sets は `/permission-sets` です。各 URL を直接開けます。Navigation API がないブラウザでは通常のページ移動になります。申請と CLI ログインの確認用 URL は、引き続きフラグメントで対象を指定します。
+[SolidJS のページ](src/Console.tsx)を[標準リンク](src/Layout.tsx)で移動します。概要は `/`、トークンは `/tokens`、CLI セッションは `/cli-sessions`、承認待ちは `/requests`、判断の履歴は `/requests/history`、外部連携は `/integrations`、ポリシーは `/policies`、独立した Permission Sets は `/permission-sets` です。各 URL を直接開けます。Navigation API がないブラウザでは通常のページ移動になります。申請と CLI ログインの確認用 URL は、引き続きフラグメントで対象を指定します。
 
 概要には承認待ち一覧の先頭5件と、配信済みで期限内かつ失効申請のないトークンの件数を表示します。発行結果や失効が不明なものは「要確認」として別に数えます。GitHub への照会ではなく、[Broker の記録](../broker/console-read-contract.md)に基づく表示です。
 
 ポリシーと Permission Set の一覧では、詳細を開くと権限の確認や複製ができます。作成・編集・連携の操作には右側の Drawer を使います。PC のサイドバーはボタンでラベルを折りたためます。幅 640 px 以下では初期非表示とし、同じボタンから開閉します。Escape キーで閉じたときは開閉ボタンにフォーカスを戻します。ナビの開閉と幅の変更では本文や入力を作り直しません。
+
+## CLI セッションの個別失効
+
+本人の有効な CLI セッションを表示名と有効期限で一覧表示します。「詳細」で完全な Workload Session ID を確認し、「このセッションを失効」で共通 Drawer を開きます。同じ表示名のセッションも ID で区別し、Drawer で対象と影響を確認して「失効する」を押すまで変更しません。
+
+失効後は対象セッションの新規発行・再発行・未引き渡しトークンの取得を停止します。他のセッションと、配信済みの GitHub トークンは別に扱います。この操作では配信済みトークンの失効を確認できないため、GitHub が定めた期限まで利用できる可能性を表示します。応答が失われた場合は成功とせず、変更を自動再送せずに「再取得」を提示します。[API 契約](../broker/admin-contract.md#cli-session-management)に対象と結果を定義しています。
 
 ## 独立したポリシー
 
@@ -52,6 +58,8 @@ CLI ペアリングの直リンクは、認証後に確認画面を直接開き�
 
 実ブラウザの検査は Console のビルド後に `node apps/console/test/browser-shell.mjs` で実行します。既定は Chrome で、実行ファイルは `CHROME_BIN` で指定できます。`BROWSER=firefox` または `BROWSER=webkit` で Playwright 配布の Firefox または WebKit を選べます。必要なブラウザは `pnpm exec playwright-core install firefox webkit` で取得し、任意の配置先を `PLAYWRIGHT_BROWSERS_PATH` で指定します。結果と画像は Git 管理外の `target/console-shell-browser/<engine>/` に残します。
 
-ブラウザ検査は、ビルド済みファイルと CSP をテスト用オリジンから返し、API 応答を合成します。直リンク、再読み込み、戻る・進む、Navigation API がない場合のページ移動、PC と狭い画面、動きを減らす設定での操作を検査します。合成の認証復帰、承認・拒否、外部連携、Policy・Permission Set 作成、Drawer のキーボード操作と送信値も対象です。[環境別の結果と未確認範囲](browser-verification.md)に検証記録を残します。
+`pnpm run test:console:cli-sessions` は Chrome と実 CLI、実 Broker/workerd、ローカル D1 を接続する限定検査です。workerd の静的アセット配信でビルド済み Console と `_redirects`・`_headers` を読み込み、同名の2セッションから発行できること、Drawer のキャンセルでは変更しないこと、確定後は指定したセッションだけ発行を拒否し、他方は発行を続けられること、再読込後も失効が反映されることを確認します。結果と画像は `target/console-cli-sessions/` に残します。OP・GitHub・TLS は合成で、実サービスや本番の秘密は使いません。`CHROME_BIN` で Chrome の場所を指定できます。
 
-実 Broker、Google、GitHub、実機のタッチ操作やスクリーンリーダーは対象外です。Linux 上の WebKit の成功を Safari 実機の確認として扱いません。内部転送と配信ヘッダーは別途 workerd で検査します。
+通常のブラウザ検査は、ビルド済みファイルと CSP をテスト用オリジンから返し、API 応答を合成します。直リンク、再読み込み、戻る・進む、Navigation API がない場合のページ移動、PC と狭い画面、動きを減らす設定での操作を検査します。合成の認証復帰、承認・拒否、外部連携、Policy・Permission Set 作成、Drawer のキーボード操作と送信値も対象です。[環境別の結果と未確認範囲](browser-verification.md)に検証記録を残します。
+
+実 Broker、Google、GitHub、実機のタッチ操作やスクリーンリーダーは通常のブラウザ検査の対象外です。Linux 上の WebKit の成功を Safari 実機の確認として扱いません。内部転送と配信ヘッダーは別途 workerd で検査します。

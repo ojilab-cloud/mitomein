@@ -12,7 +12,7 @@ import { seedCliDelegation } from './cli-delegation-fixture.mjs';
 
 // All credentials, OP/GitHub responses and TLS roots are synthetic. The only
 // socket listener is loopback; unknown Worker outbound requests fail closed.
-export async function createCliHttpsHarness() {
+export async function createCliHttpsHarness({ assets } = {}) {
   const build = spawnSync('cargo', ['build', '--offline', '--locked', '-p', 'mitomein'], { stdio: 'inherit' });
   assert.equal(build.status, 0, 'CLI build failed');
   const metadata = spawnSync('cargo', ['metadata', '--offline', '--locked', '--no-deps', '--format-version', '1'], { encoding: 'utf8' });
@@ -20,7 +20,7 @@ export async function createCliHttpsHarness() {
   const executable = join(JSON.parse(metadata.stdout).target_directory, 'debug/mitomein');
   const directory = mkdtempSync(join(tmpdir(), 'mitomein-cli-https-'));
   const children = new Set();
-  const vite = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom' });
+  const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
   const ca = readFileSync('fixtures/tls/ca.pem');
   const token = 'synthetic-cli-https-private-token';
   const requests = [];
@@ -82,6 +82,7 @@ export async function createCliHttpsHarness() {
     op.controls.metadata = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     runtime = await startWorkerd(new URL('../../apps/broker/test/e2e/worker.ts', import.meta.url), {
+      ...(assets ? { assets: { directory: assets, hasUserWorker: true, notFoundHandling: 'none' } } : {}),
       env: {
         DB: { type: 'd1', id: 'cli-https' },
         PUBLIC_ORIGIN: { type: 'text', value: origin },
@@ -255,14 +256,14 @@ export async function createCliHttpsHarness() {
         }
       }
       scan(directory);
-      for (const request of requests.filter(r => !r.path.startsWith('/v1/console/'))) {
+      for (const request of requests.filter(r => r.path.startsWith('/v1/') && !r.path.startsWith('/v1/console/'))) {
         assert.equal(request.headers.cookie, undefined, 'CLI sent browser cookies');
       }
       assert.deepEqual(outbound, []);
       assert.deepEqual(relayErrors, []);
     }
     return { directory, origin, db, requests, token, outputs, now, count, scope, command, executable, assertSafe, close,
-      browser, get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
+      browser, browserCookies: () => [...cookies].map(([name, value]) => ({ name, value, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' })), get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
   } catch (error) {
     await close();
     throw error;

@@ -14,12 +14,13 @@ export function SessionsPage(props: { api: SessionsApi; onLoggedOut(): void }) {
   onCleanup(() => { active = false; });
   const expired = (error: unknown) => { if (error instanceof ApiError && error.status === 401) { props.onLoggedOut(); return true; } return false; };
   async function read() {
+    if (!active) return;
     setState("loading");
     try { const rows = await props.api.read(); if (active) { setSessions(rows); setState("ready"); } }
     catch (error) { if (active && !expired(error)) setState("failed"); }
   }
   async function revoke(session: CliSession) {
-    if (busy()) return;
+    if (!active || busy()) return;
     setBusy(true); setMessage("");
     try {
       await props.api.revoke(session.id);

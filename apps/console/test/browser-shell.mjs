@@ -19,7 +19,7 @@ for (const [path, type] of [[jsPath, 'text/javascript'], [cssPath, 'text/css'], 
 }
 const csp = /Content-Security-Policy: (.+)/i.exec(await readFile(resolve(dist, '_headers'), 'utf8'))[1];
 const origin = 'https://console.test/';
-for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
+for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations', '/cli-sessions']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
 // WebKit's route interception cannot fulfill a 302; a same-origin external script models the return.
 files.set('/test-login.js', ['text/javascript', Buffer.from(`location.replace(${JSON.stringify(origin)})`)]);
 const browserType = { chromium, firefox, webkit }[engine];

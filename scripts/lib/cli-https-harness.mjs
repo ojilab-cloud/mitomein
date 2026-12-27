@@ -10,17 +10,22 @@ import { createServer } from 'vite';
 import { Response as RuntimeResponse } from 'miniflare';
 import { seedCliDelegation } from './cli-delegation-fixture.mjs';
 
-// All credentials, OP/GitHub responses and TLS roots are synthetic. The only
-// socket listener is loopback; unknown Worker outbound requests fail closed.
-export async function createCliHttpsHarness({ assets } = {}) {
+export function buildCliExecutable() {
   const build = spawnSync('cargo', ['build', '--offline', '--locked', '-p', 'mitomein'], { stdio: 'inherit' });
   assert.equal(build.status, 0, 'CLI build failed');
   const metadata = spawnSync('cargo', ['metadata', '--offline', '--locked', '--no-deps', '--format-version', '1'], { encoding: 'utf8' });
   assert.equal(metadata.status, 0);
-  const executable = join(JSON.parse(metadata.stdout).target_directory, 'debug/mitomein');
+  return join(JSON.parse(metadata.stdout).target_directory, 'debug/mitomein');
+}
+
+// All credentials, OP/GitHub responses and TLS roots are synthetic. The only
+// socket listener is loopback; unknown Worker outbound requests fail closed.
+export async function createCliHttpsHarness({ assets, githubPermissions = { metadata: 'read', contents: 'write' },
+  executable = buildCliExecutable() } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'mitomein-cli-https-'));
   const children = new Set();
-  const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+  const vite = await createServer({ configFile: false, cacheDir: join(directory, 'vite-cache'),
+    server: { middlewareMode: true, hmr: false }, appType: 'custom' });
   const ca = readFileSync('fixtures/tls/ca.pem');
   const token = 'synthetic-cli-https-private-token';
   const requests = [];
@@ -101,7 +106,7 @@ export async function createCliHttpsHarness({ assets } = {}) {
         }
         if (request.url === 'https://api.github.com/app/installations/1' && request.method === 'GET') {
           return RuntimeResponse.json({ id: 1, account: { id: 2, login: 'synthetic-org', type: 'Organization' },
-            repository_selection: 'selected', permissions: { metadata: 'read', contents: 'write' }, suspended_at: null });
+            repository_selection: 'selected', permissions: githubPermissions, suspended_at: null });
         }
         if (request.url === 'https://api.github.com/app/installations/1/access_tokens' && request.method === 'POST') {
           providerCalls++;

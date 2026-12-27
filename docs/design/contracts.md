@@ -9,10 +9,18 @@ MVP の各境界で、権限が移る前に確認することと、失敗した�
 | 境界 | 成立に必要な確認 | 確認できない場合 |
 | --- | --- | --- |
 | [CLI と Broker](workload.md) | ログインした Delegator とセッション公開鍵の対応、鍵の所持、署名対象と再送の有無 | 未確認の鍵でセッションを確立せず、署名を検証できない要求を受け付けない |
-| [Broker の認可判断](delegation-policy.md) | 申請全体の実効権限、委譲権限の上限、有効な Policy の版と条件 | 発行を止める。評価の失敗と明示的な Deny は監査で区別する |
+| [Broker の認可判断](delegation-policy.md) | 申請全体の実効権限、委譲権限の上限、有効な不変の Policy と集合、具体的な権限ごとの加算的な評価 | 発行を止める。評価の失敗と明示的な Deny は監査で区別する |
 | [Console と Broker](human.md) | Require Approval の対象となった申請と表示内容の一致、Delegator 本人の認証、判断時の委譲権限 | 変更前の画面や別人による承認で Grant を作らない |
 | [Broker と GitHub](../mvp/github.md) | 発行前と発行結果の双方で、対象と付随権限が Grant の範囲に収まること | Credential を引き渡さない。未配布のものは可能な範囲で失効させる |
 | [Broker と受領者](credentials.md) | 申請元セッション、受領者、根拠の有効性、Grant の期限と発行回数 | 取得を止める。CLI は個人の資格情報で処理を続けない |
+
+## 委譲の管理
+
+Console の GET /v1/console/delegation と署名付き CLI の GET /v1/delegation は、現在時刻、本人、集合、Policy、有効な Workload Session、提案を返します。権限候補は、それぞれの /permissions から独立して取得します。対象候補は既存の GitHub Installation API を使います。
+
+Console の POST は集合と Policy の作成、集合の廃止、Policy の取り消し、提案受理を確定して 201 を返します。署名付き CLI の POST は同じ変更の提案だけを作成し、202 を返します。提案は 15 分間で、受理は一回だけです。更新、クライアントによる ID 指定、暗黙の置き換えはありません。
+
+Console Cookie と同一オリジン・CSRF・JSON 検査、CLI の署名と nonce 検査を維持します。不正入力は 400、状態競合は 409、未ログインは 401、アクセス拒否は 403、依存の利用不可は 503 とします。エラーや応答喪失から変更を自動再送しません。[管理 API の契約](../../apps/broker/admin-contract.md)で通信形式を定義します。
 
 ## 競合と中断
 

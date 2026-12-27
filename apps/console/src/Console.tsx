@@ -3,7 +3,6 @@ import { Layout } from "./Layout.js";
 import { PolicyPage, type AuthorityApi } from "./authority/index.js";
 import { createGithubApi } from "./github/api.js";
 import { GithubPage } from "./github/view.js";
-import { createPresetApi } from "./presets/api.js";
 import { ApiError, type ConsoleApi } from "./requests/api.js";
 import { CliLoginPage, RequestList, RequestPage } from "./requests/pages.js";
 import { initialRoute, listen, paths, remember, replacePath, type Route } from "./routes.js";
@@ -35,7 +34,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi }): JS
   }
   function show(page: Route): void {
     finished = false;
-    if (page.kind === "policy") { probe++; setAvailable(true); }
+    if (page.kind === "policy" || page.kind === "permission-sets") { probe++; setAvailable(true); }
     setRoute(page);
   }
   function denied(): void {
@@ -59,7 +58,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi }): JS
       if (!active) return;
       if (!authenticated) { login(); return; }
       setSession("active");
-      if (route().kind === "policy") setAvailable(true);
+      if (route().kind === "policy" || route().kind === "permission-sets") setAvailable(true);
       else void discover();
     } catch { if (active) setSession("failed"); }
   }
@@ -72,7 +71,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi }): JS
       case "request": return <RequestPage api={props.api} id={target.id} onLoggedOut={login} onState={setList} />;
       case "cli-login": return <CliLoginPage api={props.api} id={target.id} onLoggedOut={login} onDone={() => { finished = true; }} />;
       case "integrations": return <GithubPage api={github} onLoggedOut={login} navigate={url => { remember(paths.integrations); location.assign(url); }} />;
-      case "policy": return <PolicyPage api={props.authority} githubApi={github} presetApi={createPresetApi()} onLoggedOut={login} onDenied={denied} />;
+      case "policy": case "permission-sets": return <PolicyPage api={props.authority} githubApi={github} mode={target.kind} onLoggedOut={login} onDenied={denied} />;
       default: return <RequestList api={props.api} state={target.kind} onLoggedOut={login} />;
     }
   }

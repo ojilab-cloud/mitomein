@@ -1,7 +1,7 @@
 import { createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { paths } from "./routes.js";
 
-export function Layout(props: { authenticated: boolean; view: "pending" | "resolved" | "integrations" | "policy" | "cli-login"; policyAvailable: boolean; logout: () => void; children: JSX.Element }) {
+export function Layout(props: { authenticated: boolean; view: "pending" | "resolved" | "integrations" | "policy" | "permission-sets" | "cli-login"; policyAvailable: boolean; logout: () => void; children: JSX.Element }) {
   const media = window.matchMedia?.("(max-width: 640px)");
   const [mobile, setMobile] = createSignal(media?.matches ?? false);
   const [expanded, setExpanded] = createSignal(!mobile());
@@ -19,9 +19,9 @@ export function Layout(props: { authenticated: boolean; view: "pending" | "resol
     if (!active || !props.authenticated || !mobile() || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     close(); content.focus();
   }
-  const item = (view: "pending" | "resolved" | "integrations" | "policy", name: string, icon: string) => <a
+  const item = (view: "pending" | "resolved" | "integrations" | "policy" | "permission-sets", name: string, icon: string) => <a
     href={paths[view]} aria-label={name} title={name} aria-current={props.view === view ? "page" : "false"}
-    hidden={view === "policy" && !props.policyAvailable} on:click={selected}>
+    hidden={(view === "policy" || view === "permission-sets") && !props.policyAvailable} on:click={selected}>
     <span class="nav-icon" aria-hidden="true">{icon}</span><span class="nav-label">{name}</span>
   </a>;
   return <div class="app-shell" data-expanded={String(expanded())} data-authenticated={String(props.authenticated)} on:keydown={event => {
@@ -34,7 +34,7 @@ export function Layout(props: { authenticated: boolean; view: "pending" | "resol
     </header>
     <nav id="console-navigation" aria-label="Console の表示" hidden={!props.authenticated || (mobile() && !expanded())}>
       {item("pending", "承認待ち", "○")}{item("resolved", "判断の履歴", "◷")}{item("integrations", "外部連携", "◇")}
-      <div class="authority-navigation" hidden={!props.policyAvailable}><span class="nav-label">権限</span>{item("policy", "ポリシー", "≡")}</div>
+      <div class="authority-navigation" hidden={!props.policyAvailable}><span class="nav-label">権限</span>{item("policy", "ポリシー", "≡")}{item("permission-sets", "Permission Sets", "⊞")}</div>
       <span aria-label="CLI ログイン" title="CLI ログイン" aria-current={props.view === "cli-login" ? "page" : "false"} hidden={props.view !== "cli-login"}><span class="nav-icon" aria-hidden="true">⌘</span><span class="nav-label">CLI ログイン</span></span>
       <button type="button" aria-label="ログアウト" title="ログアウト" on:click={() => { if (active && props.authenticated) props.logout(); }}><span class="nav-icon" aria-hidden="true">→</span><span class="nav-label">ログアウト</span></button>
     </nav>

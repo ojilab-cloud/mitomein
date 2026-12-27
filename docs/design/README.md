@@ -10,7 +10,7 @@
 | --- | --- |
 | [コンポーネント間の契約](contracts.md) | 境界ごとに何を確認するか。中断や競合が起きたときに何を保証するか |
 | [主体と権限委譲](delegation.md) | 誰が委譲を認め、その判断の根拠をどこまでたどるか。権限昇格をどう防ぎ、侵害時の影響範囲をどう限定するか |
-| [Delegation Policy](delegation-policy.md) | 委譲権限の上限と事前承認の関係。申請の評価、Policy の変更・失効、監査記録の役割 |
+| [Delegation Policy](delegation-policy.md) | 一つの Condition × 一つの集合 × 一つの Rule、不変な Policy の加算的評価、取り消し、#80 の履歴独立性 |
 | [Credential の管理](credentials.md) | 申請、Grant、発行済み Credential の期限がそれぞれ何を制限するか。発行や失効の結果をどう追跡するか |
 | [Broker の保存と原子操作](storage.md) | D1 の条件付き更新とトリガーで競合を制御する範囲、呼び出し元に残る検証 |
 

@@ -1,6 +1,6 @@
 import { parseLocator } from "./requests/model.js";
 
-export const paths = { pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies" } as const;
+export const paths = { pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies", "permission-sets": "/permission-sets" } as const;
 type Page = keyof typeof paths;
 export type Route = { kind: Page } | NonNullable<ReturnType<typeof parseLocator>>;
 const pages = new Map<string, Page>(Object.entries(paths).map(([page, path]) => [path, page as Page]));

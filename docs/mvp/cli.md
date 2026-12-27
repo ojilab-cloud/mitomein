@@ -4,6 +4,12 @@
 
 `apps/cli/src/main.rs` は `--help`、`--version` と、一回の起動で完結する公開コマンド `mitomein run`、および名前付きセッションを扱う `mitomein login`・`mitomein run --session <name>`・`mitomein logout` を提供します。`apps/cli/src/broker/https.rs` の `HTTPS Transport` と `command`・`config`・`session` を接続し、設定・申請・トラストアンカーを検証してから実行します。`--session` を付けない `mitomein run` は従来どおりメモリー内だけのセッションを使い、名前付きセッションの保存領域・束縛・期限・終了コードの詳細は [名前付きセッションと再利用](cli-session.md) にまとめています。
 
+## 委譲管理との境界
+
+[CLI の委譲管理](cli-presets.md)は、permissions の発見、集合と Policy の一覧・詳細・複製、作成・廃止・取り消しの提案を扱います。署名付き POST /v1/delegation は 202 で提案 ID を返すだけで、本人が Console で受理するまで委譲状態を変えません。応答喪失やエラーから変更を自動再送しません。
+
+CLI Session 条件の self は、ローカルの保存名ではなく実際の Workload Session ID へ解決します。同名でログインし直しても、以前の Policy を引き継ぎません。名前付きセッション、実行申請、資格情報の既存プロトコルは維持します。以下は実行側の契約で、管理コマンドの詳細はリンク先を参照してください。
+
 ## 公開コマンドと実行時設定
 
 `apps/cli/src/command.rs` は `mitomein --help`、`mitomein --version`、`mitomein login`、`mitomein logout`、`mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]` の引数を解析します。`--config`（`run` では `--request` も、`login`/`logout` と名前付き `run` では `--session` も）は順序を固定せず必須とし、重複、未知のオプション、`--` の欠落、空のコマンド名は使用法の誤り（`UsageError`）とします。設定・申請ファイルのパス、実行するコマンド名、子プロセスへの引数は UTF-8 へ変換せず `OsString` のまま引き渡します。
@@ -123,7 +129,7 @@ Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・�
 
 ペアリングでは、別鍵・別手続きの承認混同の拒否、拒否や確認コード 5 回誤入力によるロック、5 秒間隔の 429 と `Retry-After` 待機、試験用期限による期限切れ、確立後の再照会 409、ログインだけでは `grants` と `issuances` が増えないことを確認します。確立後は Rust が署名したセッション照会、申請作成・照会・取り消し、Grant 照会を Broker が受理することを確かめます。Permit と Console の経路で個別承認した申請は、201 の取得後に実際の子プロセスを起動します。子は合成トークンの一致を確認して marker を作り、試験用 Revoker の確認結果を受領者として報告します。Grant 照会でも `revocation.actor = recipient` と confirmed を確認します。この確認結果は合成であり、GitHub での失効確認ではありません。
 
-個別承認した Grant の別 acquisitionId は 409 となり、Console の拒否と Policy の Deny では marker が作られません。同じ署名の要求を八件並行で中継すると一件だけ受理されます。取得の 201 応答を捨てた場合は、同じ acquisitionId の再送が delivered の 409 となり、発行記録と偽 Provider の呼び出しは一件だけ増え、子は起動しません。
+個別承認した Grant の別 acquisitionId は 409 となり、Console の拒否と未委譲・上限外による Deny では marker が作られません。同じ署名の要求を八件並行で中継すると一件だけ受理されます。取得の 201 応答を捨てた場合は、同じ acquisitionId の再送が delivered の 409 となり、発行記録と偽 Provider の呼び出しは一件だけ増え、子は起動しません。
 
 署名付きログアウトの筋書きでは、Node 側の試験用署名者が driver と同じ CLI Human Session に属する別の Workload Session からログアウトします。Rust が申請を終え、Credential を取得する前に取り消しを入れると、取得は 401 となり、追加の発行と子の起動は起きません。
 

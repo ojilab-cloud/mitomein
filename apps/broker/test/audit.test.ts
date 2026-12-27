@@ -3,6 +3,7 @@ import { Miniflare } from 'miniflare';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuditStore } from '../src/store/audit.js';
 import { BrokerStore, type DecisionRecord, type StoreDatabase } from '../src/store/index.js';
+import { delegationStatements } from './support/delegation.js';
 import { applyD1Migrations, splitSql } from './support/migrations.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
@@ -48,18 +49,23 @@ async function createFixture(backend: Backend, outcome: Outcome = 'permit') {
     prepare: database.prepare.bind(database),
   };
   await db.exec(`
-    INSERT INTO humans VALUES ('delegator', 'issuer', 'subject'), ('admin-a', 'issuer', 'a'), ('admin-b', 'issuer', 'b');
+    INSERT INTO humans VALUES ('delegator', 'issuer', 'subject');
     INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES
       ('cli', 'delegator', 'cli', 100, NULL),
       ('console', 'delegator', 'console', 100, '${secrets[0]}'),
-      ('admin-console', 'admin-b', 'console', 100, NULL);
+      ('admin-console', 'delegator', 'console', 100, NULL);
     INSERT INTO workload_sessions VALUES ('workload', 'cli', 'public-key', 'thumbprint', 'ml-dsa-65', 100, NULL);
-    INSERT INTO delegation_permissions VALUES ('delegation-v3', 'delegator', 3, 'scope', 'delegation-authority', 100, NULL);
-    INSERT INTO policy_versions VALUES ('policy-v2', 'policy', 2, 'policy-content', 100, NULL),
-      ('second-v4', 'second', 4, 'other-content', 100, NULL);
-    INSERT INTO policy_approvals VALUES ('approval-a', 'policy-v2', 'admin-a', 'admin-a-authority', 1, 100, NULL),
-      ('approval-second', 'second-v4', 'admin-a', 'second-authority', 2, 100, NULL);
   `);
+  const policies = [
+    { policyId: 'first', capabilities: [{ resource: 'github:repository:1', operation: 'github:contents:read' }] },
+    { policyId: 'second', capabilities: [{ resource: 'github:repository:1', operation: 'github:metadata:read' }] },
+  ] as const;
+  for (const { policyId, capabilities } of policies) {
+    for (const { sql, values } of delegationStatements({ humanId: 'delegator', policyId, permissions: [...capabilities],
+      rule: outcome === 'require_approval' ? 'ApprovalRequest' : 'Permit', expiresAt: policyId === 'first' ? null : 100 })) {
+      await database.prepare(sql).bind(...values).all();
+    }
+  }
   const store = new BrokerStore(database);
   await store.recordRequest({ id: 'request', sessionId: 'workload', contentHash: 'hash',
     content: JSON.stringify({ submission: { token: secrets[1], cookie: secrets[2] } }),
@@ -67,13 +73,9 @@ async function createFixture(backend: Backend, outcome: Outcome = 'permit') {
   if (outcome) {
     const common = { id: 'decision', requestId: 'request', reason: 'evaluation-reason', evaluatedAt: 4 };
     const decision: DecisionRecord = outcome === 'failed'
-      ? { ...common, status: 'failed', outcome: null, delegationPermissionId: null, policies: [] }
-      : outcome === 'deny'
-        ? { ...common, status: 'evaluated', outcome, delegationPermissionId: null, policies: [] }
-        : { ...common, status: 'evaluated', outcome, delegationPermissionId: 'delegation-v3', policies: [
-          { policyVersionId: 'policy-v2', policyApprovalId: 'approval-a' },
-          { policyVersionId: 'second-v4', policyApprovalId: 'approval-second' },
-        ] };
+      ? { ...common, status: 'failed', outcome: null, policies: [] }
+      : outcome === 'deny' ? { ...common, status: 'evaluated', outcome, policies: [] }
+        : { ...common, status: 'evaluated', outcome, policies };
     expect(await store.recordDecision(decision)).toBe(true);
   }
   const reads: string[] = [];
@@ -101,11 +103,11 @@ async function issue(store: BrokerStore, id: string, time: number) {
   expect(await store.deliver(id, 'workload', time + 2)).toBe(true);
 }
 
-const revoker = { humanId: 'admin-b', humanSessionId: 'admin-console', authorityReference: 'successor-authority' };
+const revoker = { humanId: 'delegator', humanSessionId: 'admin-console', authorityReference: 'successor-authority' };
 
 describe.each<Backend>(['node:sqlite', 'local D1'])('historical audit traces (%s)', backend => {
   const fixture = (outcome: Outcome = 'permit') => createFixture(backend, outcome);
-  it('traces every Permit issuance to the same Grant, all Policy versions, approvals and delegation version', async () => {
+  it('traces each issued capability through its Grant to the specific Policy and Permission Set', async () => {
     const { store, audit, reads } = await fixture();
     expect(await store.grantPermit('request', 'hash', 5)).toBe(true);
     await issue(store, 'first', 6);
@@ -118,11 +120,12 @@ describe.each<Backend>(['node:sqlite', 'local D1'])('historical audit traces (%s
     const trace = first!.request;
     expect(trace.grant).toMatchObject({ id: 'request', requestId: 'request', decisionId: 'decision' });
     expect(trace.decision).toEqual({ id: 'decision', status: 'evaluated', outcome: 'permit', reason: 'evaluation-reason', evaluatedAt: 4 });
-    expect(trace.delegationPermission).toMatchObject({ id: 'delegation-v3', version: 3, humanId: 'delegator', authorityReference: 'delegation-authority' });
-    expect(trace.policies).toHaveLength(2);
-    expect(trace.policies[0]).toMatchObject({ version: { id: 'policy-v2', policyId: 'policy', version: 2 },
-      approval: { id: 'approval-a', humanId: 'admin-a', authorityReference: 'admin-a-authority', approvedAt: 1 } });
-    expect(trace.policies[1]?.version.version).toBe(4);
+    expect(trace.policies).toMatchObject([
+      { policyId: 'first', permissionSetId: 'set-first', humanId: 'delegator', expiresAt: null, rule: 'Permit',
+        condition: { kind: 'cli' }, capabilities: [{ resource: 'github:repository:1', operation: 'github:contents:read' }] },
+      { policyId: 'second', permissionSetId: 'set-second', expiresAt: 100,
+        capabilities: [{ resource: 'github:repository:1', operation: 'github:metadata:read' }] },
+    ]);
     expect(trace.requestApproval).toBeNull();
     expect(trace.resolutionSession).toBeNull();
     expect(trace.workload).toMatchObject({ id: 'workload', humanSessionId: 'cli' });
@@ -148,20 +151,19 @@ describe.each<Backend>(['node:sqlite', 'local D1'])('historical audit traces (%s
     expect(trace.grant?.id).toBe('request');
   });
 
-  it('preserves the approving administrator A separately from revoking administrator B for all seven target kinds', async () => {
+  it('preserves the approving and revoking sessions separately for all revocation kinds', async () => {
     const { store, audit } = await fixture('require_approval');
     await store.approve('request', 'hash', 'console', 5);
     await issue(store, 'first', 6);
-    const targets = [ ['policy', 'policy-v2'], ['policy_approval', 'approval-a'],
-      ['delegation', 'delegation-v3'], ['grant', 'request'], ['request_approval', 'request'],
+    const targets = [ ['policy', 'first'], ['grant', 'request'], ['request_approval', 'request'],
       ['workload_session', 'workload'], ['human_session', 'cli'] ] as const;
     for (const [kind, id] of targets) expect(await store.revoke(kind, id, 20, revoker)).toBe(true);
     const trace = (await audit.traceIssuance('first'))!.request;
-    expect(trace.policies[0]?.approval.humanId).toBe('admin-a');
-    expect(trace.policies[0]?.version.revokedAt).toBe(20);
-    expect(trace.policies[0]?.approval.revokedAt).toBe(20);
-    expect(trace.revocations).toHaveLength(7);
-    for (const entry of trace.revocations) expect(entry).toMatchObject({ humanId: 'admin-b',
+    expect(trace.requestApproval?.session.id).toBe('console');
+    expect(trace.policies[0]?.revokedAt).toBe(20);
+    expect(trace.policies[1]?.revokedAt).toBeNull();
+    expect(trace.revocations).toHaveLength(5);
+    for (const entry of trace.revocations) expect(entry).toMatchObject({ humanId: 'delegator',
       authorityReference: 'successor-authority', humanSessionId: 'admin-console', revokedAt: 20 });
   });
 
@@ -172,7 +174,6 @@ describe.each<Backend>(['node:sqlite', 'local D1'])('historical audit traces (%s
     expect(trace.decision?.outcome).toBe('deny');
     expect(trace.request.state).toBe('pending');
     expect(trace.resolutionSession).toBeNull();
-    expect(trace.delegationPermission).toBeNull();
     expect(trace.policies).toEqual([]);
     expect(trace.grant).toBeNull();
     expect(trace.requestApproval).toBeNull();
@@ -253,10 +254,10 @@ describe.each<Backend>(['node:sqlite', 'local D1'])('historical audit traces (%s
   it('does not fabricate attribution for legacy revocations or include unrelated revocation records', async () => {
     const { db, store, audit } = await fixture();
     await store.grantPermit('request', 'hash', 5);
-    await db.exec("UPDATE policy_versions SET revoked_at = 10 WHERE id = 'policy-v2'");
+    await db.exec("UPDATE delegation_policies SET revoked_at = 10 WHERE id = 'first'");
     expect(await store.revoke('human_session', 'admin-console', 11, revoker)).toBe(true);
     const trace = (await audit.traceRequest('request'))!;
-    expect(trace.policies[0]?.version.revokedAt).toBe(10);
+    expect(trace.policies[0]?.revokedAt).toBe(10);
     expect(trace.revocations).toEqual([]);
   });
 

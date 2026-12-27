@@ -19,14 +19,16 @@ Usage: mitomein --help | --version
        mitomein login --config <path> --session <name>
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
        mitomein logout --config <path> --session <name>
-       mitomein preset list --provider github --config <path> --session <name>
-       mitomein preset show <name> --provider github --config <path> --session <name>
-       mitomein preset create|update <name> --permission <permission:level>... --provider github --config <path> --session <name>
-       mitomein preset delete <name> --provider github --config <path> --session <name>
-       mitomein preset clone <source> <name> --provider github --config <path> --session <name>
-       mitomein permissions list --provider github --config <path> --session <name>
+       mitomein permission-set list|show <id>|delete <id>|clone <id> <new-name> --config <path> --session <name>
+       mitomein permission-set create <name> --permission <resource=operation>... [--description <text>] --config <path> --session <name>
+       mitomein policy list|show <id>|revoke <id>|clone <id> <new-name> --config <path> --session <name>
+       mitomein policy create <name> --permission-set <id> (--cli | --cli-session <id|self>) --rule <Permit|ApprovalRequest> [--expires-at <unix-seconds>] [--max-grant-duration <1..3600>] [--description <text>] --config <path> --session <name>
+       mitomein permissions list --config <path> --session <name>
 
-Preset writes only propose changes; explicitly save them in Console within 15 minutes.
+Resource and operation use provider-specific strings, such as github:repository:42=github:contents:read.
+Policy and Permission Set writes only propose changes; explicitly accept them in Console within 15 minutes.
+No update or replacement exists. Clone creates a new immutable object. Policies default to no expiry and a 600-second maximum Grant.
+--cli matches this owner's CLI sessions; --cli-session self binds to this exact workload session, not its local name.
 
 Without --session, run pairs a memory-only session and attempts logout.
 Named sessions use only $XDG_RUNTIME_DIR/mitomein and require explicit names.
@@ -85,7 +87,7 @@ fn main() -> ExitCode {
         Command::Run { config, .. }
         | Command::Login { config, .. }
         | Command::Logout { config, .. }
-        | Command::Presets { config, .. } => config,
+        | Command::Delegation { config, .. } => config,
     };
     // Generic diagnostics never include paths, TLS diagnostics, or input contents.
     // Request validation precedes trust-anchor validation, as in one-shot run.
@@ -139,7 +141,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     match command {
-        Command::Presets {
+        Command::Delegation {
             session: name,
             action,
             ..
@@ -154,7 +156,7 @@ fn main() -> ExitCode {
             let Ok(mut transport) = transport(&config) else {
                 return ExitCode::from(2);
             };
-            match session::presets_stored(
+            match session::delegation_stored(
                 loaded,
                 &store,
                 &name,
@@ -172,7 +174,7 @@ fn main() -> ExitCode {
                     );
                     if value.get("pending").and_then(serde_json::Value::as_bool) == Some(true) {
                         eprintln!(
-                            "Awaiting Human in Console. Explicitly save the proposal within 15 minutes; no Permission Set or policy was changed."
+                            "Awaiting Human in Console. Explicitly accept the proposal within 15 minutes; no Permission Set or policy was changed."
                         );
                     }
                     ExitCode::SUCCESS

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { delegationStatements } from '../support/delegation.js';
 import { Response as RuntimeResponse } from 'miniflare';
 import { parseList, parseRequest } from '../../../console/src/requests/model.js';
 import { applyD1Migrations } from '../support/migrations.js';
@@ -75,22 +76,21 @@ it('runs login, signed requests, Console decisions and rejection races offline i
     expect(await count('grants')).toBe(0);
     expect(await count('permission_requests')).toBe(0);
 
-    // H1/H3/H6 are not implemented by this scenario; trusted state is inserted explicitly.
+    // Management is verified separately; explicit Human-approved delegation is seeded here.
     const signer = await createSigner();
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ?)")
       .bind(now + 1000).run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
       .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
     const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
-    for (const human of ['human']) {
-      await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
-        .bind('dp-' + human, human, JSON.stringify({ capabilities }), 'shared-admin-authority', now + 1000).run();
+    for (const input of [
+      { policyId: 'development', permissions: capabilities.slice(0, 2), rule: 'Permit' as const },
+      { policyId: 'workflow', permissions: capabilities.slice(2), rule: 'ApprovalRequest' as const },
+    ]) {
+      for (const { sql, values } of delegationStatements({ ...input, expiresAt: now + 1000, maxGrantDuration: 300 })) {
+        await db.prepare(sql).bind(...values).run();
+      }
     }
-    await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
-      .bind(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
-        maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }), now + 1000).run();
-    await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', ?, ?, NULL)")
-      .bind(now - 1, now + 1000).run();
     const signedRequest = async (path: string, body?: unknown, nonce: string = crypto.randomUUID()) => signer.sign(now, {
       url: origin + path, method: body === undefined ? 'GET' : 'POST', nonce,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

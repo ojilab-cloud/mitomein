@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { seedDelegation } from './support/delegation.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
@@ -35,13 +36,7 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     VALUES ('human', 7, 7, 'old-user', 80);`);
   const capability = { resource: 'github:repository:3', operation: 'github:contents:write' };
   const metadata = { resource: 'github:repository:3', operation: 'github:metadata:read' };
-  db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
-    .run('dp', 'human', JSON.stringify({ capabilities: [metadata, capability] }), 'admin');
-  db.prepare('INSERT INTO policy_versions VALUES (?, ?, 1, ?, 1000, NULL)').run('pv', 'policy', JSON.stringify({
-    delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0, maxGrantDuration: 100,
-    rules: [metadata, capability].map(c => ({ ...c, effect: options.approval ? 'RequireApproval' : 'Permit' })),
-  }));
-  db.exec("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', 0, 1000, NULL)");
+  seedDelegation(db, { permissions: [metadata, capability], rule: options.approval ? 'ApprovalRequest' : 'Permit' });
   let clock = now;
   const adapter = sqliteAdapter(db, { beforeAll(sql) {
     if (options.storageOutage && sql.startsWith('UPDATE issuances SET state')) throw new Error('synthetic storage outage');
@@ -58,7 +53,7 @@ async function fixture(options: { mode?: Mode; missing?: boolean; invalid?: bool
     if (init?.method !== 'DELETE') await options.beforeIssue?.();
     const response = await fake.fetch(input, init);
     if (init?.method === 'DELETE') return options.revocation ? new Response(null, { status: options.revocation }) : response;
-    if (options.revoke) await store.revoke('delegation', 'dp', now,
+    if (options.revoke) await store.revoke('policy', 'policy', now,
       { humanId: 'human', authorityReference: 'admin', humanSessionId: 'console' });
     const mode = options.mode ?? 'normal';
     if (mode === 'exception' || mode === 'timeout') throw new Error(`${mode}: ${fake.token}`);

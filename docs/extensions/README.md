@@ -9,10 +9,14 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | 文書 | 確認できること |
 | --- | --- |
 | [GitHub Actions のジョブからの権限申請](github-actions.md) | ジョブの身元をどう確認し、Workflow の編集とは独立して実行時の権限を委譲するか |
-| [Delegation Policy の拡張](delegation-policy.md) | 実行基盤の属性から委譲先をどう選ぶか。複数の申請を通じた影響をどう評価し、再委譲をどこまで認めるか |
+| [Delegation Policy の拡張](delegation-policy.md) | #60 の Delegation Assertion、外部属性の条件、複数申請の影響、再委譲の範囲 |
 | [実行基盤と Workload Identity の連携](workload-identity.md) | 事前登録鍵、HSM、WIF、WIMSE を使って身元と鍵の所持をどう確認するか |
 | [Workload Authorization Grant（WAG）](wag.md) | Workload ごとの事前登録を省き、外部の OAuth 認可サーバーとどう連携するか |
 | [Proxy と Phantom Token](proxy.md) | 隔離環境に外部サービスの認証情報を渡さずに権限を行使する仕組みと、導入時の判断事項 |
+
+## 委譲を証明する Assertion
+
+#60 の [Delegation Assertion](delegation-policy.md#委譲の証明delegation-assertion) は、Human から Workload への委譲関係を別の検証者へ伝える将来の構想です。MVP では発行も検証も実装しません。Broker 向けのセッション認証情報や GitHub 固有トークンは、それぞれの用途に固有であり、汎用の委譲証明とは区別します。
 
 ## CLI のログインに依存しない事前承認
 
@@ -30,9 +34,9 @@ Software Factory が次々と起動する Workload には、開発者の CLI セ
 
 ## 誰がどの条件で判断できるか
 
-グループに基づく承認権限、個別申請の代理承認、複数人の承認、高権限の申請に対する再認証を検討します。外部グループを使う場合、属性の出所、更新の遅延、所属変更が保留中の申請や既存 Grant に及ぼす影響を定めます。
+外部グループを使った審査、個別申請の代理判断、複数人の審査、高権限の申請に対する再認証は、本人の意思決定を補助する将来の候補です。外部グループを使う場合、属性の出所、更新の遅延、所属変更が保留中の申請や既存 Grant に及ぼす影響を定めます。
 
-MVP と同様に、Policy の特定の版を事前承認できる人と、一件の申請を個別承認できる人の範囲を別々に定めます。
+1 インスタンスにつき Human は引き続き本人 1 人です。代理や外部の審査を導入する場合も、本人の Policy 作成・確定と具体的な申請への個別承認を区別し、新しい権限を誰に認めるかは Human が決めます。Policy に版や独立した Policy Approval オブジェクトを追加することは前提にしません。
 
 ## Workload のどの性質を証明できるか
 

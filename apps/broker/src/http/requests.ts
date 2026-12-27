@@ -98,23 +98,22 @@ export function createRequestHandlers(deps: RequestDependencies) {
           const snapshot = await snapshots.read(caller.workloadSessionId, caller.humanId, caller.humanSessionId, now);
           let result: EvaluationResult;
           if (resolution.status === 'unavailable') result = { status: 'failed', stage: 'effectiveCapabilities', reason: 'unresolved-target' };
-          else if (prepared.status === 'rejected') result = { status: 'evaluated', decision: 'Deny', reason: 'no-whole-request-policy', policies: [] };
+          else if (prepared.status === 'rejected') result = { status: 'evaluated', decision: 'Deny', reason: 'authority-out-of-scope', policies: [] };
           else result = evaluatePolicy({ session: snapshot.session, ...resolveRepositoryRules(snapshot, resolution.value),
             now, mandatoryApproval: prepared.mandatoryApproval,
             request: { status: 'verified', value: { id, delegator: content.delegator, workload: content.workload,
               session: caller.workloadSessionId, recipient: content.recipient, expiresAt: content.approvalExpiresAt,
               grantExpiresAt: content.grantExpiresAt, effectiveCapabilities: { status: 'verified', value: prepared.capabilities } } } });
-          const base = { id: 'decision:' + id, requestId: id, evaluatedAt: now,
-            delegationPermissionId: snapshot.authority.status === 'verified' ? snapshot.authority.value?.id ?? null : null };
+          const base = { id: 'decision:' + id, requestId: id, evaluatedAt: now };
           let decision: DecisionRecord;
           if (result.status === 'failed') decision = { ...base, status: 'failed', outcome: null, reason: result.stage, policies: [] };
           else {
-            const policies = result.policies.map(p => ({ policyVersionId: p.id, policyApprovalId: p.approvalId }));
+            const { policies } = result;
             const reason = prepared.status === 'rejected' && resolution.status === 'verified' ? prepared.reason : result.reason;
             if (result.decision === 'Deny') decision = { ...base, status: 'evaluated', outcome: 'deny', reason, policies };
             else {
-              if (!base.delegationPermissionId || !policies[0]) return problem(503);
-              decision = { ...base, delegationPermissionId: base.delegationPermissionId, status: 'evaluated',
+              if (!policies[0]) return problem(503);
+              decision = { ...base, status: 'evaluated',
                 outcome: result.decision === 'Permit' ? 'permit' : 'require_approval', reason,
                 policies: [policies[0], ...policies.slice(1)] };
             }

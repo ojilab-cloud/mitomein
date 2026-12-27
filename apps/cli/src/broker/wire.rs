@@ -237,8 +237,6 @@ pub(super) fn request(v: &Value) -> Result<RequestView, Error> {
             "request-expired" => RequestReason::RequestExpired,
             "authority-absent" => RequestReason::AuthorityAbsent,
             "authority-out-of-scope" => RequestReason::AuthorityOutOfScope,
-            "explicit-deny" => RequestReason::ExplicitDeny,
-            "no-whole-request-policy" => RequestReason::NoWholeRequestPolicy,
             "basis-changed" => RequestReason::BasisChanged,
             "unresolved-target" => RequestReason::UnresolvedTarget,
             "invalid-target" => RequestReason::InvalidTarget,

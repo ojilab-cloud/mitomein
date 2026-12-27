@@ -1,333 +1,44 @@
 // @vitest-environment jsdom
-import { render } from "solid-js/web";
-import type { JSX } from "solid-js";
-import { PolicyPage } from "../src/authority/index.js";
 import { afterEach, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { PolicyPage } from "../src/authority/index.js";
+import type { AuthorityApi } from "../src/authority/api.js";
+import type { AuthorityState, Policy, DiscoveredPermission } from "../src/authority/model.js";
 import { createGithubApi } from "../src/github/api.js";
 import { ApiError } from "../src/requests/api.js";
-import { createAuthorityApi, createAuthorityId, type AuthorityApi } from "../src/authority/api.js";
-import { createGithubAuthorityProvider } from "../src/authority/github.js";
-import { localDate } from "../src/authority/forms.js";
-import { classifyPermission, isSupportedPermissionLevel } from "../../broker/src/github/scope.js";
-import { approved, parseAuthorityState, ruleDiff, type AuthorityState, type Mutation } from "../src/authority/model.js";
-
+const setId = "S".repeat(43); const policyId = "P".repeat(43); const sessionId = "A".repeat(43); const otherSession = "B".repeat(43);
+const permission = { provider: "github" as const, resource: "github:repository:42", operation: "github:contents:read" };
+const discovery: DiscoveredPermission[] = [{ name: "contents", level: "write", resource: "repository", levels: ["read", "write"], mandatory: false }, { name: "workflows", level: "write", resource: "repository", levels: ["write"], mandatory: true }];
+function fixture(): AuthorityState { return { now: 1700000000, humanId: "human", sets: [{ id: setId, name: "Read code", description: "<img src=x>", permissions: [permission], createdAt: 100, retiredAt: null }], policies: [], sessions: [{ id: sessionId, label: "same host", expiresAt: 1900000000 }, { id: otherSession, label: "same host", expiresAt: 1950000000 }], proposals: [] }; }
+function policy(): Policy { return { id: policyId, name: "Daily", description: "", condition: { kind: "cli" }, permissionSetId: setId, rule: "Permit", expiresAt: null, maxGrantDuration: 600, createdAt: 100, revokedAt: null }; }
 const cleanups: (() => void)[] = [];
-afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); document.body.replaceChildren(); });
-class DomNode {
-  constructor(readonly element: HTMLElement) {}
-  get ownerDocument(): Document { return document; }
-  get textContent(): string { return this.element.tagName === "LABEL" ? this.element.firstChild?.textContent ?? "" : this.element.textContent ?? ""; }
-  get tagName(): string { return this.element.tagName.toLowerCase(); }
-  get children(): DomNode[] { return [...this.element.children].map(row => new DomNode(row as HTMLElement)); }
-  get value(): string { return (this.element as HTMLInputElement).value; }
-  set value(value: string) { (this.element as HTMLInputElement).value = value; }
-  get disabled(): boolean { return (this.element as HTMLInputElement).disabled; }
-  fire(name = "click"): void { this.element.dispatchEvent(new Event(name, { bubbles: true, cancelable: true })); }
-  get text(): string { return this.element.textContent ?? ""; }
-  all(tag?: string): DomNode[] { return [...this.element.querySelectorAll(tag ?? "*")].map(row => new DomNode(row as HTMLElement)); }
-  button(title: string): DomNode { const result = this.all("button").find(row => row.textContent === title); if (!result) throw new Error(`Missing button: ${title}`); return result; }
-  input(title: string, index = 0): DomNode { const row = this.all("label").filter(row => row.textContent === title)[index]?.element.querySelector("input,select"); if (!row) throw new Error(`Missing field: ${title}`); return new DomNode(row as HTMLElement); }
-  mount(child: () => JSX.Element): void { cleanups.push(render(child, this.element)); }
+afterEach(() => { cleanups.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); vi.restoreAllMocks(); });
+async function settle() { for (let i = 0; i < 40; i++) await Promise.resolve(); }
+function button(root: ParentNode, title: string): HTMLButtonElement { const found = [...root.querySelectorAll("button")].find(row => row.textContent === title); if (!found) throw Error(`Missing ${title}`); return found; }
+function field(root: ParentNode, label: string): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement { const found = [...root.querySelectorAll("label")].find(row => row.firstChild?.textContent === label)?.querySelector("input,select,textarea"); if (!found) throw Error(`Missing ${label}`); return found as HTMLInputElement; }
+function input(root: ParentNode, label: string, value: string, event = "input") { const element = field(root, label); element.value = value; element.dispatchEvent(new Event(event, { bubbles: true })); }
+function submit(root: ParentNode) { root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }
+async function screen(options: { state?: AuthorityState; mode?: "policy" | "permission-sets"; failDiscovery?: boolean; failInstallations?: boolean; failRead?: number; mutate?: AuthorityApi["mutate"] } = {}) {
+  const state = options.state ?? fixture(); const root = document.createElement("main"); document.body.append(root);
+  const api: AuthorityApi = { read: options.failRead ? vi.fn().mockRejectedValue(new ApiError(options.failRead)) : vi.fn().mockImplementation(async () => structuredClone(state)), permissions: options.failDiscovery ? vi.fn().mockRejectedValue(new ApiError(503)) : vi.fn().mockResolvedValue(discovery), mutate: options.mutate ?? vi.fn().mockResolvedValue(undefined) };
+  const loggedOut = vi.fn(); const denied = vi.fn();
+  cleanups.push(render(() => <PolicyPage api={api} githubApi={{ ...createGithubApi(), installations: options.failInstallations ? vi.fn().mockRejectedValue(new ApiError(503)) : vi.fn().mockResolvedValue({ installUrl: null, installations: [{ installationId: 5, accountId: 7, accountLogin: "org", binding: { id: "bound", boundAt: 100 }, suspended: false, removed: false }] }) }} mode={options.mode ?? "policy"} onLoggedOut={loggedOut} onDenied={denied}/>, root));
+  await settle(); return { root, api, state, loggedOut, denied };
 }
-function dom(): DomNode { const root = document.createElement("main"); document.body.append(root); return new DomNode(root); }
-function mountAuthority(root: HTMLElement, api: AuthorityApi, options: { providers?: ReturnType<typeof provider>[]; createId?: () => string; onLoggedOut?: () => void; onAccessChange?: (allowed: boolean) => void } = {}) {
-  const element = root instanceof DomNode ? root.element : root;
-  const dispose = render(() => <PolicyPage api={api} githubApi={githubApi()} presetApi={{ read: async () => ({ provider: "github", permissions: [], presets: [], proposals: [] }), save: async () => {} }} onLoggedOut={options.onLoggedOut ?? (() => {})} onDenied={() => options.onAccessChange?.(false)} />, element);
-  cleanups.push(dispose);
-  return { async start() { await settle(); return element.textContent?.includes("ポリシー") ?? false; }, stop() { dispose(); } };
-}
-const capability = { resource: "github:repository:42", operation: "github:contents:read" };
-const mandatory = { resource: "github:repository:42", operation: "github:workflows:write" };
-const policy = (rules = [{ ...capability, effect: "Permit" }, { ...mandatory, effect: "Deny" }]) => JSON.stringify({ delegator: "human", principalSet: { kind: "delegator-cli-workloads" }, validFrom: 100, maxGrantDuration: 600, rules });
-function fixture(): AuthorityState {
-  return {
-    now: 1700000000, administratorId: "opaque-compatibility", humans: [{ id: "human", issuer: "https://op.test", subject: "<img src=x onerror=alert(1)>" }],
-    administrators: [], delegations: [],
-    policies: [{ id: "approved", policyId: "human:human", version: 1, content: policy(), expiresAt: 1900000000, revokedAt: null },
-      { id: "draft", policyId: "human:human", version: 2, content: policy([{ ...capability, effect: "Deny" }, { ...mandatory, effect: "Deny" }]), expiresAt: 1950000000, revokedAt: null }],
-    approvals: [{ id: "approval", policyVersionId: "approved", humanId: "human", authorityReference: "instance-owner", approvedAt: 100, expiresAt: 1900000000, revokedAt: null }], actions: [],
-  };
-}
-function api(state = fixture()): AuthorityApi { return { read: vi.fn().mockImplementation(async () => structuredClone(state)), mutate: vi.fn().mockResolvedValue(undefined) }; }
-const githubApi = () => ({ ...createGithubApi(), installations: vi.fn().mockResolvedValue({ installUrl: null, installations: [{ installationId: 5, accountId: 7, accountLogin: "org", suspended: false, removed: false, binding: { id: "bound", boundAt: 1 } }] }) });
-const provider = () => createGithubAuthorityProvider(githubApi());
-async function settle(): Promise<void> { for (let i = 0; i < 40; i++) await Promise.resolve(); }
-async function screen(client = api()) {
-  const root = dom(); let sequence = 0;
-  const app = mountAuthority(root as unknown as HTMLElement, client, { providers: [provider()], createId: () => `${++sequence}`.padStart(43, "a") });
-  await app.start(); return { root, screen: app, client };
-}
-function draft(root: DomNode): void {
-  root.button("ポリシーを作成").fire();
-  root.input("ポリシー期限").value = localDate(2000000000);
-  root.input("最長 Grant 期間（秒）").value = "900";
-}
-
-it("opens only the owner's policy without delegation or administrator records", async () => {
-  const { root, client } = await screen();
-  expect(root.all("h1")[0]?.textContent).toBe("ポリシー");
-  expect(root.text).not.toContain("管理者"); expect(root.text).not.toContain("委譲を");
-  expect(root.all("button").some(row => row.textContent === fixture().humans[0].subject)).toBe(false);
-  draft(root); root.input("Repository ID").value = "99"; root.button("権限を追加").fire();
-  root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_version_create", targetHumanId: "human", policy: expect.objectContaining({ delegator: "human" }) }));
-});
-
-it("creates a first policy with no delegation, administrator or existing policy", async () => {
-  const state = fixture(); state.policies = []; state.approvals = [];
-  const { root, client } = await screen(api(state)); draft(root);
-  root.input("Repository ID").value = "42"; root.input("権限").value = "contents"; root.input("権限").fire("change"); root.button("権限を追加").fire();
-  root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_version_create", policy: expect.objectContaining({ delegator: "human", rules: [{ resource: "github:repository:42", operation: "github:contents:read", effect: "Deny" }] }) }));
-});
-
-it("preserves absent creators and displays identity and policy details only as text", async () => {
-  const { root } = await screen();
-  expect(root.text).toContain("記録なし"); expect(root.text).toContain("<img src=x onerror=alert(1)>");
-  expect(root.all("img")).toHaveLength(0); expect(root.text).toContain("未承認 1");
-  expect(root.text).toContain("Permit → Deny"); expect(root.text).toContain("UTC");
-});
-
-it.each([404, 503])("keeps an accessible policy editable when optional presets are unavailable (%i)", async status => {
-  const root = dom(); const client = githubApi(); const onDenied = vi.fn();
-  cleanups.push(render(() => <PolicyPage api={api()} githubApi={client} presetApi={{ read: vi.fn().mockRejectedValue(new ApiError(status)), save: vi.fn() }} onLoggedOut={vi.fn()} onDenied={onDenied} />, root.element));
-  await settle();
-  expect(onDenied).not.toHaveBeenCalled();
-  expect(root.text).toContain("Permission Set を取得できません");
-  expect(client.installations).toHaveBeenCalledOnce();
-  expect(root.element.querySelector("fieldset")?.disabled).toBe(false);
-});
-
-it.each([401, 403, 404])("clears policy and does not load integrations when access is denied %i", async status => {
-  const root = dom(); const client = githubApi(); const onLoggedOut = vi.fn(); const onDenied = vi.fn(); const readPresets = vi.fn();
-  cleanups.push(render(() => <PolicyPage api={{ read: vi.fn().mockRejectedValue(new ApiError(status)), mutate: vi.fn() }} githubApi={client} presetApi={{ read: readPresets, save: vi.fn() }} onLoggedOut={onLoggedOut} onDenied={onDenied}/>, root.element));
-  await settle(); expect(root.text).not.toContain("human"); expect(client.installations).not.toHaveBeenCalled(); expect(readPresets).not.toHaveBeenCalled();
-  expect(onDenied).toHaveBeenCalledTimes(status === 401 ? 0 : 1); expect(onLoggedOut).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
-});
-
-it("adds organization-wide current and future repository reads only to the draft, retaining existing rules", async () => {
-  const { root, client } = await screen(); draft(root);
-  root.button("組織の全リポジトリの読み取りを追加").fire();
-  expect(client.mutate).not.toHaveBeenCalled();
-  expect(root.text).toContain("今後作成・移管されるリポジトリ");
-  root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_version_create", policy: expect.objectContaining({ rules: [
-    { ...capability, effect: "Deny" }, { ...mandatory, effect: "Deny" },
-    { resource: "github:repositories:7", operation: "github:metadata:read", effect: "Permit" },
-    { resource: "github:repositories:7", operation: "github:contents:read", effect: "Permit" },
-  ] }) }));
-});
-
-it("does not silently replace an existing effect with the read preset and allows deleting added rules", async () => {
-  const state = fixture(); state.policies = [{ ...state.policies[1]!, content: policy([{ resource: "github:repositories:7", operation: "github:contents:read", effect: "Deny" }]) }];
-  const { root, client } = await screen(api(state)); draft(root);
-  root.button("組織の全リポジトリの読み取りを追加").fire();
-  root.all("button").filter(row => row.textContent === "削除")[1]!.fire();
-  root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ policy: expect.objectContaining({ rules: [
-    { resource: "github:repositories:7", operation: "github:contents:read", effect: "Deny" },
-  ] }) }));
-});
-
-it("guards empty policies and supplies editable new-policy defaults without automatic persistence", async () => {
-  const state = fixture(); state.policies = []; state.approvals = [];
-  const { root, client } = await screen(api(state)); root.button("ポリシーを作成").fire();
-  expect(root.input("最長 Grant 期間（秒）").value).toBe("300");
-  expect(root.input("ポリシー期限").value).toBe(localDate(state.now + 30 * 86400));
-  root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).not.toHaveBeenCalled(); expect(root.text).toContain("ルールを1件以上追加してください");
-});
-
-it("preserves the latest v2 rules, effects and dates when editing", async () => {
-  const { root, client } = await screen(); root.button("ポリシーを作成").fire();
-  expect(root.input("適用開始").value).toBe(localDate(100));
-  expect(Date.parse(root.input("ポリシー期限").value)).toBe(1950000000 * 1000);
-  root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expiresAt: 1950000000, policy: JSON.parse(fixture().policies[1]!.content) }));
-});
-
-it("offers repository writes for organization-wide repositories and rejects unsafe organization IDs", async () => {
-  const p = provider(); await p.load(); const root = dom(); const add = vi.fn();
-  root.mount(() => p.editor(root.ownerDocument, add));
-  root.input("対象").value = "repositories"; root.input("対象").fire("change");
-  expect(root.input("Repository ID").disabled).toBe(true);
-  expect(root.input("権限").children.map(row => row.value)).toContain("workflows");
-  root.input("権限").value = "contents"; root.input("権限").fire("change");
-  root.input("水準").value = "write"; root.button("権限を追加").fire();
-  expect(add).toHaveBeenCalledExactlyOnceWith({ resource: "github:repositories:7", operation: "github:contents:write" });
-  for (const resource of ["github:repositories:0", "github:repositories:-1", "github:repositories:9007199254740992"]) expect(p.allowsPermit({ resource, operation: "github:contents:read" })).toBe(false);
-  expect(p.allowsPermit({ resource: "github:repositories:7", operation: "github:contents:write" })).toBe(true);
-  expect(p.allowsPermit({ resource: "github:repositories:7", operation: "github:workflows:write" })).toBe(false);
-  root.input("組織").value = "9007199254740992"; root.button("組織の全リポジトリの読み取りを追加").fire(); expect(add).toHaveBeenCalledTimes(1);
-});
-
-it("explains that old empty policies delegate no permissions", async () => {
-  const state = fixture(); state.policies[0]!.content = policy([]);
-  const { root } = await screen(api(state));
-  expect(root.text).toContain("ルールが空のため、権限を委譲しません");
-});
-
-it("creates distinct operation IDs in the required format", () => {
-  const values = Array.from({ length: 10 }, createAuthorityId); expect(new Set(values).size).toBe(10);
-  for (const value of values) expect(value).toMatch(/^[A-Za-z0-9_-]{43}$/);
-});
-
-it("edits policy effects without enabling Permit for mandatory individual approval", async () => {
-  const { root, client } = await screen(); draft(root);
-  const effect = root.input("効果"); expect(effect.children.map(child => child.value)).toContain("Permit");
-  const mandatoryEffect = root.input("効果", 1); expect(mandatoryEffect.children.map(child => child.value)).not.toContain("Permit");
-  effect.value = "RequireApproval"; effect.fire("change"); mandatoryEffect.value = "Permit"; mandatoryEffect.fire("change");
-  root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_version_create", expiresAt: 2000000000, policy: expect.objectContaining({ delegator: "human", maxGrantDuration: 900,
-    principalSet: { kind: "delegator-cli-workloads" }, rules: [{ ...capability, effect: "RequireApproval" }, { ...mandatory, effect: "Deny" }] }) }));
-});
-
-it("validates required policy deadlines before sending", async () => {
-  const { root, client } = await screen(); root.button("ポリシーを作成").fire(); root.input("ポリシー期限").value = ""; root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).not.toHaveBeenCalled(); expect(root.text).toContain("入力を確認してください");
-});
-
-it("approves the displayed draft with its deadline and current approved version", async () => {
-  const { root, client } = await screen(); root.button("ポリシー v2 を承認").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_approve", targetId: "draft", targetHumanId: "human", expiresAt: 1950000000, replacesId: "approved" }));
-});
-
-it("revokes the explicitly chosen policy version", async () => {
-  const { root, client } = await screen(); root.button("ポリシー v1 を取消").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_revoke", targetId: "approved", targetHumanId: "human" }));
-});
-
-it("preserves the exact operation on communication failure and retries only explicitly", async () => {
-  const client = api(); vi.mocked(client.mutate).mockRejectedValueOnce(new Error("private network error"));
-  const { root } = await screen(client); draft(root); const old = root.button("下書き保存"); old.fire(); old.fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledTimes(1); expect(root.text).toContain("送信結果不明"); expect(root.text).not.toContain("private");
-  const first = structuredClone(vi.mocked(client.mutate).mock.calls[0]![0]); old.fire(); expect(client.mutate).toHaveBeenCalledTimes(1);
-  root.button("同じ操作を再送").fire(); await settle(); expect(client.mutate).toHaveBeenCalledTimes(2);
-  expect(vi.mocked(client.mutate).mock.calls[1]![0]).toEqual(first); expect(root.text).toContain("保存済み");
-});
-
-it("refreshes a 409 and requires a new explicit approval with the new replacement ID", async () => {
-  const client = api(); const next = fixture(); next.policies[0]!.id = "new-basis"; next.approvals[0]!.policyVersionId = "new-basis";
-  vi.mocked(client.read).mockResolvedValueOnce(fixture()).mockResolvedValue(next); vi.mocked(client.mutate).mockRejectedValueOnce(new ApiError(409));
-  const { root } = await screen(client); const old = root.button("ポリシー v2 を承認"); old.fire(); await settle();
-  expect(root.text).toContain("競合"); expect(client.read).toHaveBeenCalledTimes(2); expect(() => root.button("同じ操作を再送")).toThrow();
-  old.fire(); expect(client.mutate).toHaveBeenCalledTimes(1); root.button("ポリシー v2 を承認").fire(); await settle();
-  expect(vi.mocked(client.mutate).mock.calls[1]![0]).toMatchObject({ replacesId: "new-basis" });
-  expect(vi.mocked(client.mutate).mock.calls[1]![0].id).not.toBe(vi.mocked(client.mutate).mock.calls[0]![0].id);
-});
-
-it("keeps unchanged policy input but discards drafts when the policy basis changes", async () => {
-  const client = api(); const next = fixture(); next.policies[1]!.id = "updated"; next.policies[1]!.version = 3;
-  vi.mocked(client.read).mockResolvedValueOnce(fixture()).mockResolvedValueOnce(fixture()).mockResolvedValue(next);
-  const { root } = await screen(client); draft(root); const input = root.input("ポリシー期限"); const old = root.button("下書き保存");
-  root.button("再取得").fire(); await settle(); expect(root.input("ポリシー期限").element).toBe(input.element);
-  expect(input.value).toBe(localDate(2000000000)); root.button("再取得").fire(); await settle();
-  expect(root.text).toContain("競合"); expect(root.all("form")).toHaveLength(0); old.fire(); expect(client.mutate).not.toHaveBeenCalled();
-});
-
-it.each([400, 401, 403, 404])("does not replay rejected mutations for status %i", async status => {
-  const client = api(); vi.mocked(client.mutate).mockRejectedValue(new ApiError(status));
-  const { root } = await screen(client); const old = root.button("ポリシー v1 を取消"); old.fire(); await settle(); old.fire();
-  expect(client.mutate).toHaveBeenCalledTimes(1); expect(() => root.button("同じ操作を再送")).toThrow();
-  if (status === 400) expect(root.text).toContain("入力を確認してください");
-  else expect(root.text).not.toContain("human");
-});
-
-it("ignores late reads after leaving the screen", async () => {
-  let resolve!: (state: AuthorityState) => void; const root = dom(); const client = api();
-  vi.mocked(client.read).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-  const app = mountAuthority(root as unknown as HTMLElement, client); const start = app.start(); app.stop(); resolve(fixture());
-  expect(await start).toBe(false); expect(root.text.trim()).toBe("");
-});
-
-it("keeps one mutation in flight and ignores its result after leaving", async () => {
-  let resolve!: () => void; const client = api(); vi.mocked(client.mutate).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-  const { root, screen: app } = await screen(client); const old = root.button("ポリシー v1 を取消"); old.fire(); old.fire();
-  expect(root.all("fieldset")[0]!.disabled).toBe(true); expect(client.mutate).toHaveBeenCalledTimes(1);
-  app.stop(); resolve(); await settle(); old.fire(); expect(root.text.trim()).toBe(""); expect(client.read).toHaveBeenCalledTimes(1);
-});
-
-it("recomputes approval from Broker time and approval records", () => {
-  const state = fixture(); const version = state.policies[0]!; expect(approved(state, version)).toBe(true);
-  state.approvals[0]!.approvedAt = state.now + 1; expect(approved(state, version)).toBe(false);
-  state.approvals[0]!.approvedAt = 1; state.approvals[0]!.revokedAt = 2; expect(approved(state, version)).toBe(false);
-  state.approvals[0]!.revokedAt = null; state.now = version.expiresAt; expect(approved(state, version)).toBe(false);
-  expect(ruleDiff([{ ...capability, effect: "Permit" }], [{ ...mandatory, effect: "Deny" }])).toEqual([
-    { capability: { ...capability, effect: "Permit" }, before: "Permit", after: null }, { capability: { ...mandatory, effect: "Deny" }, before: null, after: "Deny" },
-  ]);
-});
-
-it("keeps same-origin no-store API endpoints and validates mutation acknowledgements", async () => {
-  const action = { id: "op", kind: "policy_revoke", targetHumanId: "human", targetId: "basis", actorHumanId: "human", actorAdministratorId: "opaque", actorSessionId: "session", replacesId: null, payload: "{}", expiresAt: null, occurredAt: 1 };
-  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(fixture())).mockResolvedValueOnce(Response.json({ action }, { status: 201 })).mockResolvedValueOnce(Response.json({ action: { ...action, id: "wrong" } }));
-  const client = createAuthorityApi(transport); await client.read(); const body: Mutation = { id: "op", kind: "policy_revoke", targetHumanId: "human", targetId: "basis" }; await client.mutate(body);
-  expect(transport).toHaveBeenNthCalledWith(1, "/v1/console/admin", expect.objectContaining({ method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error" }));
-  expect(transport).toHaveBeenNthCalledWith(2, "/v1/console/admin/actions", expect.objectContaining({ method: "POST", body: JSON.stringify(body), headers: { Accept: "application/json", "Content-Type": "application/json" } }));
-  await expect(client.mutate(body)).rejects.toThrow("Action mismatch");
-});
-
-it.each([400, 401, 403, 409, 503])("preserves status without exposing Problem Details %i", async status => {
-  const client = createAuthorityApi(vi.fn<typeof fetch>().mockResolvedValue(new Response("private detail", { status })));
-  await expect(client.read()).rejects.toMatchObject({ status, message: "Broker request failed" });
-});
-
-it("rejects malformed and multi-human responses rather than selecting an arbitrary person", () => {
-  expect(parseAuthorityState(fixture())).toEqual(fixture());
-  for (const corrupt of [null, {}, { ...fixture(), humans: [] }, { ...fixture(), humans: [...fixture().humans, ...fixture().humans] }, { ...fixture(), now: Infinity }, { ...fixture(), policies: [{ ...fixture().policies[0], content: "invalid" }] }]) expect(() => parseAuthorityState(corrupt)).toThrow();
-});
-
-it("does not silently change an unsupported existing Permit rule", async () => {
-  const state = fixture(); state.policies = [{ ...state.policies[1]!, content: policy([{ resource: "other:resource", operation: "other:read", effect: "Permit" }]) }];
-  const { root, client } = await screen(api(state)); draft(root); const effect = root.input("効果");
-  expect(effect.value).toBe("Permit"); expect(effect.children.find(row => row.value === "Permit")?.disabled).toBe(true);
-  root.button("下書き保存").fire(); await settle(); expect(client.mutate).not.toHaveBeenCalled();
-  effect.value = "Deny"; effect.fire("change"); root.button("下書き保存").fire(); await settle(); expect(client.mutate).toHaveBeenCalledTimes(1);
-});
-
-it("keeps GitHub choices aligned with supported Broker permission levels", async () => {
-  const p = provider(); await p.load(); const root = dom(); const add = vi.fn();
-  root.mount(() => p.editor(root.ownerDocument, add));
-  for (const target of ["repository", "organization"]) {
-    root.input("対象").value = target; root.input("対象").fire("change");
-    for (const option of root.input("権限").children) {
-      const name = option.value; expect(classifyPermission(name)).not.toBe("unsupported");
-      root.input("権限").value = name; root.input("権限").fire("change");
-      const levels = root.input("水準").children.map(row => row.value);
-      for (const level of ["read", "write"]) expect(levels.includes(level)).toBe(isSupportedPermissionLevel(name, level));
-      expect(p.allowsPermit({ resource: `github:${target}:1`, operation: `github:${name}:${levels[0]}` })).toBe(classifyPermission(name) === "preapproved");
-    }
-  }
-});
-
-it("rejects unsafe repository IDs and deduplicates policy rules", async () => {
-  const { root, client } = await screen(); draft(root);
-  root.input("Repository ID").value = "9007199254740992"; root.button("権限を追加").fire();
-  expect(root.text).toContain("入力を確認してください");
-  root.input("Repository ID").value = "42"; root.input("権限").value = "contents"; root.input("権限").fire("change");
-  root.button("権限を追加").fire(); root.button("権限を追加").fire(); root.button("下書き保存").fire(); await settle();
-  expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ policy: expect.objectContaining({ rules: [{ ...capability, effect: "Deny" }, { ...mandatory, effect: "Deny" }] }) }));
-});
-
-it("filters inactive/unbound organizations and produces organization capabilities", async () => {
-  const p = createGithubAuthorityProvider({ installations: vi.fn().mockResolvedValue({ installUrl: null, installations: [
-    { installationId: 1, accountId: 7, accountLogin: "live", suspended: false, removed: false, binding: { id: "bound", boundAt: 1 } },
-    { installationId: 2, accountId: 8, accountLogin: "unbound", suspended: false, removed: false, binding: null },
-    { installationId: 3, accountId: 9, accountLogin: "suspended", suspended: true, removed: false, binding: { id: "old", boundAt: 1 } },
-  ] }) });
-  await p.load(); const root = dom(); const add = vi.fn(); root.mount(() => p.editor(root.ownerDocument, add));
-  expect(root.input("組織").children.map(row => row.value)).toEqual(["7"]);
-  root.input("対象").value = "organization"; root.input("対象").fire("change"); expect(root.input("Repository ID").disabled).toBe(true);
-  root.button("権限を追加").fire(); expect(add).toHaveBeenCalledWith({ resource: "github:organization:7", operation: "github:organization_administration:read" });
-  root.input("組織").value = "8"; root.button("権限を追加").fire(); expect(add).toHaveBeenCalledTimes(1);
-});
-
-it("displays safe-integer policy deadlines beyond the Date range without failing", async () => {
-  const state = fixture(); state.policies[0]!.expiresAt = Number.MAX_SAFE_INTEGER;
-  const { root } = await screen(api(state)); expect(root.text).toContain(`${Number.MAX_SAFE_INTEGER} Unix 秒`);
-});
-
-it("offers an explicit retry after an unavailable Broker", async () => {
-  const client = api(); vi.mocked(client.read).mockRejectedValueOnce(new ApiError(503)); const root = dom(); const app = mountAuthority(root as unknown as HTMLElement, client);
-  expect(await app.start()).toBe(false); expect(root.text).toContain("取得失敗"); expect(root.text).not.toContain("human");
-  root.button("再取得").fire(); await settle(); expect(root.text).toContain("ポリシー"); expect(client.mutate).not.toHaveBeenCalled();
-});
+it("creates a final independent policy with no expiry and no separate approval or version", async () => { const { root, api } = await screen(); button(root, "ポリシーを作成").click(); input(root, "名前", "  Daily  "); input(root, "ルール", "Permit", "change"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith({ kind: "policy_create", name: "Daily", description: "", permissionSetId: setId, condition: { kind: "cli" }, rule: "Permit", expiresAt: null, maxGrantDuration: 600 }); expect(root.textContent).not.toContain("Deny"); expect(root.textContent).not.toContain("未承認"); });
+it("distinguishes same-label sessions by full ID and expiry and binds only exact selected ID", async () => { const { root, api } = await screen(); button(root, "ポリシーを作成").click(); input(root, "名前", "Session"); expect(root.querySelector('[name="sessionId"]')).toBeNull(); input(root, "条件", "cli-session", "change"); const select = field(root, "CLI セッション") as HTMLSelectElement; expect(select.textContent).toContain(sessionId); expect(select.textContent).toContain(otherSession); expect(select.options[1]?.textContent).not.toBe(select.options[2]?.textContent); input(root, "CLI セッション", otherSession, "change"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledWith(expect.objectContaining({ condition: { kind: "cli-session", sessionId: otherSession } })); });
+it("requires a live exact session and a future optional expiry", async () => { const { root, api } = await screen(); button(root, "ポリシーを作成").click(); input(root, "名前", "Session"); input(root, "条件", "cli-session", "change"); submit(root); expect(api.mutate).not.toHaveBeenCalled(); input(root, "CLI セッション", sessionId, "change"); input(root, "有効期限（任意）", "2020-01-01T00:00:00"); submit(root); expect(api.mutate).not.toHaveBeenCalled(); input(root, "有効期限（任意）", "2035-01-01T00:00:00"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledWith(expect.objectContaining({ expiresAt: Date.parse("2035-01-01T00:00:00") / 1000 })); });
+it("keeps multiple independent policies and clones without changing or revoking the source", async () => { const state = fixture(); state.policies = [policy(), { ...policy(), id: "Q".repeat(43), name: "Other", rule: "ApprovalRequest" }]; const { root, api } = await screen({ state }); expect(root.querySelectorAll("[data-policy-id]")).toHaveLength(2); button(root.querySelector("article")!, "複製").click(); expect(field(root, "名前").value).toContain("Daily"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "policy_create", permissionSetId: setId, expiresAt: null })); });
+it("makes revocation an explicit irreversible confirmation", async () => { const state = fixture(); state.policies = [policy()]; const { root, api } = await screen({ state }); button(root, "取り消す").click(); expect(api.mutate).not.toHaveBeenCalled(); expect(root.textContent).toContain("元に戻せません"); button(root, "確定する").click(); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith({ kind: "policy_revoke", id: policyId }); });
+it("prevents retirement while any unexpired unrevoked policy references a set", async () => { const state = fixture(); state.policies = [policy()]; const { root } = await screen({ state, mode: "permission-sets" }); expect(button(root, "廃止する").disabled).toBe(true); expect(root.querySelector("img")).toBeNull(); expect(root.textContent).toContain("<img src=x>"); });
+it.each(["expired", "revoked"])("allows retirement after the only reference is %s", async status => { const state = fixture(); state.policies = [{ ...policy(), ...(status === "expired" ? { expiresAt: 100 } : { revokedAt: 100 }) }]; const { root, api } = await screen({ state, mode: "permission-sets" }); button(root, "廃止する").click(); button(root, "確定する").click(); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith({ kind: "set_retire", id: setId }); });
+it("creates a pure Permission Set using discovery and suppresses duplicate permissions", async () => { const { root, api } = await screen({ mode: "permission-sets" }); button(root, "Permission Set を作成").click(); input(root, "名前", "Custom"); input(root, "リソース", "github:repository:42"); input(root, "操作", "github:contents:read", "change"); button(root, "権限を追加").click(); button(root, "権限を追加").click(); expect(root.textContent).toContain("同じ権限"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith({ kind: "set_create", name: "Custom", description: "", permissions: [permission] }); });
+it("applies developer templates only as input helpers with no mandatory operations or policy mutation", async () => { const { root, api } = await screen({ mode: "permission-sets" }); button(root, "Permission Set を作成").click(); input(root, "名前", "Dev"); input(root, "リソース", "github:repositories:7"); input(root, "テンプレート", "developer", "change"); button(root, "テンプレートを適用").click(); expect(api.mutate).not.toHaveBeenCalled(); expect([...root.querySelectorAll("form .authority-capability")].map(row => row.textContent).join(" ")).not.toContain("github:workflows:write"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledWith(expect.objectContaining({ kind: "set_create", permissions: [{ ...permission, resource: "github:repositories:7" }, { ...permission, resource: "github:repositories:7", operation: "github:contents:write" }] })); });
+it("clones a set retaining permissions but not its ID or retirement", async () => { const state = fixture(); state.sets[0]!.retiredAt = 100; const { root, api } = await screen({ mode: "permission-sets", state }); button(root, "複製").click(); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledWith({ kind: "set_create", name: "Read code (複製)", description: "<img src=x>", permissions: [permission] }); });
+it("rejects empty sets and keeps unsupported Permit disabled", async () => { const { root, api } = await screen({ mode: "permission-sets" }); button(root, "Permission Set を作成").click(); input(root, "名前", "Empty"); submit(root); expect(api.mutate).not.toHaveBeenCalled(); expect(root.textContent).toContain("権限を1件以上"); const state = fixture(); state.sets[0]!.permissions = [{ ...permission, operation: "github:workflows:write" }]; const second = await screen({ state }); button(second.root, "ポリシーを作成").click(); expect(second.root.querySelector<HTMLOptionElement>('[value="Permit"]')!.disabled).toBe(true); });
+it("retains management when discovery and linked resource choices independently fail", async () => { const { root, api } = await screen({ failDiscovery: true, failInstallations: true }); expect(root.textContent).toContain("権限の候補を取得できません"); expect(root.textContent).toContain("外部連携の候補を取得できません"); button(root, "ポリシーを作成").click(); input(root, "名前", "Review"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledWith(expect.objectContaining({ rule: "ApprovalRequest" })); });
+it("shows proposal inputs and accepts only proposal ID without replaying the proposed mutation", async () => { const state = fixture(); state.proposals = [{ id: "Z".repeat(43), sessionId, expiresAt: 1800000000, change: { kind: "policy_create", name: "Proposed", description: "", condition: { kind: "cli-session", sessionId }, permissionSetId: setId, rule: "ApprovalRequest", expiresAt: null, maxGrantDuration: 600 } }]; const { root, api } = await screen({ state }); expect(root.textContent).toContain("Proposed"); expect(root.textContent).toContain("期限なし"); expect(root.textContent).toContain(sessionId); button(root, "提案を承認").click(); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith({ kind: "proposal_accept", proposalId: "Z".repeat(43) }); });
+it.each(["proposal", "session"])("disables acceptance when %s expired", async target => { const state = fixture(); state.proposals = [{ id: "Z".repeat(43), sessionId, expiresAt: target === "proposal" ? 100 : 1800000000, change: { kind: "set_retire", id: setId } }]; if (target === "session") state.sessions[0]!.expiresAt = 100; const { root } = await screen({ state }); expect(button(root, "提案を承認").disabled).toBe(true); });
+it.each([400, 409, 503])("never automatically resends mutation after %i", async status => { const { root, api } = await screen({ mutate: vi.fn().mockRejectedValue(new ApiError(status)) }); button(root, "ポリシーを作成").click(); input(root, "名前", "Once"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledOnce(); if (status === 503) { expect(root.textContent).toContain("自動再送はしません"); expect(button(root, "ポリシーを作成").closest("fieldset")!.disabled).toBe(true); } button(root, "再取得").click(); await settle(); expect(api.mutate).toHaveBeenCalledOnce(); });
+it.each([401, 403, 503])("handles management read failure %i without editable stale data", async status => { const { root, loggedOut, denied } = await screen({ failRead: status }); expect(root.querySelector("form")).toBeNull(); if (status === 401) expect(loggedOut).toHaveBeenCalledOnce(); if (status === 403) expect(denied).toHaveBeenCalledOnce(); });
+it("does not submit an editor detached by refresh", async () => { const { root, api } = await screen(); button(root, "ポリシーを作成").click(); input(root, "名前", "Stale"); const form = root.querySelector("form")!; button(root, "再取得").click(); await settle(); form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); expect(api.mutate).not.toHaveBeenCalled(); });

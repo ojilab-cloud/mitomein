@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCliHttpsHarness } from './lib/cli-https-harness.mjs';
+import { cliPermitPolicyId } from './lib/cli-delegation-fixture.mjs';
 
 // Both commands are local credential lookups, never GitHub API/Git operations.
 // Capture their output in memory, and use boolean assertions to avoid printing
@@ -103,15 +104,11 @@ try {
   executed(denied, false);
   await reported(3);
 
-  const policy = JSON.parse((await h.db.prepare("SELECT content FROM policy_versions WHERE id = 'pv'").first()).content);
-  policy.rules = policy.rules.map(rule => ({ ...rule, effect: 'Deny' }));
-  await h.db.prepare("UPDATE policy_versions SET revoked_at = ? WHERE id = 'pv'").bind(h.now()).run();
-  await h.db.prepare("INSERT INTO policy_versions VALUES ('pv-deny', 'policy', 2, ?, ?, NULL)")
-    .bind(JSON.stringify(policy), h.now() + 1000).run();
-  await h.db.prepare("INSERT INTO policy_approvals VALUES ('pa-deny', 'pv-deny', 'human', 'admin', ?, ?, NULL)")
-    .bind(h.now() - 1, h.now() + 1000).run();
-  const policyDenied = await run(reusable, 'policy-denied', { session: 'dev' });
-  assert.equal(policyDenied.code, 4, 'Policy Deny must reject credential acquisition');
+  // Revocation removes the delegation basis. There is no explicit Deny policy
+  // and a valid, reusable login alone must not authorize a credential.
+  await h.db.prepare('UPDATE delegation_policies SET revoked_at = ? WHERE id = ?').bind(h.now(), cliPermitPolicyId).run();
+  const policyDenied = await run(reusable, 'policy-revoked', { session: 'dev' });
+  assert.equal(policyDenied.code, 4, 'a revoked delegation must reject credential acquisition');
   executed(policyDenied, false);
   assert.equal((await h.db.prepare('SELECT outcome FROM decisions ORDER BY rowid DESC LIMIT 1').first()).outcome, 'deny');
   await reported(3);
@@ -132,7 +129,7 @@ try {
   // persistence scan rather than exempting credential config files from it.
   for (const hosts of fixtures) rmSync(hosts);
   await h.assertSafe([decoy, seed], new Set([recordPath]));
-  console.log('Real CLI Git/gh acceptance passed: one-shot Permit, two session reuses, Console/Policy denial, decoy control and no credential leakage.');
+  console.log('Real CLI Git/gh acceptance passed: one-shot Permit, two session reuses, Console denial, delegation revocation, decoy control and no credential leakage.');
 } finally {
   await h.close();
 }

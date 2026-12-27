@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { createServer } from 'vite';
 import { Response as RuntimeResponse } from 'miniflare';
+import { cliPermitPolicyId, cliWorkflowPolicyId, seedCliDelegation } from './lib/cli-delegation-fixture.mjs';
 
 // No shell, live credentials, persisted D1, production entry, or network transport.
 const build = spawnSync('cargo', ['build', '--offline', '--locked', '-p', 'mitomein', '--example', 'broker-driver'], { stdio: 'inherit' });
@@ -85,13 +86,7 @@ try {
   await db.prepare(`INSERT INTO github_installation_bindings
     (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
     VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 1)`).run();
-  const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
-  await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
-    .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now + 1000).run();
-  await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
-    .bind(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
-      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }), now + 1000).run();
-  await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', ?, ?, NULL)").bind(now - 1, now + 1000).run();
+  await seedCliDelegation(db, now, { workflows: true });
   send({ now, origin, signatureLifetime: 60 });
   const dispatch = (path, init = {}) => runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
   const count = async table => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n;
@@ -297,6 +292,20 @@ try {
         body: Buffer.from(body).toString('base64url') });
     }
   };
+  const assertProvenance = async (requestId, workflow = false) => {
+    const decision = await db.prepare('SELECT policies FROM decisions WHERE request_id = ?').bind(requestId).first();
+    const references = JSON.parse(decision.policies);
+    const expected = [{ policyId: cliPermitPolicyId, capabilities: ['metadata:read', 'contents:write'].map(operation => ({
+      resource: 'github:repository:3', operation: `github:${operation}`,
+    })) }];
+    if (workflow) expected.push({ policyId: cliWorkflowPolicyId, capabilities: [{
+      resource: 'github:repository:3', operation: 'github:workflows:write',
+    }] });
+    const normalize = policies => policies.map(policy => ({ ...policy,
+      capabilities: [...policy.capabilities].sort((a, b) => a.operation.localeCompare(b.operation)),
+    })).sort((a, b) => a.policyId.localeCompare(b.policyId));
+    assert.deepEqual(normalize(references), normalize(expected), 'Decision must preserve exact per-capability delegation provenance');
+  };
   const last = () => responses.at(-1);
   const sessionsBeforeReplay = await count('workload_sessions');
   await command({ op: 'invalid', path: pollPath(started), body: {}, expected: 409 });
@@ -320,6 +329,7 @@ try {
   assert.equal(result.revokes, 1);
   assert.equal(existsSync(permitMarker), true);
   const permitId = currentRequest.requestId;
+  await assertProvenance(permitId);
   await command({ op: 'grant', id: permitId });
   assert.equal(last().status, 200);
   assert.equal(last().body.issuances[0].revocation.actor, 'recipient');
@@ -330,6 +340,7 @@ try {
   assert.equal(result.revokes, 1);
   assert.equal(existsSync(approvedMarker), true);
   const approvedId = currentRequest.requestId;
+  await assertProvenance(approvedId, true);
   await command({ op: 'acquire', id: approvedId, acquisitionId: 'second-approved' });
   assert.equal(last().status, 409);
   const rejectedMarker = join(directory, 'rejected');

@@ -22,8 +22,8 @@ async function start(url: string, authenticated = true, read: AuthorityApi["read
   const api: ConsoleApi = { session: vi.fn().mockResolvedValue(authenticated), logout: vi.fn().mockResolvedValue(undefined),
     list: vi.fn().mockResolvedValue({ requests: [], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()),
     cliLogin: vi.fn().mockResolvedValue(cli), decide: vi.fn(), decideCliLogin: vi.fn() };
-  dispose = render(() => <Console api={api} authority={{ read, mutate: vi.fn() }} />, root);
-  await vi.waitFor(() => expect(root.textContent).toMatch(/ssh-host|申請の確認|判断の履歴|承認待ちの申請|未ログイン/));
+  dispose = render(() => <Console api={api} authority={{ read, mutate: vi.fn(), permissions: vi.fn().mockResolvedValue([]) }} />, root);
+  await vi.waitFor(() => expect(root.textContent).toMatch(/ssh-host|申請の確認|判断の履歴|承認待ちの申請|未ログイン|ポリシー|Permission Sets/));
   return api;
 }
 
@@ -62,6 +62,14 @@ it.each([401, 403, 404, 503])("handles policy discovery failure %i without revea
   await start("/", true, vi.fn().mockRejectedValue(new ApiError(status)));
   expect(root.querySelector<HTMLAnchorElement>('a[href="/policies"]')?.hidden).toBe(true);
   expect(root.querySelector("main")?.textContent).toContain(status === 401 ? "未ログイン" : "承認待ちの申請");
+});
+it.each([["/policies", "ポリシー"], ["/permission-sets", "Permission Sets"]])("restores direct management route %s after authentication", async (path, heading) => {
+  await start(path!, false);
+  expect(sessionStorage.getItem(key)).toBe(path);
+  await start("/", true, vi.fn().mockResolvedValue({ now: 1700000000, humanId: "human", sets: [], policies: [], sessions: [], proposals: [] }));
+  await vi.waitFor(() => expect(root.querySelector("h1")?.textContent).toBe(heading));
+  expect(location.pathname).toBe(path);
+  expect(root.querySelector(`a[href="${path}"]`)?.getAttribute("aria-current")).toBe("page");
 });
 it.each([true, false])("preserves inputs and ignores stale discovery (logout %s)", async logout => {
   const pending = Promise.withResolvers<AuthorityState>();

@@ -37,16 +37,15 @@ export interface RequestTrace {
     reason: string;
     evaluatedAt: number;
   } | null;
-  delegationPermission: (Expiry & { id: string; humanId: string; version: number; authorityReference: string }) | null;
-  policies: {
-    version: Expiry & { id: string; policyId: string; version: number };
-    approval: Expiry & { id: string; humanId: string; authorityReference: string; approvedAt: number };
-  }[];
+  policies: (import('../domain/policy.js').PolicyReference & {
+    permissionSetId: string; humanId: string; createdAt: number; expiresAt: number | null; revokedAt: number | null;
+    condition: import('../domain/policy.js').PolicyCondition; rule: 'Permit' | 'ApprovalRequest';
+  })[];
   requestApproval: { requestId: string; session: HumanSession; approvedAt: number; revokedAt: number | null } | null;
   grant: (Expiry & { id: string; requestId: string; decisionId: string }) | null;
   issuances: AuditIssuance[];
   revocations: {
-    targetKind: 'grant' | 'delegation' | 'policy' | 'policy_approval' | 'request_approval' | 'human_session' | 'workload_session';
+    targetKind: 'grant' | 'policy' | 'request_approval' | 'human_session' | 'workload_session';
     targetId: string;
     humanId: string;
     authorityReference: string;
@@ -96,13 +95,12 @@ export class AuditStore {
     // json() reasserts JSON subtypes across scalar subqueries, which may yield plain TEXT.
     const result = await this.db.prepare(`WITH basis AS (
       SELECT r.id AS request_id, w.id AS workload_id, h.id AS human_session_id,
-        a.id AS resolution_session_id, d.id AS decision_id, dp.id AS delegation_id, g.id AS grant_id
+        a.id AS resolution_session_id, d.id AS decision_id, g.id AS grant_id
       FROM permission_requests r
       JOIN workload_sessions w ON w.id = r.session_id
       JOIN human_sessions h ON h.id = w.human_session_id
       LEFT JOIN human_sessions a ON a.id = r.approver_session_id
       LEFT JOIN decisions d ON d.request_id = r.id
-      LEFT JOIN delegation_permissions dp ON dp.id = d.delegation_permission_id
       LEFT JOIN grants g ON g.request_id = r.id
       WHERE r.id = ${byIssuance ? '(SELECT g.request_id FROM issuances i JOIN grants g ON g.id = i.grant_id WHERE i.id = ?)' : '?'}
     ) SELECT json_object(
@@ -115,19 +113,12 @@ export class AuditStore {
       'resolutionSession', CASE WHEN a.id IS NOT NULL THEN ${session('a')} END,
       'decision', CASE WHEN d.id IS NOT NULL THEN json_object('id', d.id, 'status', d.status,
         'outcome', d.outcome, 'reason', d.reason, 'evaluatedAt', d.evaluated_at) END,
-      'delegationPermission', CASE WHEN dp.id IS NOT NULL THEN json_object('id', dp.id,
-        'humanId', dp.human_id, 'version', dp.version, 'authorityReference', dp.authority_reference,
-        'expiresAt', dp.expires_at, 'revokedAt', dp.revoked_at) END,
       'policies', json((SELECT json_group_array(json_object(
-        'version', json_object('id', p.id, 'policyId', p.policy_id, 'version', p.version,
-          'expiresAt', p.expires_at, 'revokedAt', p.revoked_at),
-        'approval', json_object('id', pa.id, 'humanId', pa.human_id,
-          'authorityReference', pa.authority_reference, 'approvedAt', pa.approved_at,
-          'expiresAt', pa.expires_at, 'revokedAt', pa.revoked_at)))
-        FROM (SELECT * FROM decision_policies WHERE decision_id = d.id
-          ORDER BY policy_version_id, policy_approval_id) ref
-        JOIN policy_versions p ON p.id = ref.policy_version_id
-        JOIN policy_approvals pa ON pa.id = ref.policy_approval_id)),
+        'policyId', p.id, 'permissionSetId', p.permission_set_id, 'humanId', p.human_id,
+        'condition', json(p.condition), 'rule', p.rule, 'capabilities', json(ref.capabilities),
+        'createdAt', p.created_at, 'expiresAt', p.expires_at, 'revokedAt', p.revoked_at))
+        FROM (SELECT * FROM decision_policies WHERE decision_id = d.id ORDER BY policy_id) ref
+        JOIN delegation_policies p ON p.id = ref.policy_id)),
       'requestApproval', json((SELECT json_object('requestId', ra.request_id, 'session', ${session('s')},
         'approvedAt', ra.approved_at, 'revokedAt', ra.revoked_at)
         FROM request_approvals ra JOIN human_sessions s ON s.id = ra.human_session_id WHERE ra.request_id = r.id)),
@@ -140,13 +131,11 @@ export class AuditStore {
         'humanSessionId', v.human_session_id, 'revokedAt', v.revoked_at)) FROM
         (SELECT v.* FROM revocations v WHERE
           (v.target_kind = 'grant' AND v.target_id = b.grant_id)
-          OR (v.target_kind = 'delegation' AND v.target_id = b.delegation_id)
           OR (v.target_kind = 'workload_session' AND v.target_id = b.workload_id)
           OR (v.target_kind = 'human_session' AND v.target_id IN (b.human_session_id, b.resolution_session_id))
           OR (v.target_kind = 'request_approval' AND v.target_id = b.request_id)
           OR EXISTS (SELECT 1 FROM decision_policies ref WHERE ref.decision_id = b.decision_id
-            AND ((v.target_kind = 'policy' AND v.target_id = ref.policy_version_id)
-              OR (v.target_kind = 'policy_approval' AND v.target_id = ref.policy_approval_id)))
+            AND v.target_kind = 'policy' AND v.target_id = ref.policy_id)
           ORDER BY v.revoked_at, v.target_kind, v.target_id) v))
     ) AS trace FROM basis b
     JOIN permission_requests r ON r.id = b.request_id
@@ -154,7 +143,6 @@ export class AuditStore {
     JOIN human_sessions h ON h.id = b.human_session_id
     LEFT JOIN human_sessions a ON a.id = b.resolution_session_id
     LEFT JOIN decisions d ON d.id = b.decision_id
-    LEFT JOIN delegation_permissions dp ON dp.id = b.delegation_id
     LEFT JOIN grants g ON g.id = b.grant_id`).bind(id).all<{ trace: string }>();
     const row = result.results[0];
     return row ? JSON.parse(row.trace) as RequestTrace : null;

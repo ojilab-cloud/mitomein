@@ -1,18 +1,14 @@
-import type { DelegationAuthority, Evidence, PolicyVersion, Session } from '../domain/policy.js';
-import { isCapability as capability, parsePolicyContent } from '../domain/policy-content.js';
-import { exactKeys, isObject } from '../domain/request-content.js';
+import type { DelegationPolicy, Evidence, Session } from '../domain/policy.js';
+import { parsePolicyCondition } from '../domain/policy-content.js';
+import { parsePermissions } from '../domain/authority.js';
 import type { StoreDatabase } from './index.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const unavailable = (reason: string): Evidence<never> => ({ status: 'unavailable', reason });
-function parseJson(value: string): unknown {
-  try { return JSON.parse(value); } catch { return null; }
-}
 
 export interface PolicySnapshot {
   session: Evidence<Session>;
-  authority: Evidence<DelegationAuthority | null>;
-  policies: Evidence<readonly PolicyVersion[]>;
+  policies: Evidence<readonly DelegationPolicy[]>;
 }
 export interface StoredRequest {
   id: string; session_id: string; content_hash: string; content: string;
@@ -21,7 +17,7 @@ export interface StoredRequest {
   status: 'failed' | 'evaluated' | null; reason: string | null; grant_id: string | null;
 }
 
-/** Read-only SQL boundary. All mutable authorization bases are rechecked by the store on Grant creation. */
+/** Read-only SQL boundary. The store rechecks the selected policies at Grant creation and credential delivery. */
 export class RequestSnapshotStore {
   constructor(private readonly db: StoreDatabase) {}
   async request(id: string, sessionId: string): Promise<StoredRequest | null> {
@@ -45,47 +41,27 @@ export class RequestSnapshotStore {
       const session: Evidence<Session> = s ? verified({ id: s.id, delegator: humanId, workload: s.id, recipient: s.id,
         active: s.workload_revoked === null, loginActive: s.human_revoked === null,
         expiresAt: Math.min(s.workload_expiry, s.human_expiry) }) : unavailable('session-not-found');
-      const { results: authorities } = await this.db.prepare(`SELECT id, scope FROM delegation_permissions
-        WHERE human_id = ? AND revoked_at IS NULL AND expires_at > ?`).bind(humanId, now)
-        .all<{ id: string; scope: string }>();
-      let authority: Evidence<DelegationAuthority | null>;
-      if (authorities.length > 1) authority = unavailable('ambiguous-authority');
-      else if (!authorities[0]) authority = verified(null);
-      else {
-        const row = authorities[0];
-        const scope = parseJson(row.scope);
-        if (!isObject(scope) || !exactKeys(scope, ['capabilities']) || !Array.isArray(scope.capabilities)
-          || !scope.capabilities.every(c => capability(c) && exactKeys(c as unknown as Record<string, unknown>, ['resource', 'operation']))) {
-          authority = unavailable('invalid-authority');
-        } else authority = verified({ id: row.id, delegator: humanId, active: true, capabilities: scope.capabilities });
+      const { results } = await this.db.prepare(`SELECT p.id, p.permission_set_id, p.condition, p.rule,
+        p.created_at, p.expires_at, p.max_grant_duration, s.permissions
+        FROM delegation_policies p JOIN permission_sets s ON s.id = p.permission_set_id AND s.human_id = p.human_id
+        WHERE p.human_id = ? AND s.retired_at IS NULL AND p.revoked_at IS NULL
+          AND p.created_at <= ? AND (p.expires_at IS NULL OR p.expires_at > ?)`)
+        .bind(humanId, now, now).all<{
+          id: string; permission_set_id: string; condition: string; rule: DelegationPolicy['rule'];
+          created_at: number; expires_at: number | null; max_grant_duration: number; permissions: string;
+        }>();
+      const policies: DelegationPolicy[] = [];
+      for (const row of results) {
+        const condition = parsePolicyCondition(JSON.parse(row.condition));
+        const permissions = parsePermissions(JSON.parse(row.permissions));
+        if (!condition || !permissions) return { session, policies: unavailable('invalid-policy') };
+        policies.push({ id: row.id, delegator: humanId, permissionSetId: row.permission_set_id, condition,
+          validFrom: row.created_at, validUntil: row.expires_at, maxGrantDuration: row.max_grant_duration,
+          rule: row.rule, permissions: permissions.map(({ resource, operation }) => ({ resource, operation })) });
       }
-      const { results: rows } = await this.db.prepare(`SELECT p.id, p.policy_id, p.version, p.content,
-        p.expires_at AS policy_expiry, a.id AS approval_id, a.expires_at AS approval_expiry
-        FROM policy_versions p JOIN policy_approvals a ON a.policy_version_id = p.id
-        WHERE p.revoked_at IS NULL AND p.expires_at > ? AND a.revoked_at IS NULL
-          AND a.approved_at <= ? AND a.expires_at > ?`).bind(now, now, now).all<{
-            id: string; policy_id: string; version: number; content: string;
-            policy_expiry: number; approval_id: string; approval_expiry: number;
-          }>();
-      const policies: PolicyVersion[] = [];
-      const ids = new Set<string>();
-      for (const row of rows) {
-        if (ids.has(row.policy_id)) return { session, authority, policies: unavailable('ambiguous-policy') };
-        ids.add(row.policy_id);
-        const p = parsePolicyContent(parseJson(row.content));
-        // Never translate a legacy fixed recipient list into a broader principal set.
-        if (!p) {
-          return { session, authority, policies: unavailable('invalid-policy') };
-        }
-        policies.push({ id: row.id, version: String(row.version), approvalId: row.approval_id, active: true,
-          validUntil: Math.min(row.policy_expiry, row.approval_expiry), validFrom: p.validFrom,
-          delegator: p.delegator, principalSet: { kind: 'delegator-cli-workloads' },
-          maxGrantDuration: p.maxGrantDuration, rules: p.rules as PolicyVersion['rules'] });
-      }
-      return { session, authority, policies: verified(policies) };
+      return { session, policies: verified(policies) };
     } catch {
-      return { session: unavailable('snapshot-unavailable'), authority: unavailable('snapshot-unavailable'),
-        policies: unavailable('snapshot-unavailable') };
+      return { session: unavailable('snapshot-unavailable'), policies: unavailable('snapshot-unavailable') };
     }
   }
 }

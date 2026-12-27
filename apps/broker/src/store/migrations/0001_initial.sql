@@ -7,34 +7,21 @@ CREATE TABLE humans (
   UNIQUE (issuer, subject)
 ) STRICT;
 
--- Authority provisioning is deliberately not exposed by the store API.
-CREATE TABLE delegation_permissions (
-  id TEXT PRIMARY KEY,
-  human_id TEXT NOT NULL REFERENCES humans(id),
-  version INTEGER NOT NULL CHECK (version > 0),
-  scope TEXT NOT NULL,
-  authority_reference TEXT NOT NULL,
-  expires_at INTEGER NOT NULL,
-  revoked_at INTEGER
+CREATE TABLE permission_sets (
+  id TEXT PRIMARY KEY, human_id TEXT NOT NULL REFERENCES humans(id),
+  name TEXT NOT NULL, description TEXT NOT NULL,
+  permissions TEXT NOT NULL CHECK (json_valid(permissions) AND json_type(permissions) = 'array' AND json_array_length(permissions) BETWEEN 1 AND 256),
+  created_at INTEGER NOT NULL, retired_at INTEGER
 ) STRICT;
-CREATE TABLE policy_versions (
-  id TEXT PRIMARY KEY,
-  policy_id TEXT NOT NULL,
-  version INTEGER NOT NULL CHECK (version > 0),
-  content TEXT NOT NULL,
-  expires_at INTEGER NOT NULL,
-  revoked_at INTEGER,
-  UNIQUE (policy_id, version)
-) STRICT;
-CREATE TABLE policy_approvals (
-  id TEXT PRIMARY KEY,
-  policy_version_id TEXT NOT NULL REFERENCES policy_versions(id),
-  human_id TEXT NOT NULL REFERENCES humans(id),
-  authority_reference TEXT NOT NULL,
-  approved_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL,
-  revoked_at INTEGER,
-  UNIQUE (id, policy_version_id)
+CREATE TABLE delegation_policies (
+  id TEXT PRIMARY KEY, human_id TEXT NOT NULL REFERENCES humans(id),
+  name TEXT NOT NULL, description TEXT NOT NULL,
+  condition TEXT NOT NULL CHECK (json_valid(condition) AND json_extract(condition, '$.kind') IN ('cli', 'cli-session')),
+  permission_set_id TEXT NOT NULL REFERENCES permission_sets(id),
+  rule TEXT NOT NULL CHECK (rule IN ('Permit', 'ApprovalRequest')),
+  expires_at INTEGER, max_grant_duration INTEGER NOT NULL CHECK (max_grant_duration BETWEEN 1 AND 3600),
+  created_at INTEGER NOT NULL, revoked_at INTEGER,
+  CHECK (expires_at IS NULL OR expires_at > created_at)
 ) STRICT;
 CREATE TABLE cli_logins (
   id TEXT PRIMARY KEY,
@@ -83,7 +70,6 @@ CREATE TABLE permission_requests (
 CREATE TABLE decisions (
   id TEXT PRIMARY KEY,
   request_id TEXT NOT NULL UNIQUE REFERENCES permission_requests(id),
-  delegation_permission_id TEXT REFERENCES delegation_permissions(id),
   -- The immutable snapshot also lets CHECK enforce a nonempty positive basis.
   policies TEXT NOT NULL CHECK (json_valid(policies) AND json_type(policies) = 'array'),
   reason TEXT NOT NULL CHECK (length(reason) > 0),
@@ -93,20 +79,17 @@ CREATE TABLE decisions (
   CHECK ((status = 'failed' AND outcome IS NULL) OR
          (status = 'evaluated' AND outcome IS NOT NULL)),
   CHECK (outcome NOT IN ('permit', 'require_approval') OR
-    (delegation_permission_id IS NOT NULL AND json_array_length(policies) > 0))
+    json_array_length(policies) > 0)
 ) STRICT;
 CREATE TABLE decision_policies (
   decision_id TEXT NOT NULL REFERENCES decisions(id),
-  policy_version_id TEXT NOT NULL REFERENCES policy_versions(id),
-  policy_approval_id TEXT NOT NULL REFERENCES policy_approvals(id),
-  PRIMARY KEY (decision_id, policy_version_id, policy_approval_id),
-  FOREIGN KEY (policy_approval_id, policy_version_id) REFERENCES policy_approvals(id, policy_version_id)
+  policy_id TEXT NOT NULL REFERENCES delegation_policies(id),
+  capabilities TEXT NOT NULL CHECK (json_valid(capabilities) AND json_type(capabilities) = 'array' AND json_array_length(capabilities) > 0),
+  PRIMARY KEY (decision_id, policy_id)
 ) STRICT;
--- Materialize all references in the same statement as their immutable Decision.
 CREATE TRIGGER decision_policy_references AFTER INSERT ON decisions BEGIN
-  INSERT INTO decision_policies (decision_id, policy_version_id, policy_approval_id)
-    SELECT NEW.id, json_extract(value, '$.policyVersionId'), json_extract(value, '$.policyApprovalId')
-    FROM json_each(NEW.policies);
+  INSERT INTO decision_policies (decision_id, policy_id, capabilities)
+    SELECT NEW.id, json_extract(value, '$.policyId'), json_extract(value, '$.capabilities') FROM json_each(NEW.policies);
 END;
 CREATE TABLE request_approvals (
   request_id TEXT PRIMARY KEY REFERENCES permission_requests(id),
@@ -161,25 +144,26 @@ END;
 -- No wall clock in this view: each atomic operation supplies its own trusted time.
 CREATE VIEW live_request_basis AS
 SELECT r.id AS request_id, d.id AS decision_id, d.outcome, h.human_id,
-  min(h.expires_at, w.expires_at, dp.expires_at,
-    (SELECT min(min(p.expires_at, pa.expires_at)) FROM decision_policies ref
-      JOIN policy_versions p ON p.id = ref.policy_version_id
-      JOIN policy_approvals pa ON pa.id = ref.policy_approval_id
-      WHERE ref.decision_id = d.id)) AS valid_until
+  min(h.expires_at, w.expires_at,
+    coalesce((SELECT min(p.expires_at) FROM decision_policies ref JOIN delegation_policies p ON p.id = ref.policy_id
+      WHERE ref.decision_id = d.id), 9223372036854775807)) AS valid_until
 FROM permission_requests r
 JOIN workload_sessions w ON w.id = r.session_id AND w.revoked_at IS NULL
 JOIN human_sessions h ON h.id = w.human_session_id AND h.kind = 'cli' AND h.revoked_at IS NULL
-JOIN decisions d ON d.request_id = r.id AND d.status = 'evaluated'
-  AND d.outcome IN ('permit', 'require_approval')
-JOIN delegation_permissions dp ON dp.id = d.delegation_permission_id
-  AND dp.human_id = h.human_id AND dp.revoked_at IS NULL
+JOIN decisions d ON d.request_id = r.id AND d.status = 'evaluated' AND d.outcome IN ('permit', 'require_approval')
 WHERE EXISTS (SELECT 1 FROM decision_policies ref WHERE ref.decision_id = d.id)
   AND NOT EXISTS (
     SELECT 1 FROM decision_policies ref
-    JOIN policy_versions p ON p.id = ref.policy_version_id
-    JOIN policy_approvals pa ON pa.id = ref.policy_approval_id
-    WHERE ref.decision_id = d.id AND
-      (p.revoked_at IS NOT NULL OR pa.revoked_at IS NOT NULL OR pa.policy_version_id != p.id)
+    JOIN delegation_policies p ON p.id = ref.policy_id
+    JOIN permission_sets ps ON ps.id = p.permission_set_id
+    WHERE ref.decision_id = d.id AND (p.revoked_at IS NOT NULL OR ps.retired_at IS NOT NULL
+      OR p.human_id != h.human_id OR ps.human_id != h.human_id
+      OR p.created_at > d.evaluated_at
+      OR (p.expires_at IS NOT NULL AND p.expires_at <= d.evaluated_at)
+      OR r.grant_expires_at > r.created_at + p.max_grant_duration
+      OR (json_extract(p.condition, '$.kind') = 'cli-session' AND json_extract(p.condition, '$.sessionId') IS NOT w.id)
+
+    )
   );
 
 -- Updating the request, recording approval, and creating its single Grant are one statement.

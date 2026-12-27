@@ -148,8 +148,6 @@ pub enum RequestReason {
     RequestExpired,
     AuthorityAbsent,
     AuthorityOutOfScope,
-    ExplicitDeny,
-    NoWholeRequestPolicy,
     BasisChanged,
     UnresolvedTarget,
     InvalidTarget,
@@ -329,20 +327,31 @@ impl<'k, T: Transport, C: Clock, E: Entropy> BrokerClient<'k, T, C, E> {
         }
         unreachable!()
     }
-    pub fn presets(&mut self) -> Result<crate::presets::Catalog, Error> {
-        let response = self.send(Method::Get, "/v1/presets", None)?;
-        crate::presets::Catalog::parse(wire::success(&response, 200)?)
+    pub fn delegation(&mut self) -> Result<crate::delegation::Catalog, Error> {
+        let response = self.send_with_attempts(Method::Get, "/v1/delegation", None, 1)?;
+        crate::delegation::Catalog::parse(wire::success(&response, 200)?)
     }
-    /// Proposes a change for explicit Human saving in Console. Does not retry
-    /// because a lost response must not silently duplicate a proposal.
-    pub fn propose_preset(&mut self, change: &crate::presets::Change) -> Result<(), Error> {
-        let body = change.json().to_string().into_bytes();
-        let response = self.send_with_attempts(Method::Post, "/v1/presets", Some(body), 1)?;
+    pub fn permissions(&mut self) -> Result<Value, Error> {
+        let response = self.send_with_attempts(Method::Get, "/v1/permissions", None, 1)?;
+        let value = wire::success(&response, 200)?;
+        value
+            .get("permissions")
+            .filter(|v| v.is_array())
+            .cloned()
+            .ok_or(Error::InvalidResponse)
+    }
+    /// Proposes a change for explicit Human acceptance in Console. Never retry:
+    /// a lost response must not silently duplicate a proposal.
+    pub fn propose_delegation(&mut self, change: &Value) -> Result<String, Error> {
+        let body = change.to_string().into_bytes();
+        let response = self.send_with_attempts(Method::Post, "/v1/delegation", Some(body), 1)?;
         let value = wire::success(&response, 202)?;
-        if value.get("pending").and_then(Value::as_bool) != Some(true) {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(())
+        value
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| crate::delegation::valid_id(id))
+            .map(str::to_owned)
+            .ok_or(Error::InvalidResponse)
     }
     pub fn session(&mut self) -> Result<SessionView, Error> {
         let response = self.send(Method::Get, "/v1/session", None)?;

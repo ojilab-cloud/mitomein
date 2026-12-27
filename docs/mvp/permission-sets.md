@@ -2,38 +2,40 @@
 
 [委譲ポリシー](../design/delegation-policy.md) · [GitHub での委譲](github.md) · [CLI での操作](cli-presets.md)
 
-Permission Set は、同じ Provider の権限と水準を組み合わせた集合です。名前を付けて保存したものを Preset と呼びます。Preset には誰に、どのリソースに対して、どの条件で委譲するかを含めません。本人が Policy の版を承認したときに初めて、その条件で申請を評価できるようになります。
+Permission Set は、名前を付けて保存する不変の Permission の集合です。Permission は Provider が定める Resource と Operation の組です。対象も集合の一部であり、操作名だけの Preset に Policy 側で対象を後付けするモデルではありません。
 
-## GitHub の権限を確認する
+## 集合に含めるもの
 
-Broker は本人が連携した組織の Installation を GitHub に照会します。複数の組織がある場合、一覧には権限ごとに最も高い水準を表示します。特定の組織でその水準を利用できるとは限りません。Broker は申請時と発行直前に対象の Installation と本人の現在の権限を確認します。GitHub App の設定を広げても、承認済みの Policy は変わりません。
+Permission Set は 1〜256 個の重複しない Permission を持ちます。Provider、Resource、Operation は Provider 固有の文字列で保持し、GitHub の Operation は github: 接頭辞を含みます。
 
-一覧のうち、Mitomein が対象の種類と承認条件を判定できない権限は委譲できません。App のユーザー権限は Installation による委譲の対象外です。リポジトリと組織の権限は別々の Preset にします。
-
-## 組み込み Preset
-
-| 名前 | 用途と含まれる水準 |
+| Resource の種類 | 意味 |
 | --- | --- |
-| `repository-reader` | Metadata と Contents の読み取り |
-| `repository-writer` | Metadata の読み取りと Contents の書き込み |
-| `pull-request-manager` | Metadata と Contents の読み取り、Pull requests の読み書き |
-| `issue-manager` | Metadata の読み取り、Issues の読み書き |
-| `actions-operator` | Metadata、Checks、Statuses の読み取り、Actions の読み書き |
-| `developer` | 上記の全操作。Workflow ファイルを変更するための Workflows は含まない |
-| `workflow-editor` | Workflows の書き込みだけ。個別承認が必須 |
+| repository | 特定のリポジトリに対する操作 |
+| repositories | 特定の組織に属する現在・将来の全リポジトリに対する操作 |
+| organization | 特定の組織自体に対する管理などの操作 |
 
-Policy は水準を区別します。書き込みを許可するルールだけでは、読み取りとして申請した操作に一致しません。GitHub の書き込みトークン自体が読み取りも可能なこととは別です。リポジトリの申請には Metadata の読み取りも必要です。Workflow ファイルを変更する場合は、Metadata の読み取り、Contents と Workflows の書き込みをすべて申請し、今回の申請全体について本人の承認を受けます。
+全リポジトリを対象にすると、今後作成・移管される非公開リポジトリも含まれます。Broker は申請時に対象の所有組織を確認し、Grant とトークンを申請の具体的な対象に限定します。組織自体の権限をリポジトリへ限定できるとは扱いません。
 
-## 作成、変更、削除
+概念上は異なる Provider の Permission を一つの集合に含められますが、MVP が受け付ける Provider は GitHub だけです。集合には Rule、Condition、承認状態を含めません。同じ集合を、条件や Rule が異なる複数の Policy から共有できます。
 
-Console の「Permission Set 管理」で、新規作成するか既存の Preset を複製します。名前は英小文字で始め、英小文字、数字、ハイフンで計63文字以内にします。権限と水準を選び、内容を確認して保存します。組み込み Preset を直接編集することはできません。
+## 権限と対象の選択
 
-CLI は署名付きセッションから変更を提案できます。本人が Console で提案を確認して保存するまで Preset は変わりません。提案は15分後に一覧から消えます。同じ名前の提案を送ると以前の提案と入れ替わります。表示中の内容は自動で差し替えません。
+権限一覧は管理 API の permissions から取得し、対象の候補は既存の GitHub Installation API から取得します。権限一覧の取得失敗は委譲一覧の読み出しと独立して扱います。一覧にあることだけで特定の Installation から発行できるとは判定せず、申請時・発行時に App と本人の現在の権限を確認します。
 
-カスタム Preset を更新すると新しい版ができます。別の画面ですでに更新されていた場合は一覧を読み直してください。削除すると選択肢から外れますが、以前の版は残り、名前を再利用することはできません。「Permission Set の利用状況」で参照元を確認できます。**委譲を止めるときは Preset を削除するのではなく、対象の Policy を取り消してください。**
+読み取りと書き込みは別の Operation です。書き込みを含む集合だけでは、読み取りとして申請した操作を覆いません。GitHub の書き込みトークン自体が読み取りも可能なこととは区別します。リポジトリ権限を申請する場合は Metadata の読み取りも明示し、Broker は補いません。
 
-## Policy に適用する
+developer などのテンプレートは入力を補助するだけです。テンプレート名や将来の内容変更から、保存済み集合の権限が増えることはありません。
 
-「ポリシーを作成」の「Permission Set を適用」で、Preset、対象、効果を選び、下書きに追加します。対象の `repository` は単一リポジトリ、`repositories` は組織の現在・将来の全リポジトリ、`organization` は組織に対する操作です。全リポジトリの書き込みを選ぶと、今後作成・移管される非公開リポジトリにも適用されます。
+## 作成、複製、廃止
 
-下書きを保存すると、指定した Preset の版と展開した各ルールが固定されます。更新版を使うには Policy の下書きで古い参照と不要なルールを外し、新版を適用します。「未承認」で権限、対象、効果、期間の差分を確認してから承認してください。Broker が発行するトークンは、Preset 全体ではなく、許可された申請の対象と権限に限定されます。
+名前は前後の空白を除いて 1〜100 文字、説明は 500 文字以下とし、制御文字を認めません。ID は Broker が生成します。作成済み集合の名前、説明、Permission を更新する API はありません。複製は、別名の新しい集合を作成する操作です。
+
+Console からの作成と廃止は本人の明示的な操作で確定します。CLI からは提案だけを作成し、Console で本人が受理するまで状態を変えません。
+
+廃止は取り消せません。期限内かつ未取り消しの Policy が参照している集合は廃止できず、409 で競合を返します。参照中の委譲を止めるには、対象の Policy を取り消します。廃止しても当時の集合と監査記録は残します。
+
+## Policy との関係
+
+Policy は集合を一つだけ参照し、一つの Condition と一つの Rule を持ちます。Permit と ApprovalRequest の選択は Policy の責務です。Workflow 編集や管理操作など、Provider が個別承認を必須とする Permission を含む場合は Permit の Policy を作成できません。
+
+異なる Policy の Permission は具体的な権限ごとに合算されます。同じ権限に Permit と ApprovalRequest が一致した場合は Permit が優先しますが、Provider 必須承認と本人・Installation・セッションの上限は維持します。詳細は [Policy の評価](../design/delegation-policy.md#申請ごとの評価policy-evaluation)を参照してください。

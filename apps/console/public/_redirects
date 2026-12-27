@@ -2,3 +2,4 @@
 /requests/history / 200
 /integrations / 200
 /policies / 200
+/permission-sets / 200

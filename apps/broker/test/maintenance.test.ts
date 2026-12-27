@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { seedDelegation, delegationStatements } from './support/delegation.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import worker from '../src/index.js';
 import { createBroker } from '../src/app.js';
@@ -9,6 +10,8 @@ import { createSigner, signRequest } from './support/signer.js';
 import { applyD1Migrations } from './support/migrations.js';
 import { startWorkerd } from './support/workerd.js';
 
+const permissions = [{ resource: 'github:repository:3', operation: 'github:metadata:read' }];
+const policies = [{ policyId: 'policy', capabilities: permissions }];
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 function fixture() {
@@ -16,19 +19,17 @@ function fixture() {
   databases.push(db);
   db.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject');
     INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 10000);
-    INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', 10000, NULL);
-    INSERT INTO delegation_permissions VALUES ('dp', 'human', 1, 'scope', 'authority', 10000, NULL);
-    INSERT INTO policy_versions VALUES ('pv', 'policy', 1, '{}', 10000, NULL);
-    INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'authority', 0, 10000, NULL);`);
+    INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', 10000, NULL);`);
+  seedDelegation(db, { permissions, expiresAt: 10000, maxGrantDuration: 3600 });
   const database = sqliteAdapter(db);
   return { db, database, store: new BrokerStore(database) };
 }
 function request(db: DatabaseSync, id: string, outcome: string | null = 'require_approval', deadline = 20) {
-  db.prepare(`INSERT INTO permission_requests VALUES (?, 'ws', 'hash', '{}', 0, ?, 9000, 1, 'pending', NULL, NULL)`)
+  db.prepare(`INSERT INTO permission_requests VALUES (?, 'ws', 'hash', '{}', 0, ?, 3000, 1, 'pending', NULL, NULL)`)
     .run(id, deadline);
   if (outcome === 'undecided') return;
-  db.prepare(`INSERT INTO decisions VALUES (?, ?, 'dp', ?, 'evaluation', ?, ?, 1)`)
-    .run(`decision-${id}`, id, JSON.stringify([{ policyVersionId: 'pv', policyApprovalId: 'pa' }]),
+  db.prepare(`INSERT INTO decisions VALUES (?, ?, ?, 'evaluation', ?, ?, 1)`)
+    .run(`decision-${id}`, id, JSON.stringify(policies),
       outcome === null ? 'failed' : 'evaluated', outcome);
 }
 function count(db: DatabaseSync, table: string) {
@@ -168,11 +169,9 @@ it('invokes production scheduled cleanup without outbound requests when App conf
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', 1000, NULL)").run();
     await db.prepare("INSERT INTO used_nonces VALUES ('ws', 'old', 19), ('ws', 'boundary', 20), ('ws', 'future', 21)").run();
     await db.prepare("INSERT INTO permission_requests VALUES ('pending', 'ws', 'hash', '{}', 0, 20, 900, 1, 'pending', NULL, NULL)").run();
-    await db.prepare("INSERT INTO delegation_permissions VALUES ('dp', 'human', 1, 'scope', 'authority', 1000, NULL)").run();
-    await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, '{}', 1000, NULL)").run();
-    await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'authority', 0, 1000, NULL)").run();
-    await db.prepare(`INSERT INTO decisions VALUES ('decision', 'pending', 'dp', ?, 'evaluation', 'evaluated', 'require_approval', 1)`)
-      .bind(JSON.stringify([{ policyVersionId: 'pv', policyApprovalId: 'pa' }])).run();
+    for (const { sql, values } of delegationStatements({ permissions })) await db.prepare(sql).bind(...values).run();
+    await db.prepare(`INSERT INTO decisions VALUES ('decision', 'pending', ?, 'evaluation', 'evaluated', 'require_approval', 1)`)
+      .bind(JSON.stringify(policies)).run();
     const service = await runtime.getWorker();
     expect((await service.scheduled({ scheduledTime: new Date(20000), cron: '*/5 * * * *' })).outcome).toBe('ok');
     expect((await service.scheduled({ scheduledTime: new Date(20000), cron: '*/5 * * * *' })).outcome).toBe('ok');

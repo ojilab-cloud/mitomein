@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { seedDelegation } from './support/delegation.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBroker, type BrokerDependencies } from '../src/app.js';
 import { createSessionHandlers } from '../src/http/session.js';
@@ -28,12 +29,8 @@ async function fixture() {
       .run(id, humanSession, JSON.stringify(key.publicJwk), key.keyId);
   }
   const capabilities = ['metadata:read', 'contents:write', 'workflows:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
-  db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
-    .run('dp', 'human', JSON.stringify({ capabilities }), 'admin');
-  db.prepare("INSERT INTO policy_versions VALUES ('pv-full', 'policy-full', 1, ?, 1000, NULL)")
-    .run(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
-      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }));
-  db.exec("INSERT INTO policy_approvals VALUES ('pa-full', 'pv-full', 'human', 'admin', 0, 1000, NULL)");
+  seedDelegation(db, { permissions: capabilities.slice(0, 2), maxGrantDuration: 300 });
+  seedDelegation(db, { policyId: 'workflow', permissions: capabilities.slice(2), rule: 'ApprovalRequest', maxGrantDuration: 300 });
   const database = sqliteAdapter(db);
   const dependencies: BrokerDependencies = { database, now: () => now,
     signature: { publicOrigin: origin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
@@ -112,7 +109,7 @@ describe('signed CLI logout', () => {
     db.prepare(`INSERT INTO permission_requests
       SELECT 'pending-permit', session_id, content_hash, content, created_at, approval_expires_at,
         grant_expires_at, max_issuances, 'pending', NULL, NULL FROM permission_requests WHERE id = ?`).run(permit.requestId);
-    db.prepare(`INSERT INTO decisions SELECT 'pending-decision', 'pending-permit', delegation_permission_id,
+    db.prepare(`INSERT INTO decisions SELECT 'pending-decision', 'pending-permit',
       policies, reason, status, outcome, evaluated_at FROM decisions WHERE request_id = ?`).run(permit.requestId);
     const verified = await verifySignedRequest(await signedRequest(`/v1/grants/${unclaimed.requestId}/credentials`, 'POST', '{"acquisitionId":"race"}'), dependencies, now);
     expect(verified.ok).toBe(true);

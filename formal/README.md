@@ -53,8 +53,8 @@ Linux x86-64 で Docker Engine を利用できれば、ホストに Lean、Pytho
 
 ソースガードは `sorry`、`admit`、独自 `axiom`、`native_decide`、`unsafe` などの回避手段を拒否します。警告もエラーにします。検証器の自己テストは、実際に独自公理と不完全な証明を一時モジュールへ注入し、前者を依存監査、後者を Lean が拒否することを確認します。正常例は `decide` が生成した証明項をカーネルで検査し、ネイティブ評価の結果を公理として取り込みません。
 
-## CI と適用範囲
+## CI 導入案と適用範囲
 
-[専用 CI](../.github/workflows/formal.yml) が PR、merge group、main 更新ごとに同じ Docker コマンドを実行します。本番の秘密や書き込み権限は使いません。これは MVP の `pnpm run check` とは独立した検査です。
+専用ワークフロー案 `.github/workflows/formal.yml` は、PR、merge group、main 更新ごとに上記と同じ Docker コマンドを実行する設定です。正式な導入には追加承認が必要であり、このモデルの自動 CI 検証はまだ導入されていません。承認・導入前でも、上記の Docker コマンドだけで直接検証できます。ワークフロー案は本番の秘密や書き込み権限を使わず、MVP の `pnpm run check` とは独立しています。
 
 祖先の個別承認を再確認する `ancestorApprovals` が #80 の提案に対応します。祖先 Policy も再確認する `ancestorEvidence` はさらに強い比較案です。どちらを実装契約にするかは未確定であり、この形式仕様だけでは決めません。既発行の親の記録・期限を保つことと、その親から子を新規発行できることは別の性質です。

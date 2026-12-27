@@ -29,6 +29,9 @@ def grandPolicy : Policy := {
   delegator := .workload 20, delegatee := 30, recipient := 30, useMode := .proxy,
   scope := [readAtom], allowsRedelegation := false, rule := .preapproved }
 
+def otherDelegatorPolicy : Policy := {
+  childPolicy with id := 7, grantedAt := 3, delegator := .workload 999 }
+
 def rootApproval : Approval := {
   id := 3, grantedAt := 0, validUntil := 6, context := rootContext,
   scope := [readAtom, writeAtom, adminAtom], redelegates := true }
@@ -40,7 +43,7 @@ def env : Environment := {
   authenticated := fun _ _ _ => true,
   applies := fun _ _ _ => true,
   humanConfirmed := fun _ action => match action with
-    | .confirmPolicy p => decide (p ∈ [rootPolicy, childPolicy, grandPolicy])
+    | .confirmPolicy p => decide (p ∈ [rootPolicy, childPolicy, grandPolicy, otherDelegatorPolicy])
     | .confirmApproval a => decide (a = rootApproval)
     | .revoke r => decide (r = .approval rootApproval.id) }
 
@@ -157,7 +160,7 @@ theorem excess_permission_refused (m : Interpretation) :
   cases m <;> decide
 
 theorem missing_individual_approval_refused (m : Interpretation) :
-    ¬ IssueAllowed env m s5 (.root { rootBody with approval := none }) := by
+    ¬ IssueAllowed env m s5 (.root { rootBody with approval := none, expiresAt := 10 }) := by
   cases m <;> decide
 
 theorem different_request_refused (m : Interpretation) :
@@ -242,9 +245,30 @@ theorem excessive_ttl_refused (m : Interpretation) :
 theorem empty_permissions_refused (m : Interpretation) :
     ¬ IssueAllowed env m s5 (.root { rootBody with permissions := [] }) := by cases m <;> decide
 
+def otherDelegatorState : State := {
+  beforeChild with serial := 8, policies := otherDelegatorPolicy :: beforeChild.policies }
+def discontinuousBody : Body := { childBody with
+  id := 8, policy := otherDelegatorPolicy,
+  context := { childContext with delegator := .workload 999 } }
+def discontinuousChild : Chain := .child discontinuousBody root
+
+theorem other_delegator_prefix_reachable (m : Interpretation) :
+    Reachable env m otherDelegatorState := by
+  have before : Reachable env m beforeChild := .next (root_reachable m) (.advance (by decide))
+  exact .next before (.policy (by decide))
+
+/-- All admission checks except the parent/delegator identity hold in this reachable state. -/
+theorem discontinuous_delegator_isolated (m : Interpretation) :
+    Local env otherDelegatorState discontinuousBody root.body.expiresAt ∧
+    root ∈ otherDelegatorState.records ∧ root.body.redelegates = true ∧
+    Within discontinuousBody.permissions root.body.permissions ∧
+    root.body.issuedAt ≤ discontinuousBody.issuedAt ∧
+    (∀ a ∈ requiredApprovals m discontinuousChild, approvalLive otherDelegatorState a) ∧
+    (∀ p ∈ requiredPolicies m discontinuousChild, policyLive otherDelegatorState p) := by
+  cases m <;> decide
+
 theorem discontinuous_delegator_refused (m : Interpretation) :
-    ¬ IssueAllowed env m beforeChild (.child {
-      childBody with context := { childContext with delegator := .workload 999 } } root) := by
+    ¬ IssueAllowed env m otherDelegatorState discontinuousChild := by
   cases m <;> decide
 
 def grandAfterRevoke : State := {

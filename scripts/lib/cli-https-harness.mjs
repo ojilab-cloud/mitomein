@@ -12,7 +12,7 @@ import { seedCliDelegation } from './cli-delegation-fixture.mjs';
 
 // All credentials, OP/GitHub responses and TLS roots are synthetic. The only
 // socket listener is loopback; unknown Worker outbound requests fail closed.
-export async function createCliHttpsHarness() {
+export async function createCliHttpsHarness({ githubPermissions = { metadata: 'read', contents: 'write' } } = {}) {
   const build = spawnSync('cargo', ['build', '--offline', '--locked', '-p', 'mitomein'], { stdio: 'inherit' });
   assert.equal(build.status, 0, 'CLI build failed');
   const metadata = spawnSync('cargo', ['metadata', '--offline', '--locked', '--no-deps', '--format-version', '1'], { encoding: 'utf8' });
@@ -100,7 +100,7 @@ export async function createCliHttpsHarness() {
         }
         if (request.url === 'https://api.github.com/app/installations/1' && request.method === 'GET') {
           return RuntimeResponse.json({ id: 1, account: { id: 2, login: 'synthetic-org', type: 'Organization' },
-            repository_selection: 'selected', permissions: { metadata: 'read', contents: 'write' }, suspended_at: null });
+            repository_selection: 'selected', permissions: githubPermissions, suspended_at: null });
         }
         if (request.url === 'https://api.github.com/app/installations/1/access_tokens' && request.method === 'POST') {
           providerCalls++;

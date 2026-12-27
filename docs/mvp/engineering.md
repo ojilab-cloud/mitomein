@@ -42,7 +42,7 @@ Broker の[保存層](../design/storage.md)には D1 用マイグレーション
 
 1. [Node.js の指定版](../../.node-version)と rustup を用意します。[package.json](../../package.json) に指定した pnpm を Corepack で有効にし、Rust は [rust-toolchain.toml](../../rust-toolchain.toml) の指定に従います。
 2. リポジトリのルートで `pnpm install --frozen-lockfile --ignore-scripts` を実行します。Cargo は [Cargo.lock](../../Cargo.lock) を使います。
-3. `pnpm run check` で下表の検査をまとめて実行します。Google Workspace、GitHub App、Cloudflare の秘密情報は不要です。
+3. `pnpm run check` で下表の検査をまとめて実行します。Google Workspace、GitHub App、Cloudflare の秘密情報は不要です。Linux の通常 Git/gh adapter 検査には `unshare` と `ip`、利用者・network namespace の作成許可が必要です。ループバック以外を持たない namespace で実行し、権限不足はスキップせず失敗にします。
 4. `pnpm run dev` で Console をビルドし、cf CLI が表示するローカル URL を開きます。Console の変更後は再起動して静的ファイルを更新します。
 5. `cargo run --locked -- --help` で CLI を確認します。
 
@@ -63,7 +63,7 @@ Broker の[保存層](../design/storage.md)には D1 用マイグレーション
 | 依存境界 | 直接依存のバージョン固定、実行時の外部パッケージ依存、標準パッケージの依存方向、ソースディレクトリをまたぐ相対 import、CLI への暗黙 TLS ルート証明書クレート非混入を確認する |
 | 型と振る舞い | Worker とブラウザの型環境を分けて検査し、標準パッケージとアプリのテストを実行する |
 | Rust | CLI、署名 crate、`tools/github-app` のフォーマット、Clippy、テスト、ビルドを確認する |
-| CLI と workerd | `test:cli:workerd`、`test:cli:https`、`test:cli:session` で Rust のフロー・実バイナリと本物の Broker・ローカル D1 を接続し、ペアリング・名前付きセッションの再利用と掃除・取得・実行・失効報告・ログアウトと拒否・不信を合成データで確認する |
+| CLI と workerd | `test:cli:workerd`、`test:cli:https`、`test:cli:session` で Rust のフロー・実バイナリと本物の Broker・ローカル D1 を接続し、ペアリング・名前付きセッションの再利用と掃除・取得・実行・失効報告・ログアウトと拒否・不信を合成データで確認する。`test:cli:git` は[通常 adapter の非対話利用と helper](cli-github.md#ローカルの回帰検査)も検査する |
 | GitHub App 開発ツール | `test:github-app-tool` で独立した Rust バイナリの作成・インストール URL・接続確認と、秘密の非保存・端末入出力の拒否を合成 GitHub で確認する |
 | 配布物 | Vite と cf CLI の build・prebuilt dry run に加え、`test:release` で[配布 tar](release-bundle.md)の形式、環境値の非混入、再現性、危険な入力の拒否、展開後のオフライン prebuilt dry run を確認する |
 

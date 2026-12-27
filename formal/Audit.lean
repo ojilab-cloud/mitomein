@@ -6,13 +6,22 @@ set_option autoImplicit false
 #print axioms DA.inv01_trace
 #print axioms DA.inv02_no_amplification
 #print axioms DA.inv02_source_policy
+#print axioms DA.inv02_origin_bound
 #print axioms DA.inv03_interval
 #print axioms DA.inv03_exact_expiry
+#print axioms DA.inv03_ttl_bound
 #print axioms DA.inv04_approval
 #print axioms DA.inv05_no_issue_after_revocation
 #print axioms DA.approval_dependencies_complete
+#print axioms DA.policy_dependencies_complete
+#print axioms DA.inv05_policy_after_revocation
 #print axioms DA.records_preserved
 #print axioms DA.revocations_preserved
+#print axioms DA.records_preserved_steps
+#print axioms DA.revocations_preserved_steps
+#print axioms DA.record_ids_distinct
+#print axioms DA.policy_ids_distinct
+#print axioms DA.approval_ids_distinct
 
 open Lean Elab Command in
 elab "#audit_da" : command => do

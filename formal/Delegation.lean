@@ -92,15 +92,30 @@ def Chain.approvals : Chain → List Approval
   | .root d => d.approval.toList
   | .child d p => d.approval.toList ++ p.approvals
 
+def Chain.origin : Chain → Chain
+  | .root d => .root d
+  | .child _ p => p.origin
+
+def Chain.policies : Chain → List Policy
+  | .root d => [d.policy]
+  | .child d p => d.policy :: p.policies
+
 inductive Interpretation where
   | localOnly
   | ancestorApprovals
+  | ancestorEvidence
   deriving DecidableEq, Repr
 
 def requiredApprovals (m : Interpretation) (c : Chain) : List Approval :=
   match m with
   | .localOnly => c.body.approval.toList
   | .ancestorApprovals => c.approvals
+  | .ancestorEvidence => c.approvals
+
+def requiredPolicies (m : Interpretation) (c : Chain) : List Policy :=
+  match m with
+  | .ancestorEvidence => c.policies
+  | _ => [c.body.policy]
 
 inductive EvidenceRef where
   | policy (id : Nat)
@@ -124,7 +139,8 @@ inductive HumanAction where
 
 /-- External meanings are explicit inputs, not logical axioms or implementation claims. -/
 structure Environment where
-  authority : Nat → Principal → Permissions
+  authority : Nat → Permissions
+  maxTtl : Nat
   authenticated : Nat → Context → Nat → Bool
   humanConfirmed : Nat → HumanAction → Bool
   applies : Nat → Policy → Context → Bool
@@ -143,7 +159,7 @@ def approvalOK (s : State) (d : Body) : Prop :=
   match d.policy.rule, d.approval with
   | .preapproved, none => True
   | .individual, some a => approvalLive s a ∧ a.context = d.context ∧
-      Within d.permissions a.scope ∧ d.redelegates = a.redelegates
+      Within d.permissions a.scope ∧ (d.redelegates = true → a.redelegates = true)
   | _, _ => False
 
 def approvalLimit (d : Body) : Nat :=
@@ -159,7 +175,7 @@ def identityOK (s : State) (d : Body) : Prop :=
   d.id = s.serial ∧ d.issuedAt = s.now
 
 def scopeOK (e : Environment) (s : State) (d : Body) : Prop :=
-  Within d.permissions (e.authority s.now d.context.delegator) ∧
+  Within d.permissions (e.authority s.now) ∧
   Within d.permissions d.policy.scope
 
 def evidenceOK (e : Environment) (s : State) (d : Body) : Prop :=
@@ -170,10 +186,13 @@ def evidenceOK (e : Environment) (s : State) (d : Body) : Prop :=
 def timeOK (d : Body) (parentUntil : Nat) : Prop :=
   d.issuedAt < d.expiresAt ∧ d.expiresAt = expiry d parentUntil
 
+def ttlOK (e : Environment) (d : Body) : Prop :=
+  0 < d.ttl ∧ d.ttl ≤ e.maxTtl ∧ d.permissions ≠ []
+
 /-- Only one-hop conditions. No all-ancestor conclusion is an admission premise. -/
 def Local (e : Environment) (s : State) (d : Body) (parentUntil : Nat) : Prop :=
   identityOK s d ∧ scopeOK e s d ∧ evidenceOK e s d ∧
-  e.authenticated s.now d.context d.sessionUntil = true ∧ timeOK d parentUntil
+  e.authenticated s.now d.context d.sessionUntil = true ∧ timeOK d parentUntil ∧ ttlOK e d
 
 def Edge (p : Chain) (d : Body) : Prop :=
   d.context.delegator = .workload p.body.context.delegatee ∧
@@ -184,7 +203,12 @@ def IssueAllowed (e : Environment) (m : Interpretation) (s : State) (c : Chain) 
   (match c with
    | .root d => d.context.delegator = .human ∧ Local e s d (d.issuedAt + d.ttl)
    | .child d p => p ∈ s.records ∧ Edge p d ∧ Local e s d p.body.expiresAt) ∧
-  ∀ a ∈ requiredApprovals m c, approvalLive s a
+  (∀ a ∈ requiredApprovals m c, approvalLive s a) ∧
+  (∀ p ∈ requiredPolicies m c, policyLive s p)
+
+instance (s : State) (p : Policy) : Decidable (policyLive s p) := by
+  unfold policyLive
+  infer_instance
 
 instance (s : State) (a : Approval) : Decidable (approvalLive s a) := by
   unfold approvalLive
@@ -196,7 +220,7 @@ instance (s : State) (d : Body) : Decidable (approvalOK s d) := by
 
 instance (e : Environment) (s : State) (d : Body) (bound : Nat) :
     Decidable (Local e s d bound) := by
-  unfold Local identityOK scopeOK evidenceOK policyLive policyMatches timeOK
+  unfold Local identityOK scopeOK evidenceOK policyLive policyMatches timeOK ttlOK
   infer_instance
 
 instance (p : Chain) (d : Body) : Decidable (Edge p d) := by
@@ -210,11 +234,11 @@ instance (e : Environment) (m : Interpretation) (s : State) (c : Chain) :
 
 def PolicyGranted (e : Environment) (s : State) (p : Policy) : Prop :=
   p.id = s.serial ∧ p.grantedAt = s.now ∧ s.now < p.validUntil ∧
-  e.humanConfirmed s.now (.confirmPolicy p) = true ∧ Within p.scope (e.authority s.now .human)
+  e.humanConfirmed s.now (.confirmPolicy p) = true ∧ Within p.scope (e.authority s.now)
 
 def ApprovalGranted (e : Environment) (s : State) (a : Approval) : Prop :=
   a.id = s.serial ∧ a.grantedAt = s.now ∧ s.now < a.validUntil ∧
-  e.humanConfirmed s.now (.confirmApproval a) = true ∧ Within a.scope (e.authority s.now .human)
+  e.humanConfirmed s.now (.confirmApproval a) = true ∧ Within a.scope (e.authority s.now)
 
 instance (e : Environment) (s : State) (p : Policy) : Decidable (PolicyGranted e s p) := by
   unfold PolicyGranted
@@ -237,6 +261,10 @@ inductive Step (e : Environment) (m : Interpretation) : State → State → Prop
   | advance {s t} : s.now ≤ t →
       Step e m s { s with serial := s.serial + 1, now := t }
   | issue {s c} : IssueAllowed e m s c → Step e m s (issue s c)
+
+inductive Steps (e : Environment) (m : Interpretation) : State → State → Prop where
+  | refl (s) : Steps e m s s
+  | next {s t u} : Steps e m s t → Step e m t u → Steps e m s u
 
 inductive Reachable (e : Environment) (m : Interpretation) : State → Prop where
   | initial : Reachable e m {}

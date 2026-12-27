@@ -27,7 +27,7 @@ Console の GitHub 本人連携は、Google Workspace で確認した Human と�
 
 組織の新規連携と再連携では、本人連携済みの Human が新しい GitHub OAuth 認可で本人 ID の一致と対象組織の active な admin membership を示し、callback 成功時だけ確定します。取得した User Access Token は保存せず、各認可で個別失効を一度だけ試み、失効結果を判断の結果と別に記録します。
 
-組織の解除は、作成者本人が現在の Console セッションで「解除」を一度押すと確定します。GitHub 再認可や画面遷移は行いません。Broker は同一オリジンの JSON 操作を必須とし、対象 binding ID、作成者、未解除状態、有効な本人 Console セッションを更新時に照合し、解除と監査を原子的に記録します。他人の連携、解除済み ID、再連携後の別 binding は解除できません。停止・削除済みや未検出の Installation でも、自分の連携は解除できます。
+組織の解除は、作成者本人が現在の Console セッションで対象の組織を開き、「解除」を選んで確認画面で確定します。GitHub 再認可や画面遷移は行いません。Broker は同一オリジンの JSON 操作を必須とし、対象 binding ID、作成者、未解除状態、有効な本人 Console セッションを更新時に照合し、解除と監査を原子的に記録します。他人の連携、解除済み ID、再連携後の別 binding は解除できません。停止・削除済みや未検出の Installation でも、自分の連携は解除できます。
 
 組織連携を行う運用構成では、本番の結果に基づき App に `members: read` を追加し、導入先組織が承認します。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、App 定義の変更と追加権限の承認を分けて確認します。これは GitHub API 一般の必須要件を示さず、操作者の admin membership の確認も代替しません。
 

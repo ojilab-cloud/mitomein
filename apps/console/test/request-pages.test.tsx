@@ -33,7 +33,9 @@ it("separates Broker authority, self reports, impacts and deadlines without inse
   const { root } = mount(client); await settle();
   for (const label of [detail.content.intent, "Broker が確認した主体", "Workload の自己申告（未検証）", "Broker が確認した対象・実効権限", "承認期限", "Grant 期限", "取得後のトークン自体の最長有効期間", "3600 秒", "Deploy Key", "トークン失効後も続き得ます", "github:repository:30", "github:workflows:write", "発行済みトークンの早期失効保証なし", "利用先の鍵やアクセス権は残存し得る"]) expect(root.textContent).toContain(label);
   expect(root.querySelector("dialog")).toBeNull();
-  expect(root.querySelector("details")?.textContent).toContain(detail.contentHash);
+  const identity = [...root.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent === "識別情報");
+  expect(identity?.open).toBe(false);
+  expect(identity?.textContent).toContain(detail.contentHash);
   expect(root.querySelector("img")).toBeNull(); expect(root.textContent).not.toContain("retry-key-not-for-display"); expect(root.textContent).not.toContain("[object Object]");
 });
 it.each(["pending", "resolved"] as const)("loads %s with standard request links and guarded pagination", async state => {

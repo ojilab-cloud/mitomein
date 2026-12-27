@@ -24,7 +24,12 @@ function button(root: Pick<ParentNode, "querySelectorAll">, label: string): HTML
   return result;
 }
 function organizations(root: Pick<ParentNode, "querySelectorAll">): HTMLElement { return root.querySelectorAll("article")[1]!; }
-function drawer(root: ParentNode): HTMLDialogElement { return root.querySelector("dialog")!; }
+function drawer(root: ParentNode) { return root.querySelector("mitomein-drawer")!; }
+async function dismiss(root: ParentNode) {
+  const host = drawer(root);
+  await host.updateComplete;
+  host.shadowRoot!.querySelector("button")!.click();
+}
 function editIdentity(root: HTMLElement): void { button(root.querySelector("article")!, root.textContent!.includes("未連携") ? "連携" : "編集").click(); }
 function editOrganization(root: HTMLElement): void { button(organizations(root), "編集").click(); }
 function confirmRemoval(root: HTMLElement): HTMLButtonElement { button(drawer(root), "解除").click(); return button(drawer(root), "解除"); }
@@ -45,7 +50,7 @@ it.each([{ expectedUserId: null, linked: null }, unlinked, linked])("renders ide
   if (identity.linked) { expect(article.textContent).toContain(identity.linked.login); expect(article.textContent).not.toContain("UTC"); }
   else expect(article.textContent).toBe("GitHub未連携連携");
   editIdentity(root);
-  expect(drawer(root).textContent).toContain("GitHub アカウント");
+  expect(drawer(root).heading).toBe("GitHub アカウント");
   if (identity.linked) expect(drawer(root).textContent).toContain("UTC");
   const link = button(drawer(root), "連携"); link.click(); link.click(); await settle();
   expect(transport).toHaveBeenCalledTimes(3);
@@ -89,7 +94,7 @@ it.each([
   expect(root.querySelector("img")).toBeNull();
   if (state.canBind) expect(drawer(root).textContent).toContain("組織 ID88Installation ID77");
   if (state.bound) { expect(article.textContent).toContain("連携済み"); if (state.suspended) expect(article.textContent).toContain("停止"); if (state.removed) expect(article.textContent).toContain("削除済み"); }
-  button(drawer(root), "閉じる").click(); expect(root.querySelector("dialog")).toBeNull();
+  await dismiss(root); expect(drawer(root)).toBeNull();
 });
 it("uses only the supplied installation URL and makes detached installation controls inert", async () => {
   history.replaceState(null, "", "?installation_id=999");
@@ -127,7 +132,7 @@ it.each(["identity", "installations"])("ignores late %s reads after unmount", as
 it("makes collapsed candidate buttons inert", async () => {
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json({ installUrl: "https://github.com/apps/mitomein/installations/new", installations: [organization] }));
   const { root, navigate } = mount(transport); await settle(); button(root, "組織を連携").click();
-  const bind = button(drawer(root), "連携"); const install = button(root, "インストール"); button(root, "閉じる").click(); bind.click(); install.click();
+  const bind = button(drawer(root), "連携"); const install = button(root, "インストール"); await dismiss(root); bind.click(); install.click();
   expect(transport).toHaveBeenCalledTimes(2); expect(navigate).not.toHaveBeenCalled();
 });
 it.each(["identity", "organization"] as const)("requires explicit %s removal confirmation and leaves cancelled controls inert", async target => {
@@ -136,14 +141,14 @@ it.each(["identity", "organization"] as const)("requires explicit %s removal con
   expect(root.textContent).not.toContain("連携日時"); expect(root.textContent).not.toContain("Installation ID");
   if (target === "identity") editIdentity(root); else editOrganization(root);
   const remove = button(drawer(root), "解除"); remove.click();
-  expect(drawer(root).querySelector("h2")?.textContent).toBe(target === "identity" ? "GitHub 連携の解除" : "組織連携の解除");
+  expect(drawer(root).heading).toBe(target === "identity" ? "GitHub 連携の解除" : "組織連携の解除");
   expect(drawer(root).textContent).toContain("解除しますか？");
   expect(drawer(root).textContent).toContain("新規発行を停止");
   expect(drawer(root).textContent).toContain("発行済みトークンは残り得ます");
   expect(transport).toHaveBeenCalledTimes(2);
-  const confirm = button(drawer(root), "解除"); button(drawer(root), "閉じる").click();
+  const confirm = button(drawer(root), "解除"); await dismiss(root);
   confirm.click(); remove.click();
-  expect(root.querySelector("dialog")).toBeNull(); expect(transport).toHaveBeenCalledTimes(2);
+  expect(drawer(root)).toBeNull(); expect(transport).toHaveBeenCalledTimes(2);
 });
 it("navigates to the binding authorization response", async () => {
   const url = "https://github.com/login/oauth/authorize?state=binding";

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError } from "../requests/api.js";
-import { Drawer } from "../Drawer.js";
+import { Drawer } from "../components/drawer/index.js";
 import type { GithubApi } from "../github/api.js";
 import type { GithubInstallation } from "../github/model.js";
 import type { AuthorityApi } from "./api.js";
@@ -8,7 +8,13 @@ import { allowsPermit, live, operationOf, parseChange, parsePermission, permissi
 import { messages as m, number, time } from "./strings.js";
 
 function Meta(props: { rows: [string, string][] }): JSX.Element { return <dl><For each={props.rows}>{([key, value]) => <><dt>{key}</dt><dd>{value}</dd></>}</For></dl>; }
-function Permissions(props: { permissions: Permission[] }): JSX.Element { return <ul><For each={props.permissions}>{permission => <li><code>{permission.resource}</code> · <code>{permission.operation}</code></li>}</For></ul>; }
+function Permissions(props: { permissions: Permission[] }): JSX.Element {
+  const groups = createMemo(() => Array.from(Map.groupBy(props.permissions, permission => permission.resource)));
+  return <dl><For each={groups()}>{([resource, permissions]) => <>
+    <dt><code>{resource}</code></dt>
+    <dd><code>{permissions.map(permission => permission.operation).join(", ")}</code></dd>
+  </>}</For></dl>;
+}
 function Session(props: { id: string; state: AuthorityState }): JSX.Element { const session = () => props.state.sessions.find(row => row.id === props.id); return <Meta rows={[[m.sessionId, props.id], [m.sessionLabel, session()?.label ?? m.sessionMissing], [m.expires, session() ? time(session()!.expiresAt) : m.sessionMissing]]}/>; }
 function PolicyDetails(props: { policy: Omit<Policy, "id" | "createdAt" | "revokedAt">; state: AuthorityState }): JSX.Element {
   const set = () => props.state.sets.find(row => row.id === props.policy.permissionSetId);
@@ -62,17 +68,17 @@ export function PolicyPage(props: { api: AuthorityApi; githubApi: GithubApi; mod
   return <section class="authority-screen"><header class="toolbar"><h1>{props.mode === "permission-sets" ? m.sets : m.policies}</h1><button type="button" disabled={busy()} on:click={() => void refresh()}>{m.refresh}</button></header><p role="status" aria-live="polite">{status()}</p>
     <Show when={state()}>{value => <>
       <Show when={discoveryFailed()}><p>{m.discoveryFailed}</p></Show><Show when={installationsFailed()}><p>{m.installationsFailed}</p></Show>
-      <fieldset disabled={busy() || uncertain()}><legend>{props.mode === "permission-sets" ? m.sets : m.policies}</legend>
+      <fieldset disabled={busy() || uncertain()}>
       <button type="button" on:click={() => open({ kind: props.mode === "permission-sets" ? "set" : "policy" })}>{props.mode === "permission-sets" ? m.createSet : m.createPolicy}</button>
       <Show when={props.mode === "permission-sets"} fallback={<ul class="summary-list"><For each={value().policies} fallback={<li>{m.noPolicies}</li>}>{policy => <li><article class="summary-row" data-policy-id={policy.id}>
-        <h2 class="summary-title">{policy.name}</h2><span class="status-chip">{policy.revokedAt !== null ? m.revoked : live(policy, now()) ? m.active : m.expired}</span><p class="summary-meta">{policy.rule} · {value().sets.find(set => set.id === policy.permissionSetId)?.name ?? m.unknownSet}</p>
-        <details><summary>{m.details}</summary><PolicyDetails policy={policy} state={value()}/><Meta rows={[[m.id, policy.id], [m.created, time(policy.createdAt)]]}/></details>
-        <div class="actions"><button type="button" on:click={() => open({ kind: "policy", initial: structuredClone(policy) })}>{m.clone}</button><button type="button" disabled={!live(policy, now())} on:click={() => { if (valid() && live(policy, now())) { setReview(undefined); setEditor(undefined); setStatus(""); setConfirm({ kind: "policy_revoke", id: policy.id }); } }}>{m.revoke}</button></div>
+        <h2 class="summary-title">{policy.name}</h2><span class="status-chip">{policy.revokedAt !== null ? m.revoked : live(policy, now()) ? m.active : m.expired}</span><p class="summary-meta">{policy.condition.kind === "cli" ? m.cli : m.cliSession} · {policy.rule} · {value().sets.find(set => set.id === policy.permissionSetId)?.name ?? m.unknownSet}</p>
+        <details><summary>{m.details}</summary><PolicyDetails policy={policy} state={value()}/><Meta rows={[[m.id, policy.id], [m.created, time(policy.createdAt)]]}/>
+        <div class="actions"><button type="button" on:click={() => open({ kind: "policy", initial: structuredClone(policy) })}>{m.clone}</button><button type="button" disabled={!live(policy, now())} on:click={() => { if (valid() && live(policy, now())) { setReview(undefined); setEditor(undefined); setStatus(""); setConfirm({ kind: "policy_revoke", id: policy.id }); } }}>{m.revoke}</button></div></details>
       </article></li>}</For></ul>}>
         <ul class="summary-list"><For each={value().sets} fallback={<li>{m.noSets}</li>}>{set => <li><article class="summary-row" data-set-id={set.id}>
           <h2 class="summary-title">{set.name}</h2><span class="status-chip">{set.retiredAt === null ? m.active : m.retired}</span><p class="summary-meta">{m.permissions}: {number(set.permissions.length)}</p>
-          <details><summary>{m.details}</summary><p>{set.description}</p><Permissions permissions={set.permissions}/><Meta rows={[[m.id, set.id], [m.created, time(set.createdAt)]]}/></details>
-          <div class="actions"><button type="button" on:click={() => open({ kind: "set", initial: structuredClone(set) })}>{m.clone}</button><button type="button" disabled={set.retiredAt !== null || referenced(current(), set.id)} on:click={() => { if (valid() && set.retiredAt === null && !referenced(current(), set.id)) { setReview(undefined); setEditor(undefined); setStatus(""); setConfirm({ kind: "set_retire", id: set.id }); } }}>{m.retire}</button></div>
+          <details><summary>{m.details}</summary><p>{set.description}</p><Permissions permissions={set.permissions}/><Meta rows={[[m.id, set.id], [m.created, time(set.createdAt)]]}/>
+          <div class="actions"><button type="button" on:click={() => open({ kind: "set", initial: structuredClone(set) })}>{m.clone}</button><button type="button" disabled={set.retiredAt !== null || referenced(current(), set.id)} on:click={() => { if (valid() && set.retiredAt === null && !referenced(current(), set.id)) { setReview(undefined); setEditor(undefined); setStatus(""); setConfirm({ kind: "set_retire", id: set.id }); } }}>{m.retire}</button></div></details>
         </article></li>}</For></ul>
       </Show>
       <Show when={editor()} keyed>{edit =>
@@ -94,7 +100,7 @@ export function PolicyPage(props: { api: AuthorityApi; githubApi: GithubApi; mod
           </div>
         </Drawer>
       }</Show>
-      <section><h2>{m.proposals}</h2><ul class="summary-list"><For each={value().proposals} fallback={<li>{m.noProposals}</li>}>{proposal => <li class="summary-row" data-proposal-id={proposal.id}><span class="summary-title">{changeLabel(proposal.change)} · {"name" in proposal.change ? proposal.change.name : proposal.change.id}</span><p class="summary-meta">{time(proposal.expiresAt)}</p><button type="button" on:click={() => { if (valid()) { setEditor(undefined); setConfirm(undefined); setStatus(""); setReview(structuredClone(proposal)); } }}>{m.review}</button></li>}</For></ul></section>
+      <Show when={value().proposals.length > 0}><section><h2>{m.proposals}</h2><ul class="summary-list"><For each={value().proposals}>{proposal => <li class="summary-row" data-proposal-id={proposal.id}><span class="summary-title">{changeLabel(proposal.change)} · {"name" in proposal.change ? proposal.change.name : proposal.change.id}</span><p class="summary-meta">{time(proposal.expiresAt)}</p><button type="button" on:click={() => { if (valid()) { setEditor(undefined); setConfirm(undefined); setStatus(""); setReview(structuredClone(proposal)); } }}>{m.review}</button></li>}</For></ul></section></Show>
       <Show when={review()} keyed>{proposal =>
         <Drawer title={m.proposal} busy={busy()} onClose={() => setReview(undefined)}>
           <p role="status">{status()}</p><Session id={proposal.sessionId} state={value()}/>
@@ -125,10 +131,10 @@ function PolicyEditor(props: { state: () => AuthorityState; catalog: DiscoveredP
   const localDate = (seconds: number | null | undefined): string => { if (seconds == null) return ""; const date = new Date(seconds * 1000); return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19); };
   return <form on:submit={submit}><label>{m.name}<input name="name" required maxlength="100" value={initial ? `${initial.name} (${m.clone})`.slice(0, 100) : ""}/></label><label>{m.description}<textarea name="description" maxlength="500" value={initial?.description ?? ""}/></label>
     <label>{m.set}<select name="permissionSetId" required value={selected()} on:change={event => setSelected(event.currentTarget.value)}><For each={props.state().sets.filter(set => set.retiredAt === null)}>{set => <option value={set.id}>{set.name} · {set.id}</option>}</For></select></label><Show when={set()} fallback={<p>{m.noSets}</p>}>{value => <Permissions permissions={value().permissions}/>}</Show>
-    <label>{m.condition}<select name="condition" value={condition()} on:change={event => setCondition(event.currentTarget.value as "cli" | "cli-session")}><option value="cli">{m.cli}</option><option value="cli-session">{m.cliSession}</option></select></label><p>{m.conditionHelp}</p>
+    <label>{m.condition}<select name="condition" value={condition()} on:change={event => setCondition(event.currentTarget.value as "cli" | "cli-session")}><option value="cli">{m.allCli}</option><option value="cli-session">{m.cliSession}</option></select></label>
     <Show when={condition() === "cli-session"}><label>{m.session}<select name="sessionId" required value={initial?.condition.kind === "cli-session" ? initial.condition.sessionId : ""}><option value="" disabled>{m.session}</option><For each={sessions()}>{session => <option value={session.id}>{session.label} · {session.id} · {time(session.expiresAt)}</option>}</For></select></label></Show>
-    <label>{m.rule}<select name="rule" value={initial?.rule ?? "ApprovalRequest"}><option value="ApprovalRequest">ApprovalRequest</option><option value="Permit" disabled={!permit()}>Permit</option></select></label><Show when={!permit()}><p>{m.mandatory}</p></Show>
-    <label>{m.expiry}<input name="expiresAt" type="datetime-local" step="1" value={localDate(initial?.expiresAt)}/></label><p>{m.expiryHelp}</p><label>{m.duration}<input name="maxGrantDuration" type="number" min="1" max="3600" step="1" required value={initial?.maxGrantDuration ?? 600}/></label><button type="submit" disabled={!set()}>{m.approvePolicy}</button>
+    <label>{m.rule}<select name="rule" value={initial?.rule ?? "ApprovalRequest"}><option value="ApprovalRequest">ApprovalRequest</option><option value="Permit" disabled={!permit()}>Permit</option></select></label>
+    <label>{m.expiry}<input name="expiresAt" type="datetime-local" step="1" value={localDate(initial?.expiresAt)}/></label><label>{m.duration}<input name="maxGrantDuration" type="number" min="1" max="3600" step="1" required value={initial?.maxGrantDuration ?? 600}/></label><button type="submit" disabled={!set()}>{m.approvePolicy}</button>
   </form>;
 }
 
@@ -136,13 +142,13 @@ function SetEditor(props: { initial?: PermissionSet | undefined; catalog: Discov
   let active = true; onCleanup(() => { active = false; }); const [permissions, setPermissions] = createSignal<Permission[]>(structuredClone(props.initial?.permissions ?? [])); const [resource, setResource] = createSignal(""); const [operation, setOperation] = createSignal(""); const [template, setTemplate] = createSignal("read");
   const choices = createMemo(() => props.catalog.filter(row => row.resource === (resource().startsWith("github:organization:") ? "organization" : "repository")));
   const add = (values: Permission[]): void => { if (!active || !props.valid()) return; const next = [...permissions()]; for (const permission of values) if (!next.some(row => permissionKey(row) === permissionKey(permission))) next.push(permission); if (next.length > 256) { props.status(m.invalid); return; } setPermissions(next); };
-  function individual(): void { if (!active || !props.valid()) return; try { const permission = parsePermission({ provider: "github", resource: resource(), operation: operation() || operationOf(choices()[0]!) }); if (!choices().some(row => operationOf(row) === permission.operation)) throw Error(); if (permissions().some(row => permissionKey(row) === permissionKey(permission))) { props.status(m.duplicate); return; } add([permission]); } catch { props.status(m.invalid); } }
+  function individual(): void { if (!active || !props.valid()) return; try { const permission = parsePermission({ provider: "github", resource: resource(), operation: operation() }); if (!choices().some(row => operationOf(row) === permission.operation)) throw Error(); if (permissions().some(row => permissionKey(row) === permissionKey(permission))) { props.status(m.duplicate); return; } add([permission]); } catch { props.status(m.invalid); } }
   function apply(): void { if (!active || !props.valid()) return; try { const values = choices().filter(row => !row.mandatory && (template() === "read" ? row.level === "read" : ["metadata", "contents", "issues", "pull_requests", "actions", "checks", "statuses"].includes(row.name))).map(row => parsePermission({ provider: "github", resource: resource(), operation: operationOf(row) })); if (!values.length) throw Error(); add(values); } catch { props.status(m.invalid); } }
   function submit(event: SubmitEvent): void { event.preventDefault(); if (!active || !props.valid() || !(event.currentTarget as HTMLFormElement).isConnected) return; const data = new FormData(event.currentTarget as HTMLFormElement); try { if (!permissions().length) { props.status(m.empty); return; } props.save(parseChange({ kind: "set_create", name: String(data.get("name")).trim(), description: String(data.get("description")), permissions: permissions() })); } catch { props.status(m.invalid); } }
   return <form on:submit={submit}><label>{m.name}<input name="name" required maxlength="100" value={props.initial ? `${props.initial.name} (${m.clone})`.slice(0, 100) : ""}/></label><label>{m.description}<textarea name="description" maxlength="500" value={props.initial?.description ?? ""}/></label>
     <For each={permissions()}>{permission => <div class="authority-capability"><code>{permission.resource} · {permission.operation}</code><button type="button" on:click={() => { if (active && props.valid()) setPermissions(permissions().filter(row => row !== permission)); }}>{m.remove}</button></div>}</For>
-    <label>{m.resource}<input name="resource" list="delegation-resources" value={resource()} placeholder="github:repository:42" on:input={event => { setResource(event.currentTarget.value); setOperation(""); }}/></label><datalist id="delegation-resources"><For each={props.installations}>{row => <><option value={`github:repositories:${row.accountId}`}>{row.accountLogin}</option><option value={`github:organization:${row.accountId}`}>{row.accountLogin}</option></>}</For></datalist><p>{m.broadHelp}</p>
-    <label>{m.operation}<select name="operation" value={operation()} on:change={event => setOperation(event.currentTarget.value)}><For each={choices()}>{row => <option value={operationOf(row)}>{operationOf(row)}{row.mandatory ? " · ApprovalRequest" : ""}</option>}</For></select></label><Show when={!choices().length}><p>{m.noPermissions}</p></Show><button type="button" disabled={!choices().length} on:click={individual}>{m.add}</button>
+    <label>{m.resource}<input name="resource" list="delegation-resources" value={resource()} placeholder="github:repository:42" on:input={event => { setResource(event.currentTarget.value); setOperation(""); }}/></label><datalist id="delegation-resources"><For each={props.installations}>{row => <><option value={`github:repositories:${row.accountId}`}>{row.accountLogin}</option><option value={`github:organization:${row.accountId}`}>{row.accountLogin}</option></>}</For></datalist><Show when={resource().startsWith("github:repositories:")}><p>{m.broadHelp}</p></Show>
+    <label>{m.operation}<select name="operation" value={operation()} on:change={event => setOperation(event.currentTarget.value)}><option value="" disabled>{m.selectOperation}</option><For each={choices()}>{row => <option value={operationOf(row)}>{operationOf(row)}{row.mandatory ? " · ApprovalRequest" : ""}</option>}</For></select></label><Show when={!choices().length}><p>{m.noPermissions}</p></Show><button type="button" disabled={!operation()} on:click={individual}>{m.add}</button>
     <label>{m.templates}<select value={template()} on:change={event => setTemplate(event.currentTarget.value)}><option value="read">{m.readTemplate}</option><option value="developer">{m.developerTemplate}</option></select></label><button type="button" disabled={!choices().length} on:click={apply}>{m.template}</button><button type="submit">{m.saveSet}</button>
   </form>;
 }

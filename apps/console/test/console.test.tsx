@@ -22,9 +22,10 @@ async function start(url: string, authenticated = true, read: AuthorityApi["read
   const api: ConsoleApi = { session: vi.fn().mockResolvedValue(authenticated), logout: vi.fn().mockResolvedValue(undefined),
     list: vi.fn().mockResolvedValue({ requests: [], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()),
     cliLogin: vi.fn().mockResolvedValue(cli), decide: vi.fn(), decideCliLogin: vi.fn() };
-  dispose = render(() => <Console api={api} authority={{ read, mutate: vi.fn(), permissions: vi.fn().mockResolvedValue([]) }} />, root);
+  const activity = { probe: async () => { await read(); }, home: vi.fn().mockResolvedValue({ now: 1, requests: [], tokens: { count: 0, uncertain: 0, nextExpiry: null } }), tokens: vi.fn().mockResolvedValue({ now: 1, tokens: [] }) };
+  dispose = render(() => <Console api={api} activity={activity} authority={{ read, mutate: vi.fn(), permissions: vi.fn().mockResolvedValue([]) }} />, root);
   await vi.waitFor(() => expect(root.textContent).toMatch(/ssh-host|申請の確認|判断の履歴|承認待ちの申請|未ログイン|ポリシー|Permission Sets/));
-  return api;
+  return { ...api, activity };
 }
 
 it.each(["request", "cli-login"])("consumes %s once, never before authentication", async kind => {
@@ -36,16 +37,16 @@ it.each(["request", "cli-login"])("consumes %s once, never before authentication
   const after = await start("/");
   expect(kind === "request" ? after.detail : after.cliLogin).toHaveBeenCalledWith(id);
   expect(sessionStorage.length).toBe(0);
-  expect((await start("/")).list).toHaveBeenCalledOnce();
+  expect((await start("/")).activity.home).toHaveBeenCalledOnce();
 });
 it.each(["#request=bad", `#cli-login=${id}&extra`, "#request=%2F..", "#other=value"])("does not open malformed %s", async hash => {
   const api = await start(`/${hash}`);
-  expect(api.list).toHaveBeenCalledOnce(); expect(api.detail).not.toHaveBeenCalled(); expect(api.cliLogin).not.toHaveBeenCalled();
+  expect(api.activity.home).toHaveBeenCalledOnce(); expect(api.detail).not.toHaveBeenCalled(); expect(api.cliLogin).not.toHaveBeenCalled();
 });
 it("restores only a known page after login", async () => {
   await start("/requests/history?discard=1", false); await start("/");
   expect(location.pathname).toBe("/requests/history"); expect(root.querySelector("h1")?.textContent).toBe("判断の履歴");
-  sessionStorage.setItem(key, "//external.invalid"); await start("/"); expect(location.pathname).toBe("/requests");
+  sessionStorage.setItem(key, "//external.invalid"); await start("/"); expect(location.pathname).toBe("/");
 });
 it("resolves explicit links before stale handoffs even when history replacement is blocked", async () => {
   sessionStorage.setItem(key, `#request=${id}`);
@@ -61,7 +62,15 @@ it("does not require storage to load a direct link", async () => {
 it.each([401, 403, 404, 503])("handles policy discovery failure %i without revealing controls", async status => {
   await start("/", true, vi.fn().mockRejectedValue(new ApiError(status)));
   expect(root.querySelector<HTMLAnchorElement>('a[href="/policies"]')?.hidden).toBe(true);
-  expect(root.querySelector("main")?.textContent).toContain(status === 401 ? "未ログイン" : "承認待ちの申請");
+  await vi.waitFor(() => expect(root.querySelector("main")?.textContent).toContain(status === 401 ? "未ログイン" : "概要"));
+});
+it("opens a request from the home page without Navigation API", async () => {
+  const api = await start("/");
+  history.replaceState(null, "", `/#request=${id}`);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  await vi.waitFor(() => expect(api.detail).toHaveBeenCalledWith(id));
+  expect(location.pathname).toBe("/requests");
+  expect(location.hash).toBe("");
 });
 it.each([["/policies", "ポリシー"], ["/permission-sets", "Permission Sets"]])("restores direct management route %s after authentication", async (path, heading) => {
   await start(path!, false);

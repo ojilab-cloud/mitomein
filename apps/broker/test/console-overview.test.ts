@@ -78,7 +78,7 @@ describe('Console read-only overview and token inventory', () => {
     await store.cancel('request-6', 'workload', 20);
     await store.reject('request-5', await hash(canonicalJson({ ...pending.content, requestId: 'request-5', intent: 'intent-request-5' })), 'console', 20);
     setNow(100);
-    const result = await (await broker.fetch(http('overview'))).json();
+    const result = await (await broker.fetch(http('overview'))).json() as { requests: unknown[] };
     expect(result.requests).toEqual([
       { id: 'request-6', intent: 'intent-request-6', state: 'cancelled', createdAt: 13 },
       { id: 'request-5', intent: 'intent-request-5', state: 'rejected', createdAt: 12 },
@@ -101,7 +101,7 @@ describe('Console read-only overview and token inventory', () => {
     await issuance('withheld', 'issued', 75);
     await store.withhold('token-withheld', 'scope-mismatch', 24);
     const response = await broker.fetch(http('tokens'));
-    const body = await response.json();
+    const body = await response.json() as { tokens: { id: string; status: string }[] };
     expect(body.tokens).toHaveLength(9);
     expect(body.tokens.find((t: { id: string }) => t.id === 'token-delivered')).toEqual({
       id: 'token-delivered', requestId: 'delivered', intent: 'intent-delivered',
@@ -130,9 +130,9 @@ describe('Console read-only overview and token inventory', () => {
     setNow(90);
     expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ tokens: { count: 0, uncertain: 2, nextExpiry: null } });
     setNow(3621);
-    expect((await (await broker.fetch(http('tokens'))).json()).tokens).toHaveLength(2);
+    expect(await (await broker.fetch(http('tokens'))).json()).toMatchObject({ tokens: [expect.anything(), expect.anything()] });
     setNow(3622);
-    expect((await (await broker.fetch(http('tokens'))).json()).tokens).toMatchObject([{ id: 'token-claimed', expiresAt: null, status: 'uncertain' }]);
+    expect(await (await broker.fetch(http('tokens'))).json()).toMatchObject({ tokens: [{ id: 'token-claimed', expiresAt: null, status: 'uncertain' }] });
   });
 
   it.each(['', `__Host-mitomein-session=${'b'.repeat(43)}`, `__Host-mitomein-session=${token}; __Host-mitomein-session=${token}`])(

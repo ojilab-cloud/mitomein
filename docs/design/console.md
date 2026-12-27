@@ -36,7 +36,9 @@ Console では、利用者がブラウザの標準操作で申請を確認し、
 
 ## 採用する技術
 
-Console は SolidJS で画面を構成します。現時点では標準の HTML 要素で操作できるため、独立した Web Components や Lit は導入していません。[Console のパッケージ定義](../../apps/console/package.json)に実行時の依存を記載しています。
+Console は SolidJS で画面を構成します。作成・編集には [共通の Drawer](../../apps/console/src/components/drawer/index.tsx) を使います。[Lit で実装した要素](../../apps/console/src/components/drawer/element.ts)は、標準の dialog、見出し、閉じるボタンを同じ Shadow DOM に置きます。見出しは heading、処理中かどうかは busy で受け取り、閉じる操作を要素自身の dismiss イベントで通知します。フォームは slot に渡し、ラベルと入力欄、承認対象のデータを画面側で管理します。
+
+一覧では対象の識別と判断に必要な項目だけを表示し、詳細はリンクか開閉要素から確認できるようにします。操作の説明を常設せず、判断に必要な影響はその操作の確認時に示します。[Console のパッケージ定義](../../apps/console/package.json)に実行時の依存を記載しています。
 
 | 責務 | 技術 | 選定理由 |
 | --- | --- | --- |

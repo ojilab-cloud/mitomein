@@ -41,7 +41,7 @@ it("applies developer templates only as input helpers with no mandatory operatio
 it("clones a set retaining permissions but not its ID or retirement", async () => { const state = fixture(); state.sets[0]!.retiredAt = 100; const { root, api } = await screen({ mode: "permission-sets", state }); button(root, "複製").click(); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledWith({ kind: "set_create", name: "Read code (複製)", description: "<img src=x>", permissions: [permission] }); });
 it("rejects empty sets and keeps unsupported Permit disabled", async () => { const { root, api } = await screen({ mode: "permission-sets" }); button(root, "Permission Set を作成").click(); input(root, "名前", "Empty"); submit(root); expect(api.mutate).not.toHaveBeenCalled(); expect(root.textContent).toContain("権限を1件以上"); const state = fixture(); state.sets[0]!.permissions = [{ ...permission, operation: "github:workflows:write" }]; const second = await screen({ state }); button(second.root, "ポリシーを作成").click(); expect(second.root.querySelector<HTMLOptionElement>('[value="Permit"]')!.disabled).toBe(true); });
 it("retains management when discovery and linked resource choices independently fail", async () => { const { root, api } = await screen({ failDiscovery: true, failInstallations: true }); expect(root.textContent).toContain("権限の候補を取得できません"); expect(root.textContent).toContain("外部連携の候補を取得できません"); button(root, "ポリシーを作成").click(); input(root, "名前", "Review"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledWith(expect.objectContaining({ rule: "ApprovalRequest" })); });
-it("shows proposal inputs and accepts only proposal ID without replaying the proposed mutation", async () => { const state = fixture(); state.proposals = [{ id: "Z".repeat(43), sessionId, expiresAt: 1800000000, change: { kind: "policy_create", name: "Proposed", description: "", condition: { kind: "cli-session", sessionId }, permissionSetId: setId, rule: "ApprovalRequest", expiresAt: null, maxGrantDuration: 600 } }]; const { root, api } = await screen({ state }); expect(root.querySelector("dialog")).toBeNull(); button(root.querySelector("[data-proposal-id]")!, "確認する").click(); expect(root.querySelector("dialog")?.textContent).toContain("Proposed"); expect(root.textContent).toContain("期限なし"); expect(root.textContent).toContain(sessionId); button(root, "提案を承認").click(); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith({ kind: "proposal_accept", proposalId: "Z".repeat(43) }); });
+it("shows proposal inputs and accepts only proposal ID without replaying the proposed mutation", async () => { const state = fixture(); state.proposals = [{ id: "Z".repeat(43), sessionId, expiresAt: 1800000000, change: { kind: "policy_create", name: "Proposed", description: "", condition: { kind: "cli-session", sessionId }, permissionSetId: setId, rule: "ApprovalRequest", expiresAt: null, maxGrantDuration: 600 } }]; const { root, api } = await screen({ state }); expect(root.querySelector("mitomein-drawer")).toBeNull(); button(root.querySelector("[data-proposal-id]")!, "確認する").click(); expect(root.querySelector("mitomein-drawer")?.textContent).toContain("Proposed"); expect(root.textContent).toContain("期限なし"); expect(root.textContent).toContain(sessionId); button(root, "提案を承認").click(); await settle(); expect(api.mutate).toHaveBeenCalledExactlyOnceWith({ kind: "proposal_accept", proposalId: "Z".repeat(43) }); });
 it.each(["proposal", "session"])("disables acceptance when %s expired", async target => { const state = fixture(); state.proposals = [{ id: "Z".repeat(43), sessionId, expiresAt: target === "proposal" ? 100 : 1800000000, change: { kind: "set_retire", id: setId } }]; if (target === "session") state.sessions[0]!.expiresAt = 100; const { root } = await screen({ state }); button(root.querySelector("[data-proposal-id]")!, "確認する").click(); expect(button(root, "提案を承認").disabled).toBe(true); });
 it.each([400, 409, 503])("never automatically resends mutation after %i", async status => { const { root, api } = await screen({ mutate: vi.fn().mockRejectedValue(new ApiError(status)) }); button(root, "ポリシーを作成").click(); input(root, "名前", "Once"); submit(root); await settle(); expect(api.mutate).toHaveBeenCalledOnce(); if (status === 503) { expect(root.textContent).toContain("自動再送はしません"); expect(button(root, "ポリシーを作成").closest("fieldset")!.disabled).toBe(true); } button(root, "再取得").click(); await settle(); expect(api.mutate).toHaveBeenCalledOnce(); });
 it.each([401, 403, 503])("handles management read failure %i without editable stale data", async status => { const { root, loggedOut, denied } = await screen({ failRead: status }); expect(root.querySelector("form")).toBeNull(); if (status === 401) expect(loggedOut).toHaveBeenCalledOnce(); if (status === 403) expect(denied).toHaveBeenCalledOnce(); });
@@ -54,9 +54,11 @@ it("keeps overview rows compact and reveals facts only on demand", async () => {
   expect(row.querySelector("details")?.textContent).toContain(permission.operation);
   expect(root.textContent).not.toContain("有効なポリシーの権限は合算");
   button(row, "複製").click();
-  expect(root.querySelector("dialog[open] form")).not.toBeNull();
-  root.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
-  expect(root.querySelector("dialog")).toBeNull();
+  const host = root.querySelector("mitomein-drawer")!;
+  await host.updateComplete;
+  expect(host.querySelector("form")).not.toBeNull();
+  host.shadowRoot!.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
+  expect(root.querySelector("mitomein-drawer")).toBeNull();
   expect(root.querySelector("form")).toBeNull();
 });
 it("shows full revocation scope in a modal and prevents duplicate pending decisions", async () => {
@@ -65,7 +67,7 @@ it("shows full revocation scope in a modal and prevents duplicate pending decisi
   const mutate = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
   const { root } = await screen({ state, mutate });
   button(root, "取り消す").click();
-  const dialog = root.querySelector("dialog")!;
+  const dialog = root.querySelector("mitomein-drawer")!;
   expect(dialog.textContent).toContain(policyId);
   expect(dialog.textContent).toContain(sessionId);
   expect(dialog.textContent).toContain(permission.resource);
@@ -73,20 +75,21 @@ it("shows full revocation scope in a modal and prevents duplicate pending decisi
   expect(dialog.textContent).toContain("期限なし");
   button(dialog, "確定する").click();
   expect(button(dialog, "確定する").disabled).toBe(true);
-  expect(button(dialog, "閉じる").disabled).toBe(true);
-  dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
-  expect(root.querySelector("dialog")).toBe(dialog);
+  await dialog.updateComplete;
+  expect(button(dialog.shadowRoot!, "閉じる").disabled).toBe(true);
+  dialog.shadowRoot!.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
+  expect(root.querySelector("mitomein-drawer")).toBe(dialog);
   button(dialog, "確定する").click();
   expect(mutate).toHaveBeenCalledOnce();
   finish(); await settle();
-  expect(root.querySelector("dialog")).toBeNull();
+  expect(root.querySelector("mitomein-drawer")).toBeNull();
 });
 it("rechecks proposal expiry at the decision point without replaying an expired proposal", async () => {
   const state = fixture();
   state.proposals = [{ id: "Z".repeat(43), sessionId, expiresAt: state.now + 1, change: { kind: "set_retire", id: setId } }];
   const { root, api } = await screen({ state });
   button(root.querySelector("[data-proposal-id]")!, "確認する").click();
-  const dialog = root.querySelector("dialog")!;
+  const dialog = root.querySelector("mitomein-drawer")!;
   expect(dialog.textContent).toContain(permission.operation);
   const later = Date.now() + 2000; vi.spyOn(Date, "now").mockReturnValue(later);
   button(dialog, "提案を承認").click();

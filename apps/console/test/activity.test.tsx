@@ -1,0 +1,47 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { Activity, createActivityApi } from "../src/Activity.js";
+
+const id = "a".repeat(43);
+const home = { now: 100, requests: [{ id, intent: "更新", state: "approved", createdAt: 80 }],
+  tokens: { count: 1, uncertain: 2, nextExpiry: 200 } };
+const token = { id, requestId: id, intent: "更新", repositoryIds: [12345], permissions: { contents: "write" },
+  issuedAt: 90, expiresAt: 200, status: "active" };
+const root = document.createElement("div");
+let dispose = () => {};
+afterEach(() => { dispose(); root.remove(); vi.useRealTimers(); });
+function mount(page: "home" | "tokens", transport: typeof fetch) {
+  document.body.append(root);
+  const login = vi.fn();
+  dispose = render(() => <Activity page={page} api={createActivityApi(transport)} onLoggedOut={login} />, root);
+  return login;
+}
+it("links the latest decision without expanding scope or loading token details", async () => {
+  const transport = vi.fn(async () => Response.json(home));
+  mount("home", transport);
+  await vi.waitFor(() => expect(root.textContent).toContain("承認済み"));
+  expect(root.querySelector(`a[href='/#request=${id}']`)?.textContent).toBe("更新");
+  expect(root.querySelector('a[href="/tokens"]')).not.toBeNull();
+  expect(transport).toHaveBeenCalledOnce();
+});
+it("separates possible issuance from confirmed delivery and keeps scope in collapsed details", async () => {
+  mount("tokens", async () => Response.json({ now: 100, tokens: [token, { ...token, id: "b", status: "uncertain", expiresAt: null }] }));
+  await vi.waitFor(() => expect(root.querySelectorAll("details")).toHaveLength(2));
+  expect(root.querySelector("details[open]")).toBeNull();
+  expect(root.querySelector("summary")?.textContent).not.toContain("12345");
+  expect(root.textContent).toContain("12345");
+  expect(root.textContent).toContain("要確認");
+});
+it("does not render a truncated or invalid summary as an empty account", async () => {
+  mount("home", async () => Response.json({ ...home, requests: Array(6).fill(home.requests[0]) }));
+  await vi.waitFor(() => expect(root.textContent).toContain("取得できません"));
+  expect(root.querySelector("li")).toBeNull();
+});
+it("discards an unauthorized response after navigation", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const login = mount("tokens", () => pending.promise);
+  dispose(); pending.resolve(new Response(null, { status: 401 }));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(login).not.toHaveBeenCalled();
+});

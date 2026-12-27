@@ -4,6 +4,7 @@
   "license": "MIT-0",
   "type": "module",
   "dependencies": {
+    "lit": "3.3.3",
     "solid-js": "1.9.21"
   },
   "scripts": {

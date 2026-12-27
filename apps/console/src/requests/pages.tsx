@@ -60,22 +60,24 @@ function RequestEvidence(props: { detail: RequestDetail }): JSX.Element {
   const detail = props.detail;
   const c = detail.content;
   return <><div class="toolbar"><h1>申請の確認</h1><p class="status-chip" data-status={detail.state}>{stateLabels[detail.state]}</p></div>
-    <Section title="Broker が確認した主体" rows={[
-      ["申請者・委譲先（Workload）", c.workload], ["委譲者（Delegator）", c.delegator], ["認証情報の受領者", c.recipient],
-    ]} />
     <Section title="Workload の自己申告（未検証）" rows={[["作業の目的", c.intent], ["実行環境", c.environment]]} />
     <Section title="Broker が確認した対象・実効権限" rows={[
       ["GitHub Installation ID", String(c.github.installationId)], ["Organization ID", String(c.github.organizationId)], ["Repository IDs", c.github.repositoryIds.join(", ")],
       ...Object.entries(c.github.permissions).map(([name, level]): [string, string] => [name, level]),
-      ...c.capabilities.flatMap((capability): [string, string][] => [["Capability の対象", capability.resource], ["Capability の操作", capability.operation]]),
     ]} />
-    <Section title="付随する操作と影響（Broker の補足）" rows={detail.impacts.map(impact => ["影響", impact])} />
+    <Show when={detail.impacts.length > 0}><Section title="操作の影響" rows={detail.impacts.map(impact => ["影響", impact])} /></Show>
+    <Section title="Broker が確認した主体" rows={[
+      ["申請者・委譲先（Workload）", c.workload], ["委譲者（Delegator）", c.delegator], ["認証情報の受領者", c.recipient],
+    ]} />
     <Section title="期限と発行条件" rows={[
       ["承認期限", time(c.approvalExpiresAt)], ["認証情報を取得できる期間の上限（Grant 期限）", time(c.grantExpiresAt)],
       ["取得後のトークン自体の最長有効期間", `${c.providerMaxDurationSeconds} 秒（Provider の上限）`], ["発行回数の上限", String(c.maxIssuances)],
       ["失効の限界", "発行済みトークンの早期失効保証なし・利用先の鍵やアクセス権は残存し得る"],
     ]} />
     <Show when={detail.resolvedAt !== null}><p>判断・終了日時: {time(detail.resolvedAt!)}</p></Show>
+    <details><summary>対象別の権限</summary><ul><For each={c.capabilities}>{item =>
+      <li><code>{item.resource}</code> · <code>{item.operation}</code></li>
+    }</For></ul></details>
     <details><summary>識別情報</summary><p>申請 ID: {c.requestId}</p><p>表示内容のハッシュ: {detail.contentHash}</p></details>
   </>;
 }

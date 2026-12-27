@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { ApiError } from "../requests/api.js";
-import { Drawer } from "../Drawer.js";
+import { Drawer } from "../components/drawer/index.js";
 import type { GithubApi } from "./api.js";
 import type { GithubIdentity, GithubInstallations } from "./model.js";
 

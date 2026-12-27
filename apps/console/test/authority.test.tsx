@@ -1,41 +1,40 @@
-import { expect, it, vi } from "vitest";
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import type { JSX } from "solid-js";
+import { PolicyPage } from "../src/authority/index.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { createGithubApi } from "../src/github/api.js";
 import { ApiError } from "../src/requests/api.js";
 import { createAuthorityApi, createAuthorityId, type AuthorityApi } from "../src/authority/api.js";
-import { mountAuthority } from "../src/authority/app.js";
 import { createGithubAuthorityProvider } from "../src/authority/github.js";
 import { localDate } from "../src/authority/forms.js";
 import { classifyPermission, isSupportedPermissionLevel } from "../../broker/src/github/scope.js";
 import { approved, parseAuthorityState, ruleDiff, type AuthorityState, type Mutation } from "../src/authority/model.js";
 
-// This DOM port exercises text insertion and controller races, not browser layout.
+const cleanups: (() => void)[] = [];
+afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); document.body.replaceChildren(); });
 class DomNode {
-  children: DomNode[] = [];
-  textContent = ""; value = ""; disabled = false; type = "";
-  attributes: Record<string, string> = {};
-  listeners: Record<string, ((event: { preventDefault(): void }) => void)[]> = {};
-  constructor(readonly ownerDocument: Document, readonly tagName: string) {}
-  appendChild(child: DomNode): DomNode { this.children.push(child); return child; }
-  replaceChildren(...children: DomNode[]): void { this.children = children; }
-  setAttribute(name: string, value: string): void { this.attributes[name] = value; }
-  addEventListener(name: string, listener: (event: { preventDefault(): void }) => void): void { (this.listeners[name] ??= []).push(listener); }
-  fire(name = "click"): void { for (const listener of this.listeners[name] ?? []) listener({ preventDefault() {} }); }
-  get text(): string { return [this.textContent, ...this.children.map(child => child.text)].join("\n"); }
-  all(tag?: string): DomNode[] { return [...(tag === undefined || this.tagName === tag ? [this] : []), ...this.children.flatMap(child => child.all(tag))]; }
-  button(title: string): DomNode {
-    const result = this.all("button").find(child => child.textContent === title);
-    if (result === undefined) throw new Error(`Missing button: ${title}`);
-    return result;
-  }
-  input(title: string, index = 0): DomNode {
-    const label = this.all("label").filter(child => child.textContent === title)[index];
-    const input = label?.children.find(child => child.tagName === "input" || child.tagName === "select");
-    if (input === undefined) throw new Error(`Missing field: ${title}`);
-    return input;
-  }
+  constructor(readonly element: HTMLElement) {}
+  get ownerDocument(): Document { return document; }
+  get textContent(): string { return this.element.tagName === "LABEL" ? this.element.firstChild?.textContent ?? "" : this.element.textContent ?? ""; }
+  get tagName(): string { return this.element.tagName.toLowerCase(); }
+  get children(): DomNode[] { return [...this.element.children].map(row => new DomNode(row as HTMLElement)); }
+  get value(): string { return (this.element as HTMLInputElement).value; }
+  set value(value: string) { (this.element as HTMLInputElement).value = value; }
+  get disabled(): boolean { return (this.element as HTMLInputElement).disabled; }
+  fire(name = "click"): void { this.element.dispatchEvent(new Event(name, { bubbles: true, cancelable: true })); }
+  get text(): string { return this.element.textContent ?? ""; }
+  all(tag?: string): DomNode[] { return [...this.element.querySelectorAll(tag ?? "*")].map(row => new DomNode(row as HTMLElement)); }
+  button(title: string): DomNode { const result = this.all("button").find(row => row.textContent === title); if (!result) throw new Error(`Missing button: ${title}`); return result; }
+  input(title: string, index = 0): DomNode { const row = this.all("label").filter(row => row.textContent === title)[index]?.element.querySelector("input,select"); if (!row) throw new Error(`Missing field: ${title}`); return new DomNode(row as HTMLElement); }
+  appendChild(child: unknown): void { cleanups.push(render(() => child as JSX.Element, this.element)); }
 }
-function dom(): DomNode {
-  const document = { createElement: (tag: string) => new DomNode(document as unknown as Document, tag) };
-  return new DomNode(document as unknown as Document, "main");
+function dom(): DomNode { const root = document.createElement("main"); document.body.append(root); return new DomNode(root); }
+function mountAuthority(root: HTMLElement, api: AuthorityApi, options: { providers?: ReturnType<typeof provider>[]; createId?: () => string; onLoggedOut?: () => void; onAccessChange?: (allowed: boolean) => void } = {}) {
+  const element = root instanceof DomNode ? root.element : root;
+  const dispose = render(() => <PolicyPage api={api} githubApi={githubApi()} presetApi={{ read: async () => ({ provider: "github", permissions: [], presets: [], proposals: [] }), save: async () => {} }} onLoggedOut={options.onLoggedOut ?? (() => {})} onDenied={() => options.onAccessChange?.(false)} />, element);
+  cleanups.push(dispose);
+  return { async start() { await settle(); return element.textContent?.includes("ポリシー") ?? false; }, stop() { dispose(); } };
 }
 const capability = { resource: "github:repository:42", operation: "github:contents:read" };
 const mandatory = { resource: "github:repository:42", operation: "github:workflows:write" };
@@ -50,7 +49,8 @@ function fixture(): AuthorityState {
   };
 }
 function api(state = fixture()): AuthorityApi { return { read: vi.fn().mockImplementation(async () => structuredClone(state)), mutate: vi.fn().mockResolvedValue(undefined) }; }
-const provider = () => createGithubAuthorityProvider({ installations: vi.fn().mockResolvedValue({ installUrl: null, installations: [{ installationId: 5, accountId: 7, accountLogin: "org", suspended: false, removed: false, binding: { id: "bound", boundAt: 1 } }] }) });
+const githubApi = () => ({ ...createGithubApi(), installations: vi.fn().mockResolvedValue({ installUrl: null, installations: [{ installationId: 5, accountId: 7, accountLogin: "org", suspended: false, removed: false, binding: { id: "bound", boundAt: 1 } }] }) });
+const provider = () => createGithubAuthorityProvider(githubApi());
 async function settle(): Promise<void> { for (let i = 0; i < 40; i++) await Promise.resolve(); }
 async function screen(client = api()) {
   const root = dom(); let sequence = 0;
@@ -88,13 +88,11 @@ it("preserves absent creators and displays identity and policy details only as t
   expect(root.text).toContain("Permit → Deny"); expect(root.text).toContain("UTC");
 });
 
-it.each([401, 403])("clears policy and does not load integrations when access is denied %i", async status => {
-  const root = dom(); const load = vi.fn(); const onLoggedOut = vi.fn(); const onAccessChange = vi.fn();
-  const app = mountAuthority(root as unknown as HTMLElement, { read: vi.fn().mockRejectedValue(new ApiError(status)), mutate: vi.fn() }, {
-    providers: [{ title: "GitHub", load, editor: vi.fn(), allowsPermit: () => false }], onLoggedOut, onAccessChange,
-  });
-  expect(await app.start()).toBe(false); expect(root.text).not.toContain("human"); expect(load).not.toHaveBeenCalled();
-  expect(onAccessChange).toHaveBeenLastCalledWith(false); expect(onLoggedOut).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+it.each([401, 403, 404])("clears policy and does not load integrations when access is denied %i", async status => {
+  const root = dom(); const client = githubApi(); const onLoggedOut = vi.fn(); const onDenied = vi.fn(); const readPresets = vi.fn();
+  cleanups.push(render(() => <PolicyPage api={{ read: vi.fn().mockRejectedValue(new ApiError(status)), mutate: vi.fn() }} githubApi={client} presetApi={{ read: readPresets, save: vi.fn() }} onLoggedOut={onLoggedOut} onDenied={onDenied}/>, root.element));
+  await settle(); expect(root.text).not.toContain("human"); expect(client.installations).not.toHaveBeenCalled(); expect(readPresets).not.toHaveBeenCalled();
+  expect(onDenied).toHaveBeenCalledTimes(status === 401 ? 0 : 1); expect(onLoggedOut).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
 });
 
 it("adds organization-wide current and future repository reads only to the draft, retaining existing rules", async () => {
@@ -133,7 +131,7 @@ it("guards empty policies and supplies editable new-policy defaults without auto
 it("preserves the latest v2 rules, effects and dates when editing", async () => {
   const { root, client } = await screen(); root.button("ポリシーを作成").fire();
   expect(root.input("適用開始").value).toBe(localDate(100));
-  expect(root.input("ポリシー期限").value).toBe(localDate(1950000000));
+  expect(Date.parse(root.input("ポリシー期限").value)).toBe(1950000000 * 1000);
   root.button("下書き保存").fire(); await settle();
   expect(client.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expiresAt: 1950000000, policy: JSON.parse(fixture().policies[1]!.content) }));
 });
@@ -212,12 +210,12 @@ it("keeps unchanged policy input but discards drafts when the policy basis chang
   const client = api(); const next = fixture(); next.policies[1]!.id = "updated"; next.policies[1]!.version = 3;
   vi.mocked(client.read).mockResolvedValueOnce(fixture()).mockResolvedValueOnce(fixture()).mockResolvedValue(next);
   const { root } = await screen(client); draft(root); const input = root.input("ポリシー期限"); const old = root.button("下書き保存");
-  root.button("再取得").fire(); await settle(); expect(root.input("ポリシー期限")).toBe(input);
+  root.button("再取得").fire(); await settle(); expect(root.input("ポリシー期限").element).toBe(input.element);
   expect(input.value).toBe(localDate(2000000000)); root.button("再取得").fire(); await settle();
   expect(root.text).toContain("競合"); expect(root.all("form")).toHaveLength(0); old.fire(); expect(client.mutate).not.toHaveBeenCalled();
 });
 
-it.each([400, 401, 403])("does not replay rejected mutations for status %i", async status => {
+it.each([400, 401, 403, 404])("does not replay rejected mutations for status %i", async status => {
   const client = api(); vi.mocked(client.mutate).mockRejectedValue(new ApiError(status));
   const { root } = await screen(client); const old = root.button("ポリシー v1 を取消"); old.fire(); await settle(); old.fire();
   expect(client.mutate).toHaveBeenCalledTimes(1); expect(() => root.button("同じ操作を再送")).toThrow();

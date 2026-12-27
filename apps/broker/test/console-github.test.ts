@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createGithubApi } from '../../console/src/github/api.js';
 import type { DatabaseSync } from 'node:sqlite';
+import { seedDelegation } from './support/delegation.js';
 import { createBroker } from '../src/app.js';
 import { BrokerStore } from '../src/store/index.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
@@ -257,16 +258,16 @@ it('does not alter existing organization bindings, delegation or Grants when unl
   f.db.exec(`
     INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
       VALUES ('binding', 10, 20, 'human', 'operator-decision', ${now});
-    INSERT INTO delegation_permissions VALUES ('dp', 'human', 1, 'scope', 'admin-decision', ${now + 600}, NULL);
-    INSERT INTO policy_versions VALUES ('pv', 'policy', 1, 'policy-content', ${now + 600}, NULL);
-    INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin-authority', ${now}, ${now + 600}, NULL);
     INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ${now + 600});
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', ${now + 600}, NULL);
     INSERT INTO permission_requests VALUES ('request', 'ws', 'hash', 'canonical', ${now}, ${now + 60}, ${now + 300}, 4, 'pending', NULL, NULL);
-    INSERT INTO decisions VALUES ('decision', 'request', 'dp', '[{"policyVersionId":"pv","policyApprovalId":"pa"}]', 'policy-evaluated', 'evaluated', 'permit', ${now});
   `);
+  const permissions = [{ resource: 'github:repository:3', operation: 'github:metadata:read' }];
+  seedDelegation(f.db, { permissions, expiresAt: now + 600, maxGrantDuration: 600 });
+  f.db.prepare("INSERT INTO decisions VALUES ('decision', 'request', ?, 'policy-evaluated', 'evaluated', 'permit', ?)")
+    .run(JSON.stringify([{ policyId: 'policy', capabilities: permissions }]), now);
   await new BrokerStore(f.database).grantPermit('request', 'hash', now);
-  const snapshot = () => ['github_installation_bindings', 'delegation_permissions', 'grants', 'policy_approvals', 'revocations']
+  const snapshot = () => ['github_installation_bindings', 'permission_sets', 'grants', 'delegation_policies', 'revocations']
     .map(table => f.db.prepare(`SELECT * FROM ${table}`).all());
   const before = snapshot(); expect(before[2]).toHaveLength(1);
   expect((await f.unlink()).status).toBe(200); expect(snapshot()).toEqual(before);

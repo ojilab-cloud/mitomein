@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { seedDelegation } from './support/delegation.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
@@ -37,15 +38,10 @@ async function fixture(resolved: ResolvedScope, options: { longIds?: boolean; no
     VALUES (?, 'cli', 'key', 'thumb', 'ml-dsa-65', 1000)`).run(workload);
   const prepared = prepareInstallationTokenRequest({ status: 'verified', value: resolved });
   if (prepared.status !== 'prepared') throw new Error('Invalid test scope');
-  db.prepare(`INSERT INTO delegation_permissions (id, human_id, version, scope, authority_reference, expires_at)
-    VALUES ('dp', ?, 1, ?, 'authority', 1000)`).run(human, JSON.stringify({ capabilities: prepared.capabilities }));
-  db.prepare(`INSERT INTO policy_versions (id, policy_id, version, content, expires_at)
-    VALUES ('pv', 'policy', 1, ?, 1000)`).run(JSON.stringify({ delegator: human,
-    principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0, maxGrantDuration: 100,
-    rules: prepared.capabilities.map(c => ({ ...c, effect: 'RequireApproval' })),
-  }));
-  db.prepare(`INSERT INTO policy_approvals (id, policy_version_id, human_id, authority_reference, approved_at, expires_at)
-    VALUES ('pa', 'pv', ?, 'authority', 0, 1000)`).run(human);
+  for (let offset = 0; offset < prepared.capabilities.length; offset += 256) {
+    seedDelegation(db, { policyId: `policy-${offset}`, humanId: human,
+      permissions: prepared.capabilities.slice(offset, offset + 256), rule: 'ApprovalRequest' });
+  }
   const database: StoreDatabase = {
     prepare(sql): StoreStatement {
       let bindings: (string | number | null)[] = [];

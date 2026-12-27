@@ -116,14 +116,20 @@ it('issues and delivers signed Permit credentials, records recipient revocation,
     const callback = await runtime.dispatchFetch(authorization.headers.get('location')!, { redirect: 'manual', headers: { Cookie: binding } });
     expect(callback.status).toBe(302);
     const cookie = callback.headers.getSetCookie().find(value => value.startsWith('__Host-mitomein-session='))!.split(';')[0]!;
-    const action = (command: object) => dispatch('/v1/console/admin/actions', { method: 'POST',
+    const action = (command: object) => dispatch('/v1/console/delegation', { method: 'POST',
       headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetHumanId: 'human', targetId: 'pv', expiresAt: now + 1000, ...command }) });
-    const policy = { delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: now,
-      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c,
-        effect: c.operation === 'github:workflows:write' ? 'RequireApproval' : 'Permit' })) };
-    expect((await action({ id: 'A'.repeat(43), kind: 'policy_version_create', policy })).status).toBe(201);
-    expect((await action({ id: 'B'.repeat(43), kind: 'policy_approve' })).status).toBe(201);
+      body: JSON.stringify(command) });
+    for (const [name, rule, permissions] of [
+      ['Development', 'Permit', capabilities.filter(c => c.operation !== 'github:workflows:write')],
+      ['Workflow', 'ApprovalRequest', capabilities.filter(c => c.operation === 'github:workflows:write')],
+    ] as const) {
+      const set = await action({ kind: 'set_create', name, description: '',
+        permissions: permissions.map(permission => ({ provider: 'github', ...permission })) });
+      expect(set.status).toBe(201);
+      const { id: permissionSetId } = await set.json() as { id: string };
+      expect((await action({ kind: 'policy_create', name, description: '', condition: { kind: 'cli' },
+        permissionSetId, rule, expiresAt: now + 1000, maxGrantDuration: 300 })).status).toBe(201);
+    }
     const permit = await create('permit');
     expect(permit).toMatchObject({ decision: 'permit', state: 'approved', grantId: permit.requestId });
     expect(await get(permit.requestId)).toMatchObject({ claimCount: 0, maxIssuances: 3, issuances: [] });

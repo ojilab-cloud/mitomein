@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { seedDelegation } from './support/delegation.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
@@ -17,22 +18,23 @@ const limits = { approvalDurationSeconds: 30, maxGrantDurationSeconds: 50, permi
 const post = (value: unknown = body) => new Request('https://broker.test/v1/requests', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
 });
-function fixture(options: { rules?: readonly { resource: string; operation: string; effect: string }[]; unresolved?: boolean; missingLimits?: boolean; revokeAfterDecision?: boolean; interruptGrant?: boolean } = {}) {
+function fixture(options: { rules?: readonly { resource: string; operation: string; effect: string }[];
+  condition?: { kind: 'cli' } | { kind: 'cli-session'; sessionId: string }; expiresAt?: number | null;
+  unresolved?: boolean; missingLimits?: boolean; revokeAfterDecision?: boolean; interruptGrant?: boolean } = {}) {
   const db = migratedSqlite();
   databases.push(db);
   db.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject');
     INSERT INTO human_sessions (id, human_id, kind, expires_at, revoked_at) VALUES ('cli', 'human', 'cli', 1000, NULL), ('cli2', 'human', 'cli', 1000, NULL);
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000, NULL),
       ('ws2', 'cli2', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);`);
-  const rules = options.rules ?? [metadata, capability, workflow].map(c => ({ ...c, effect: 'Permit' }));
-  const capabilities = rules.filter(r => r.effect !== 'Deny').map(({ resource, operation }) => ({ resource, operation }));
-  db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, 1000, NULL)')
-    .run('dp', 'human', JSON.stringify({ capabilities }), 'admin');
-  db.prepare('INSERT INTO policy_versions VALUES (?, ?, 1, ?, 1000, NULL)').run('pv', 'policy', JSON.stringify({
-    delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0, maxGrantDuration: 100,
-    rules,
-  }));
-  db.exec("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', 0, 1000, NULL)");
+  const rules = options.rules ?? [metadata, capability, workflow].map(c => ({ ...c,
+    effect: c === workflow ? 'ApprovalRequest' : 'Permit' }));
+  rules.forEach(({ resource, operation, effect }, index) => {
+    seedDelegation(db, { policyId: `policy-${index}`, permissions: [{ resource, operation }],
+      rule: effect === 'Permit' ? 'Permit' : 'ApprovalRequest',
+      ...(options.condition ? { condition: options.condition } : {}),
+      ...(options.expiresAt !== undefined ? { expiresAt: options.expiresAt } : {}) });
+  });
   let now = 10;
   let interrupted = false;
   const adapter = sqliteAdapter(db, {
@@ -45,7 +47,7 @@ function fixture(options: { rules?: readonly { resource: string; operation: stri
     afterAll(sql) {
       if (sql.startsWith('INSERT INTO decisions') && options.revokeAfterDecision && !interrupted) {
         interrupted = true;
-        db.exec("UPDATE delegation_permissions SET revoked_at = 11 WHERE id = 'dp'");
+        db.exec("UPDATE delegation_policies SET revoked_at = 11 WHERE id = 'policy-0'");
       }
     },
   });
@@ -83,7 +85,7 @@ describe('GitHub organization repository policies', () => {
       { resource: 'github:repository:57', operation: 'github:contents:write' },
     ]);
   });
-  it.each(['Permit', 'RequireApproval'])('retains mandatory approval for organization-wide workflows with %s', async effect => {
+  it.each(['Permit', 'ApprovalRequest'])('retains mandatory approval for organization-wide workflows with %s', async effect => {
     const rules = [...group, { resource: 'github:repositories:2', operation: 'github:workflows:write', effect }];
     const { handlers, count } = fixture({ rules });
     expect(await (await handlers.create(query(2, { ...read, workflows: 'write' }), caller)).json()).toMatchObject({ decision: 'require_approval' });
@@ -94,14 +96,40 @@ describe('GitHub organization repository policies', () => {
     expect(await (await handlers.create(query(org, permissions), caller)).json()).toMatchObject({ decision: 'deny' });
     expect(count('grants')).toBe(0);
   });
-  it.each([['Deny', 'deny'], ['RequireApproval', 'require_approval']])('respects a repository-specific %s on an otherwise permitted request', async (effect, decision) => {
-    const { handlers, count } = fixture({ rules: [...group, { ...metadata, effect: effect! }] });
-    expect(await (await handlers.create(query(2), caller)).json()).toMatchObject({ decision });
+  it('keeps Permit when a repository-specific ApprovalRequest overlaps an organization Permit', async () => {
+    const { handlers, count } = fixture({ rules: [...group, { ...metadata, effect: 'ApprovalRequest' }] });
+    expect(await (await handlers.create(query(2), caller)).json()).toMatchObject({ decision: 'permit' });
+    expect(count('grants')).toBe(1);
+  });
+  it('requires approval when an atom has only ApprovalRequest coverage', async () => {
+    const { handlers, count } = fixture({ rules: [group[0]!, { ...group[1]!, effect: 'ApprovalRequest' }] });
+    expect(await (await handlers.create(query(2), caller)).json()).toMatchObject({ decision: 'require_approval' });
     expect(count('grants')).toBe(0);
   });
 });
 
 describe('signed request orchestration with offline providers', () => {
+  it('binds CLI Session delegation to the exact workload session, not another session of the owner', async () => {
+    const { handlers, count } = fixture({ condition: { kind: 'cli-session', sessionId: 'ws' } });
+    expect(await (await handlers.create(post(), caller)).json()).toMatchObject({ decision: 'permit' });
+    expect(await (await handlers.create(post(), other)).json()).toMatchObject({ decision: 'deny', grantId: null });
+    expect(count('grants')).toBe(1);
+  });
+  it('allows owner CLI delegation across independent active workload sessions', async () => {
+    const { handlers, count } = fixture();
+    expect(await (await handlers.create(post(), caller)).json()).toMatchObject({ decision: 'permit' });
+    expect(await (await handlers.create(post(), other)).json()).toMatchObject({ decision: 'permit' });
+    expect(count('grants')).toBe(2);
+  });
+  it('does not extend a fixed Grant deadline for a policy with no expiry', async () => {
+    const { handlers, db, advance } = fixture({ expiresAt: null });
+    const result = await (await handlers.create(post(), caller)).json();
+    expect(result).toMatchObject({ decision: 'permit' });
+    const before = db.prepare('SELECT expires_at FROM grants').get();
+    advance();
+    expect(await (await handlers.create(post(), caller)).json()).toEqual(result);
+    expect(db.prepare('SELECT expires_at FROM grants').get()).toEqual(before);
+  });
   it('creates one Permit Grant, no Request Approval, and resumes identical retries without extending deadlines', async () => {
     const { handlers, count, advance } = fixture();
     const first = await handlers.create(post(), caller);
@@ -199,26 +227,28 @@ describe('signed request orchestration with offline providers', () => {
       .toMatchObject({ decision: 'deny', reason: 'unsupported-or-empty-permissions', grantId: null });
     expect(count('grants')).toBe(0);
   });
-  it('denies a confirmed absent authority', async () => {
+  it('denies when all delegation policies are revoked', async () => {
     const { handlers, db } = fixture();
-    db.exec("UPDATE delegation_permissions SET revoked_at = 1");
-    expect(await (await handlers.create(post(), caller)).json()).toMatchObject({ decision: 'deny', reason: 'authority-absent', grantId: null });
+    db.exec("UPDATE delegation_policies SET revoked_at = 1");
+    expect(await (await handlers.create(post(), caller)).json()).toMatchObject({ decision: 'deny', reason: 'authority-out-of-scope', grantId: null });
   });
-  it.each(['duplicate', 'broken-authority', 'broken-policy', 'duplicate-approval', 'legacy-recipients'])('fails closed on %s', async kind => {
+  it('treats independent overlapping policies additively rather than as duplicate authority', async () => {
     const { handlers, db, count } = fixture();
-    if (kind === 'duplicate') db.exec("INSERT INTO delegation_permissions SELECT 'dp2', human_id, 2, scope, authority_reference, expires_at, revoked_at FROM delegation_permissions");
-    if (kind === 'duplicate-approval') db.exec("INSERT INTO policy_approvals SELECT 'pa2', policy_version_id, human_id, authority_reference, approved_at, expires_at, revoked_at FROM policy_approvals");
-    // Corrupt rows are inserted before evaluation; immutable triggers prevent production mutation.
-    if (kind === 'broken-authority') {
-      db.exec('DROP TRIGGER delegation_version_immutable');
-      db.exec("UPDATE delegation_permissions SET scope = '{'");
+    seedDelegation(db, { policyId: 'overlap', permissions: [metadata, capability] });
+    expect(await (await handlers.create(post(), caller)).json()).toMatchObject({ decision: 'permit' });
+    expect(count('grants')).toBe(1);
+  });
+  it.each(['broken-set', 'broken-condition', 'legacy-recipients'])('fails closed on %s', async kind => {
+    const { handlers, db, count } = fixture();
+    // Simulate corrupt storage while preserving production immutability protections.
+    const table = kind === 'broken-set' ? 'permission_sets' : 'delegation_policies';
+    for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?").all(table)) {
+      db.exec(`DROP TRIGGER "${String(row.name).replaceAll('"', '""')}"`);
     }
-    if (kind === 'broken-policy' || kind === 'legacy-recipients') {
-      db.exec('DROP TRIGGER policy_version_immutable');
-      db.prepare('UPDATE policy_versions SET content = ?').run(kind === 'broken-policy' ? '{' : JSON.stringify({
-        delegator: 'human', recipients: ['ws2'], validFrom: 0, maxGrantDuration: 100, rules: [{ ...capability, effect: 'Permit' }],
-      }));
-    }
+    db.exec('PRAGMA ignore_check_constraints = ON');
+    if (kind === 'broken-set') db.exec("UPDATE permission_sets SET permissions = '{'");
+    else db.prepare('UPDATE delegation_policies SET condition = ?').run(kind === 'broken-condition' ? '{'
+      : JSON.stringify({ kind: 'cli', recipients: ['ws2'] }));
     expect(await (await handlers.create(post(), caller)).json()).toMatchObject({ decision: 'failed', grantId: null });
     expect(count('grants')).toBe(0);
   });

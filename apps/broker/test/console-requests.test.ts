@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { seedDelegation } from './support/delegation.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createConsoleRequestHandlers } from '../src/http/console-requests.js';
@@ -38,12 +39,8 @@ async function fixture(outcome: 'require_approval' | 'permit' | 'deny' | 'failed
     INSERT INTO human_sessions (id, human_id, kind, expires_at)
       VALUES ('cli', 'human', 'cli', 1000);
     INSERT INTO workload_sessions (id, human_session_id, public_key, key_thumbprint, signature_algorithm, expires_at)
-      VALUES ('workload', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000);
-    INSERT INTO delegation_permissions (id, human_id, version, scope, authority_reference, expires_at)
-      VALUES ('dp', 'human', 1, '{}', 'shared-authority', 1000);
-    INSERT INTO policy_versions (id, policy_id, version, content, expires_at) VALUES ('pv', 'policy', 1, '{}', 1000);
-    INSERT INTO policy_approvals (id, policy_version_id, human_id, authority_reference, approved_at, expires_at)
-      VALUES ('pa', 'pv', 'human', 'authority', 1, 1000);`);
+      VALUES ('workload', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000);`);
+  seedDelegation(db, { permissions: pending.content.capabilities, rule: 'ApprovalRequest', maxGrantDuration: 300 });
   db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES (?, ?, 'console', 1000, ?)")
     .run('console', 'human', await hashCredential(token));
   db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES (?, ?, 'console', 1000, ?)")
@@ -70,12 +67,12 @@ async function fixture(outcome: 'require_approval' | 'permit' | 'deny' | 'failed
     content: canonicalJson(content), createdAt: 10, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 });
   await store.recordDecision(outcome === 'failed'
     ? { id: 'decision', requestId: 'request', status: 'failed', outcome: null, reason: 'test', evaluatedAt: 10,
-      delegationPermissionId: null, policies: [] }
+      policies: [] }
     : outcome === 'deny'
       ? { id: 'decision', requestId: 'request', status: 'evaluated', outcome, reason: 'test', evaluatedAt: 10,
-        delegationPermissionId: null, policies: [] }
+        policies: [] }
       : { id: 'decision', requestId: 'request', status: 'evaluated', outcome, reason: 'test', evaluatedAt: 10,
-        delegationPermissionId: 'dp', policies: [{ policyVersionId: 'pv', policyApprovalId: 'pa' }] });
+        policies: [{ policyId: 'policy', capabilities: pending.content.capabilities }] });
   let now = 20;
   const handlers = createConsoleRequestHandlers({ database: adapter, consoleOrigin: origin, now: () => now });
   const count = (table: string) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!['n'];
@@ -122,8 +119,8 @@ describe('Console individual decision boundary', () => {
       await store.recordRequest({ id, sessionId: 'workload', contentHash: await hash(canonicalJson(content)),
         content: canonicalJson(content), createdAt: 10, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 });
       await store.recordDecision({ id: `decision-${i}`, requestId: id, status: 'evaluated', outcome: 'require_approval',
-        reason: 'test', evaluatedAt: 10, delegationPermissionId: 'dp',
-        policies: [{ policyVersionId: 'pv', policyApprovalId: 'pa' }] });
+        reason: 'test', evaluatedAt: 10,
+        policies: [{ policyId: 'policy', capabilities: pending.content.capabilities }] });
     }
     const transport: typeof fetch = async (input, init) => {
       const request = new Request(new URL(String(input), origin), init);
@@ -165,8 +162,8 @@ describe('Console individual decision boundary', () => {
     await store.recordRequest({ id: 'broken-resolved', sessionId: 'workload', contentHash: 'invalid',
       content: '{}', createdAt: 11, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 });
     await store.recordDecision({ id: 'broken-decision', requestId: 'broken-resolved', status: 'evaluated',
-      outcome: 'require_approval', reason: 'test', evaluatedAt: 11, delegationPermissionId: 'dp',
-      policies: [{ policyVersionId: 'pv', policyApprovalId: 'pa' }] });
+      outcome: 'require_approval', reason: 'test', evaluatedAt: 11,
+      policies: [{ policyId: 'policy', capabilities: pending.content.capabilities }] });
     await store.cancel('broken-resolved', 'workload', 12);
     const response = await handlers.list(http('requests?state=pending'));
     expect(response.status).toBe(200);
@@ -195,23 +192,23 @@ describe('Console individual decision boundary', () => {
     expect((await handlers.decide(http('requests/request/decision', decision()), 'request')).status).toBe(404);
     expect(count('grants')).toBe(0);
   });
-  it.each(['delegation', 'policy', 'policy_approval', 'human_session', 'workload_session'] as const)(
+  it.each(['policy', 'human_session', 'workload_session'] as const)(
     'rechecks %s revocation after the page was opened', async kind => {
       const { handlers, store, count } = await fixture();
       expect((await handlers.detail(http(), 'request')).status).toBe(200);
-      await store.revoke(kind, { delegation: 'dp', policy: 'pv', policy_approval: 'pa', human_session: 'cli', workload_session: 'workload' }[kind], 21,
+      await store.revoke(kind, { policy: 'policy', human_session: 'cli', workload_session: 'workload' }[kind], 21,
         { humanId: 'human', authorityReference: 'admin', humanSessionId: 'console' });
       const result = await handlers.decide(http('requests/request/decision', decision()), 'request');
       expect(result.status).toBe(409);
       expect(parseRequest(await result.json()).state).toBe('pending');
       expect(count('grants')).toBe(0);
     });
-  it.each(['delegation', 'policy', 'approver', 'cancel', 'expire'])(
+  it.each(['policy', 'session-expiry', 'approver', 'cancel', 'expire'])(
     'closes the %s race between authentication/read and the atomic approval write', async change => {
       const { handlers, db, beforeResolve, count } = await fixture();
       beforeResolve(() => {
-        if (change === 'delegation') db.exec("UPDATE delegation_permissions SET revoked_at = 19 WHERE id = 'dp'");
-        if (change === 'policy') db.exec("UPDATE policy_approvals SET revoked_at = 19 WHERE id = 'pa'");
+        if (change === 'policy') db.exec("UPDATE delegation_policies SET revoked_at = 19 WHERE id = 'policy'");
+        if (change === 'session-expiry') db.exec("UPDATE workload_sessions SET expires_at = 20 WHERE id = 'workload'");
         if (change === 'approver') db.exec("UPDATE human_sessions SET revoked_at = 19 WHERE id = 'console'");
         if (change === 'cancel') db.exec("UPDATE permission_requests SET state = 'cancelled', resolved_at = 19 WHERE id = 'request'");
         if (change === 'expire') db.exec("UPDATE permission_requests SET state = 'expired', resolved_at = 20 WHERE id = 'request'");

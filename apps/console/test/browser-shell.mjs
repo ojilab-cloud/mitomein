@@ -17,7 +17,7 @@ for (const [path, type] of [[jsPath, 'text/javascript'], [cssPath, 'text/css'], 
 }
 const csp = /Content-Security-Policy: (.+)/i.exec(await readFile(resolve(dist, '_headers'), 'utf8'))[1];
 const origin = 'https://console.test/';
-for (const path of ['/', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
+for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
 const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
 try {
   const page = await browser.newPage();
@@ -50,11 +50,107 @@ try {
   const postCount = () => evaluate("window.calls.filter(([, method]) => method === 'POST').length");
   async function navigate(label, mobile) {
     if (mobile && await page.locator('nav').evaluate(nav => nav.hidden)) await click('ナビゲーションを開く');
-    await click(label);
+    await page.locator('nav').getByRole('link', { name: label, exact: true }).click({ timeout: 5000 });
+  }
+  async function exerciseOverview(width, mobile) {
+    await navigate('概要', mobile);
+    await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
+    await page.locator('main a[href="/tokens"]').waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await page.locator('nav [aria-current=page]').getAttribute('aria-label'), '概要');
+    assert.equal(await page.locator('main a[href="/requests"]').count(), 1);
+    assert.equal(await page.locator('main a[href="/requests/history"]').count(), 1);
+    assert.equal(await page.locator('main a[href="/tokens"]').count(), 1);
+    assert.equal(await page.locator('main form, main mitomein-drawer').count(), 0);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await screenshot(`home-${width}`);
+    const before = await postCount();
+    await page.locator('main a[href="/tokens"]').press('Enter');
+    await wait("location.pathname === '/tokens' && document.querySelector('main h1')?.textContent === 'トークン'");
+    await page.getByText('ソースを確認する', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await page.locator('nav [aria-current=page]').getAttribute('aria-label'), 'トークン');
+    assert.equal(await page.getByText('ソースを確認する', { exact: true }).count(), 1);
+    assert.equal(await page.getByText('失効を確認中の作業', { exact: true }).count(), 1);
+    assert.equal(await evaluate("[...document.querySelectorAll('main details')].every(element => !element.open)"), true, 'Token details are initially collapsed');
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await screenshot(`tokens-${width}`);
+    const disclosures = page.locator('main details summary');
+    assert.equal(await disclosures.count() >= 2, true, 'Token facts are disclosed per issuance');
+    const statuses = await disclosures.allTextContents();
+    assert.equal(statuses.some(text => text.includes('有効')), true);
+    assert.equal(statuses.some(text => text.includes('要確認')), true, 'Unconfirmed revocation is never presented as confirmed expiry');
+    await disclosures.first().focus();
+    await disclosures.first().press('Enter');
+    assert.equal(await page.locator('main details').first().getAttribute('open') !== null, true);
+    assert.equal(await page.locator('main details').first().getByText(request.content.requestId, { exact: true }).isVisible(), true, 'Token details identify their source request');
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await screenshot(`token-details-${width}`);
+    await disclosures.first().press('Enter');
+    await evaluate('window.sameDocument = true; history.back()');
+    await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
+    await evaluate('history.forward()');
+    await wait("location.pathname === '/tokens' && document.querySelector('main h1')?.textContent === 'トークン'");
+    assert.equal(await evaluate('window.sameDocument'), true);
+    assert.equal(await postCount(), before, 'Overview, disclosure and history navigation are read-only');
+    await page.reload();
+    await wait("location.pathname === '/tokens' && document.querySelector('main h1')?.textContent === 'トークン'");
+    await page.getByText('ソースを確認する', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await postCount(), 0, 'Reloading the token route does not submit changes');
+    assert.equal(await evaluate("window.calls.some(([path, method]) => method === 'GET' && (path.endsWith('/delegation') || path.endsWith('/permissions')))"), false, 'The token overview does not load authority-management catalogs');
+  }
+  async function drawerAction(title, action) {
+    await page.getByRole('dialog', { name: title, exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    // Form controls are slotted light DOM, not DOM descendants of the shadow-root dialog.
+    await page.locator('mitomein-drawer').getByRole('button', { name: action, exact: true }).click({ timeout: 5000 });
+  }
+  async function assertDrawerKeyboard(label) {
+    const trigger = typeof label === 'string' ? page.getByRole('button', { name: label, exact: true }) : label;
+    const before = await postCount();
+    await trigger.focus();
+    await trigger.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await dialog.evaluate(element => element.matches(':modal') && element.getRootNode() instanceof ShadowRoot), true, 'Creation uses a native modal dialog inside a Shadow DOM component');
+    const heading = await dialog.getByRole('heading', { level: 2 }).textContent();
+    assert.equal(['Permission Set を作成', 'ポリシーを作成'].includes(heading), true);
+    assert.equal(await page.getByRole('dialog', { name: heading, exact: true }).count(), 1, 'The shadow-root heading gives the native dialog an accessible name');
+    const focusInside = () => dialog.evaluate(element => {
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      const root = element.getRootNode();
+      return element.contains(active) || (root instanceof ShadowRoot && root.host.contains(active));
+    });
+    assert.equal(await focusInside(), true, 'Opening moves keyboard focus into the drawer, including slotted controls');
+    for (const key of ['Shift+Tab', ...Array(12).fill('Tab')]) {
+      await page.keyboard.press(key);
+      const inside = await focusInside();
+      // Native Chrome dialogs can hand focus to browser chrome, but never to background page controls.
+      const browserChrome = await evaluate('document.activeElement === document.body');
+      assert.equal(inside || browserChrome, true, `Tab and Shift+Tab cannot focus background Console controls (${key})`);
+    }
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'The open drawer does not widen the page');
+    assert.equal(await dialog.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.left >= -1 && bounds.right <= innerWidth + 1 && bounds.top >= -1 && bounds.bottom <= innerHeight + 1 && element.scrollWidth <= element.clientWidth + 1;
+    }), true, 'The drawer and its form fit the viewport without horizontal clipping');
+    const nameInput = page.locator('mitomein-drawer').getByRole('textbox', { name: '名前', exact: true });
+    assert.equal(await nameInput.isVisible(), true, 'The slotted form retains accessible field labels');
+    await nameInput.focus();
+    assert.equal(await focusInside(), true);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+    assert.equal(await trigger.evaluate(element => element === document.activeElement), true, 'Escape restores focus to the creation button');
+    await trigger.press('Enter');
+    await dialog.waitFor({ state: 'visible', timeout: 5000 });
+    await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+    assert.equal(await trigger.evaluate(element => element === document.activeElement), true, 'The close button restores focus to the creation button');
+    assert.equal(await postCount(), before, 'Opening and dismissing creation does not change authority');
   }
   async function exerciseDelegation(width, mobile) {
     await navigate('Permission Sets', mobile);
     await wait("document.querySelector('main h1')?.textContent === 'Permission Sets'");
+    assert.equal(await page.locator('main form').count(), 0, 'Permission Set creation is not shown in the overview');
+    await assertDrawerKeyboard('Permission Set を作成');
     const before = await postCount();
     await click('Permission Set を作成');
     await input('名前', 'team-reader');
@@ -72,6 +168,8 @@ try {
     const setId = await evaluate("window.delegationState.sets.find(row => row.name === 'team-reader').id");
     await navigate('ポリシー', mobile);
     await wait("document.querySelector('main h1')?.textContent === 'ポリシー'");
+    assert.equal(await page.locator('main form').count(), 0, 'Policy creation is not shown in the overview');
+    await assertDrawerKeyboard('ポリシーを作成');
     await click('ポリシーを作成');
     await input('名前', 'all-cli-reader');
     await input('Permission Set', setId);
@@ -89,7 +187,11 @@ try {
       kind: 'policy_create', name: 'all-cli-reader', description: '', condition: { kind: 'cli' },
       permissionSetId: setId, rule: 'Permit', expiresAt: null, maxGrantDuration: 600,
     });
+    const createdPolicy = page.locator('article[data-policy-id]').filter({ hasText: 'all-cli-reader' });
+    assert.equal(await createdPolicy.locator('details').getAttribute('open'), null, 'New policy facts start collapsed');
+    await createdPolicy.locator('details summary').press('Enter');
     assert.equal(await evaluate("document.querySelector('main').textContent.includes('期限なし')"), true);
+    await assertDrawerKeyboard(createdPolicy.getByRole('button', { name: '複製', exact: true }));
     await click('ポリシーを作成');
     await input('名前', 'specific-cli-reader');
     await input('Permission Set', setId);
@@ -125,9 +227,13 @@ try {
     await wait("document.querySelector('main h1')?.textContent === 'Permission Sets'");
     await screenshot(`permission-sets-${width}`);
     const referencedSet = page.locator(`article[data-set-id="${setId}"]`);
+    assert.equal(await referencedSet.locator('details').getAttribute('open'), null, 'Permission Set facts start collapsed');
+    await referencedSet.locator('details summary').press('Enter');
+    assert.equal(await referencedSet.getByText('Read one repository only', { exact: true }).isVisible(), true);
     assert.equal(await referencedSet.getByRole('button', { name: '廃止する', exact: true }).isDisabled(), true);
+    await assertDrawerKeyboard(referencedSet.getByRole('button', { name: '複製', exact: true }));
     const beforeProposal = await postCount();
-    await page.locator('details[data-proposal-id] summary').click();
+    await page.locator('[data-proposal-id]').getByRole('button', { name: '確認する', exact: true }).click();
     assert.equal(await postCount(), beforeProposal, 'Inspecting a CLI proposal must not apply it');
     await click('提案を承認');
     await wait("window.delegationState.sets.some(row => row.name === 'workflow-only') && !window.delegationState.proposals.length");
@@ -158,6 +264,7 @@ try {
     for (const name of ['all-cli-reader', 'specific-cli-reader']) {
       const article = page.locator('article[data-policy-id]').filter({ has: page.getByRole('heading', { name, exact: true }) });
       const count = await postCount();
+      if (!await article.locator('details').evaluate(element => element.open)) await article.locator('details summary').press('Enter');
       await article.getByRole('button', { name: '取り消す', exact: true }).click();
       assert.equal(await postCount(), count, 'Revocation requires explicit confirmation');
       await click('確定する');
@@ -165,7 +272,9 @@ try {
     }
     await navigate('Permission Sets', mobile);
     await wait("document.querySelector('main h1')?.textContent === 'Permission Sets'");
-    await page.locator(`article[data-set-id="${setId}"]`).getByRole('button', { name: '廃止する', exact: true }).click();
+    const retiringSet = page.locator(`article[data-set-id="${setId}"]`);
+    if (!await retiringSet.locator('details').evaluate(element => element.open)) await retiringSet.locator('details summary').press('Enter');
+    await retiringSet.getByRole('button', { name: '廃止する', exact: true }).click();
     await click('確定する');
     await wait(`window.delegationState.sets.find(row => row.id === ${JSON.stringify(setId)}).retiredAt !== null`);
     assert.equal(await page.evaluate(() => window.calls.some(([path]) => /\/(admin|presets)(\/|$)/.test(path))), false);
@@ -178,12 +287,24 @@ try {
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     const request = ${JSON.stringify(request)};
     window.calls = [];
-    window.expired = false;
+    window.expired = location.hash === '#expired=1';
     window.linked = true;
     window.bound = true;
     window.delegationStatus = Number(location.hash.split('delegation-status=')[1]) || 200;
     window.permissionsStatus = Number(location.hash.split('permissions-status=')[1]) || 200;
     window.mutationStatus = 0;
+    window.overviewStatus = Number(location.hash.split('overview-status=')[1]) || 200;
+    window.tokensStatus = Number(location.hash.split('tokens-status=')[1]) || 200;
+    window.overviewState = { now: 1797854400, requests: [{ id: request.content.requestId, intent: request.content.intent, state: 'pending', createdAt: 1797854300 }, { id: 'C'.repeat(43), intent: '判断済みの申請', state: 'approved', createdAt: 1797854200 }], tokens: { count: 1, uncertain: 1, nextExpiry: 1797858000 } };
+    window.tokensState = { now: 1797854400, tokens: [
+      { id: 'i'.repeat(43), requestId: request.content.requestId, intent: 'ソースを確認する', repositoryIds: [30], permissions: { contents: 'read', metadata: 'read' }, issuedAt: 1797854400, expiresAt: 1797858000, status: 'active' },
+      { id: 'j'.repeat(43), requestId: 'C'.repeat(43), intent: '失効を確認中の作業', repositoryIds: [31], permissions: { contents: 'write' }, issuedAt: 1797854400, expiresAt: null, status: 'uncertain' },
+    ] };
+    if (location.hash === '#empty=1') {
+      window.overviewState.requests = [];
+      window.overviewState.tokens = { count: 0, uncertain: 0, nextExpiry: null };
+      window.tokensState.tokens = [];
+    }
     const humanId = 'h'.repeat(43);
     window.delegationState = { humanId, now: 1797854400, sets: [], policies: [], proposals: [{ id: 'p'.repeat(43), sessionId: 's'.repeat(43), expiresAt: 4102444800, change: { kind: 'set_create', name: 'workflow-only', description: '', permissions: [{ provider: 'github', resource: 'github:repository:123', operation: 'github:workflows:write' }] } }], sessions: [
       { id: 's'.repeat(43), label: 'ssh-build-host', expiresAt: 4102444800 },
@@ -194,6 +315,7 @@ try {
       window.calls.push([String(path), init.method ?? 'GET']);
       if (window.expired) return new Response(null, { status: 401 });
       if (path.endsWith('/delegation')) {
+        if (init.method === 'HEAD') return new Response(null, { status: window.delegationStatus });
         if (init.method !== 'POST') return window.delegationStatus === 200 ? Response.json(window.delegationState) : new Response(null, { status: window.delegationStatus });
         const body = JSON.parse(init.body);
         window.lastMutation = body;
@@ -220,6 +342,8 @@ try {
         { name: 'workflows', level: 'write', resource: 'repository', levels: ['write'], mandatory: true },
         { name: 'members', level: 'write', resource: 'organization', levels: ['read', 'write'], mandatory: true },
       ] });
+      if (path.endsWith('/overview')) return window.overviewStatus === 200 ? Response.json(window.overviewState) : new Response(null, { status: window.overviewStatus });
+      if (path.endsWith('/tokens')) return window.tokensStatus === 200 ? Response.json(window.tokensState) : new Response(null, { status: window.tokensStatus });
       if (path.endsWith('/session')) return Response.json({ authenticated: true });
       if (path.endsWith('/requests?state=pending')) return Response.json({ requests: [request], nextCursor: null });
       if (path.endsWith('/requests/' + request.content.requestId)) return Response.json(request);
@@ -234,12 +358,21 @@ try {
   ` });
   const results = [];
   await page.goto(origin);
-  await wait("location.pathname === '/requests' && document.querySelector('main li a')");
-  const detail = page.locator('main li a');
+  await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
+  await page.locator('main a[href="/tokens"]').waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal(await evaluate("window.calls.some(([path, method]) => method === 'GET' && (path.endsWith('/delegation') || path.endsWith('/permissions')))"), false, 'The home overview only probes management availability without loading catalogs');
+  assert.equal(await page.getByRole('heading', { name: '承認申請', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('heading', { name: 'トークン', exact: true }).count(), 1);
+  assert.equal(await page.locator('main a[href="/requests"]').count(), 1);
+  assert.equal(await page.locator('main a[href="/requests/history"]').count(), 1);
+  assert.equal(await page.locator('main a[href="/tokens"]').count(), 1);
+  assert.equal(await page.getByText('判断済みの申請', { exact: true }).count(), 1, 'The home page includes resolved individual approval requests');
+  const detail = page.locator(`main a[href="/#request=${request.content.requestId}"]`);
   assert.equal(await detail.getAttribute('href'), `/#request=${request.content.requestId}`);
   await detail.press('Enter');
   await wait("location.pathname === '/requests' && !location.hash && document.querySelector('main h1')?.textContent === '申請の確認'");
   assert.equal(await evaluate('document.activeElement.id'), 'console-content');
+  for (const impact of request.impacts) assert.equal(await page.getByText(impact, { exact: true }).isVisible(), true, 'Safety-critical approval facts stay visible at decision time');
   await click('承認待ち');
   await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請'");
   await page.goto(`${origin}requests/history`);
@@ -301,6 +434,7 @@ try {
     assert.equal(await postCount(), 0);
     await screenshot(`policy-initial-${width}`);
     await exerciseDelegation(width, mobile);
+    await exerciseOverview(width, mobile);
     const postBeforeIntegration = await postCount();
     await navigate('外部連携', mobile);
     await wait("document.querySelector('main').textContent.includes('octocat')");
@@ -309,9 +443,16 @@ try {
     assert.equal(await evaluate("[...document.querySelectorAll('details')].every(d => !d.open)"), true);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await screenshot(`integrations-${width}`);
-    await evaluate("[...document.querySelectorAll('article')].find(a => a.textContent.includes('example-org')).querySelector('li button').click()");
+    const organization = page.locator('main article').filter({ hasText: 'example-org' });
+    await organization.getByRole('button', { name: '編集', exact: true }).click();
+    await drawerAction('組織の連携', '解除');
+    assert.equal(await postCount(), postBeforeIntegration, 'Opening organization unlink confirmation does not mutate the binding');
+    await drawerAction('組織連携の解除', '解除');
     await wait("!document.querySelector('main').textContent.includes('example-org')");
-    await evaluate("document.querySelector('main article button:last-child').click()");
+    await page.locator('main article').filter({ hasText: 'octocat' }).getByRole('button', { name: '編集', exact: true }).click();
+    await drawerAction('GitHub アカウント', '解除');
+    assert.equal(await postCount(), postBeforeIntegration + 1, 'Opening identity unlink confirmation does not mutate the account');
+    await drawerAction('GitHub 連携の解除', '解除');
     await wait("document.querySelector('main').textContent.includes('未連携')");
     assert.equal(await postCount(), postBeforeIntegration + 2);
     await navigate('判断の履歴', mobile);
@@ -327,7 +468,7 @@ try {
   for (const status of [403, 404, 503]) {
     await page.goto('about:blank');
     await page.goto(`${origin}#delegation-status=${status}`);
-    await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請' && window.calls.some(([path]) => path.endsWith('/delegation'))");
+    await wait("document.querySelector('main h1')?.textContent === '概要' && window.calls.some(([path]) => path.endsWith('/delegation'))");
     assert.equal(await evaluate("document.querySelector('nav a[aria-label=ポリシー]').hidden"), true);
     await navigate('外部連携', true);
     await wait("document.querySelector('main').textContent.includes('octocat')");
@@ -344,6 +485,39 @@ try {
   await wait("document.querySelector('main h1')?.textContent === 'Permission Sets'");
   assert.equal(await postCount(), 0, 'Discovery failure and direct-route reload never mutate delegation');
   results.push({ permissionsStatus: 503, width: 390, status: 'passed' });
+  for (const [path, state, readyText] of [['', 'overview', '判断済みの申請'], ['tokens', 'tokens', 'ソースを確認する']]) {
+    await page.goto('about:blank');
+    await page.goto(`${origin}${path}#${state}-status=503`);
+    await page.getByText('取得できませんでした', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await page.getByText(readyText, { exact: true }).count(), 0, 'A failed read does not manufacture a successful overview');
+    const calls = await evaluate('window.calls.length');
+    await evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
+    assert.equal(await evaluate('window.calls.length'), calls, 'Visibility and cache restoration do not implicitly retry failed reads');
+    await evaluate(`window.${state}Status = 200`);
+    await click('再取得');
+    await page.getByText(readyText, { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await postCount(), 0, 'Read failure and explicit retry never create authority');
+    await page.goto('about:blank');
+    await page.goto(`${origin}${path}#empty=1`);
+    await wait(`document.querySelector('main h1')?.textContent === ${JSON.stringify(path ? 'トークン' : '概要')}`);
+    await page.getByText(path ? '該当するトークンはありません' : '申請はありません', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await page.getByText(readyText, { exact: true }).count(), 0);
+    assert.equal(await page.locator('main details').count(), 0, 'Empty overviews have no fabricated detail rows');
+    assert.equal(await postCount(), 0);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await screenshot(`${state}-empty-390`);
+    results.push({ route: `/${path}`, readFailure: 503, retry: 'passed', empty: 'passed' });
+  }
+  for (const path of ['', 'tokens']) {
+    await page.goto('about:blank');
+    await page.goto(`${origin}${path}#expired=1`);
+    await wait("document.querySelector('main').textContent.includes('未ログイン')");
+    assert.equal(await evaluate("document.querySelector('nav').hidden"), true, 'Unauthenticated direct routes hide Console navigation');
+    assert.equal(await page.getByText('ソースを確認する', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('判断済みの申請', { exact: true }).count(), 0);
+    assert.equal(await postCount(), 0, 'Unauthenticated routes never submit authority changes');
+    results.push({ route: `/${path}`, authenticated: false, status: 'passed' });
+  }
   assert.deepEqual(pageErrors, []);
   await writeFile(resolve(output, "results.json"), JSON.stringify({ browser: await send("Browser.getVersion"), results }, null, 2));
   console.log(JSON.stringify(results));

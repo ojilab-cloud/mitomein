@@ -30,6 +30,14 @@ WebKit の User-Agent に Safari や macOS の文字列が含まれていても�
 - 400・409・503 の変更失敗、読み取り失敗と明示的な再取得、空の一覧、401 の未認証表示を確認します。表示復帰のイベントだけでは読み取りや変更を自動再送しません。
 - 1365×900、390×844、320×700 の各 viewport で主要操作を実行します。320 px では `prefers-reduced-motion: reduce` を指定し、Drawer の transition が 0 秒で、フォームが横にはみ出さないことを確認します。
 
+## #58 の追加確認（Chrome）
+
+同日に `3dd5a1e` を基点として、既存の組織解除の操作と合成 API に確認を追加しました。Console 本体と認証設定は変更せず、Chrome 159.0.8154.58 で全15シナリオが成功しました。今回の追加確認は Firefox・WebKit では再実行していません。
+
+1365×900、390×844、320×700 の各画面で、組織名・組織 ID・Installation ID を確認してから解除します。確認を閉じた場合は送信せず、503 の失敗後も自動再送しません。「再取得」で両組織の連携を読み直し、明示的に解除した binding ID だけが消え、別の組織の連携は残ることを確認しました。成功後の再読み込みでも解除状態と別の連携を維持し、変更を再送しません。
+
+ページと popup の HTTP 要求をブラウザコンテキストで捕捉し、合成 API の呼び出しも同一オリジンに限定したまま、GitHub を含む外部要求と認可用 popup が0件で、URL が `/integrations` に留まることを確認しました。結果 JSON の `organizationUnbind` と `externalRequests`、`organization-unbind-confirm-<width>.png` と `organization-unbind-failed-<width>.png` に証拠を残します。実 Broker の認可・監査、実 GitHub、実 Cookie の確認ではありません。
+
 ## 再実行と証拠
 
 [README の手順](README.md#ローカルでの検証)に従って Console をビルドし、同じ `browser-shell.mjs` を各 `BROWSER` 値で実行します。ブラウザの取得先は `https://cdn.playwright.dev/` です。結果の JSON にはエンジン、バージョン、Navigation API の有無、各シナリオの結果が入り、画面画像とともに `target/console-shell-browser/<engine>/` に残ります。

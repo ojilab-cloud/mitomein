@@ -25,11 +25,14 @@ files.set('/test-login.js', ['text/javascript', Buffer.from(`location.replace(${
 const browserType = { chromium, firefox, webkit }[engine];
 const browser = await browserType.launch(engine === 'chromium' ? (process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }) : {});
 try {
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const externalRequests = [];
   const pageErrors = [];
   page.on('pageerror', error => { pageErrors.push(error.message); console.error(error); });
-  await page.route('**/*', route => {
+  await context.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (url.origin !== new URL(origin).origin) externalRequests.push(url.href);
     if (url.origin === new URL(origin).origin && url.pathname === '/v1/console/login') {
       return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><script src="/test-login.js" defer></script></head><body></body></html>', headers: { 'Content-Security-Policy': csp } });
     }
@@ -115,6 +118,58 @@ try {
     await page.getByRole('dialog', { name: title, exact: true }).waitFor({ state: 'visible', timeout: 5000 });
     // Form controls are slotted light DOM, not DOM descendants of the shadow-root dialog.
     await page.locator('mitomein-drawer').getByRole('button', { name: action, exact: true }).click({ timeout: 5000 });
+  }
+  async function exerciseOrganizationUnbind(width) {
+    const target = page.locator('main li').filter({ hasText: 'example-org' });
+    const retained = page.locator('main li').filter({ hasText: 'retained-org' });
+    const before = await postCount();
+    const beforeCalls = await evaluate('window.calls.length');
+    async function confirmTarget() {
+      await target.getByRole('button', { name: '編集', exact: true }).click();
+      await drawerAction('組織の連携', '解除');
+      await page.getByRole('dialog', { name: '組織連携の解除', exact: true })
+        .evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+      const drawer = page.locator('mitomein-drawer');
+      assert.equal(await drawer.getByRole('heading', { name: 'example-org', exact: true }).isVisible(), true);
+      for (const id of ['88', '77']) assert.equal(await drawer.getByText(id, { exact: true }).isVisible(), true);
+    }
+    await confirmTarget();
+    assert.equal(await postCount(), before, 'Inspecting the exact organization and installation is read-only');
+    await screenshot(`organization-unbind-confirm-${width}`);
+    await page.getByRole('dialog', { name: '組織連携の解除', exact: true }).getByRole('button', { name: '閉じる', exact: true }).click();
+    assert.equal(await postCount(), before, 'Cancelling organization unlink never sends a mutation');
+    assert.equal(await target.isVisible() && await retained.isVisible(), true);
+    await confirmTarget();
+    await evaluate('window.unbindStatus = 503');
+    await drawerAction('組織連携の解除', '解除');
+    await page.getByText('取得失敗', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await postCount(), before + 1);
+    assert.deepEqual(await evaluate('window.lastUnbind'), { bindingId: 'b'.repeat(43) });
+    assert.equal(await evaluate('window.bound'), true, 'A failed unlink retains its binding');
+    await evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
+    assert.equal(await postCount(), before + 1, 'Failure and restoration never resubmit unlink');
+    await screenshot(`organization-unbind-failed-${width}`);
+    await evaluate('window.unbindStatus = 0');
+    await click('再取得');
+    await target.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await retained.isVisible(), true);
+    assert.equal(await postCount(), before + 1, 'Explicit reload only reads current bindings');
+    await confirmTarget();
+    await drawerAction('組織連携の解除', '解除');
+    await retained.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await target.count(), 0, 'Unlink removes only the selected organization');
+    assert.equal(await retained.isVisible(), true, 'Unlink leaves the other organization bound');
+    assert.equal(await postCount(), before + 2, 'Only the explicit confirmations send unlink');
+    assert.deepEqual(await evaluate('window.lastUnbind'), { bindingId: 'b'.repeat(43) });
+    assert.equal(await evaluate(`window.calls.slice(${beforeCalls}).every(([path]) => path.startsWith('/v1/console/'))`), true,
+      'Every fetch remains a same-origin Console API call');
+    await page.reload();
+    await retained.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await target.count(), 0, 'The unlinked organization remains absent after reload');
+    assert.equal(await postCount(), before + 2, 'Reload never replays unlink');
+    assert.equal(page.url(), `${origin}integrations`, 'Unlink stays inside the Console without GitHub authorization');
+    assert.deepEqual(externalRequests, [], 'No external navigation or request was attempted');
+    assert.equal(context.pages().length, 1, 'Unlink never opens an authorization popup');
   }
   async function assertDrawerKeyboard(label) {
     const trigger = typeof label === 'string' ? page.getByRole('button', { name: label, exact: true }) : label;
@@ -307,6 +362,7 @@ try {
     window.expired = location.hash === '#expired=1' || sessionStorage.getItem('login-required') === '1';
     window.linked = true;
     window.bound = true;
+    window.unbindStatus = 0;
     window.delegationStatus = Number(location.hash.split('delegation-status=')[1]) || 200;
     window.permissionsStatus = Number(location.hash.split('permissions-status=')[1]) || 200;
     window.mutationStatus = 0;
@@ -388,9 +444,17 @@ try {
       if (path.endsWith('/requests/' + request.content.requestId)) return Response.json(request);
       if (path.includes('/cli-logins/')) return Response.json({ label: 'ssh-build-host', initiatorIp: '192.0.2.1', initiatorCountry: 'JP', createdAt: 1797854400, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 });
       if (path.endsWith('/github/unlink')) { window.linked = false; persist(); return Response.json({ expectedUserId: 123, linked: null }); }
-      if (path.endsWith('/bindings/unbind')) { window.bound = false; persist(); return new Response(null, { status: 204 }); }
+      if (path.endsWith('/bindings/unbind')) {
+        window.lastUnbind = JSON.parse(init.body);
+        if (window.lastUnbind.bindingId !== 'b'.repeat(43)) return new Response(null, { status: 409 });
+        if (window.unbindStatus) return new Response(null, { status: window.unbindStatus });
+        window.bound = false; persist(); return new Response(null, { status: 204 });
+      }
       if (path.endsWith('/github')) return Response.json({ expectedUserId: 123, linked: window.linked ? { userId: 123, login: 'octocat', linkedAt: 1797854400 } : null });
-      if (path.endsWith('/github/installations')) return Response.json({ installUrl: 'https://github.com/apps/mitomein/installations/new', installations: [{ installationId: 77, accountId: 88, accountLogin: 'example-org', suspended: false, removed: false, binding: window.bound ? { id: 'b'.repeat(43), boundAt: 1797854400 } : null }] });
+      if (path.endsWith('/github/installations')) return Response.json({ installUrl: 'https://github.com/apps/mitomein/installations/new', installations: [
+        { installationId: 77, accountId: 88, accountLogin: 'example-org', suspended: false, removed: false, binding: window.bound ? { id: 'b'.repeat(43), boundAt: 1797854400 } : null },
+        { installationId: 78, accountId: 89, accountLogin: 'retained-org', suspended: false, removed: false, binding: { id: 'c'.repeat(43), boundAt: 1797854400 } },
+      ] });
       if (path.includes('/requests?')) return Response.json({ requests: [], nextCursor: null });
       throw new Error('Unexpected API call: ' + path);
     };
@@ -486,25 +550,20 @@ try {
     assert.equal(await evaluate("[...document.querySelectorAll('details')].every(d => !d.open)"), true);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await screenshot(`integrations-${width}`);
-    const organization = page.locator('main article').filter({ hasText: 'example-org' });
-    await organization.getByRole('button', { name: '編集', exact: true }).click();
-    await drawerAction('組織の連携', '解除');
-    assert.equal(await postCount(), postBeforeIntegration, 'Opening organization unlink confirmation does not mutate the binding');
-    await drawerAction('組織連携の解除', '解除');
-    await wait("!document.querySelector('main').textContent.includes('example-org')");
+    await exerciseOrganizationUnbind(width);
     await page.locator('main article').filter({ hasText: 'octocat' }).getByRole('button', { name: '編集', exact: true }).click();
     await drawerAction('GitHub アカウント', '解除');
-    assert.equal(await postCount(), postBeforeIntegration + 1, 'Opening identity unlink confirmation does not mutate the account');
+    assert.equal(await postCount(), postBeforeIntegration + 2, 'Opening identity unlink confirmation does not mutate the account');
     await drawerAction('GitHub 連携の解除', '解除');
     await wait("document.querySelector('main').textContent.includes('未連携')");
-    assert.equal(await postCount(), postBeforeIntegration + 2);
+    assert.equal(await postCount(), postBeforeIntegration + 3);
     await navigate('判断の履歴', mobile);
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
     await evaluate('history.back()');
     await wait("location.pathname === '/integrations' && document.querySelector('main h1')?.textContent === 'GitHub'");
     await evaluate('history.forward()');
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
-    assert.equal(await postCount(), postBeforeIntegration + 2, 'History never replays integration changes');
+    assert.equal(await postCount(), postBeforeIntegration + 3, 'History never replays integration changes');
     await evaluate("window.expired = true");
     await navigate('外部連携', mobile);
     await wait("document.querySelector('main').textContent.includes('未ログイン')");
@@ -519,7 +578,7 @@ try {
     if (mobile) await brand.locator('img').click();
     else await brand.press('Enter');
     await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
-    results.push({ width, height, reducedMotion: width === 320, status: "passed" });
+    results.push({ width, height, reducedMotion: width === 320, organizationUnbind: { cancelled: true, failure: 503, explicitReload: true, otherBindingRetained: true, externalRequests: 0 }, status: "passed" });
   }
   await page.setViewportSize({ width: 390, height: 844 });
   for (const status of [403, 404, 503]) {
@@ -615,7 +674,8 @@ try {
     results.push({ loginReturn: locator.split('=')[0], consumedOnce: true, status: 'passed' });
   }
   assert.deepEqual(pageErrors, []);
-  await writeFile(resolve(output, "results.json"), JSON.stringify({ engine, browser: browser.version(), navigationApi: nativeNavigation, userAgent: await evaluate('navigator.userAgent'), results }, null, 2));
+  assert.deepEqual(externalRequests, []);
+  await writeFile(resolve(output, "results.json"), JSON.stringify({ engine, browser: browser.version(), navigationApi: nativeNavigation, externalRequests, userAgent: await evaluate('navigator.userAgent'), results }, null, 2));
   console.log(JSON.stringify(results));
 } finally {
   await browser.close();

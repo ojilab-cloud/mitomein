@@ -35,9 +35,8 @@ function fixture(outcome = 'require_approval', max = 1, expiringTable = '') {
   const adapter = sqliteAdapter(db);
   db.exec(`
     INSERT INTO humans VALUES ('human', 'issuer', 'subject'), ('other', 'issuer', 'other');
-    INSERT INTO delegation_permissions VALUES ('dp', 'human', 1, 'scope', 'admin-decision', ${expiringTable === 'delegation_permissions' ? 10 : 100}, NULL);
-    INSERT INTO policy_versions VALUES ('pv', 'policy', 1, 'policy-content', ${expiringTable === 'policy_versions' ? 10 : 100}, NULL);
-    INSERT INTO policy_approvals VALUES ('pa', 'pv', 'other', 'admin-authority', 0, ${expiringTable === 'policy_approvals' ? 10 : 100}, NULL);
+    INSERT INTO permission_sets VALUES ('set', 'human', 'Development', '', '[{"provider":"github","resource":"github:repository:42","operation":"github:contents:read"}]', 0, NULL);
+    INSERT INTO delegation_policies VALUES ('pv', 'human', 'First', '', '{"kind":"cli"}', 'set', 'Permit', ${expiringTable === 'delegation_policies' ? 10 : 100}, 600, 0, NULL);
     INSERT INTO human_sessions (id, human_id, kind, expires_at, revoked_at) VALUES ('cli', 'human', 'cli', 100, NULL),
       ('console', 'human', 'console', 100, NULL), ('other-console', 'other', 'console', 100, NULL),
       ('cli2', 'human', 'cli', 100, NULL);
@@ -46,12 +45,11 @@ function fixture(outcome = 'require_approval', max = 1, expiringTable = '') {
     INSERT INTO permission_requests VALUES ('request', 'ws', 'hash', 'canonical', 0, 20, 90, ${max}, 'pending', NULL, NULL);
   `);
   db.exec(`
-    INSERT INTO policy_versions VALUES ('pv2', 'policy2', 1, 'second-policy', ${expiringTable === 'policy_versions2' ? 10 : 80}, NULL);
-    INSERT INTO policy_approvals VALUES ('pa2', 'pv2', 'other', 'admin-authority', 0, ${expiringTable === 'policy_approvals2' ? 10 : 70}, NULL);
+    INSERT INTO delegation_policies VALUES ('pv2', 'human', 'Second', '', '{"kind":"cli"}', 'set', 'Permit', ${expiringTable === 'delegation_policies2' ? 10 : 70}, 600, 0, NULL);
   `);
-  db.prepare(`INSERT INTO decisions VALUES ('decision', 'request', 'dp', ?, 'policy-evaluated', 'evaluated', ?, 1)`)
-    .run(JSON.stringify([{ policyVersionId: 'pv', policyApprovalId: 'pa' },
-      { policyVersionId: 'pv2', policyApprovalId: 'pa2' }]), outcome);
+  db.prepare(`INSERT INTO decisions VALUES ('decision', 'request', ?, 'policy-evaluated', 'evaluated', ?, 1)`)
+    .run(JSON.stringify([{ policyId: 'pv', capabilities: [{ resource: 'github:repository:42', operation: 'github:contents:read' }] },
+      { policyId: 'pv2', capabilities: [{ resource: 'github:repository:42', operation: 'github:contents:read' }] }]), outcome);
   return { db, store: new BrokerStore(adapter) };
 }
 function count(db: DatabaseSync, table: string): number {
@@ -113,7 +111,7 @@ describe('D1 store SQL executed by node:sqlite', () => {
       await store.recordRequest({ id: 'unresolved', sessionId: 'ws', contentHash: 'h', content: 'c', createdAt: 1,
         approvalExpiresAt: 20, grantExpiresAt: 90, maxIssuances: 1 });
       if (outcome === 'failed') await store.recordDecision({ id: 'failed', requestId: 'unresolved', status: 'failed',
-        outcome: null, delegationPermissionId: null, policies: [], reason: 'unavailable', evaluatedAt: 2 });
+        outcome: null, policies: [], reason: 'unavailable', evaluatedAt: 2 });
     }
     const id = outcome === 'failed' || outcome === 'undecided' ? 'unresolved' : 'request';
     // Permit without a Grant must also stay distinct from an expired individual approval.
@@ -173,8 +171,7 @@ describe('D1 store SQL executed by node:sqlite', () => {
   });
 
   const bases = [
-    ['grant', 'request'], ['delegation', 'dp'], ['policy', 'pv'], ['policy_approval', 'pa'],
-    ['policy', 'pv2'], ['policy_approval', 'pa2'],
+    ['grant', 'request'], ['policy', 'pv'], ['policy', 'pv2'],
     ['request_approval', 'request'], ['human_session', 'cli'], ['workload_session', 'ws'],
   ] as const;
   for (const [kind, id] of bases) {
@@ -213,8 +210,6 @@ describe('D1 store SQL executed by node:sqlite', () => {
       expect(await store.revoke(kind, 'missing', 12, revoker)).toBe(false);
       expect(count(db, 'revocations')).toBe(1);
       expect(audit(db)).toHaveLength(before.length + 1);
-      expect(db.prepare("SELECT human_id, authority_reference FROM policy_approvals WHERE id = 'pa'").get())
-        .toEqual({ human_id: 'other', authority_reference: 'admin-authority' });
       expect(() => db.exec("UPDATE revocations SET authority_reference = 'changed'")).toThrow('append only');
       expect(() => db.exec('DELETE FROM revocations')).toThrow('append only');
     }
@@ -222,8 +217,7 @@ describe('D1 store SQL executed by node:sqlite', () => {
 
   it('rolls back attribution, revoked_at and audit together when a revocation trigger fails', async () => {
     const targets = {
-      grant: ['grants', 'id'], delegation: ['delegation_permissions', 'id'], policy: ['policy_versions', 'id'],
-      policy_approval: ['policy_approvals', 'id'], request_approval: ['request_approvals', 'request_id'],
+      grant: ['grants', 'id'], policy: ['delegation_policies', 'id'], request_approval: ['request_approvals', 'request_id'],
       human_session: ['human_sessions', 'id'], workload_session: ['workload_sessions', 'id'],
     } as const;
     for (const [kind, id] of bases) {
@@ -252,7 +246,7 @@ describe('D1 store SQL executed by node:sqlite', () => {
       await expect(store.revoke('policy', 'pv', 11, actor)).rejects.toThrow();
       expect(count(db, 'revocations')).toBe(0);
       expect(count(db, 'audit_events')).toBe(0);
-      expect(db.prepare("SELECT revoked_at FROM policy_versions WHERE id = 'pv'").get()).toEqual({ revoked_at: null });
+      expect(db.prepare("SELECT revoked_at FROM delegation_policies WHERE id = 'pv'").get()).toEqual({ revoked_at: null });
     }
     expect(() => db.prepare('INSERT INTO revocations VALUES (?, ?, ?, ?, ?, ?)')
       .run('policy', 'missing', 'human', 'admin', 'console', 11)).toThrow('target is not live');
@@ -290,7 +284,7 @@ describe('D1 store SQL executed by node:sqlite', () => {
   });
 
   it('checks all basis expiries at the exact deadline for approval, claim and delivery', async () => {
-    for (const table of ['human_sessions', 'workload_sessions', 'delegation_permissions', 'policy_versions', 'policy_approvals', 'policy_versions2', 'policy_approvals2']) {
+    for (const table of ['human_sessions', 'workload_sessions', 'delegation_policies', 'delegation_policies2']) {
       const { db, store } = fixture('require_approval', 1, table);
       if (table.endsWith('sessions')) db.exec(`UPDATE ${table} SET expires_at = 10`);
       expect(await store.approve('request', 'hash', 'console', 10)).toBe(false);
@@ -350,9 +344,9 @@ describe('D1 store SQL executed by node:sqlite', () => {
     const { db, store } = fixture();
     expect(() => db.exec("UPDATE permission_requests SET content = 'changed'")).toThrow('immutable');
     expect(() => db.exec("UPDATE decisions SET outcome = 'permit'")).toThrow('immutable');
-    expect(() => db.exec('UPDATE decision_policies SET policy_version_id = \'pv2\'')).toThrow('immutable');
+    expect(() => db.exec('UPDATE decision_policies SET policy_id = \'pv2\'')).toThrow('immutable');
     expect(() => db.exec('DELETE FROM decision_policies')).toThrow('immutable');
-    expect(() => db.exec("INSERT INTO decision_policies VALUES ('decision', 'pv', 'pa2')")).toThrow('immutable');
+    expect(() => db.exec("INSERT INTO decision_policies VALUES ('decision', 'pv', '[]')")).toThrow('immutable');
     await store.approve('request', 'hash', 'console', 10);
     expect(() => db.exec("UPDATE audit_events SET event = 'changed'")).toThrow('append only');
     expect(() => db.exec('DELETE FROM audit_events')).toThrow('append only');
@@ -362,12 +356,12 @@ describe('D1 store SQL executed by node:sqlite', () => {
     const { db, store } = fixture();
     await store.recordRequest({ id: 'failed', sessionId: 'ws', contentHash: 'h', content: 'c', createdAt: 1,
       approvalExpiresAt: 20, grantExpiresAt: 90, maxIssuances: 1 });
-    const decision = { id: 'failed-decision', requestId: 'failed', delegationPermissionId: null,
+    const decision = { id: 'failed-decision', requestId: 'failed',
       policies: [], reason: 'policy-read', evaluatedAt: 2,
       status: 'failed', outcome: null } as const;
     expect(await store.recordDecision(decision)).toBe(true);
     expect(await store.recordDecision({ ...decision, status: 'evaluated', outcome: 'permit',
-      delegationPermissionId: 'dp', policies: [{ policyVersionId: 'pv', policyApprovalId: 'pa' }] })).toBe(false);
+      policies: [{ policyId: 'pv', capabilities: [{ resource: 'github:repository:42', operation: 'github:contents:read' }] }] })).toBe(false);
     expect(await store.grantPermit('failed', 'h', 10)).toBe(false);
     expect(await store.approve('failed', 'h', 'console', 10)).toBe(false);
     expect(await store.reject('failed', 'h', 'console', 10)).toBe(false);
@@ -383,7 +377,7 @@ describe('D1 store SQL executed by node:sqlite', () => {
     const { db, store } = fixture();
     await store.recordRequest({ id: 'denied', sessionId: 'ws', contentHash: 'h', content: 'c', createdAt: 1,
       approvalExpiresAt: 20, grantExpiresAt: 90, maxIssuances: 1 });
-    expect(await store.recordDecision({ id: 'denial', requestId: 'denied', delegationPermissionId: null,
+    expect(await store.recordDecision({ id: 'denial', requestId: 'denied',
       policies: [], reason: 'no-delegation', evaluatedAt: 2, status: 'evaluated', outcome: 'deny' })).toBe(true);
     expect(db.prepare("SELECT status, outcome, reason FROM decisions WHERE id = 'denial'").get())
       .toMatchObject({ status: 'evaluated', outcome: 'deny', reason: 'no-delegation' });
@@ -396,19 +390,17 @@ describe('D1 store SQL executed by node:sqlite', () => {
     expect(count(db, 'audit_events')).toBe(0);
   });
 
-  it('enforces positive authority, policy basis and reasons at the SQL boundary', () => {
+  it('enforces positive policy provenance and reasons at the SQL boundary', () => {
     for (const outcome of ['permit', 'require_approval']) {
       const { db } = fixture();
       db.exec("INSERT INTO permission_requests SELECT 'new', session_id, content_hash, content, created_at, approval_expires_at, grant_expires_at, max_issuances, 'pending', NULL, NULL FROM permission_requests WHERE id = 'request'");
-      const insert = db.prepare("INSERT INTO decisions VALUES ('new', 'new', ?, ?, ?, 'evaluated', ?, 1)");
-      const policies = JSON.stringify([{ policyVersionId: 'pv', policyApprovalId: 'pa' }]);
-      expect(() => insert.run('dp', '[]', 'ok', outcome)).toThrow('CHECK');
-      expect(() => insert.run(null, policies, 'ok', outcome)).toThrow('CHECK');
-      expect(() => insert.run('dp', policies, null, outcome)).toThrow('NOT NULL');
-      expect(() => insert.run('dp', policies, '', outcome)).toThrow('CHECK');
-      expect(() => insert.run('dp', '[{}]', 'ok', outcome)).toThrow();
-      expect(() => insert.run('dp', '[{"policyVersionId":"pv","policyApprovalId":"pa2"}]', 'ok', outcome)).toThrow('FOREIGN KEY');
-      expect(() => insert.run('dp', '[{"policyVersionId":"missing","policyApprovalId":"pa"}]', 'ok', outcome)).toThrow('FOREIGN KEY');
+      const insert = db.prepare("INSERT INTO decisions VALUES ('new', 'new', ?, ?, 'evaluated', ?, 1)");
+      const policies = JSON.stringify([{ policyId: 'pv', capabilities: [{ resource: 'github:repository:42', operation: 'github:contents:read' }] }]);
+      expect(() => insert.run('[]', 'ok', outcome)).toThrow('CHECK');
+      expect(() => insert.run(policies, null, outcome)).toThrow('NOT NULL');
+      expect(() => insert.run(policies, '', outcome)).toThrow('CHECK');
+      expect(() => insert.run('[{}]', 'ok', outcome)).toThrow();
+      expect(() => insert.run('[{"policyId":"missing","capabilities":[{"resource":"r","operation":"o"}]}]', 'ok', outcome)).toThrow('FOREIGN KEY');
       expect(count(db, 'decisions')).toBe(1);
       expect(count(db, 'decision_policies')).toBe(2);
       expect(count(db, 'audit_events')).toBe(0);
@@ -419,11 +411,11 @@ describe('D1 store SQL executed by node:sqlite', () => {
     const { db, store } = fixture();
     await store.recordRequest({ id: 'new', sessionId: 'ws', contentHash: 'h', content: 'c', createdAt: 1,
       approvalExpiresAt: 20, grantExpiresAt: 90, maxIssuances: 1 });
-    const decision = { id: 'new', requestId: 'new', delegationPermissionId: 'dp',
-      policies: [{ policyVersionId: 'pv', policyApprovalId: 'pa' },
-        { policyVersionId: 'pv2', policyApprovalId: 'pa2' }],
+    const decision = { id: 'new', requestId: 'new',
+      policies: [{ policyId: 'pv', capabilities: [{ resource: 'github:repository:42', operation: 'github:contents:read' }] },
+        { policyId: 'pv2', capabilities: [{ resource: 'github:repository:42', operation: 'github:contents:read' }] }],
       reason: 'matched', evaluatedAt: 2, status: 'evaluated', outcome: 'permit' } as const;
-    db.exec("CREATE TRIGGER fail_reference BEFORE INSERT ON decision_policies WHEN NEW.policy_version_id = 'pv2' BEGIN SELECT RAISE(ABORT, 'injected failure'); END");
+    db.exec("CREATE TRIGGER fail_reference BEFORE INSERT ON decision_policies WHEN NEW.policy_id = 'pv2' BEGIN SELECT RAISE(ABORT, 'injected failure'); END");
     await expect(store.recordDecision(decision)).rejects.toThrow('injected failure');
     expect(count(db, 'decisions')).toBe(1);
     expect(count(db, 'decision_policies')).toBe(2);
@@ -445,8 +437,8 @@ describe('D1 store SQL executed by node:sqlite', () => {
     expect(count(db, 'grants')).toBe(0);
   });
 
-  it('stops Permit claims and delivery after revocation of either referenced version or approval', async () => {
-    for (const [kind, id] of bases.filter(([kind]) => kind === 'policy' || kind === 'policy_approval')) {
+  it('stops Permit claims and delivery after revocation of either referenced policy', async () => {
+    for (const [kind, id] of bases.filter(([kind]) => kind === 'policy')) {
       for (let position = 0; position <= 3; position++) {
         const { store } = fixture('permit', 2);
         expect(await store.grantPermit('request', 'hash', 10)).toBe(true);
@@ -464,8 +456,8 @@ describe('D1 store SQL executed by node:sqlite', () => {
     }
   });
 
-  it('stops Permit creation after revocation of either referenced version or approval', async () => {
-    for (const [kind, id] of bases.filter(([kind]) => kind === 'policy' || kind === 'policy_approval')) {
+  it('stops Permit creation after revocation of either referenced policy', async () => {
+    for (const [kind, id] of bases.filter(([kind]) => kind === 'policy')) {
       for (const order of permutations(['permit', 'revoke'] as const)) {
         const { db, store } = fixture('permit');
         for (const operation of order) {
@@ -482,8 +474,8 @@ describe('D1 store SQL executed by node:sqlite', () => {
     const { db, store } = fixture();
     await store.approve('request', 'hash', 'console', 10);
     await store.revoke('policy', 'pv', 11, revoker);
-    expect(() => db.exec("UPDATE policy_versions SET revoked_at = NULL")).toThrow('immutable');
-    expect(() => db.exec("UPDATE delegation_permissions SET scope = 'broader'")).toThrow('immutable');
+    expect(() => db.exec("UPDATE delegation_policies SET revoked_at = NULL")).toThrow('immutable');
+    expect(() => db.exec("UPDATE permission_sets SET permissions = '[]'")).toThrow('immutable');
     expect(() => db.exec('UPDATE grants SET max_issuances = 10')).toThrow('immutable');
     expect(() => db.exec("UPDATE workload_sessions SET human_session_id = 'cli2' WHERE id = 'ws'")).toThrow('renewed');
     expect(() => db.exec('UPDATE human_sessions SET expires_at = 200')).toThrow('renewed');

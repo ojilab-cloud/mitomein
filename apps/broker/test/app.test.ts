@@ -9,6 +9,7 @@ import { BrokerStore, type StoreDatabase } from '../src/store/index.js';
 import { canonicalJson, hash, type RequestContent } from '../src/domain/request-content.js';
 import { ConsoleLoginStore, hashCredential } from '../src/store/login.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
+import { seedDelegation } from './support/delegation.js';
 import { createSigner } from './support/signer.js';
 import { parseList, parseRequest } from '../../console/src/requests/model.js';
 
@@ -23,10 +24,10 @@ const configured: ProductionEnvironment = {
   CONSOLE_SESSION_LIFETIME_SECONDS: '600', CONSOLE_LOGIN_LIFETIME_SECONDS: '300',
   CLI_LOGIN_LIFETIME_SECONDS: '600', CLI_SESSION_LIFETIME_SECONDS: '450', WORKLOAD_SESSION_LIFETIME_SECONDS: '300',
 };
-const signed = [['GET', '/v1/session'], ['POST', '/v1/session/logout'], ['POST', '/v1/requests'], ['GET', `/v1/requests/${id}`],
+const signed = [['GET', '/v1/delegation'], ['POST', '/v1/delegation'], ['GET', '/v1/permissions'], ['GET', '/v1/session'], ['POST', '/v1/session/logout'], ['POST', '/v1/requests'], ['GET', `/v1/requests/${id}`],
   ['POST', `/v1/requests/${id}/cancel`], ['GET', `/v1/grants/${id}`],
   ['POST', `/v1/grants/${id}/credentials`], ['POST', `/v1/issuances/${id}/revocation`]] as const;
-const consoleRoutes = [['GET', '/v1/console/admin'], ['POST', '/v1/console/admin/actions'],
+const consoleRoutes = [['GET', '/v1/console/delegation'], ['POST', '/v1/console/delegation'], ['GET', '/v1/console/permissions'],
   ['GET', '/v1/console/login'], ['GET', '/v1/console/callback'],
   ['GET', '/v1/console/session'], ['POST', '/v1/console/logout'],
   ['GET', '/v1/console/requests?state=pending'], ['GET', `/v1/console/requests/${id}`],
@@ -47,7 +48,7 @@ describe('Composed production boundary', () => {
       for (const [method, path] of [...signed, ...consoleRoutes, ...cliRoutes, ['GET', '/healthz']]) {
         const response = await broker.fetch(request('DELETE', path!));
         expect(response.status).toBe(405);
-        expect(response.headers.get('allow')).toBe(method);
+        expect(response.headers.get('allow')).toBe(path?.endsWith('/delegation') ? 'GET, POST' : method);
       }
     }
   });
@@ -55,10 +56,10 @@ describe('Composed production boundary', () => {
   it('requires signatures only on signed routes and preserves cookie and Origin guards', async () => {
     const broker = createBroker(productionDependencies(configured));
     for (const [method, path] of signed) expect((await broker.fetch(request(method, path))).status).toBe(401);
-    for (const path of ['/v1/console/admin', '/v1/console/session', '/v1/console/requests?state=pending', `/v1/console/requests/${id}`]) {
+    for (const path of ['/v1/console/delegation', '/v1/console/permissions', '/v1/console/session', '/v1/console/requests?state=pending', `/v1/console/requests/${id}`]) {
       expect((await broker.fetch(request('GET', path))).status).toBe(401);
     }
-    for (const path of ['/v1/console/admin/actions', '/v1/console/logout', `/v1/console/requests/${id}/decision`]) {
+    for (const path of ['/v1/console/delegation', '/v1/console/logout', `/v1/console/requests/${id}/decision`]) {
       expect((await broker.fetch(request('POST', path, { Origin: origin, 'Content-Type': 'application/json' }))).status).toBe(401);
       for (const headers of [undefined, { Origin: 'https://attacker.test' }]) {
         expect((await broker.fetch(request('POST', path, headers))).status).toBe(403);
@@ -139,12 +140,7 @@ describe('Composed production boundary', () => {
       database.exec(`INSERT INTO humans (id, issuer, subject) VALUES ('human', 'issuer', 'subject');
         INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000);
         INSERT INTO workload_sessions (id, human_session_id, public_key, key_thumbprint, signature_algorithm, expires_at)
-          VALUES ('workload', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000);
-        INSERT INTO delegation_permissions (id, human_id, version, scope, authority_reference, expires_at)
-          VALUES ('dp', 'human', 1, '{}', 'authority', 1000);
-        INSERT INTO policy_versions (id, policy_id, version, content, expires_at) VALUES ('pv', 'policy', 1, '{}', 1000);
-        INSERT INTO policy_approvals (id, policy_version_id, human_id, authority_reference, approved_at, expires_at)
-          VALUES ('pa', 'pv', 'human', 'authority', 1, 1000);`);
+          VALUES ('workload', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000);`);
       const ownToken = 'a'.repeat(43), otherToken = 'b'.repeat(43);
       for (const [session, human, token] of [['console', 'human', ownToken]]) {
         database.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES (?, ?, 'console', 1000, ?)")
@@ -154,11 +150,12 @@ describe('Composed production boundary', () => {
       const store = new BrokerStore(adapter);
       const fixture = JSON.parse(readFileSync('fixtures/console-api/pending.json', 'utf8')) as { content: RequestContent };
       const content = { ...fixture.content, requestId: id };
+      seedDelegation(database, { permissions: [...content.capabilities], rule: 'ApprovalRequest', maxGrantDuration: 300 });
       const contentHash = await hash(canonicalJson(content));
       await store.recordRequest({ id, sessionId: 'workload', contentHash, content: canonicalJson(content),
         createdAt: 10, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 });
       await store.recordDecision({ id: 'decision', requestId: id, status: 'evaluated', outcome: 'require_approval',
-        reason: 'test', evaluatedAt: 10, delegationPermissionId: 'dp', policies: [{ policyVersionId: 'pv', policyApprovalId: 'pa' }] });
+        reason: 'test', evaluatedAt: 10, policies: [{ policyId: 'policy', capabilities: content.capabilities }] });
       const broker = createBroker({ ...productionDependencies({ ...configured, DB: adapter }), now: () => 20 });
       const send = (path: string, token = ownToken, body?: object) => broker.fetch(new Request(origin + path, {
         method: body ? 'POST' : 'GET', headers: { Cookie: `__Host-mitomein-session=${token}`,

@@ -31,7 +31,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('deployment modes', () => {
   it.each(['console-login', 'cli-pairing', 'github-link', 'github-org', 'github-issuance'])(
-    '%s exposes the Cookie-only administrator routes using its existing Console bindings', async mode => {
+    '%s exposes the Cookie-only delegation routes using its existing Console bindings', async mode => {
       const environment = config(mode).worker.env!;
       for (const name of ['DB', ...consoleVariables, 'OIDC_CLIENT_SECRET_STORE']) expect(environment).toHaveProperty(name);
       // The shared entry point registers these routes in every Console-enabled mode;
@@ -41,8 +41,8 @@ describe('deployment modes', () => {
         OIDC_CLIENT_SECRET: 'synthetic', OIDC_HOSTED_DOMAIN: 'example.test', OIDC_ALGORITHMS: 'RS256',
         CONSOLE_SESSION_LIFETIME_SECONDS: '600', CONSOLE_LOGIN_LIFETIME_SECONDS: '300' };
       const broker = createBroker(productionDependencies(env));
-      expect((await broker.fetch(new Request('https://broker.test/v1/console/admin'))).status).toBe(401);
-      expect((await broker.fetch(new Request('https://broker.test/v1/console/admin/actions', { method: 'POST',
+      expect((await broker.fetch(new Request('https://broker.test/v1/console/delegation'))).status).toBe(401);
+      expect((await broker.fetch(new Request('https://broker.test/v1/console/delegation', { method: 'POST',
         headers: { Origin: 'https://broker.test', 'Content-Type': 'application/json' }, body: '{}' }))).status).toBe(401);
     });
 

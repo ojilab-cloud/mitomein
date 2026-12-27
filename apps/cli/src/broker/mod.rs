@@ -148,8 +148,6 @@ pub enum RequestReason {
     RequestExpired,
     AuthorityAbsent,
     AuthorityOutOfScope,
-    ExplicitDeny,
-    NoWholeRequestPolicy,
     BasisChanged,
     UnresolvedTarget,
     InvalidTarget,

@@ -88,33 +88,35 @@ it.each(['read', 'write'] as const)('runs login, binding, CLI proposal, Console 
     // The CLI session is synthetic. The owner approves the policy through the Console API.
     const signer = await createSigner();
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ?)").bind(now + 1000).run();
-    await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
-      .bind(JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
-    const proposal = { provider: 'github', name: 'code-review', permissions: ['metadata:read', `contents:${level}`], baseVersion: 0 };
-    const proposed = await signer.sign(now, { url: `${origin}/v1/presets`, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(proposal) });
-    expect((await runtime.dispatchFetch(proposed.url, { method: 'POST', headers: Object.fromEntries(proposed.headers), body: await proposed.text() })).status).toBe(202);
-    const catalog = () => dispatch('/v1/console/presets', { headers: { Cookie: session } }).then(r => r.json());
-    expect(await catalog()).toMatchObject({ proposals: [proposal], permissions: expect.arrayContaining([
+    await db.prepare("INSERT INTO workload_sessions VALUES (?, 'cli', ?, ?, 'ml-dsa-65', ?, NULL)")
+      .bind('W'.repeat(43), JSON.stringify(signer.publicJwk), signer.keyId, now + 1000).run();
+    const catalog = () => dispatch('/v1/console/delegation', { headers: { Cookie: session } }).then(r => r.json());
+    const discovered = await dispatch('/v1/console/permissions', { headers: { Cookie: session } });
+    expect(await discovered.json()).toMatchObject({ permissions: expect.arrayContaining([
       expect.objectContaining({ name: 'contents', levels: level === 'read' ? ['read'] : ['read', 'write'] }),
     ]) });
-    expect((await dispatch('/v1/console/presets', { method: 'POST', headers: { Cookie: session, Origin: origin,
-      'Content-Type': 'application/json' }, body: JSON.stringify(proposal) })).status).toBe(201);
-    expect(await catalog()).toMatchObject({ proposals: [], presets: expect.arrayContaining([
-      expect.objectContaining({ name: 'code-review', version: 1, builtin: false, permissions: proposal.permissions }),
-    ]) });
-    const capabilities = proposal.permissions.map(operation => ({ resource: 'github:repositories:2', operation: `github:${operation}` }));
-    const policyAction = (command: object) => dispatch('/v1/console/admin/actions', { method: 'POST',
-      headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetHumanId: 'human', targetId: 'pv', expiresAt: now + 1000, ...command }) });
-    const policy = { delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: now,
-      maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })),
-      presetBindings: [{ provider: 'github', name: 'code-review', version: 1, resource: 'github:repositories:2', effect: 'Permit' }] };
-    for (const operation of ['github:workflows:write', 'github:members:read']) {
-      const invalid = { ...policy, rules: [{ ...policy.rules[0], operation }] };
-      expect((await policyAction({ id: 'X'.repeat(43), kind: 'policy_version_create', policy: invalid })).status).toBe(400);
-    }
-    expect((await policyAction({ id: 'A'.repeat(43), kind: 'policy_version_create', policy })).status).toBe(201);
-    expect((await policyAction({ id: 'B'.repeat(43), kind: 'policy_approve' })).status).toBe(201);
+    const permission = (operation: string) => ({ provider: 'github', resource: 'github:repositories:2', operation });
+    const proposal = { kind: 'set_create', name: 'code-review', description: '', permissions: [permission(`github:contents:${level}`)] };
+    const proposed = await signer.sign(now, { url: `${origin}/v1/delegation`, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(proposal) });
+    proposed.headers.set('Content-Type', 'application/json');
+    const pending = await runtime.dispatchFetch(proposed.url, { method: 'POST', headers: Object.fromEntries(proposed.headers), body: await proposed.text() });
+    expect(pending.status).toBe(202);
+    const { id: proposalId } = await pending.json() as { id: string };
+    expect(await catalog()).toMatchObject({ proposals: [{ id: proposalId, change: proposal }], sets: [], policies: [] });
+    const change = async (command: object) => {
+      const response = await dispatch('/v1/console/delegation', { method: 'POST',
+        headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(command) });
+      expect(response.status).toBe(201);
+      return (await response.json() as { id: string }).id;
+    };
+    const code = await change({ kind: 'proposal_accept', proposalId });
+    expect(await catalog()).toMatchObject({ proposals: [], sets: [{ id: code, permissions: proposal.permissions }] });
+    const metadata = await change({ ...proposal, name: 'metadata', permissions: [permission('github:metadata:read')] });
+    const policy = { kind: 'policy_create', description: '', condition: { kind: 'cli' }, expiresAt: null, maxGrantDuration: 300 };
+    await change({ ...policy, name: 'ask', permissionSetId: code, rule: 'ApprovalRequest' });
+    await change({ ...policy, name: 'metadata', permissionSetId: metadata, rule: 'Permit' });
+    const codePolicy = await change({ ...policy, name: 'development', permissionSetId: code, rule: 'Permit',
+      condition: { kind: 'cli-session', sessionId: 'W'.repeat(43) } });
     const signed = async (path: string, body: unknown) => {
       const request = await signer.sign(now, { url: origin + path, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(body) });
       return runtime.dispatchFetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body: await request.text(), redirect: 'manual' });
@@ -131,6 +133,11 @@ it.each(['read', 'write'] as const)('runs login, binding, CLI proposal, Console 
     expect(afterLoss.status).toBe(409);
     expect(await db.prepare('SELECT COUNT(*) AS n FROM issuances').first()).toEqual({ n: 1 });
     owner = true;
+    await change({ kind: 'policy_revoke', id: codePolicy });
+    const revoked = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'after-revocation' });
+    expect(revoked.status).toBe(409);
+    const fresh = await signed('/v1/requests', { idempotencyKey: 'fresh', intent: 'fresh review', environment: 'offline', github, grantDurationSeconds: 240 });
+    expect(await fresh.json()).toMatchObject({ decision: 'require_approval' });
     const callsBeforeUnbind = calls.length;
     expect((await post('bindings/unbind', { bindingId: binding!.id })).status).toBe(204);
     expect(calls).toHaveLength(callsBeforeUnbind);

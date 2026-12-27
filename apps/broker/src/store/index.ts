@@ -48,10 +48,7 @@ export interface IssuanceStatus {
   }[];
 }
 
-export interface DecisionPolicyReference {
-  policyVersionId: string;
-  policyApprovalId: string;
-}
+export type DecisionPolicyReference = import('../domain/policy.js').PolicyReference;
 
 export type DecisionRecord = {
   id: string;
@@ -61,17 +58,14 @@ export type DecisionRecord = {
 } & ({
   status: 'evaluated';
   outcome: 'permit' | 'require_approval';
-  delegationPermissionId: string;
   policies: readonly [DecisionPolicyReference, ...DecisionPolicyReference[]];
 } | {
   status: 'evaluated';
   outcome: 'deny';
-  delegationPermissionId: string | null;
   policies: readonly DecisionPolicyReference[];
 } | {
   status: 'failed';
   outcome: null;
-  delegationPermissionId: string | null;
   policies: readonly DecisionPolicyReference[];
 });
 
@@ -111,11 +105,11 @@ export class BrokerStore {
   /** The policy evaluator, not SQL, proves scope containment and dynamic conditions. */
   recordDecision(decision: DecisionRecord): Promise<boolean> {
     return this.change(`INSERT INTO decisions
-      (id, request_id, delegation_permission_id, policies, reason, status, outcome, evaluated_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+      (id, request_id, policies, reason, status, outcome, evaluated_at)
+      SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
         SELECT 1 FROM permission_requests WHERE id = ? AND state = 'pending'
       ) ON CONFLICT (request_id) DO NOTHING RETURNING id`, [
-      decision.id, decision.requestId, decision.delegationPermissionId, JSON.stringify(decision.policies),
+      decision.id, decision.requestId, JSON.stringify(decision.policies),
       decision.reason, decision.status, decision.outcome, decision.evaluatedAt, decision.requestId,
     ]);
   }
@@ -273,10 +267,10 @@ export class BrokerStore {
   }
 
   /** Authorization to revoke is checked upstream. Revocations never revive an old basis. */
-  revoke(kind: 'grant' | 'delegation' | 'policy' | 'policy_approval' | 'request_approval' | 'human_session' | 'workload_session', id: string, now: number, actor: BasisRevocationActor): Promise<boolean> {
+  revoke(kind: 'grant' | 'policy' | 'request_approval' | 'human_session' | 'workload_session', id: string, now: number, actor: BasisRevocationActor): Promise<boolean> {
     const tables = {
-      grant: ['grants', 'id'], delegation: ['delegation_permissions', 'id'], policy: ['policy_versions', 'id'],
-      policy_approval: ['policy_approvals', 'id'], request_approval: ['request_approvals', 'request_id'],
+      grant: ['grants', 'id'], policy: ['delegation_policies', 'id'],
+      request_approval: ['request_approvals', 'request_id'],
       human_session: ['human_sessions', 'id'], workload_session: ['workload_sessions', 'id'],
     } as const;
     const [table, key] = tables[kind];

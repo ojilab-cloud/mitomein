@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 import { Response as RuntimeResponse } from 'miniflare';
+import { seedCliDelegation } from './cli-delegation-fixture.mjs';
 
 // All credentials, OP/GitHub responses and TLS roots are synthetic. The only
 // socket listener is loopback; unknown Worker outbound requests fail closed.
@@ -97,6 +98,10 @@ export async function createCliHttpsHarness() {
             ...(request.method === 'POST' ? { body: await request.text() } : {}) });
           return new RuntimeResponse(await response.text(), { status: response.status, headers: Object.fromEntries(response.headers) });
         }
+        if (request.url === 'https://api.github.com/app/installations/1' && request.method === 'GET') {
+          return RuntimeResponse.json({ id: 1, account: { id: 2, login: 'synthetic-org', type: 'Organization' },
+            repository_selection: 'selected', permissions: { metadata: 'read', contents: 'write' }, suspended_at: null });
+        }
         if (request.url === 'https://api.github.com/app/installations/1/access_tokens' && request.method === 'POST') {
           providerCalls++;
           const body = await request.json();
@@ -114,13 +119,7 @@ export async function createCliHttpsHarness() {
     await db.prepare(`INSERT INTO github_installation_bindings
       (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
       VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 1)`).run();
-    const capabilities = ['metadata:read', 'contents:write'].map(operation => ({ resource: 'github:repository:3', operation: `github:${operation}` }));
-    await db.prepare('INSERT INTO delegation_permissions VALUES (?, ?, 1, ?, ?, ?, NULL)')
-      .bind('dp', 'human', JSON.stringify({ capabilities }), 'synthetic-admin', now() + 1000).run();
-    await db.prepare("INSERT INTO policy_versions VALUES ('pv', 'policy', 1, ?, ?, NULL)")
-      .bind(JSON.stringify({ delegator: 'human', principalSet: { kind: 'delegator-cli-workloads' }, validFrom: 0,
-        maxGrantDuration: 300, rules: capabilities.map(c => ({ ...c, effect: 'Permit' })) }), now() + 1000).run();
-    await db.prepare("INSERT INTO policy_approvals VALUES ('pa', 'pv', 'human', 'admin', ?, ?, NULL)").bind(now() - 1, now() + 1000).run();
+    await seedCliDelegation(db, now());
     const count = async table => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n;
     const cookies = new Map();
     const browser = (path, body) => new Promise((accept, reject) => {
@@ -165,14 +164,14 @@ export async function createCliHttpsHarness() {
         github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } }, grantDurationSeconds: 240 }));
       return { path, home, runConfig, configPath, requestPath };
     }
-    async function command(scope, { command = 'run', session, decision, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker', childArgv } = {}) {
+    async function command(scope, { command = 'run', session, decision, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker', childArgv, managementArgs } = {}) {
       const runConfig = { ...scope.runConfig };
       changeConfig(runConfig);
       // A unique config permits parallel invocations in the same runtime store.
       const configPath = join(scope.path, `${command}-${markerName}-config.json`);
       writeFileSync(configPath, JSON.stringify(runConfig));
       const marker = join(scope.path, markerName);
-      const args = [command, '--config', configPath, ...(session ? ['--session', session] : [])];
+      const args = [command, ...(managementArgs ?? []), '--config', configPath, ...(session ? ['--session', session] : [])];
       if (command === 'run') args.push('--request', scope.requestPath, '--', ...(childArgv ?? ['sh', '-c',
         'test "$GH_TOKEN" = "$1" && : > "$2"', 'synthetic-child', token, marker]));
       const child = spawn(executable, args, {
@@ -214,7 +213,7 @@ export async function createCliHttpsHarness() {
         const [code, signal] = await exit;
         await decisionPromise;
         assert.equal(signal, null, 'CLI timed out or was killed');
-        assert.equal(stdout, '', 'CLI must leave stdout to the child');
+        if (managementArgs === undefined) assert.equal(stdout, '', 'CLI must leave stdout to the child');
         assert.equal(stdout.includes(token) || stderr.includes(token), false);
         if (decision) {
           assert.ok(pairing, `CLI did not display pairing instructions (exit ${code}): ${stderr}`);
@@ -263,7 +262,7 @@ export async function createCliHttpsHarness() {
       assert.deepEqual(relayErrors, []);
     }
     return { directory, origin, db, requests, token, outputs, now, count, scope, command, assertSafe, close,
-      get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
+      browser, get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
   } catch (error) {
     await close();
     throw error;

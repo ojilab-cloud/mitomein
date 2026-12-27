@@ -20,7 +20,7 @@ if (process.argv[2] !== '--isolated-network') {
     '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,exec,mode=1777',
     ...mounts, '--mount', `type=bind,src=${executable},dst=/mitomein,readonly`,
     '--workdir', '/project', '--env', 'HOME=/tmp', '--env', 'CI=true',
-    'node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f',
+    'node:24.24.0-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5',
     'node', 'scripts/check-cli-standard.mjs', '--isolated-network'], { stdio: 'inherit' });
   assert.equal(result.error, undefined, 'Docker is required; this test cannot be skipped');
   assert.equal(result.status, 0, 'isolated standard adapter test failed');

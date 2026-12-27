@@ -50,6 +50,8 @@ CLI ペアリングの直リンクは、認証後に確認画面を直接開き�
 
 `pnpm exec vitest run apps/console/test` は、直リンク、認証復帰、判断、競合と失敗、連携と解除、独立したポリシーとセット、提案の承認、同じ表示名のセッションの区別、期限なし、必須個別承認、画面離脱後の応答の無効化を検査します。`pnpm exec tsc -p apps/console/tsconfig.json` と `pnpm run check:boundaries` で型と依存境界を確認します。
 
-実ブラウザの検査は Console のビルド後に `node apps/console/test/browser-shell.mjs` で実行します。Chrome が必要で、実行ファイルは `CHROME_BIN` で指定できます。結果と画像は Git 管理外の `target/console-shell-browser/` に残します。
+実ブラウザの検査は Console のビルド後に `node apps/console/test/browser-shell.mjs` で実行します。既定は Chrome で、実行ファイルは `CHROME_BIN` で指定できます。`BROWSER=firefox` または `BROWSER=webkit` で Playwright 配布の Firefox または WebKit を選べます。必要なブラウザは `pnpm exec playwright-core install firefox webkit` で取得し、任意の配置先を `PLAYWRIGHT_BROWSERS_PATH` で指定します。結果と画像は Git 管理外の `target/console-shell-browser/<engine>/` に残します。
 
-ブラウザ検査は、ビルド済みファイルと CSP をテスト用オリジンから返し、API 応答を合成します。直リンク、再読み込み、戻る・進む、Navigation API がない場合のページ移動、PC と狭い画面の操作を検査します。実 Broker、Google、GitHub、実機のタッチ操作やスクリーンリーダーは対象外です。内部転送と配信ヘッダーは別途 workerd で検査します。
+ブラウザ検査は、ビルド済みファイルと CSP をテスト用オリジンから返し、API 応答を合成します。直リンク、再読み込み、戻る・進む、Navigation API がない場合のページ移動、PC と狭い画面、動きを減らす設定での操作を検査します。合成の認証復帰、承認・拒否、外部連携、Policy・Permission Set 作成、Drawer のキーボード操作と送信値も対象です。[環境別の結果と未確認範囲](browser-verification.md)に検証記録を残します。
+
+実 Broker、Google、GitHub、実機のタッチ操作やスクリーンリーダーは対象外です。Linux 上の WebKit の成功を Safari 実機の確認として扱いません。内部転送と配信ヘッダーは別途 workerd で検査します。

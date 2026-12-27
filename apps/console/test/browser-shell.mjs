@@ -20,6 +20,8 @@ for (const [path, type] of [[jsPath, 'text/javascript'], [cssPath, 'text/css'], 
 const csp = /Content-Security-Policy: (.+)/i.exec(await readFile(resolve(dist, '_headers'), 'utf8'))[1];
 const origin = 'https://console.test/';
 for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
+// WebKit's route interception cannot fulfill a 302; a same-origin external script models the return.
+files.set('/test-login.js', ['text/javascript', Buffer.from(`location.replace(${JSON.stringify(origin)})`)]);
 const browserType = { chromium, firefox, webkit }[engine];
 const browser = await browserType.launch(engine === 'chromium' ? (process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }) : {});
 try {
@@ -28,6 +30,9 @@ try {
   page.on('pageerror', error => { pageErrors.push(error.message); console.error(error); });
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (url.origin === new URL(origin).origin && url.pathname === '/v1/console/login') {
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><script src="/test-login.js" defer></script></head><body></body></html>', headers: { 'Content-Security-Policy': csp } });
+    }
     const file = url.origin === new URL(origin).origin && files.get(url.pathname);
     return file ? route.fulfill({ contentType: file[0], body: file[1], headers: { 'Content-Security-Policy': csp } }) : route.abort();
   });
@@ -137,6 +142,9 @@ try {
       assert.equal(inside || browserChrome, true, `Tab and Shift+Tab cannot focus background Console controls (${key})`);
     }
     await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+    if (await evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches')) {
+      assert.equal(await dialog.evaluate(element => getComputedStyle(element).transitionDuration), '0s', 'Reduced motion disables drawer transitions');
+    }
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'The open drawer does not widen the page');
     assert.equal(await dialog.evaluate(element => {
       const bounds = element.getBoundingClientRect();
@@ -231,6 +239,7 @@ try {
     await wait("location.pathname === '/requests/history'");
     await evaluate('history.back()');
     await wait("location.pathname === '/policies' && document.querySelector('main h1')?.textContent === 'ポリシー'");
+    if (await sameDocumentNavigation()) assert.equal(await evaluate('window.sameDocument'), true);
     assert.equal(await postCount(), beforeHistory, 'History navigation must not replay policy activation');
     await navigate('Permission Sets', mobile);
     await wait("document.querySelector('main h1')?.textContent === 'Permission Sets'");
@@ -295,7 +304,7 @@ try {
     if (location.origin === ${JSON.stringify(new URL(origin).origin)}) {
     const request = ${JSON.stringify(request)};
     window.calls = [];
-    window.expired = location.hash === '#expired=1';
+    window.expired = location.hash === '#expired=1' || sessionStorage.getItem('login-required') === '1';
     window.linked = true;
     window.bound = true;
     window.delegationStatus = Number(location.hash.split('delegation-status=')[1]) || 200;
@@ -324,10 +333,11 @@ try {
       window.delegationState = state.delegation;
       window.linked = state.linked;
       window.bound = state.bound;
+      Object.assign(request, state.request);
     }
     let serial = Number(sessionStorage.getItem('serial') ?? 0);
     function persist() {
-      sessionStorage.setItem('server', JSON.stringify({ delegation: window.delegationState, linked: window.linked, bound: window.bound }));
+      sessionStorage.setItem('server', JSON.stringify({ delegation: window.delegationState, linked: window.linked, bound: window.bound, request }));
       sessionStorage.setItem('serial', String(serial));
     }
     window.fetch = async (path, init = {}) => {
@@ -366,7 +376,15 @@ try {
       if (path.endsWith('/overview')) return window.overviewStatus === 200 ? Response.json(window.overviewState) : new Response(null, { status: window.overviewStatus });
       if (path.endsWith('/tokens')) return window.tokensStatus === 200 ? Response.json(window.tokensState) : new Response(null, { status: window.tokensStatus });
       if (path.endsWith('/session')) return Response.json({ authenticated: true });
-      if (path.endsWith('/requests?state=pending')) return Response.json({ requests: [request], nextCursor: null });
+      if (path.endsWith('/requests/' + request.content.requestId + '/decision')) {
+        window.lastDecision = JSON.parse(init.body);
+        if (window.lastDecision.contentHash !== request.contentHash) return new Response(null, { status: 409 });
+        request.state = window.lastDecision.action === 'approve' ? 'approved' : 'rejected';
+        request.resolvedAt = 1797854400;
+        persist();
+        return new Response(null, { status: 200 });
+      }
+      if (path.endsWith('/requests?state=pending')) return Response.json({ requests: request.state === 'pending' ? [request] : [], nextCursor: null });
       if (path.endsWith('/requests/' + request.content.requestId)) return Response.json(request);
       if (path.includes('/cli-logins/')) return Response.json({ label: 'ssh-build-host', initiatorIp: '192.0.2.1', initiatorCountry: 'JP', createdAt: 1797854400, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 });
       if (path.endsWith('/github/unlink')) { window.linked = false; persist(); return Response.json({ expectedUserId: 123, linked: null }); }
@@ -380,6 +398,7 @@ try {
   ` });
   const results = [];
   await goto(origin);
+  const nativeNavigation = await sameDocumentNavigation();
   await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
   await page.locator('main a[href="/tokens"]').waitFor({ state: 'visible', timeout: 5000 });
   assert.equal(await evaluate("window.calls.some(([path, method]) => method === 'GET' && (path.endsWith('/delegation') || path.endsWith('/permissions')))"), false, 'The home overview only probes management availability without loading catalogs');
@@ -407,6 +426,7 @@ try {
   await wait("location.pathname === '/requests/history' && document.querySelector('main h1')?.textContent === '判断の履歴'");
   await evaluate('history.forward()');
   await wait("location.pathname === '/integrations' && document.querySelector('main').textContent.includes('octocat')");
+  if (nativeNavigation) assert.equal(await evaluate('window.sameDocument'), true);
   assert.equal(await postCount(), 0);
   await goto('about:blank');
   await page.addInitScript({ content: 'if (location.origin === "https://console.test" && sessionStorage.getItem("disable-navigation")) Object.defineProperty(window, "navigation", { value: undefined })' });
@@ -414,6 +434,7 @@ try {
   await evaluate('sessionStorage.setItem("disable-navigation", "1")');
   await page.goto(`${origin}policies`);
   await wait("document.querySelector('main h1')?.textContent === 'ポリシー'");
+  assert.equal(await sameDocumentNavigation(), false);
   await evaluate('window.sameDocument = true');
   await click('判断の履歴');
   await page.waitForURL(`${origin}requests/history`);
@@ -423,6 +444,7 @@ try {
   for (const [width, height] of [[1365, 900], [390, 844], [320, 700]]) {
     const mobile = width <= 640;
     await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: width === 320 ? 'reduce' : 'no-preference' });
     await goto('about:blank');
     await goto(`${origin}#cli-login=${"A".repeat(43)}`);
     await wait("document.querySelector('input') && document.querySelector('header img').naturalWidth > 0");
@@ -478,6 +500,11 @@ try {
     assert.equal(await postCount(), postBeforeIntegration + 2);
     await navigate('判断の履歴', mobile);
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
+    await evaluate('history.back()');
+    await wait("location.pathname === '/integrations' && document.querySelector('main h1')?.textContent === 'GitHub'");
+    await evaluate('history.forward()');
+    await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
+    assert.equal(await postCount(), postBeforeIntegration + 2, 'History never replays integration changes');
     await evaluate("window.expired = true");
     await navigate('外部連携', mobile);
     await wait("document.querySelector('main').textContent.includes('未ログイン')");
@@ -492,7 +519,7 @@ try {
     if (mobile) await brand.locator('img').click();
     else await brand.press('Enter');
     await wait("location.pathname === '/' && document.querySelector('main h1')?.textContent === '概要'");
-    results.push({ width, height, status: "passed" });
+    results.push({ width, height, reducedMotion: width === 320, status: "passed" });
   }
   await page.setViewportSize({ width: 390, height: 844 });
   for (const status of [403, 404, 503]) {
@@ -548,8 +575,45 @@ try {
     assert.equal(await postCount(), 0, 'Unauthenticated routes never submit authority changes');
     results.push({ route: `/${path}`, authenticated: false, status: 'passed' });
   }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const action of ['approve', 'reject']) {
+    await goto(`${origin}#request=${request.content.requestId}`);
+    await page.getByRole('button', { name: 'この内容を承認', exact: true }).waitFor({ state: 'visible' });
+    const before = await postCount();
+    await click(action === 'approve' ? 'この内容を承認' : '拒否');
+    await page.getByText('状態を更新しました。', { exact: true }).waitFor({ state: 'visible' });
+    assert.deepEqual(await evaluate('window.lastDecision'), { action, contentHash: request.contentHash });
+    assert.equal(await postCount(), before + 1);
+    assert.equal(await page.getByRole('button', { name: 'この内容を承認', exact: true }).count(), 0);
+    await navigate('判断の履歴', true);
+    await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
+    await evaluate('history.back()');
+    await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請'");
+    await evaluate('history.forward()');
+    await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
+    await evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
+    assert.equal(await postCount(), before + 1, 'History and restoration never replay a request decision');
+    results.push({ decision: action, historyReplay: false, status: 'passed' });
+  }
+  for (const locator of [`#request=${request.content.requestId}`, `#cli-login=${'A'.repeat(43)}`]) {
+    await goto(origin);
+    await evaluate('sessionStorage.setItem("login-required", "1")');
+    await page.goto('about:blank');
+    await page.goto(origin + locator);
+    await page.getByRole('link', { name: 'ログイン', exact: true }).waitFor({ state: 'visible' });
+    // Model successful authentication locally; the redirected Console consumes its saved locator once.
+    await evaluate('sessionStorage.removeItem("login-required")');
+    await page.getByRole('link', { name: 'ログイン', exact: true }).click();
+    await page.getByRole('heading', { name: locator.startsWith('#request=') ? '申請の確認' : 'CLI ログインの確認', exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await evaluate('sessionStorage.getItem("mitomein.console.return-fragment")'), null);
+    assert.equal(await postCount(), 0, 'Authentication return never submits a decision');
+    await page.reload();
+    await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請'");
+    assert.equal(await postCount(), 0, 'The consumed authentication locator is not replayed on reload');
+    results.push({ loginReturn: locator.split('=')[0], consumedOnce: true, status: 'passed' });
+  }
   assert.deepEqual(pageErrors, []);
-  await writeFile(resolve(output, "results.json"), JSON.stringify({ engine, browser: browser.version(), userAgent: await evaluate('navigator.userAgent'), results }, null, 2));
+  await writeFile(resolve(output, "results.json"), JSON.stringify({ engine, browser: browser.version(), navigationApi: nativeNavigation, userAgent: await evaluate('navigator.userAgent'), results }, null, 2));
   console.log(JSON.stringify(results));
 } finally {
   await browser.close();

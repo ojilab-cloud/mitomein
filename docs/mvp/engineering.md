@@ -42,7 +42,7 @@ Broker の[保存層](../design/storage.md)には D1 用マイグレーション
 
 1. [Node.js の指定版](../../.node-version)と rustup を用意します。[package.json](../../package.json) に指定した pnpm を Corepack で有効にし、Rust は [rust-toolchain.toml](../../rust-toolchain.toml) の指定に従います。
 2. リポジトリのルートで `pnpm install --frozen-lockfile --ignore-scripts` を実行します。Cargo は [Cargo.lock](../../Cargo.lock) を使います。
-3. `pnpm run check` で下表の検査をまとめて実行します。Google Workspace、GitHub App、Cloudflare の秘密情報は不要です。Linux の通常 Git/gh adapter 検査には `unshare` と `ip`、利用者・network namespace の作成許可が必要です。ループバック以外を持たない namespace で実行し、権限不足はスキップせず失敗にします。
+3. `pnpm run check` で下表の検査をまとめて実行します。Google Workspace、GitHub App、Cloudflare の秘密情報は不要です。Linux の通常 Git/gh adapter 検査には Docker と非 root のホスト利用者が必要です。固定イメージを `--network none`、ホストと同じ UID/GID、全 capability の削除で起動し、ループバック以外の不在を内部でも確認します。Docker が利用できない場合はスキップせず失敗にします。
 4. `pnpm run dev` で Console をビルドし、cf CLI が表示するローカル URL を開きます。Console の変更後は再起動して静的ファイルを更新します。
 5. `cargo run --locked -- --help` で CLI を確認します。
 

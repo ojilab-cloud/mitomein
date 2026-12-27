@@ -47,4 +47,4 @@ Git 2.34.1 では `credential.useHttpPath` を有効にしても、helper の ge
 
 `pnpm run test:cli:git` は、既存の認証選択検査に加え、実 CLI・合成 Broker と起動検出用の Git/gh で通常 adapter の成功と拒否を検査します。非対話 Bash の有効化と直接 CLI、各操作の申請権限、子の非TTY出力・終了コード、承認・拒否とセッション再利用を確認します。実 Git の credential コマンドで生成された helper を呼び、対象一致、別パス拒否、保存・削除要求の無視も検査します。
 
-通常 adapter の検査には Linux の `unshare` と `ip` が必要で、利用者 namespace と network namespace を作成できる環境で実行します。ループバックだけを有効にし、固定の GitHub 失効先を含む外部通信を遮断します。失効は失敗として Broker に報告され、確認済みにはなりません。実 GitHub の API・Git 転送、TTYの対話、成功した失効後の再使用拒否はこの検査に含みません。
+通常 adapter の検査は Linux の Docker を使い、ローカルと CI で同じ方法で実行します。ホストで CLI をビルドし、digest 固定の Node.js 24.24.0 イメージへ試験に必要なプロジェクト部分と実バイナリだけを読み取り専用でマウントします。ホストのホーム、認証情報、Docker socket、Rust toolchain は渡しません。ホストと同じ非 root の UID/GID、全 capability の削除、権限昇格禁止、読み取り専用 root filesystem と一時領域を指定します。`--network none` で固定の GitHub 失効先を含む外部通信を遮断し、内部でも非 root・権限昇格禁止・capability とループバック以外の不在を確認します。Docker が利用できない場合はスキップせず失敗します。失効は失敗として Broker に報告され、確認済みにはなりません。実 GitHub の API・Git 転送、TTYの対話、成功した失効後の再使用拒否はこの検査に含みません。

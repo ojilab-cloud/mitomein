@@ -3,26 +3,39 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
-
-// The production adapter always revokes at api.github.com. Keep that behavior,
-// but remove every external interface so a synthetic credential cannot leave.
+// GitHub-hosted runners disallow unshare's uid_map. Use the same Docker
+// isolation locally and in CI, without mounting host credentials or toolchains.
 if (process.argv[2] !== '--isolated-network') {
-  const result = spawnSync('unshare', ['--user', '--map-root-user', '--net', '/bin/sh', '-eu', '-c',
-    'ip link set lo up; exec "$@"', 'cli-standard-test', process.execPath, fileURLToPath(import.meta.url), '--isolated-network'],
-  { stdio: 'inherit' });
-  assert.equal(result.error, undefined, 'Linux unshare and ip are required; this test cannot be skipped');
+  const { buildCliExecutable } = await import('./lib/cli-https-harness.mjs');
+  const executable = buildCliExecutable();
+  assert.notEqual(process.getuid(), 0, 'run this test as a non-root host user');
+  const mounts = ['scripts', 'apps/broker', 'packages', 'fixtures', 'node_modules',
+    'package.json', 'tsconfig.json', 'tsconfig.base.json'].flatMap(path => [
+    '--mount', `type=bind,src=${resolve(path)},dst=/project/${path},readonly`,
+  ]);
+  const result = spawnSync('docker', ['run', '--rm', '--init', '--network', 'none',
+    '--user', `${process.getuid()}:${process.getgid()}`, '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,exec,mode=1777',
+    ...mounts, '--mount', `type=bind,src=${executable},dst=/mitomein,readonly`,
+    '--workdir', '/project', '--env', 'HOME=/tmp', '--env', 'CI=true',
+    'node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f',
+    'node', 'scripts/check-cli-standard.mjs', '--isolated-network'], { stdio: 'inherit' });
+  assert.equal(result.error, undefined, 'Docker is required; this test cannot be skipped');
   assert.equal(result.status, 0, 'isolated standard adapter test failed');
   process.exit(0);
 }
+assert.notEqual(process.getuid(), 0, 'isolated test must remain non-root');
+const status = readFileSync('/proc/self/status', 'utf8');
+assert.match(status, /^CapEff:\s+0+$/m, 'isolated test must have no effective capabilities');
+assert.match(status, /^NoNewPrivs:\s+1$/m, 'isolated test must not gain privileges');
 const interfaces = readFileSync('/proc/net/dev', 'utf8').split('\n').slice(2).filter(line => line.includes(':'));
 assert.deepEqual(interfaces.map(line => line.split(':')[0].trim()), ['lo'], 'external interfaces must not exist');
 
 const { createCliHttpsHarness } = await import('./lib/cli-https-harness.mjs');
 const { cliPermitPolicyId } = await import('./lib/cli-delegation-fixture.mjs');
-const h = await createCliHttpsHarness({ githubPermissions: {
+const h = await createCliHttpsHarness({ executable: '/mitomein', githubPermissions: {
   metadata: 'read', contents: 'write', issues: 'read', pull_requests: 'write',
 } });
 try {

@@ -81,16 +81,19 @@ export function createCliLoginHandlers(deps: CliLoginDependencies) {
         const current = await deps.store.find(id);
         if (!current || current.deniedAt !== null || current.lockedAt !== null) return reply(401);
         if (current.approvedAt === null) return reply(202, { status: 'pending', retryAfterSeconds: POLL_INTERVAL_SECONDS });
+        // Approvals predating the duration migration retain their legacy redemption behavior.
+        const cliLifetime = current.approvedCliLifetimeSeconds ?? ctx.lifetimes.cliSessionLifetimeSeconds;
+        const workloadLifetime = current.approvedWorkloadLifetimeSeconds ?? ctx.lifetimes.workloadSessionLifetimeSeconds;
         const humanSessionId = random(), workloadSessionId = random();
         const now = deps.now();
         if (!Number.isSafeInteger(now) || now < ctx.now || now >= current.expiresAt
-          || !Number.isSafeInteger(now + ctx.lifetimes.cliSessionLifetimeSeconds)
-          || !Number.isSafeInteger(now + ctx.lifetimes.workloadSessionLifetimeSeconds)) return reply(401);
+          || !Number.isSafeInteger(now + cliLifetime)
+          || !Number.isSafeInteger(now + workloadLifetime)) return reply(401);
         if (!await deps.store.redeem(id, login.keyThumbprint, humanSessionId, workloadSessionId,
-          now + ctx.lifetimes.cliSessionLifetimeSeconds, now + ctx.lifetimes.workloadSessionLifetimeSeconds, now)) {
+          now + cliLifetime, now + workloadLifetime, now)) {
           return reply((await deps.store.find(id))?.consumedAt != null ? 409 : 401);
         }
-        return reply(201, { humanSessionId, workloadSessionId, expiresAt: now + ctx.lifetimes.workloadSessionLifetimeSeconds });
+        return reply(201, { humanSessionId, workloadSessionId, expiresAt: now + workloadLifetime });
       } catch { return reply(503); }
     },
   };

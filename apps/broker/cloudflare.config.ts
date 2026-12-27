@@ -66,6 +66,8 @@ export default defineConfig(({ mode }) => ({
                 ...(mode === "github-org" || mode === "github-issuance" ? githubOrgVariables : []),
               ].map((name) => [name, bindings.text(required(name))]),
             ),
+            ...((mode === "cli-pairing" || mode === "github-issuance") && process.env.CLI_SESSION_MAX_HOURS !== undefined
+              ? { CLI_SESSION_MAX_HOURS: bindings.text(required("CLI_SESSION_MAX_HOURS")) } : {}),
             OIDC_CLIENT_SECRET_STORE: bindings.secretsStoreSecret({
               storeId: required("MITOMEIN_SECRETS_STORE_ID"),
               secretName: "MITOMEIN_OIDC_CLIENT_SECRET",

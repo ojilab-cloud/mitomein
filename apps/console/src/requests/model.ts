@@ -196,15 +196,20 @@ export interface CliLoginDetail {
   createdAt: number;
   expiresAt: number;
   sessionLifetimeSeconds: number;
+  maxSessionHours?: number;
 }
-export type CliLoginDecision = { decision: "approve"; confirmationCode: string } | { decision: "deny" };
+export type CliLoginDecision = { decision: "approve"; confirmationCode: string; sessionHours?: number } | { decision: "deny" };
 export function normalizeConfirmationCode(value: string): string | null {
   const code = value.replace(/[\s-]/g, "").toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1");
   return /^[0-9A-HJKMNP-TV-Z]{8}$/.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : null;
 }
 export function parseCliLogin(value: unknown): CliLoginDetail {
   const detail = record(value);
-  keys(detail, ["label", "initiatorIp", "initiatorCountry", "createdAt", "expiresAt", "sessionLifetimeSeconds"]);
+  keys(detail, ["label", "initiatorIp", "initiatorCountry", "createdAt", "expiresAt", "sessionLifetimeSeconds",
+    ...(Object.hasOwn(detail, "maxSessionHours") ? ["maxSessionHours"] : [])]);
+  const maxSessionHours = detail.maxSessionHours;
+  if (maxSessionHours !== undefined && (typeof maxSessionHours !== "number" || !Number.isInteger(maxSessionHours)
+    || maxSessionHours < 0 || maxSessionHours > 24)) throw new Error("Invalid session hour ceiling");
   const label = text(detail.label, 64);
   if (!/^[\x20-\x7e]+$/.test(label)) throw new Error("Invalid label");
   const createdAt = integer(detail.createdAt);
@@ -214,6 +219,7 @@ export function parseCliLogin(value: unknown): CliLoginDetail {
     label, initiatorIp: detail.initiatorIp === null ? null : text(detail.initiatorIp),
     initiatorCountry: detail.initiatorCountry === null ? null : text(detail.initiatorCountry),
     createdAt, expiresAt, sessionLifetimeSeconds: integer(detail.sessionLifetimeSeconds),
+    ...(typeof maxSessionHours === "number" ? { maxSessionHours } : {}),
   };
 }
 export function parseLocator(fragment: string): { kind: "request" | "cli-login"; id: string } | null {

@@ -8,6 +8,10 @@ const cliLogin = { label: "ssh-host", initiatorIp: "192.0.2.1", initiatorCountry
 
 it("parses CLI details strictly without adding fragment content", () => {
   expect(parseCliLogin(cliLogin)).toEqual(cliLogin);
+  expect(parseCliLogin({ ...cliLogin, maxSessionHours: 24 })).toEqual({ ...cliLogin, maxSessionHours: 24 });
+  for (const maxSessionHours of [-1, 25, 1.5, '6', null]) {
+    expect(() => parseCliLogin({ ...cliLogin, maxSessionHours })).toThrow();
+  }
   expect(parseCliLogin({ ...cliLogin, initiatorIp: null, initiatorCountry: null })).toMatchObject({ initiatorIp: null, initiatorCountry: null });
 });
 it.each([{ label: "" }, { label: "a".repeat(65) }, { label: "bad\nlabel" }, { expiresAt: 99 }, { createdAt: "100" }, { sessionLifetimeSeconds: 0 }, { initiatorIp: 42 }, { initiatorCountry: [] }, { extra: "secret" }])("rejects invalid CLI details: %j", change => {

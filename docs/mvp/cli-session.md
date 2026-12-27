@@ -48,6 +48,12 @@ Policy の CLI 条件は、本人のすべての認証済み CLI Workload セッ
 
 名前付きセッションでは、確立前のペアリング手続きの期限と、確立後に保存するセッションの期限を区別します。
 
+ログイン時の Console では、本人が有効期間を 1〜24 の整数時間から選びます。初期選択は毎回 6 時間で、前回の選択を保存しません。Broker が返す運用上限を超える選択肢は無効にし、上限が 6 時間未満の場合は本人が有効な短い期間を選び直します。承認 API の `sessionHours` は省略可能ですが、指定する場合は数値の整数に限り、範囲外や運用上限外は承認前に 400 で拒否します。
+
+明示選択した時間は承認時に保存し、CLI が確立する時点から CLI Human Session と Workload Session の両方に適用します。承認後に既定値や上限を変えても、その承認の期間は変わりません。競合する承認は一つだけ確定します。
+
+旧 Console のように `sessionHours` を省略した要求は、従来の二つの有効期間設定をそのまま使い、承認時に固定します。移行前に承認済みの手続きは従来どおり確立時の設定を使います。CLI の要求・保存形式、既存セッション、通常の Console ログイン、Grant と GitHub トークンの期限は変更しません。[運用設定](deploy.md#3-vars-と-secrets-の準備)では既定と明示選択の上限を別に指定します。
+
 - **ペアリング手続きの期限**: `POST /v1/cli-logins` が返す確認手続きの期限（設計上 10 分）であり、`mitomein login` 開始時に `Open: <URL>`、`Code: <XXXX-XXXX>` に続けて `Expires: <Unix 秒>` として標準エラーへ出力されます。別端末の Console で承認が完了するまでの期限（および `loginWaitSeconds` による待機上限）に関わります。
 - **保存セッションの期限**: セッション確立応答または応答喪失回復時の `GET /v1/session` が返す `expiresAt`（Broker 側の Workload Session と CLI Human Session のうち早い方の期限）です。`mitomein login` は保存成功時に `Session <name> stored. Expires: <Unix 秒>` を出力するため、成功した `login` の標準エラーには 2 種類の `Expires:` が現れます。`run --session` は終了時に `Session <name> remains until <Unix 秒>` を標準エラーへ出力します。
 
@@ -73,6 +79,12 @@ CLI は自分の時計で `now >= expiresAt` となった記録を使いませ�
 | `mitomein policy`・`permission-set`・`permissions list` | 参照または提案の受け付けに成功。適用済みではない | 使用法・設定・保存領域・束縛不一致 | 使える保存セッションがない、または Broker がセッションを拒否した | 参照・提案に失敗した | — |
 
 ログイン失敗時は、名前付き `login` と一回完結の `run` で同じ固定文を使います。拒否・ロック・期限切れの 401 は `Login was denied, locked, or expired.`、待機上限は `Login was not approved within the wait limit.`、未送信・応答喪失・503 は `Broker could not be reached.`、その他は `Login failed.` と表示します。Broker が区別しない拒否理由を推測せず、内部エラーの Debug 表現は出力しません。診断文の変更によって終了コードは変わりません。
+
+## 時間選択のローカル検証
+
+Broker の `cli-login.test.ts` は、1・6・24 時間の両セッション実期限、承認後の設定変更、旧要求の既定期間、不正な時間と上限超過の拒否、承認の競合と保存値の不変性を検査します。Console の `request-pages.test.tsx` は初期値 6 時間、選択値の送信、運用上限と非表示・フォーカス変化時の保持を検査します。
+
+Console をビルドした後の `node apps/console/test/browser-cli-hours.mjs` は、Chrome と合成 API で、毎回の初期値 6 時間、キーボード操作、1・6・24 時間の承認、上限が 3 時間でも本人が 3 時間へ選び直せることを確認します。このブラウザ検査は実 Broker への接続や本番での期限を検証しません。
 
 ## 実装と検証の現在地
 

@@ -23,6 +23,7 @@ export interface RequestTrace {
     sessionId: string;
     state: 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled';
     createdAt: number;
+    maxIssuances: number;
     approvalExpiresAt: number;
     grantExpiresAt: number;
     resolvedAt: number | null;
@@ -40,9 +41,13 @@ export interface RequestTrace {
   policies: (import('../domain/policy.js').PolicyReference & {
     permissionSetId: string; humanId: string; createdAt: number; expiresAt: number | null; revokedAt: number | null;
     condition: import('../domain/policy.js').PolicyCondition; rule: 'Permit' | 'ApprovalRequest';
+    name: string;
+    maxGrantDuration: number;
+    permissionSet: { id: string; humanId: string; name: string; permissions: unknown };
+    creation: { humanId: string; sessionId: string; at: number } | null;
   })[];
   requestApproval: { requestId: string; session: HumanSession; approvedAt: number; revokedAt: number | null } | null;
-  grant: (Expiry & { id: string; requestId: string; decisionId: string }) | null;
+  grant: (Expiry & { id: string; requestId: string; decisionId: string; maxIssuances: number }) | null;
   issuances: AuditIssuance[];
   revocations: {
     targetKind: 'grant' | 'policy' | 'request_approval' | 'human_session' | 'workload_session';
@@ -79,19 +84,35 @@ export class AuditStore {
     return new AuditStore(database);
   }
 
-  traceRequest(requestId: string): Promise<RequestTrace | null> {
-    return this.trace(requestId, false);
+  /** A bounded historical index includes denied/failed requests, not only live credentials. */
+  async history(humanId: string, before?: { createdAt: number; id: string }) {
+    const { results } = await this.db.prepare(`SELECT r.id, r.created_at AS createdAt, d.status,
+      d.outcome, (SELECT count(*) FROM issuances i JOIN grants g ON g.id = i.grant_id WHERE g.request_id = r.id) AS issuanceCount
+      FROM permission_requests r JOIN workload_sessions w ON w.id = r.session_id
+      JOIN human_sessions h ON h.id = w.human_session_id LEFT JOIN decisions d ON d.request_id = r.id
+      WHERE h.kind = 'cli' AND h.human_id = ?
+        ${before ? 'AND (r.created_at < ? OR (r.created_at = ? AND r.id < ?))' : ''}
+      ORDER BY r.created_at DESC, r.id DESC LIMIT 101`)
+      .bind(...(before ? [humanId, before.createdAt, before.createdAt, before.id] : [humanId]))
+      .all<{ id: string; createdAt: number; status: 'evaluated' | 'failed' | null; outcome: 'permit' | 'require_approval' | 'deny' | null; issuanceCount: number }>();
+    const rows = results.slice(0, 100);
+    const last = rows.at(-1);
+    return { rows, next: results.length > 100 && last ? { createdAt: last.createdAt, id: last.id } : null };
   }
 
-  async traceIssuance(issuanceId: string): Promise<IssuanceTrace | null> {
-    const request = await this.trace(issuanceId, true);
+  traceRequest(requestId: string, humanId?: string): Promise<RequestTrace | null> {
+    return this.trace(requestId, false, humanId);
+  }
+
+  async traceIssuance(issuanceId: string, humanId?: string): Promise<IssuanceTrace | null> {
+    const request = await this.trace(issuanceId, true, humanId);
     if (!request) return null;
     const selected = request.issuances.find(item => item.id === issuanceId);
     if (!selected) throw new Error('Issuance missing from audit snapshot');
     return { issuance: selected, request };
   }
 
-  private async trace(id: string, byIssuance: boolean): Promise<RequestTrace | null> {
+  private async trace(id: string, byIssuance: boolean, humanId?: string): Promise<RequestTrace | null> {
     // json() reasserts JSON subtypes across scalar subqueries, which may yield plain TEXT.
     const result = await this.db.prepare(`WITH basis AS (
       SELECT r.id AS request_id, w.id AS workload_id, h.id AS human_session_id,
@@ -103,9 +124,10 @@ export class AuditStore {
       LEFT JOIN decisions d ON d.request_id = r.id
       LEFT JOIN grants g ON g.request_id = r.id
       WHERE r.id = ${byIssuance ? '(SELECT g.request_id FROM issuances i JOIN grants g ON g.id = i.grant_id WHERE i.id = ?)' : '?'}
+        ${humanId === undefined ? '' : "AND h.kind = 'cli' AND h.human_id = ?"}
     ) SELECT json_object(
       'request', json_object('id', r.id, 'sessionId', r.session_id, 'state', r.state,
-        'createdAt', r.created_at, 'approvalExpiresAt', r.approval_expires_at,
+        'createdAt', r.created_at, 'maxIssuances', r.max_issuances, 'approvalExpiresAt', r.approval_expires_at,
         'grantExpiresAt', r.grant_expires_at, 'resolvedAt', r.resolved_at),
       'workload', json_object('id', w.id, 'humanSessionId', w.human_session_id,
         'expiresAt', w.expires_at, 'revokedAt', w.revoked_at),
@@ -114,16 +136,21 @@ export class AuditStore {
       'decision', CASE WHEN d.id IS NOT NULL THEN json_object('id', d.id, 'status', d.status,
         'outcome', d.outcome, 'reason', d.reason, 'evaluatedAt', d.evaluated_at) END,
       'policies', json((SELECT json_group_array(json_object(
-        'policyId', p.id, 'permissionSetId', p.permission_set_id, 'humanId', p.human_id,
+        'policyId', p.id, 'name', p.name, 'maxGrantDuration', p.max_grant_duration, 'permissionSetId', p.permission_set_id, 'humanId', p.human_id,
+        'permissionSet', json_object('id', ps.id, 'humanId', ps.human_id, 'name', ps.name, 'permissions', json(ps.permissions)),
+        'creation', json((SELECT json_object('humanId', ac.human_id, 'sessionId', ac.human_session_id, 'at', ac.created_at)
+          FROM delegation_actions ac WHERE ac.id = p.id AND ac.human_id = p.human_id
+            AND json_extract(ac.change, '$.kind') = 'policy_create')),
         'condition', json(p.condition), 'rule', p.rule, 'capabilities', json(ref.capabilities),
         'createdAt', p.created_at, 'expiresAt', p.expires_at, 'revokedAt', p.revoked_at))
         FROM (SELECT * FROM decision_policies WHERE decision_id = d.id ORDER BY policy_id) ref
-        JOIN delegation_policies p ON p.id = ref.policy_id)),
+        JOIN delegation_policies p ON p.id = ref.policy_id
+        JOIN permission_sets ps ON ps.id = p.permission_set_id)),
       'requestApproval', json((SELECT json_object('requestId', ra.request_id, 'session', ${session('s')},
         'approvedAt', ra.approved_at, 'revokedAt', ra.revoked_at)
         FROM request_approvals ra JOIN human_sessions s ON s.id = ra.human_session_id WHERE ra.request_id = r.id)),
       'grant', CASE WHEN g.id IS NOT NULL THEN json_object('id', g.id, 'requestId', g.request_id,
-        'decisionId', g.decision_id, 'expiresAt', g.expires_at, 'revokedAt', g.revoked_at) END,
+        'decisionId', g.decision_id, 'maxIssuances', g.max_issuances, 'expiresAt', g.expires_at, 'revokedAt', g.revoked_at) END,
       'issuances', json((SELECT json_group_array(${issuance}) FROM
         (SELECT * FROM issuances WHERE grant_id = g.id ORDER BY claimed_at, id) i)),
       'revocations', json((SELECT json_group_array(json_object('targetKind', v.target_kind,
@@ -143,7 +170,7 @@ export class AuditStore {
     JOIN human_sessions h ON h.id = b.human_session_id
     LEFT JOIN human_sessions a ON a.id = b.resolution_session_id
     LEFT JOIN decisions d ON d.id = b.decision_id
-    LEFT JOIN grants g ON g.id = b.grant_id`).bind(id).all<{ trace: string }>();
+    LEFT JOIN grants g ON g.id = b.grant_id`).bind(...(humanId === undefined ? [id] : [id, humanId])).all<{ trace: string }>();
     const row = result.results[0];
     return row ? JSON.parse(row.trace) as RequestTrace : null;
   }

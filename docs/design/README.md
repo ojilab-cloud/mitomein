@@ -27,6 +27,7 @@
 | --- | --- |
 | [Console の設計方針と技術選定](console.md) | Web Standards First、Internationalization by Design、Accessibility by Default、SolidJS と Lit の責務 |
 | [Console のルーティング](console-routing.md) | URL と画面の対応、配信と認証の制約、実装方式の比較と未検証事項 |
+| [Console の発行・判断履歴](console-audit.md) | 当時の Policy・集合・個別承認と発行結果の参照、本人限定の API、未保存の権限証拠の区別 |
 
 ## 暗号と実行基盤
 

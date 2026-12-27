@@ -559,7 +559,9 @@ try {
     await wait(`document.querySelector('main h1')?.textContent === ${JSON.stringify(path ? 'トークン' : '概要')}`);
     await page.getByText(path ? '該当するトークンはありません' : '承認待ちはありません', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await page.getByText(readyText, { exact: true }).count(), 0);
-    assert.equal(await page.locator('main details').count(), 0, 'Empty overviews have no fabricated detail rows');
+    assert.deepEqual(await page.locator('main details > summary').allTextContents(), path ? ['過去の発行・判断の履歴'] : [], 'Empty inventories have no fabricated rows; historical disclosure is independent');
+    assert.equal(await page.locator('main details[open]').count(), 0);
+    assert.equal(await evaluate("window.calls.some(([path]) => path.endsWith('/audit'))"), false, 'Collapsed history does not fetch implicitly');
     assert.equal(await postCount(), 0);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot(`${state}-empty-390`);

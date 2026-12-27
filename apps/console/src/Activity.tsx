@@ -1,4 +1,5 @@
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { AuditHistory, AuditTrail } from "./audit/view.js";
 import { ApiError } from "./requests/api.js";
 import { parseOverview, parseTokens } from "./requests/model.js";
 import { RequestSummary } from "./requests/RequestSummary.js";
@@ -41,8 +42,8 @@ function Overview(props: { data: ReturnType<typeof parseOverview> }) {
     </section>
   </div>;
 }
-function TokenList(props: { data: ReturnType<typeof parseTokens> }) {
-  return <ul class="summary-list"><For each={props.data.tokens} fallback={<li>該当するトークンはありません</li>}>{token =>
+function TokenList(props: { data: ReturnType<typeof parseTokens>; onLoggedOut(): void }) {
+  return <><ul class="summary-list"><For each={props.data.tokens} fallback={<li>該当するトークンはありません</li>}>{token =>
     <li><details>
       <summary><span class="summary-title"><bdi>{token.intent}</bdi></span>{" "}
         <span class="status-chip" data-status={token.status}>{token.status === "active" ? labels.active : labels.uncertain}</span>{" "}
@@ -54,8 +55,9 @@ function TokenList(props: { data: ReturnType<typeof parseTokens> }) {
         <dt>{token.status === "active" ? "発行日時" : "発行処理日時"}</dt><dd>{time(token.issuedAt)}</dd>
         <dt>申請 ID</dt><dd>{token.requestId}</dd><dt>発行 ID</dt><dd>{token.id}</dd>
       </dl>
+      <AuditTrail id={token.id} kind="issuance" onLoggedOut={props.onLoggedOut} />
     </details></li>
-  }</For></ul>;
+  }</For></ul><AuditHistory onLoggedOut={props.onLoggedOut} /></>;
 }
 
 export function Activity(props: { page: "home" | "tokens"; api: ActivityApi; onLoggedOut: () => void }): JSX.Element {
@@ -89,7 +91,7 @@ export function Activity(props: { page: "home" | "tokens"; api: ActivityApi; onL
     </div>
     <div aria-busy={loading()}>
       <Show when={data() === null}><p role="status">取得できませんでした</p></Show>
-      <Show when={data()} keyed>{value => "requests" in value ? <Overview data={value} /> : <TokenList data={value} />}</Show>
+      <Show when={data()} keyed>{value => "requests" in value ? <Overview data={value} /> : <TokenList data={value} onLoggedOut={props.onLoggedOut} />}</Show>
     </div>
   </>;
 }

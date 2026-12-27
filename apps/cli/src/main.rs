@@ -19,6 +19,14 @@ Usage: mitomein --help | --version
        mitomein login --config <path> --session <name>
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
        mitomein logout --config <path> --session <name>
+       mitomein preset list --provider github --config <path> --session <name>
+       mitomein preset show <name> --provider github --config <path> --session <name>
+       mitomein preset create|update <name> --permission <permission:level>... --provider github --config <path> --session <name>
+       mitomein preset delete <name> --provider github --config <path> --session <name>
+       mitomein preset clone <source> <name> --provider github --config <path> --session <name>
+       mitomein permissions list --provider github --config <path> --session <name>
+
+Preset writes only propose changes; explicitly save them in Console within 15 minutes.
 
 Without --session, run pairs a memory-only session and attempts logout.
 Named sessions use only $XDG_RUNTIME_DIR/mitomein and require explicit names.
@@ -76,7 +84,8 @@ fn main() -> ExitCode {
         }
         Command::Run { config, .. }
         | Command::Login { config, .. }
-        | Command::Logout { config, .. } => config,
+        | Command::Logout { config, .. }
+        | Command::Presets { config, .. } => config,
     };
     // Generic diagnostics never include paths, TLS diagnostics, or input contents.
     // Request validation precedes trust-anchor validation, as in one-shot run.
@@ -130,6 +139,47 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     match command {
+        Command::Presets {
+            session: name,
+            action,
+            ..
+        } => {
+            let loaded = match session::load_stored(&store, &name, &config, SystemClock.now()) {
+                Ok(loaded) => loaded,
+                Err(error) => {
+                    eprintln!("{}", error.message(&name));
+                    return ExitCode::from(error.exit_code());
+                }
+            };
+            let Ok(mut transport) = transport(&config) else {
+                return ExitCode::from(2);
+            };
+            match session::presets_stored(
+                loaded,
+                &store,
+                &name,
+                &mut transport,
+                &SystemClock,
+                &mut entropy,
+                &config,
+                &action,
+                &mut out,
+            ) {
+                Ok(value) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&value).expect("JSON value")
+                    );
+                    if value.get("pending").and_then(serde_json::Value::as_bool) == Some(true) {
+                        eprintln!(
+                            "Awaiting Human in Console. Explicitly save the proposal within 15 minutes; no Permission Set or policy was changed."
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(code) => ExitCode::from(code),
+            }
+        }
         Command::Login { session: name, .. } => {
             let Ok(mut transport) = transport(&config) else {
                 return ExitCode::from(2);

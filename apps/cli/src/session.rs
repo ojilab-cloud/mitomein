@@ -297,6 +297,53 @@ pub fn load_stored(
     })
 }
 
+/// Uses an existing named session for Permission Set reads and proposals only.
+/// Returns CLI exit codes; rejected sessions are removed only if unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn presets_stored<T: Transport, C: Clock, E: Entropy>(
+    loaded: LoadedSession,
+    store: &RuntimeStore,
+    name: &SessionName,
+    transport: &mut T,
+    clock: &C,
+    entropy: &mut E,
+    config: &RunConfig,
+    action: &crate::presets::Action,
+    out: &mut impl Write,
+) -> Result<serde_json::Value, u8> {
+    if !binding(config).is_ok_and(|binding| loaded.session.binding.matches(&binding)) {
+        return Err(2);
+    }
+    if clock.now() >= loaded.session.expires_at {
+        cleanup(store, name, &loaded.snapshot)?;
+        return Err(3);
+    }
+    let mut client = BrokerClient::new(
+        &loaded.session.key,
+        BorrowTransport(transport),
+        BorrowClock(clock),
+        BorrowEntropy(entropy),
+        config.broker_config(),
+    )
+    .map_err(|_| 2)?;
+    let result = crate::presets::execute(&mut client, action);
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            if matches!(error, Error::SessionRejected | Error::SessionMismatch) {
+                cleanup(store, name, &loaded.snapshot)?;
+                let _ = writeln!(
+                    out,
+                    "Session rejected. Log in again with an explicit session name."
+                );
+                return Err(3);
+            }
+            let _ = writeln!(out, "{error}");
+            Err(4)
+        }
+    }
+}
+
 fn logout_key<T: Transport, C: Clock, E: Entropy>(
     key: &SessionKey,
     transport: &mut T,

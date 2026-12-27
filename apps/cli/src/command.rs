@@ -25,6 +25,11 @@ impl SessionName {
 pub enum Command {
     Help,
     Version,
+    Presets {
+        config: PathBuf,
+        session: SessionName,
+        action: crate::presets::Action,
+    },
     Login {
         config: PathBuf,
         session: SessionName,
@@ -56,6 +61,9 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         } else {
             Command::Version
         });
+    }
+    if first == "preset" || first == "permissions" {
+        return parse_presets(first == "permissions", args);
     }
     let run = first == "run";
     if !run && first != "login" && first != "logout" {
@@ -116,5 +124,79 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         session,
         program,
         args: args.collect(),
+    })
+}
+
+fn parse_presets(
+    permissions_command: bool,
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<Command, UsageError> {
+    use crate::presets::{Action, valid_name};
+    let verb = args.next().ok_or(UsageError)?;
+    let verb = verb.to_str().ok_or(UsageError)?;
+    if permissions_command && verb != "list" {
+        return Err(UsageError);
+    }
+    let (mut config, mut session, mut provider) = (None, None, None);
+    let mut names = Vec::new();
+    let mut permissions = Vec::new();
+    while let Some(option) = args.next() {
+        if option.to_str().is_some_and(|v| !v.starts_with('-')) {
+            let name = option.to_str().ok_or(UsageError)?;
+            if !valid_name(name) {
+                return Err(UsageError);
+            }
+            names.push(name.to_owned());
+            continue;
+        }
+        let value = args.next().ok_or(UsageError)?;
+        if value.is_empty() || value.to_str().is_some_and(|v| v.starts_with('-')) {
+            return Err(UsageError);
+        }
+        match option.to_str() {
+            Some("--config") if config.is_none() => config = Some(PathBuf::from(value)),
+            Some("--session") if session.is_none() => {
+                session = Some(SessionName::parse(value.to_str().ok_or(UsageError)?)?)
+            }
+            Some("--provider") if provider.is_none() && value == "github" => provider = Some(()),
+            Some("--permission") => permissions.push(value.to_str().ok_or(UsageError)?.to_owned()),
+            Some("--permissions") => permissions.extend(
+                value
+                    .to_str()
+                    .ok_or(UsageError)?
+                    .split(',')
+                    .map(str::to_owned),
+            ),
+            _ => return Err(UsageError),
+        }
+    }
+    provider.ok_or(UsageError)?;
+    let takes_permissions = !permissions_command && matches!(verb, "create" | "update");
+    if takes_permissions == permissions.is_empty() {
+        return Err(UsageError);
+    }
+    let action = match (verb, names.as_slice()) {
+        ("list", []) if permissions_command => Action::Permissions,
+        ("list", []) => Action::List,
+        ("show", [name]) => Action::Show { name: name.clone() },
+        ("create", [name]) => Action::Create {
+            name: name.clone(),
+            permissions,
+        },
+        ("update", [name]) => Action::Update {
+            name: name.clone(),
+            permissions,
+        },
+        ("delete", [name]) => Action::Delete { name: name.clone() },
+        ("clone", [source, name]) => Action::Clone {
+            source: source.clone(),
+            name: name.clone(),
+        },
+        _ => return Err(UsageError),
+    };
+    Ok(Command::Presets {
+        config: config.ok_or(UsageError)?,
+        session: session.ok_or(UsageError)?,
+        action,
     })
 }

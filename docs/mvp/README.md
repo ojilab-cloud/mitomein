@@ -21,7 +21,7 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |
 | [Permission Set](permission-sets.md) | 対象と操作からなる不変の集合、Policy 間の共有、参照中の廃止拒否 |
 | [GitHub での委譲](github.md) | 組織全体のポリシー、本人が委譲できる範囲、GitHub App の権限、トークンの引き渡しと失効の限界 |
-| [GitHub の読み取り](../../tools/github-read/README.md) | 名前付きセッションからリポジトリを一つ指定して Git HTTPS と gh の読み取りを行う方法 |
+| [Git HTTPS と gh](cli-github.md) | シェル単位で名前付きセッションを使い、操作ごとに一つのリポジトリに権限を限定する方法 |
 | [GitHub App の登録と接続確認](github-app-registration.md) | ブラウザの入力値、最小権限、本人・組織の OAuth 連携とセッションによる解除、インストールと接続試験 |
 | [開発ツールによる GitHub App の登録](github-app-manifest.md) | manifest の読み取り構成、SSH 転送、保存先に依存しない stdout JSON、インストール URL と App JWT による接続確認、復旧とオフライン検査 |
 | [GitHub App 定義の差分・適用・承認確認](../../tools/github-app/README.md#定義の差分適用承認確認) | 宣言、App 定義、組織の承認済み権限を区別し、画面操作後に API で照合する管理ツールの範囲と制約 |

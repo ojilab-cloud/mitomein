@@ -17,7 +17,7 @@
     "test:cli:workerd": "node scripts/check-cli-workerd.mjs",
     "test:cli:https": "node scripts/check-cli-https.mjs && node scripts/check-cli-delegation.mjs",
     "test:cli:session": "node scripts/check-cli-session.mjs",
-    "test:cli:git": "node scripts/check-cli-git.mjs && python3 -I -m unittest discover -s tools/github-read",
+    "test:cli:git": "node scripts/check-cli-git.mjs",
     "test:github-app-tool": "node scripts/check-github-app-tool.mjs",
     "check:cli": "cargo fmt --all -- --check && cargo clippy --workspace --locked --all-targets -- -D warnings && cargo test --workspace --locked && cargo build --workspace --locked",
     "build": "pnpm --filter @mitomein/console run build && pnpm --filter @mitomein/broker run build",

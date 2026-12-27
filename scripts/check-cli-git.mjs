@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCliHttpsHarness } from './lib/cli-https-harness.mjs';
@@ -104,9 +106,56 @@ try {
   executed(denied, false);
   await reported(3);
 
+  // A decision made from the URL on stderr must reach the pending request,
+  // not a request that has already timed out by the time output is flushed.
+  writeFileSync(join(reusable.path, 'repositories.json'), JSON.stringify({
+    owner: 'example', organizationId: 2, installationId: 1, repositories: { repo: 3 }, session: 'dev',
+  }));
+  writeFileSync(reusable.configPath, JSON.stringify({ ...reusable.runConfig, providerRevocation: 'recipient', approvalWaitSeconds: 10 }));
+  async function standard(args, reject = false) {
+    const child = spawn(h.executable, ['github', ...args], {
+      cwd: reusable.path, stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000,
+      env: { PATH: reusable.path, HOME: reusable.home, GH_TOKEN: decoy, XDG_RUNTIME_DIR: reusable.home, MITOMEIN_CONFIG: reusable.configPath },
+    });
+    const exit = once(child, 'close');
+    let stdout = '';
+    child.stdout.on('data', data => { stdout += data; });
+    const lines = [];
+    for await (const line of createInterface({ input: child.stderr })) {
+      lines.push(line);
+      if (!reject || !line.includes('#request=')) continue;
+      const url = new URL(line.slice(line.indexOf('https://')));
+      assert.equal(url.origin, h.origin);
+      const path = `/v1/console/requests/${url.hash.slice('#request='.length)}`;
+      const detail = (await h.browser(path)).json();
+      assert.equal(detail.state, 'pending');
+      assert.equal((await h.browser(`${path}/decision`, { action: 'reject', contentHash: detail.contentHash })).status, 200);
+      reject = false;
+    }
+    assert.equal(reject, false, `missing approval link: ${lines.join(' ')}`);
+    h.outputs.push({ stdout, stderr: lines.join('\n') });
+    assert.equal(stdout, '');
+    return (await exit)[0];
+  }
+  const approval = 'a'.repeat(43);
+  await h.db.prepare('UPDATE delegation_policies SET revoked_at = ? WHERE id = ?').bind(h.now(), cliPermitPolicyId).run();
+  await h.db.prepare(`INSERT INTO delegation_policies
+    (id, human_id, name, description, condition, permission_set_id, rule, expires_at, max_grant_duration, created_at, revoked_at)
+    SELECT ?, human_id, 'individual', description, condition, permission_set_id, 'ApprovalRequest', expires_at,
+      max_grant_duration, created_at, NULL FROM delegation_policies WHERE id = ?`).bind(approval, cliPermitPolicyId).run();
+  const clone = ['git', 'clone', 'https://github.com/example/repo.git'];
+  const api = ['gh', 'api', 'repos/example/repo'];
+  assert.equal(await standard(clone, true), 4);
+  assert.equal(await standard(api, true), 4);
+  assert.equal(await standard(['gh', 'api', 'graphql']), 2);
+  assert.equal(await standard(['gh', 'extension', 'list']), 2);
+  assert.equal(await standard(['git', 'clone', 'https://github.com/example/other.git']), 2);
+
   // Revocation removes the delegation basis. There is no explicit Deny policy
   // and a valid, reusable login alone must not authorize a credential.
-  await h.db.prepare('UPDATE delegation_policies SET revoked_at = ? WHERE id = ?').bind(h.now(), cliPermitPolicyId).run();
+  await h.db.prepare('UPDATE delegation_policies SET revoked_at = ? WHERE id = ?').bind(h.now(), approval).run();
+  assert.equal(await standard(clone), 4);
+  assert.equal(await standard(api), 4);
   const policyDenied = await run(reusable, 'policy-revoked', { session: 'dev' });
   assert.equal(policyDenied.code, 4, 'a revoked delegation must reject credential acquisition');
   executed(policyDenied, false);

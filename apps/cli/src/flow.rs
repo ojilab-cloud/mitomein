@@ -65,6 +65,28 @@ pub fn run<T: Transport, C: Clock, E: Entropy>(
     sleep: &mut impl Sleep,
     config: FlowConfig,
 ) -> FlowOutcome {
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    run_command(
+        client,
+        submission,
+        command,
+        revoker,
+        sleep,
+        config,
+        &mut std::io::sink(),
+    )
+}
+
+pub(crate) fn run_command<T: Transport, C: Clock, E: Entropy>(
+    client: &mut BrokerClient<'_, T, C, E>,
+    submission: &Submission,
+    command: std::process::Command,
+    revoker: &mut impl ProviderRevoker,
+    sleep: &mut impl Sleep,
+    config: FlowConfig,
+    progress: &mut impl std::io::Write,
+) -> FlowOutcome {
     let mut outcome = FlowOutcome::default();
     if config.poll_interval_seconds == 0 {
         outcome.error = Some(Error::Invalid);
@@ -101,6 +123,10 @@ pub fn run<T: Transport, C: Clock, E: Entropy>(
                 .approval_path
                 .as_ref()
                 .map(|path| format!("{}{path}", client.origin().as_str()));
+            if let Some(url) = &outcome.approval_url {
+                let _ = writeln!(progress, "RequireApproval — 承認画面: {url}");
+                let _ = progress.flush();
+            }
             let start = Instant::now();
             let mut slept = 0;
             loop {
@@ -172,7 +198,7 @@ pub fn run<T: Transport, C: Clock, E: Entropy>(
         acquisition: None,
         report: None,
     };
-    outcome.execution = exec::execute(program, args, &mut credentials).ok();
+    outcome.execution = exec::execute_command(command, &mut credentials).ok();
     outcome.acquisition = credentials.acquisition;
     outcome.report = credentials.report;
     outcome

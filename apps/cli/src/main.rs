@@ -1,3 +1,4 @@
+mod standard;
 use mitomein::{
     broker::{
         https::{HttpsConfig, HttpsTransport, SystemClock, ThreadSleep, TrustAnchors},
@@ -16,6 +17,7 @@ use std::{env, fs, path::Path, process::ExitCode};
 const HELP: &str = "Mitomein — Human-to-Workload delegation
 
 Usage: mitomein --help | --version
+       mitomein shell  (print opt-in git/gh functions; set MITOMEIN_CONFIG first)
        mitomein login --config <path> --session <name>
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
        mitomein logout --config <path> --session <name>
@@ -68,6 +70,19 @@ fn store() -> Result<RuntimeStore, ()> {
     RuntimeStore::open(Path::new(&path)).map_err(|_| ())
 }
 fn main() -> ExitCode {
+    match env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
+        Some("shell") if env::args_os().count() == 2 => {
+            println!("{}", standard::SHELL);
+            return ExitCode::SUCCESS;
+        }
+        Some("github") => {
+            return standard::run().unwrap_or_else(|| {
+                eprintln!("Unsupported operation, target, or Mitomein configuration.");
+                ExitCode::from(2)
+            });
+        }
+        _ => {}
+    }
     let command = match command::parse(env::args_os().skip(1)) {
         Ok(command) => command,
         Err(_) => {
@@ -136,6 +151,22 @@ fn main() -> ExitCode {
             &mut revoker,
         );
     }
+    if let Command::Run {
+        session: Some(name),
+        program,
+        args,
+        ..
+    } = command
+    {
+        let mut child = std::process::Command::new(program);
+        child.args(args);
+        return named(
+            &config,
+            &name,
+            submission.as_ref().expect("run request validated"),
+            child,
+        );
+    }
     let Ok(store) = store() else {
         eprintln!("Invalid or unavailable runtime store.");
         return ExitCode::from(2);
@@ -197,41 +228,6 @@ fn main() -> ExitCode {
                 &mut out,
             )
         }
-        Command::Run {
-            session: Some(name),
-            program,
-            args,
-            ..
-        } => {
-            let loaded = match session::load_stored(&store, &name, &config, SystemClock.now()) {
-                Ok(loaded) => loaded,
-                Err(error) => {
-                    eprintln!("{}", error.message(&name));
-                    return ExitCode::from(error.exit_code());
-                }
-            };
-            let Ok(mut transport) = transport(&config) else {
-                return ExitCode::from(2);
-            };
-            let Ok(mut revoker) = revoker(&config) else {
-                return ExitCode::from(2);
-            };
-            session::run_stored(
-                loaded,
-                &store,
-                &name,
-                &mut transport,
-                &SystemClock,
-                &mut entropy,
-                &mut ThreadSleep,
-                &config,
-                submission.as_ref().expect("run request validated"),
-                program,
-                args,
-                &mut out,
-                &mut revoker,
-            )
-        }
         Command::Logout { session: name, .. } => session::logout(
             &store,
             &name,
@@ -243,4 +239,40 @@ fn main() -> ExitCode {
         ),
         _ => unreachable!("non-session commands handled above"),
     }
+}
+
+fn named(
+    config: &RunConfig,
+    name: &command::SessionName,
+    submission: &mitomein::broker::Submission,
+    child: std::process::Command,
+) -> ExitCode {
+    let Ok(store) = store() else {
+        eprintln!("Invalid or unavailable runtime store.");
+        return ExitCode::from(2);
+    };
+    let loaded = match session::load_stored(&store, name, config, SystemClock.now()) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("{}", error.message(name));
+            return ExitCode::from(error.exit_code());
+        }
+    };
+    let (Ok(mut transport), Ok(mut revoker)) = (transport(config), revoker(config)) else {
+        return ExitCode::from(2);
+    };
+    session::run_stored_command(
+        loaded,
+        &store,
+        name,
+        &mut transport,
+        &SystemClock,
+        &mut SystemEntropy,
+        &mut ThreadSleep,
+        config,
+        submission,
+        child,
+        &mut std::io::stderr().lock(),
+        &mut revoker,
+    )
 }

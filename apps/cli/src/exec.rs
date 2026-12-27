@@ -86,6 +86,13 @@ pub fn execute(
 ) -> Result<Execution, AcquireError> {
     let mut command = Command::new(program);
     command.args(args);
+    execute_command(command, credentials)
+}
+
+pub(crate) fn execute_command(
+    mut command: Command,
+    credentials: &mut impl Credentials,
+) -> Result<Execution, AcquireError> {
     for name in [
         "GH_TOKEN",
         "GITHUB_TOKEN",

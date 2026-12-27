@@ -32,13 +32,16 @@ it("separates Broker authority, self reports, impacts and deadlines without inse
   vi.mocked(client.detail).mockResolvedValue(detail);
   const { root } = mount(client); await settle();
   for (const label of [detail.content.intent, "Broker が確認した主体", "Workload の自己申告（未検証）", "Broker が確認した対象・実効権限", "承認期限", "Grant 期限", "取得後のトークン自体の最長有効期間", "3600 秒", "Deploy Key", "トークン失効後も続き得ます", "github:repository:30", "github:workflows:write", "発行済みトークンの早期失効保証なし", "利用先の鍵やアクセス権は残存し得る"]) expect(root.textContent).toContain(label);
+  expect(root.querySelector("dialog")).toBeNull();
+  expect(root.querySelector("details")?.textContent).toContain(detail.contentHash);
   expect(root.querySelector("img")).toBeNull(); expect(root.textContent).not.toContain("retry-key-not-for-display"); expect(root.textContent).not.toContain("[object Object]");
 });
 it.each(["pending", "resolved"] as const)("loads %s with standard request links and guarded pagination", async state => {
   const client = api(); vi.mocked(client.list).mockResolvedValueOnce({ requests: [fixture()], nextCursor: "next-cursor" }).mockResolvedValueOnce({ requests: [], nextCursor: null });
   const { root } = mount(client, state); await settle();
   expect(client.list).toHaveBeenCalledExactlyOnceWith(state);
-  expect(root.querySelector("a")?.getAttribute("href")).toBe("/#request=request-1");
+  expect(root.querySelector("ul.summary-list a")?.getAttribute("href")).toBe("/#request=request-1");
+  expect(root.querySelector("li.summary-row .status-chip")?.textContent).toBe("承認待ち");
   const next = button(root, "次のページ"); next.click(); await settle(); next.click();
   expect(client.list).toHaveBeenCalledTimes(2); expect(client.list).toHaveBeenLastCalledWith(state, "next-cursor");
   expect(root.textContent).toContain("該当する申請はありません。"); expect(root.textContent).not.toContain("Workflow を更新する");

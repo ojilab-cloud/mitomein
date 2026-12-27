@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { createGithubApi } from "../src/github/api.js";
@@ -12,6 +12,10 @@ const organization = { installationId: 77, accountId: 88, accountLogin: '<img sr
 const binding = { id: "b".repeat(43), boundAt: 1700000000 };
 const empty = { installUrl: null, installations: [] };
 const disposers: (() => void)[] = [];
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.unstubAllGlobals(); });
 async function settle(): Promise<void> { for (let i = 0; i < 30; i++) await Promise.resolve(); }
 function button(root: Pick<ParentNode, "querySelectorAll">, label: string): HTMLButtonElement {
@@ -20,6 +24,10 @@ function button(root: Pick<ParentNode, "querySelectorAll">, label: string): HTML
   return result;
 }
 function organizations(root: Pick<ParentNode, "querySelectorAll">): HTMLElement { return root.querySelectorAll("article")[1]!; }
+function drawer(root: ParentNode): HTMLDialogElement { return root.querySelector("dialog")!; }
+function editIdentity(root: HTMLElement): void { button(root.querySelector("article")!, root.textContent!.includes("未連携") ? "連携" : "編集").click(); }
+function editOrganization(root: HTMLElement): void { button(organizations(root), "編集").click(); }
+function confirmRemoval(root: HTMLElement): HTMLButtonElement { button(drawer(root), "解除").click(); return button(drawer(root), "解除"); }
 function mount(transport: typeof fetch, navigate = vi.fn(), onLoggedOut = vi.fn()) {
   const root = document.createElement("div"); document.body.appendChild(root);
   const dispose = render(() => <GithubPage api={createGithubApi(transport)} navigate={navigate} onLoggedOut={onLoggedOut} />, root);
@@ -34,9 +42,12 @@ it.each([{ expectedUserId: null, linked: null }, unlinked, linked])("renders ide
   expect(article.textContent).toContain(identity.linked ? "連携済み" : "未連携");
   expect(root.querySelector("img")).toBeNull();
   expect(root.textContent).not.toContain("期待 ID");
-  if (identity.linked) { expect(article.textContent).toContain(identity.linked.login); expect(article.textContent).toContain("UTC"); }
+  if (identity.linked) { expect(article.textContent).toContain(identity.linked.login); expect(article.textContent).not.toContain("UTC"); }
   else expect(article.textContent).toBe("GitHub未連携連携");
-  const link = button(article, "連携"); link.click(); link.click(); await settle();
+  editIdentity(root);
+  expect(drawer(root).textContent).toContain("GitHub アカウント");
+  if (identity.linked) expect(drawer(root).textContent).toContain("UTC");
+  const link = button(drawer(root), "連携"); link.click(); link.click(); await settle();
   expect(transport).toHaveBeenCalledTimes(3);
   expect(transport).toHaveBeenNthCalledWith(1, "/v1/console/github", expect.objectContaining({ method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error" }));
   expect(transport).toHaveBeenNthCalledWith(3, "/v1/console/github/link", expect.objectContaining({ method: "POST", body: "{}" }));
@@ -48,7 +59,7 @@ it("refetches after read or lost POST failures without retrying mutations or exp
     .mockResolvedValueOnce(Response.json(unlinked)).mockResolvedValueOnce(Response.json(empty));
   const { root, navigate } = mount(transport); await settle();
   expect(root.textContent).toContain("取得失敗"); expect(root.textContent).not.toContain("private");
-  button(root, "再取得").click(); await settle(); button(root, "連携").click(); await settle();
+  button(root, "再取得").click(); await settle(); editIdentity(root); button(drawer(root), "連携").click(); await settle();
   expect(root.textContent).toContain("取得失敗"); expect(root.textContent).not.toContain("private");
   button(root, "再取得").click(); await settle();
   expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
@@ -73,12 +84,12 @@ it.each([
   const { root } = mount(transport); await settle(); const article = organizations(root);
   expect(article.textContent!.includes(organization.accountLogin)).toBe(state.bound);
   button(article, "組織を連携").click();
-  expect(article.textContent!.includes(organization.accountLogin)).toBe(state.bound || state.canBind);
-  expect([...article.querySelectorAll("button")].some(item => item.textContent === "連携")).toBe(state.canBind);
-  expect(article.querySelector("img")).toBeNull();
-  if (state.bound || state.canBind) { expect(article.textContent).toContain("組織 ID88Installation ID77"); }
+  expect(drawer(root).textContent!.includes(organization.accountLogin)).toBe(state.canBind);
+  expect([...drawer(root).querySelectorAll("button")].some(item => item.textContent === "連携")).toBe(state.canBind);
+  expect(root.querySelector("img")).toBeNull();
+  if (state.canBind) expect(drawer(root).textContent).toContain("組織 ID88Installation ID77");
   if (state.bound) { expect(article.textContent).toContain("連携済み"); if (state.suspended) expect(article.textContent).toContain("停止"); if (state.removed) expect(article.textContent).toContain("削除済み"); }
-  expect(button(article, "閉じる").getAttribute("aria-expanded")).toBe("true");
+  button(drawer(root), "閉じる").click(); expect(root.querySelector("dialog")).toBeNull();
 });
 it("uses only the supplied installation URL and makes detached installation controls inert", async () => {
   history.replaceState(null, "", "?installation_id=999");
@@ -96,7 +107,9 @@ it.each(["link", "unlink", "bind", "unbind"] as const)("submits %s once and igno
     .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
   const { root, navigate, onLoggedOut, dispose } = mount(transport); await settle();
   if (action === "bind") button(organizations(root), "組織を連携").click();
-  const target = button(action === "bind" || action === "unbind" ? organizations(root) : root.querySelector("article")!, action === "link" || action === "bind" ? "連携" : "解除");
+  if (action === "link" || action === "unlink") editIdentity(root);
+  if (action === "unbind") editOrganization(root);
+  const target = action === "unlink" || action === "unbind" ? confirmRemoval(root) : button(drawer(root), "連携");
   target.click(); target.click(); await settle(); expect(transport).toHaveBeenCalledTimes(3);
   if (action === "bind" || action === "unbind") expect(transport).toHaveBeenNthCalledWith(3, action === "bind" ? "/v1/console/github/bindings" : "/v1/console/github/bindings/unbind", expect.objectContaining({ body: JSON.stringify(action === "bind" ? { installationId: 77 } : { bindingId: binding.id }) }));
   dispose(); resolve(action === "unbind" ? new Response(null, { status: 204 }) : action === "unlink" ? Response.json(unlinked) : Response.json({ authorizeUrl: "https://github.com/login/oauth/authorize?state=test" }));
@@ -114,39 +127,56 @@ it.each(["identity", "installations"])("ignores late %s reads after unmount", as
 it("makes collapsed candidate buttons inert", async () => {
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json({ installUrl: "https://github.com/apps/mitomein/installations/new", installations: [organization] }));
   const { root, navigate } = mount(transport); await settle(); button(root, "組織を連携").click();
-  const bind = button(organizations(root), "連携"); const install = button(root, "インストール"); button(root, "閉じる").click(); bind.click(); install.click();
+  const bind = button(drawer(root), "連携"); const install = button(root, "インストール"); button(root, "閉じる").click(); bind.click(); install.click();
   expect(transport).toHaveBeenCalledTimes(2); expect(navigate).not.toHaveBeenCalled();
+});
+it.each(["identity", "organization"] as const)("requires explicit %s removal confirmation and leaves cancelled controls inert", async target => {
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...organization, binding }] }));
+  const { root } = mount(transport); await settle();
+  expect(root.textContent).not.toContain("連携日時"); expect(root.textContent).not.toContain("Installation ID");
+  if (target === "identity") editIdentity(root); else editOrganization(root);
+  const remove = button(drawer(root), "解除"); remove.click();
+  expect(drawer(root).querySelector("h2")?.textContent).toBe(target === "identity" ? "GitHub 連携の解除" : "組織連携の解除");
+  expect(drawer(root).textContent).toContain("解除しますか？");
+  expect(drawer(root).textContent).toContain("新規発行を停止");
+  expect(drawer(root).textContent).toContain("発行済みトークンは残り得ます");
+  expect(transport).toHaveBeenCalledTimes(2);
+  const confirm = button(drawer(root), "解除"); button(drawer(root), "閉じる").click();
+  confirm.click(); remove.click();
+  expect(root.querySelector("dialog")).toBeNull(); expect(transport).toHaveBeenCalledTimes(2);
 });
 it("navigates to the binding authorization response", async () => {
   const url = "https://github.com/login/oauth/authorize?state=binding";
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json({ installUrl: null, installations: [organization] })).mockResolvedValueOnce(Response.json({ authorizeUrl: url }));
-  const { root, navigate } = mount(transport); await settle(); button(root, "組織を連携").click(); button(organizations(root), "連携").click(); await settle();
+  const { root, navigate } = mount(transport); await settle(); button(root, "組織を連携").click(); button(drawer(root), "連携").click(); await settle();
   expect(navigate).toHaveBeenCalledExactlyOnceWith(url);
 });
 it("refreshes after unbinding, hides the former binding, and offers explicit rebinding", async () => {
   const url = "https://github.com/login/oauth/authorize?state=rebind";
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...organization, binding }] }))
     .mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json({ installUrl: null, installations: [organization] })).mockResolvedValueOnce(Response.json({ authorizeUrl: url }));
-  const { root, navigate } = mount(transport); await settle(); const target = button(organizations(root), "解除"); target.click(); target.click(); await settle();
+  const { root, navigate } = mount(transport); await settle(); editOrganization(root); const target = confirmRemoval(root); target.click(); target.click(); await settle();
   expect(transport).toHaveBeenCalledTimes(5); expect(root.textContent).not.toContain(organization.accountLogin); expect(navigate).not.toHaveBeenCalled();
-  target.click(); expect(transport).toHaveBeenCalledTimes(5); button(root, "組織を連携").click(); button(organizations(root), "連携").click(); await settle(); expect(navigate).toHaveBeenCalledExactlyOnceWith(url);
+  target.click(); expect(transport).toHaveBeenCalledTimes(5); button(root, "組織を連携").click(); button(drawer(root), "連携").click(); await settle(); expect(navigate).toHaveBeenCalledExactlyOnceWith(url);
 });
 it("refreshes after unlinking identity while preserving bound organizations", async () => {
   const installations = { installUrl: null, installations: [{ ...organization, binding }] };
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json(installations)).mockResolvedValueOnce(Response.json(unlinked)).mockResolvedValueOnce(Response.json(unlinked)).mockResolvedValueOnce(Response.json(installations));
-  const { root, navigate } = mount(transport); await settle(); const target = button(root.querySelector("article")!, "解除"); target.click(); target.click(); await settle();
+  const { root, navigate } = mount(transport); await settle(); editIdentity(root); const target = confirmRemoval(root); target.click(); target.click(); await settle();
   expect(transport).toHaveBeenNthCalledWith(3, "/v1/console/github/unlink", expect.objectContaining({ method: "POST", body: "{}", credentials: "same-origin", cache: "no-store", redirect: "error" }));
   expect(root.querySelector("article")!.textContent).toBe("GitHub未連携連携"); expect(organizations(root).textContent).toContain("連携済み"); expect(navigate).not.toHaveBeenCalled(); target.click(); expect(transport).toHaveBeenCalledTimes(5);
 });
 it.each(["bind", "unbind", "unlink"] as const)("clears stale state on %s conflicts without automatic retry", async action => {
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json({ installUrl: null, installations: [{ ...organization, binding: action === "unbind" ? binding : null }] })).mockResolvedValueOnce(new Response("private detail", { status: 409 }));
   const { root } = mount(transport); await settle(); if (action === "bind") button(root, "組織を連携").click();
-  const target = button(action === "unlink" ? root.querySelector("article")! : organizations(root), action === "bind" ? "連携" : "解除"); target.click(); await settle(); target.click();
+  if (action === "unlink") editIdentity(root);
+  if (action === "unbind") editOrganization(root);
+  const target = action === "bind" ? button(drawer(root), "連携") : confirmRemoval(root); target.click(); await settle(); target.click();
   expect(transport).toHaveBeenCalledTimes(3); expect(root.textContent).toContain("取得失敗"); expect(root.textContent).not.toContain("private"); expect(root.querySelector("article")).toBeNull();
 });
 it.each([401, 503])("clears identity after unlink status %s without retry", async status => {
   const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(linked)).mockResolvedValueOnce(Response.json(empty)).mockResolvedValueOnce(new Response("private detail", { status }));
-  const { root, onLoggedOut } = mount(transport); await settle(); const target = button(root, "解除"); target.click(); await settle(); target.click();
+  const { root, onLoggedOut } = mount(transport); await settle(); editIdentity(root); const target = confirmRemoval(root); target.click(); await settle(); target.click();
   expect(transport).toHaveBeenCalledTimes(3); expect(root.querySelector("article")).toBeNull(); expect(root.textContent).not.toContain("private"); expect(onLoggedOut).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
 });
 

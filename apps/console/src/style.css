@@ -18,7 +18,7 @@ h2 { margin: .75rem 0; font-size: 1.35rem; }
 h3 { margin-top: 0; font-size: 1.1rem; }
 p { margin: .5rem 0; color: #625d54; }
 p:empty { margin: 0; }
-article, dd, button, a, p, summary, .authority-screen span { overflow-wrap: anywhere; }
+article, dd, button, a, p, summary, code, .authority-screen span { overflow-wrap: anywhere; }
 section { margin: .75rem 0; padding: .75rem; background: white; border: 1px solid #dedad2; border-radius: .75rem; }
 dl { margin: 0; }
 dt { font-weight: 600; }
@@ -45,7 +45,7 @@ button:disabled { background: #70665e; cursor: wait; }
 main:focus { outline: none; }
 a { color: #923020; }
 summary { color: #625d54; cursor: pointer; min-height: 44px; padding: .5rem 0; }
-input, select { display: block; width: 100%; min-width: 0; max-width: 24rem; font: inherit; padding: .6rem .75rem; margin: .5rem 0 1rem; border: 1px solid #b5ada1; border-radius: .5rem; background: white; color: #292620; }
+input, select, textarea { display: block; width: 100%; min-width: 0; max-width: 24rem; font: inherit; padding: .6rem .75rem; margin: .5rem 0 1rem; border: 1px solid #b5ada1; border-radius: .5rem; background: white; color: #292620; }
 input[type="checkbox"] { display: inline-block; width: 1.25rem; height: 1.25rem; margin: .5rem; padding: 0; vertical-align: middle; }
 label { display: block; }
 .authority-screen fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
@@ -60,7 +60,7 @@ label { display: block; }
 .authority-provider h3, .authority-provider p { grid-column: 1 / -1; }
 .authority-provider > button { justify-self: start; align-self: end; margin-bottom: 1rem; }
 .authority-capability { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.authority-capability > span { flex: 1 1 16rem; min-width: 0; }
+.authority-capability > span, .authority-capability > code { flex: 1 1 16rem; min-width: 0; }
 .authority-capability > label { flex: 0 1 12rem; }
 .authority-capability select { margin: .25rem 0; }
 .skip-link { position: fixed; top: -5rem; left: 1rem; z-index: 5; padding: .5rem 1rem; background: white; }

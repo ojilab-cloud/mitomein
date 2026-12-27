@@ -1,128 +1,44 @@
-import { parseBindings, type PresetBinding } from "../presets/model.js";
-
-export interface Capability { resource: string; operation: string }
-export type Effect = "Permit" | "RequireApproval" | "Deny";
-export interface Rule extends Capability { effect: Effect }
-export interface Policy {
-  delegator: string; principalSet: { kind: "delegator-cli-workloads" };
-  validFrom: number; maxGrantDuration: number; rules: Rule[]; presetBindings?: PresetBinding[];
-}
-export interface Human { id: string; issuer: string; subject: string }
-export interface Delegation {
-  id: string; humanId: string; version: number; scope: string;
-  authorityReference: string; expiresAt: number; revokedAt: number | null;
-}
-export interface PolicyVersion {
-  id: string; policyId: string; version: number; content: string; expiresAt: number; revokedAt: number | null;
-}
-export interface Approval {
-  id: string; policyVersionId: string; humanId: string; authorityReference: string;
-  approvedAt: number; expiresAt: number; revokedAt: number | null;
-}
-export interface Administrator {
-  id: string; humanId: string; grantedByActionId: string | null; authorityReference: string;
-  grantedAt: number; revokedAt: number | null; revokedByActionId: string | null;
-}
-export type ActionKind = "delegation_set" | "delegation_revoke" | "policy_version_create"
-  | "policy_approve" | "policy_revoke" | "administrator_grant" | "administrator_revoke";
-export interface Action {
-  id: string; kind: ActionKind; actorHumanId: string; actorAdministratorId: string; actorSessionId: string;
-  targetHumanId: string; targetId: string; replacesId: string | null;
-  payload: string; expiresAt: number | null; occurredAt: number;
-}
-export interface AuthorityState {
-  administratorId: string; now: number; humans: [Human]; administrators: Administrator[];
-  delegations: Delegation[]; policies: PolicyVersion[]; approvals: Approval[]; actions: Action[];
-}
-type Target = { id: string; targetHumanId: string; targetId: string };
-export type Mutation = Target & (
-  | { kind: "policy_version_create"; policy: Policy; expiresAt: number }
-  | { kind: "policy_approve"; expiresAt: number; replacesId: string | null }
-  | { kind: "policy_revoke" }
-);
-
-export function record(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Invalid authority response");
-  return value as Record<string, unknown>;
-}
-const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-const integer = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-const nullableText = (value: unknown) => value === null || text(value);
-const nullableTime = (value: unknown) => value === null || integer(value);
-const kinds: ActionKind[] = ["delegation_set", "delegation_revoke", "policy_version_create", "policy_approve", "policy_revoke", "administrator_grant", "administrator_revoke"];
-export function parseAction(value: unknown): Action {
-  const row = record(value);
-  if (!["id", "actorHumanId", "actorAdministratorId", "actorSessionId", "targetHumanId", "targetId", "payload"].every(key => text(row[key]))
-    || !kinds.includes(row.kind as ActionKind) || !nullableText(row.replacesId) || !nullableTime(row.expiresAt) || !integer(row.occurredAt)) throw new Error("Invalid action");
-  return row as unknown as Action;
-}
-export function parseCapabilities(value: unknown): Capability[] {
-  if (!Array.isArray(value)) throw new Error("Invalid capabilities");
-  return value.map(item => {
-    const row = record(item);
-    if (!text(row.resource) || !text(row.operation)) throw new Error("Invalid capability");
-    return { resource: row.resource, operation: row.operation };
-  });
-}
-export function parsePolicy(content: string): Policy {
-  const row = record(JSON.parse(content));
-  if (Object.keys(row).some(key => !["delegator", "principalSet", "validFrom", "maxGrantDuration", "rules", "presetBindings"].includes(key))
-    || Object.keys(record(row.principalSet)).some(key => key !== "kind")
-    || !text(row.delegator) || record(row.principalSet).kind !== "delegator-cli-workloads"
-    || !integer(row.validFrom) || !integer(row.maxGrantDuration) || row.maxGrantDuration === 0 || !Array.isArray(row.rules)) throw new Error("Invalid policy");
-  const rules = row.rules.map((item): Rule => {
-    const capability = parseCapabilities([item])[0]!;
-    const effect = record(item).effect;
-    if (Object.keys(record(item)).some(key => !["resource", "operation", "effect"].includes(key))
-      || (effect !== "Permit" && effect !== "RequireApproval" && effect !== "Deny")) throw new Error("Invalid rule");
-    return { ...capability, effect };
-  });
-  return { delegator: row.delegator, principalSet: { kind: "delegator-cli-workloads" }, validFrom: row.validFrom, maxGrantDuration: row.maxGrantDuration, rules,
-    ...(row.presetBindings === undefined ? {} : { presetBindings: parseBindings(row.presetBindings) }) };
-}
+export interface Permission { provider: "github"; resource: string; operation: string }
+export interface PermissionSet { id: string; name: string; description: string; permissions: Permission[]; createdAt: number; retiredAt: number | null }
+export type Condition = { kind: "cli" } | { kind: "cli-session"; sessionId: string };
+export interface Policy { id: string; name: string; description: string; condition: Condition; permissionSetId: string; rule: "Permit" | "ApprovalRequest"; expiresAt: number | null; maxGrantDuration: number; createdAt: number; revokedAt: number | null }
+export interface WorkloadSession { id: string; label: string; expiresAt: number }
+export type Change = { kind: "set_create"; name: string; description: string; permissions: Permission[] } | { kind: "set_retire"; id: string } | { kind: "policy_create"; name: string; description: string; condition: Condition; permissionSetId: string; rule: Policy["rule"]; expiresAt: number | null; maxGrantDuration: number } | { kind: "policy_revoke"; id: string };
+export type Mutation = Change | { kind: "proposal_accept"; proposalId: string };
+export interface Proposal { id: string; sessionId: string; expiresAt: number; change: Change }
+export interface AuthorityState { now: number; humanId: string; sets: PermissionSet[]; policies: Policy[]; sessions: WorkloadSession[]; proposals: Proposal[] }
+export interface DiscoveredPermission { name: string; level: string; resource: "repository" | "organization" | "unknown"; levels: string[]; mandatory: boolean }
+export function record(value: unknown): Record<string, unknown> { if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid object"); return value as Record<string, unknown>; }
+function exact(value: unknown, keys: string[]): Record<string, unknown> { const row = record(value); if (Object.keys(row).length !== keys.length || keys.some(key => !Object.hasOwn(row, key))) throw Error("Invalid fields"); return row; }
+function text(value: unknown): string { if (typeof value !== "string" || /\p{Cc}/u.test(value)) throw Error("Invalid text"); return value; }
+function id(value: unknown): string { const result = text(value); if (!result.length) throw Error("Invalid ID"); return result; }
+function timestamp(value: unknown): number { if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 8640000000000) throw Error("Invalid time"); return value; }
+function nullableTime(value: unknown): number | null { return value === null ? null : timestamp(value); }
+function array<T>(value: unknown, parse: (item: unknown) => T): T[] { if (!Array.isArray(value)) throw Error("Invalid array"); return value.map(parse); }
+function unique<T extends { id: string }>(rows: T[]): T[] { if (new Set(rows.map(row => row.id)).size !== rows.length) throw Error("Duplicate ID"); return rows; }
+function named(row: Record<string, unknown>): { name: string; description: string } { const name = text(row.name); const description = text(row.description); if (!name.trim() || name !== name.trim() || name.length > 100 || description.length > 500) throw Error("Invalid name"); return { name, description }; }
+export function permissionKey(value: Permission): string { return `${value.provider}\n${value.resource}\n${value.operation}`; }
+export function parsePermission(value: unknown): Permission { const row = exact(value, ["provider", "resource", "operation"]); const resource = text(row.resource); const operation = text(row.operation); if (row.provider !== "github" || !/^github:(repository|repositories|organization):[1-9][0-9]*$/.test(resource) || !Number.isSafeInteger(Number(resource.split(":")[2])) || !/^github:[a-z_]+:(read|write)$/.test(operation)) throw Error("Invalid permission"); return { provider: "github", resource, operation }; }
+function permissions(value: unknown): Permission[] { const result = array(value, parsePermission); if (result.length < 1 || result.length > 256 || new Set(result.map(permissionKey)).size !== result.length) throw Error("Invalid permissions"); return result; }
+function condition(value: unknown): Condition { const row = record(value); if (row.kind === "cli") { exact(value, ["kind"]); return { kind: "cli" }; } exact(value, ["kind", "sessionId"]); if (row.kind !== "cli-session") throw Error("Invalid condition"); return { kind: "cli-session", sessionId: id(row.sessionId) }; }
+function policyFields(row: Record<string, unknown>): Omit<Policy, "id" | "createdAt" | "revokedAt"> { if (row.rule !== "Permit" && row.rule !== "ApprovalRequest") throw Error("Invalid rule"); const maxGrantDuration = timestamp(row.maxGrantDuration); if (maxGrantDuration < 1 || maxGrantDuration > 3600) throw Error("Invalid duration"); return { ...named(row), condition: condition(row.condition), permissionSetId: id(row.permissionSetId), rule: row.rule, expiresAt: nullableTime(row.expiresAt), maxGrantDuration }; }
+export function parseChange(value: unknown): Change { const row = record(value); switch (row.kind) {
+  case "set_create": exact(value, ["kind", "name", "description", "permissions"]); return { kind: row.kind, ...named(row), permissions: permissions(row.permissions) };
+  case "set_retire": case "policy_revoke": exact(value, ["kind", "id"]); return { kind: row.kind, id: id(row.id) };
+  case "policy_create": exact(value, ["kind", "name", "description", "condition", "permissionSetId", "rule", "expiresAt", "maxGrantDuration"]); return { kind: row.kind, ...policyFields(row) };
+  default: throw Error("Invalid change");
+} }
 export function parseAuthorityState(value: unknown): AuthorityState {
-  const data = record(value);
-  if (!text(data.administratorId) || !integer(data.now)) throw new Error("Invalid authority state");
-  function rows<T>(key: string, strings: string[], times: string[], nullableTimes: string[], nullableStrings: string[] = []): T[] {
-    const values = data[key];
-    if (!Array.isArray(values)) throw new Error("Invalid authority rows");
-    return values.map(value => {
-      const row = record(value);
-      if (!strings.every(key => text(row[key])) || !times.every(key => integer(row[key]))
-        || !nullableTimes.every(key => nullableTime(row[key])) || !nullableStrings.every(key => nullableText(row[key]))) throw new Error("Invalid authority row");
-      return row as T;
-    });
-  }
-  const humans = rows<Human>("humans", ["id", "issuer", "subject"], [], []);
-  const human = humans[0];
-  if (humans.length !== 1 || human === undefined) throw new Error("Invalid instance owner");
-  const state: AuthorityState = {
-    administratorId: data.administratorId, now: data.now,
-    humans: [human],
-    administrators: rows("administrators", ["id", "humanId", "authorityReference"], ["grantedAt"], ["revokedAt"], ["grantedByActionId", "revokedByActionId"]),
-    delegations: rows("delegations", ["id", "humanId", "scope", "authorityReference"], ["version", "expiresAt"], ["revokedAt"]),
-    policies: rows("policies", ["id", "policyId", "content"], ["version", "expiresAt"], ["revokedAt"]),
-    approvals: rows("approvals", ["id", "policyVersionId", "humanId", "authorityReference"], ["approvedAt", "expiresAt"], ["revokedAt"]),
-    actions: Array.isArray(data.actions) ? data.actions.map(parseAction) : (() => { throw new Error("Invalid actions"); })(),
-  };
-  for (const row of state.delegations) parseCapabilities(record(JSON.parse(row.scope)).capabilities);
-  for (const row of state.policies) parsePolicy(row.content);
-  return state;
+  const row = exact(value, ["now", "humanId", "sets", "policies", "sessions", "proposals"]);
+  const sets = unique(array(row.sets, item => { const set = exact(item, ["id", "name", "description", "permissions", "createdAt", "retiredAt"]); return { id: id(set.id), ...named(set), permissions: permissions(set.permissions), createdAt: timestamp(set.createdAt), retiredAt: nullableTime(set.retiredAt) }; }));
+  const policies = unique(array(row.policies, item => { const policy = exact(item, ["id", "name", "description", "condition", "permissionSetId", "rule", "expiresAt", "maxGrantDuration", "createdAt", "revokedAt"]); return { id: id(policy.id), ...policyFields(policy), createdAt: timestamp(policy.createdAt), revokedAt: nullableTime(policy.revokedAt) }; }));
+  const sessions = unique(array(row.sessions, item => { const session = exact(item, ["id", "label", "expiresAt"]); return { id: id(session.id), label: text(session.label), expiresAt: timestamp(session.expiresAt) }; }));
+  const proposals = unique(array(row.proposals, item => { const proposal = exact(item, ["id", "sessionId", "expiresAt", "change"]); return { id: id(proposal.id), sessionId: id(proposal.sessionId), expiresAt: timestamp(proposal.expiresAt), change: parseChange(proposal.change) }; }));
+  if (policies.some(policy => !sets.some(set => set.id === policy.permissionSetId))) throw Error("Missing Permission Set");
+  return { now: timestamp(row.now), humanId: id(row.humanId), sets, policies, sessions, proposals };
 }
-export const live = (row: { revokedAt: number | null; expiresAt: number }, now: number): boolean => row.revokedAt === null && row.expiresAt > now;
-export function approved(state: AuthorityState, policy: PolicyVersion): boolean {
-  return live(policy, state.now) && state.approvals.some(row => row.policyVersionId === policy.id && live(row, state.now) && row.approvedAt <= state.now);
-}
-export function policyStatus(state: AuthorityState, policy: PolicyVersion): string {
-  if (policy.revokedAt !== null) return "取消済み";
-  if (policy.expiresAt <= state.now) return "期限切れ";
-  if (approved(state, policy)) return "承認済み";
-  return state.approvals.some(row => row.policyVersionId === policy.id) ? "承認失効" : "未承認";
-}
-export const capabilityKey = (capability: Capability): string => JSON.stringify([capability.resource, capability.operation]);
-export function ruleDiff(before: Rule[], after: Rule[]): { capability: Capability; before: Effect | null; after: Effect | null }[] {
-  const old = new Map(before.map(rule => [capabilityKey(rule), rule]));
-  const next = new Map(after.map(rule => [capabilityKey(rule), rule]));
-  return [...new Set([...old.keys(), ...next.keys()])].filter(key => old.get(key)?.effect !== next.get(key)?.effect)
-    .map(key => ({ capability: (next.get(key) ?? old.get(key))!, before: old.get(key)?.effect ?? null, after: next.get(key)?.effect ?? null }));
-}
+export function parsePermissions(value: unknown): DiscoveredPermission[] { const row = exact(value, ["permissions"]); return array(row.permissions, item => { const permission = exact(item, ["name", "level", "resource", "levels", "mandatory"]); const name = text(permission.name); const level = text(permission.level); if (!["repository", "organization", "unknown"].includes(String(permission.resource)) || typeof permission.mandatory !== "boolean") throw Error("Invalid discovery"); return { name, level, resource: permission.resource as DiscoveredPermission["resource"], levels: array(permission.levels, text), mandatory: permission.mandatory }; }); }
+export function live(policy: Policy, now: number): boolean { return policy.revokedAt === null && (policy.expiresAt === null || policy.expiresAt > now); }
+export function referenced(state: AuthorityState, setId: string): boolean { return state.policies.some(policy => policy.permissionSetId === setId && live(policy, state.now)); }
+export function operationOf(permission: DiscoveredPermission, level = permission.level): string { return `github:${permission.name}:${level}`; }
+export function allowsPermit(set: PermissionSet, catalog: DiscoveredPermission[]): boolean { return set.permissions.every(permission => catalog.some(item => operationOf(item) === permission.operation && !item.mandatory && item.resource === (permission.resource.startsWith("github:organization:") ? "organization" : "repository"))); }

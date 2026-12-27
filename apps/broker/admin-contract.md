@@ -8,6 +8,8 @@ These routes accept no query parameters. Authentication, GitHub identity, instal
 
 ## Read operations
 
+The [Console read-only API contract](console-read-contract.md) defines the authenticated overview, token inventory, and lightweight `HEAD /v1/console/delegation` navigation probe. The probe applies the same guards as GET, returns no body, and never loads the catalog.
+
 `GET /v1/console/delegation` and `GET /v1/delegation` return an object with exactly `now`, `humanId`, `sets`, `policies`, `sessions` and `proposals`. All timestamps are Unix seconds.
 
 | Object | Fields |

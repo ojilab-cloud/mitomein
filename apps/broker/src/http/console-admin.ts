@@ -51,6 +51,16 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
     return { now, session };
   }
   return {
+    async probe(request: Request): Promise<Response> {
+      try {
+        const ctx = await context(request, false);
+        const response = ctx instanceof Response ? reply(ctx) : reply(new Response(null));
+        return new Response(null, { status: response.status, headers: response.headers });
+      } catch (error) {
+        const response = failure(error);
+        return new Response(null, { status: response.status, headers: response.headers });
+      }
+    },
     async delegation(request: Request, caller?: VerifiedCaller): Promise<Response> {
       try {
         if (request.method !== 'GET' && request.method !== 'POST') return reply(problem(405));

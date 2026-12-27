@@ -1,5 +1,6 @@
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleAdminHandlers } from './http/console-admin.js';
+import { createConsoleOverviewHandlers } from './http/console-overview.js';
 import { createConsoleGithubBindingHandlers } from './http/console-github-bindings.js';
 import { GithubBindingStore } from './store/github-bindings.js';
 import { createConsoleGithubHandlers } from './http/console-github.js';
@@ -72,6 +73,8 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     store: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
   const consoleRequests = dependencies.database && dependencies.consoleLogin
     ? createConsoleRequestHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
+  const consoleOverview = dependencies.database && dependencies.consoleLogin
+    ? createConsoleOverviewHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
   const cliDependencies = dependencies.database ? { store: new CliLoginStore(dependencies.database), now,
     ...(dependencies.consoleLogin ? { config: { consoleOrigin: dependencies.consoleLogin.consoleOrigin } } : {}),
     ...(dependencies.cliLogin ? { lifetimes: dependencies.cliLogin } : {}), signature: dependencies.signature } : undefined;
@@ -93,6 +96,9 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
   const consoleAdmin = dependencies.database ? createConsoleAdminHandlers({ ...dependencies, database: dependencies.database,
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/overview', auth: 'cookie', handle: request => consoleOverview?.overview(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/tokens', auth: 'cookie', handle: request => consoleOverview?.tokens(request) ?? problem(503) },
+    { method: 'HEAD', pattern: '/v1/console/delegation', auth: 'cookie', handle: request => consoleAdmin?.probe(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/permissions', auth: 'cookie', handle: request => consoleAdmin?.permissions(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/permissions', auth: 'signed', handle: (request, caller) => consoleAdmin?.permissions(request, caller) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/delegation', auth: 'cookie', handle: request => consoleAdmin?.delegation(request) ?? problem(503) },
@@ -149,7 +155,10 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
         Allow: [...new Set([...matching.map(({ route }) => route.method), ...legacy.map(route => route.method)])].join(', '),
       });
       try {
-        if (selected && selected.route.auth !== 'signed') return normalizeProblem(await selected.route.handle(request, selected.params));
+        if (selected && selected.route.auth !== 'signed') {
+          const response = normalizeProblem(await selected.route.handle(request, selected.params));
+          return request.method === 'HEAD' ? new Response(null, { status: response.status, headers: response.headers }) : response;
+        }
         const verification = await verifySignedRequest(request, dependencies, now());
         if (!verification.ok) return problem(verification.status);
         return normalizeProblem(selected && selected.route.auth === 'signed'

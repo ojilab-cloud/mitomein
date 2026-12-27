@@ -1,55 +1,68 @@
-# Console self-policy API contract
+# Delegation management API
 
-These routes require the existing Console session Cookie for the sole registered Human. They never accept CLI sessions or Workload signatures. No administrator record or manually configured delegation permission is required. An empty or multi-Human registration fails closed; login never enrolls another Human.
+## Authentication and transport
 
-## Read
+The Console uses its existing HttpOnly session cookie for `/v1/console/delegation` and `/v1/console/permissions`. Console mutations require the configured Origin, JSON content type and the existing CSRF checks. The CLI uses the existing signed-request authentication for `/v1/delegation` and `/v1/permissions`. All routes require the sole registered Human. Responses use `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 
-`GET /v1/console/admin` returns 200 with `administratorId`, `now` (Broker Unix seconds), and the arrays `humans`, `administrators`, `delegations`, `policies`, `approvals`, and `actions`.
+These routes accept no query parameters. Authentication, GitHub identity, installation choices, request approval and credential protocols are unchanged. Permission discovery is a separate request; its failure does not prevent delegation state from loading.
 
-The route and response field names remain compatible with the Console. `administratorId` is the Human ID, not an administrator basis. `administrators` and `delegations` are always empty. `humans` contains only the registered Human, with `id`, `issuer`, and `subject`.
+## Read operations
 
-The remaining arrays use the camelCase fields of `AuthorityState` in `src/store/authority.ts`. Policy `content` and action `payload` are JSON strings. Historical self-policy versions and drafts are included; legacy attribution is not inferred. Drafts have no approval. An active approved Policy requires an unrevoked version and approval with `approvedAt <= now < expiresAt`. Actions are the latest 100 self-policy changes, newest first. State never includes another Human's policies or approvals.
+`GET /v1/console/delegation` and `GET /v1/delegation` return an object with exactly `now`, `humanId`, `sets`, `policies`, `sessions` and `proposals`. All timestamps are Unix seconds.
 
-## Mutate
-
-`POST /v1/console/admin/actions` requires `Origin` equal to the Console origin and `Content-Type: application/json`. Every body requires `id`, `kind`, `targetHumanId`, and `targetId`.
-
-- `id` is a fresh 43-character base64url operation ID generated for each form submission. Preserve it and the complete body when the user explicitly retries a failed communication.
-- `targetHumanId` must equal the authenticated registered Human ID, including for approval and revocation.
-- `targetId` is the new Policy version ID for creation, or the existing version ID for approval or revocation.
-- IDs other than operation IDs are nonempty strings of at most 8192 characters.
-- Unknown fields are rejected. Actor identity, session and occurrence time are Broker-owned. The compatibility field `actorAdministratorId` is the Human ID.
-
-| kind | Additional fields |
+| Object | Fields |
 | --- | --- |
-| `policy_version_create` | `policy` object; mandatory `expiresAt` |
-| `policy_approve` | Mandatory `expiresAt` matching the stored Policy deadline; optional `replacesId` (string or null) |
-| `policy_revoke` | None |
+| Permission Set | `id`, `name`, `description`, `permissions`, `createdAt`, `retiredAt` |
+| Permission | `provider`, `resource`, `operation` |
+| Policy | `id`, `name`, `description`, `condition`, `permissionSetId`, `rule`, `expiresAt`, `maxGrantDuration`, `createdAt`, `revokedAt` |
+| Session | `id`, `label`, `expiresAt` |
+| Proposal | `id`, `sessionId`, `expiresAt`, `change` |
 
-Delegation and administrator management actions are not available through this API.
+Set and policy listings include immutable historical objects. `retiredAt`, `revokedAt` and policy `expiresAt` are nullable. Session listings contain only currently active Workload Sessions of the Human; their effective expiry is the earlier of Workload and CLI Human Session expiry. A session ID is never a display label. Pending proposals are listed only while their source session and proposal remain live.
 
-A missing `replacesId` means null. On approval, supply the exact current live approved Policy version ID when replacing. A stale replacement fails atomically. Deadlines are safe integer Unix seconds strictly later than Broker time; no default or maximum lifetime is added.
+`GET /v1/console/permissions` and `GET /v1/permissions` return an object containing only `permissions`, using the existing GitHub permission discovery array. This array is a display catalog, not authorization evidence. Existing GitHub installation APIs provide resource choices.
 
-Policy requires `delegator`, `principalSet`, `validFrom`, `maxGrantDuration`, and `rules`. Only `presetBindings` is optional. Each binding pins a provider, name, positive version, resource and effect. D1 requires all referenced operations in the frozen rules with that exact resource and effect. Independent rules may coexist. Evaluation never resolves a mutable name. `delegator` must equal `targetHumanId`. `principalSet` contains only `kind = delegator-cli-workloads`. `validFrom` is a nonnegative safe integer earlier than `expiresAt`; `maxGrantDuration` is a positive safe integer. Each rule has exactly `resource`, `operation`, and `effect` (`Permit`, `RequireApproval`, or `Deny`). New policies must have at least one rule. Duplicate capability pairs are rejected. Mandatory individual-approval permissions cannot use `Permit`.
+## Changes
 
-GitHub resources are `github:repository:<positive-safe-integer>`, `github:organization:<positive-safe-integer>` or `github:repositories:<organization ID>`. The last selector covers supported repository operations across current and future repositories verified to belong to that organization. It is never an issuance target. Operations are `github:<permission>:<read|write>`. Provider classification and supported levels follow `src/github/scope.ts`; repository and organization permission kinds must match their resource. Unsupported providers fail closed.
+`POST /v1/console/delegation` accepts one Change. Creation is the Human's final explicit delegation decision, not an unapproved draft. A successful response is HTTP 201 with only the target `id`.
 
-The authenticated Console and signed CLI read the latest active sets, live provider levels and pending proposals at `/v1/console/presets` and `/v1/presets` respectively. POST accepts `provider`, `name`, `baseVersion` and `permissions`. Version zero creates a name; updates require the latest version and an empty list archives it permanently. A signed CLI submission can only propose a change for 15 minutes (202); the sole Human must review and save through the Console (201). Neither operation approves a policy. Built-ins are immutable.
+`POST /v1/delegation` accepts the same Change but creates only a pending proposal. It returns HTTP 202 with only the proposal `id`. It never changes a Permission Set or Policy. Proposals expire after 15 minutes and remain bound to their originating Workload Session.
 
-Approval creates a policy-scoped `delegation_permissions` projection for the existing Grant references and liveness checks. Its ID and `authority_reference` are `self-policy:<policy version ID>`; its capabilities are exactly the Policy's Permit and RequireApproval rules, excluding Deny. Its deadline equals the approved version's deadline. This is not a separate administrator grant or an assertion of external-service authority; issuance must still verify the Human's current external permissions.
+| Change kind | Other fields |
+| --- | --- |
+| `set_create` | `name`, `description`, `permissions` |
+| `set_retire` | `id` |
+| `policy_create` | `name`, `description`, `condition`, `permissionSetId`, `rule`, `expiresAt`, optional `maxGrantDuration` |
+| `policy_revoke` | `id` |
 
-Approval revokes existing delegation projections and, when replacing, the old Policy and approval in the same audited statement. Policy revocation also revokes its approval and derived delegation. Existing Grants cannot acquire or receive credentials after their basis is revoked. A new approval cannot revive an old Grant. Migration 0012 invalidates preexisting delegation permissions and approvals; legacy versions require a newly created version for self-policy approval.
+The Console can instead submit `proposal_accept` with only `proposalId`. Acceptance revalidates the source session, proposal expiry and current inputs. It atomically applies the change, records the Human's Console session and audit event, and marks the proposal accepted. The response is HTTP 201 with only the resulting target `id`. Repeated or concurrent acceptance cannot apply the proposal twice.
 
-Successful creation returns 201 with `action` (the immutable persisted `AuthorityAction`). An equivalent replay with the same operation ID returns 200 with the same `action`, even from another current Console session of the same Human or after the original deadline. Replay comparison ignores Broker-owned occurrence time and session but includes the actor Human. Reusing the ID with different input returns 409. Clients should refresh GET after success rather than infer current state from an old action.
+Creation IDs are generated by the Broker from 32 random bytes and encoded as 43 base64url characters. Clients cannot provide creation IDs. Objects cannot be updated, replaced, versioned, unrevoked or unretired. Cloning means submitting a fresh create Change with a new name.
 
-## Errors
+## Validation and invariants
 
-All responses use `Cache-Control: no-store`. Errors use the existing Problem Details format.
+Names are trimmed, nonempty and at most 100 characters. Descriptions are at most 500 characters. Both reject control characters and malformed Unicode. Unknown fields and old policy grammar are rejected.
 
-- 400: malformed JSON, invalid IDs/content/Policy/deadline, unsupported action, or unknown fields.
-- 401: missing, invalid, expired, revoked, or non-Console session Cookie.
-- 403: another target Human, failed sole-Human/session check at commit, wrong origin, or mutation guard failure.
-- 409: stale replacement, mismatched target/deadline, duplicate version ID, or already approved/revoked target.
-- 503: missing dependencies/configuration, invalid Broker clock, or storage failure.
+A Permission Set contains 1–256 distinct Permissions. Each Permission is a provider-specific Resource and Operation pair; it contains neither a condition nor an effect. Only `github` is currently admitted. Resource forms are `github:repository:<id>`, `github:repositories:<organization-id>` and `github:organization:<id>`, with positive safe-integer IDs. Operations have the `github:` prefix and must be supported by the GitHub scope adapter for the corresponding resource kind. Repository and organization capabilities can coexist in one set.
 
-On 401, switch to logged-out state. On 409, refresh state and require a new explicit decision. Do not automatically retry mutations.
+A Policy has exactly one Condition, one Permission Set and one Rule. Conditions are `cli` with no additional fields, or `cli-session` with exactly `sessionId`. A session-specific policy must name a currently active Workload Session owned by this Human. `cli` means all authenticated CLI workload sessions of this owner, not other Humans or anonymous workloads.
+
+Rules are `Permit` or `ApprovalRequest`; explicit Deny rules are not accepted. `Permit` creation is rejected as a whole if any Permission requires provider-mandatory individual approval. `ApprovalRequest` does not itself approve a concrete credential request.
+
+`expiresAt` must be null or a future safe-integer timestamp. `maxGrantDuration` is a safe integer from 1 to 3600 seconds, defaulting to 600. Neither nullable policy expiry nor the duration extends a session or an existing Grant.
+
+A policy must reference an owned, unretired set. Retirement is rejected while any unrevoked policy references the set and has no expiry or an expiry in the future. Revoking one policy does not affect independent policies sharing its set. Retirement and revocation are irreversible.
+
+Mutations pass through the append-only `delegation_actions` SQL boundary. Action insertion, target mutation, proposal consumption and audit persistence succeed or roll back together. The action ID is the target ID for creates. Its `change` contains the exact validated Change, and its optional `proposal_id` links the immutable proposal. Audit records identify the action, whose immutable actor fields retain the deciding Human and Console session.
+
+## Failures
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Invalid wire shape, unsupported Permission, expired policy or prohibited Permit |
+| 401 | Missing, invalid or expired authentication |
+| 403 | Access, Origin, CSRF or content-type failure |
+| 409 | Stale target, referenced set retirement, inactive session or already consumed/expired proposal |
+| 503 | Configuration, provider or storage unavailable |
+
+Unknown storage failures remain unavailable errors, not conflicts. A failure never causes an automatic mutation retry or proposal acceptance. Clients reload state before deciding whether to submit a new change.

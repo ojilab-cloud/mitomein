@@ -202,17 +202,19 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         // LoginClient already validated this exact BrokerConfig.
         Err(_) => unreachable!("established session has validated broker settings"),
     };
-    let outcome = flow::run(
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    let outcome = flow::run_command(
         &mut client,
         submission,
-        program,
-        args,
+        command,
         revoker,
         sleep,
         FlowConfig {
             approval_wait_seconds: config.approval_wait_seconds,
             poll_interval_seconds: config.approval_poll_interval_seconds,
         },
+        out,
     );
     let code = match outcome.execution.as_ref().map(|e| &e.process) {
         Some(ProcessResult::Exited(status)) => child_code(status),
@@ -484,6 +486,29 @@ pub fn run_stored<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     out: &mut impl Write,
     revoker: &mut impl ProviderRevoker,
 ) -> ExitCode {
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    run_stored_command(
+        loaded, store, name, transport, clock, entropy, sleep, config, submission, command, out,
+        revoker,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_stored_command<T: Transport, C: Clock, E: Entropy, S: Sleep>(
+    loaded: LoadedSession,
+    store: &RuntimeStore,
+    name: &SessionName,
+    transport: &mut T,
+    clock: &C,
+    entropy: &mut E,
+    sleep: &mut S,
+    config: &RunConfig,
+    submission: &Submission,
+    command: std::process::Command,
+    out: &mut impl Write,
+    revoker: &mut impl ProviderRevoker,
+) -> ExitCode {
     // The loaded value may have outlived preparation or be passed with a different
     // configuration by a library caller. Recheck before using its signing key.
     if !binding(config).is_ok_and(|binding| loaded.session.binding.matches(&binding)) {
@@ -505,17 +530,17 @@ pub fn run_stored<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         Ok(client) => client,
         Err(_) => return ExitCode::from(2),
     };
-    let outcome = flow::run(
+    let outcome = flow::run_command(
         &mut client,
         submission,
-        program,
-        args,
+        command,
         revoker,
         sleep,
         FlowConfig {
             approval_wait_seconds: config.approval_wait_seconds,
             poll_interval_seconds: config.approval_poll_interval_seconds,
         },
+        out,
     );
     let rejected = |error: &Error| matches!(error, Error::SessionRejected | Error::SessionMismatch);
     if outcome.error.as_ref().is_some_and(rejected)

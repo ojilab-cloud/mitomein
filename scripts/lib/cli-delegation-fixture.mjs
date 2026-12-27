@@ -17,6 +17,6 @@ export async function seedCliDelegation(db, now, { workflows = false } = {}) {
       VALUES (?, 'human', ?, 'Synthetic offline CLI fixture', ?, ?, ?, ?, 300, ?, NULL)`)
       .bind(id, name, JSON.stringify({ kind: 'cli' }), setId, rule, now + 1000, now - 1).run();
   };
-  await insert(cliPermitPolicyId, 's'.repeat(43), 'cli-permit', ['metadata:read', 'contents:write'], 'Permit');
+  await insert(cliPermitPolicyId, 's'.repeat(43), 'cli-permit', ['metadata:read', 'contents:read', 'contents:write'], 'Permit');
   if (workflows) await insert(cliWorkflowPolicyId, 't'.repeat(43), 'cli-workflows', ['workflows:write'], 'ApprovalRequest');
 }

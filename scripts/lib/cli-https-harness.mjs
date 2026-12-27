@@ -261,7 +261,7 @@ export async function createCliHttpsHarness() {
       assert.deepEqual(outbound, []);
       assert.deepEqual(relayErrors, []);
     }
-    return { directory, origin, db, requests, token, outputs, now, count, scope, command, assertSafe, close,
+    return { directory, origin, db, requests, token, outputs, now, count, scope, command, executable, assertSafe, close,
       browser, get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
   } catch (error) {
     await close();

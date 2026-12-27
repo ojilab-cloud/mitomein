@@ -156,6 +156,12 @@ Console の認可コードフローと Cookie によるセッション照会、�
 
 検査クライアントの dispatchFetch にも manual モードを明示しています。開発途中にこれがなく、302 を追跡した Node が `op.test` の DNS 解決を試みて ENOTFOUND になったためです。修正後の成功した実行は、OP の認可操作も Node 内の擬似サービスへ直接渡し、外部への追跡を行いません。指定の Node.js 24.24.0、実 OP、GitHub App、リモート D1/Workers、ブラウザ操作、H1/H3/H6 の管理手段、Credential の発行・失効と全体の `pnpm run check` は、この検査では未確認です。
 
+### Console からの CLI セッション個別失効
+
+`pnpm run test:console:cli-sessions` は実 Chrome、実 Rust CLI、Broker/workerd とローカル D1 を接続します。OP、GitHub、TLS だけを合成し、workerd の静的アセット配信でビルド済み Console と `_redirects`・`_headers` を読み込みます。外向き通信と本番の秘密は使いません。操作と再実行の条件は [Console の検証手順](../../apps/console/README.md#ローカルでの検証)に記載しています。
+
+2026-12-28 に、基点 `ff11785` に追加した検査を Linux x64、Node.js 24.24.0、Chrome 159.0.8154.58、Rust 1.99.0-nightly と固定版 Miniflare/workerd で実行しました。同名で期限の異なる2セッションから発行した後、Drawer のキャンセルでは変更せず、完全な ID で指定した1件だけを失効しました。その CLI は発行を拒否されて子プロセスを起動せず、他方の CLI は発行を継続できました。直リンクと再読込の 200 応答と CSP、再読込後の対象除外、Console セッションを actor とする監査記録、配信済みトークンの失効を成功扱いしない表示、秘密の非保存も確認しました。実 Google、実 GitHub、リモート D1/Workers、実端末紛失後の操作は未確認です。
+
 ### CLI と workerd の統合検査記録
 
 2026-12-13 に、基点 `b2067af24954adfba9ca6a30d15272c864375cdbfb9b6b87ee7fc52033f45f95` へ追加した `pnpm run test:cli:workerd` を Linux x64、Node.js 26.12.1、pnpm 11.25.0 で実行しました。Miniflare 5.20261019.2-beta、workerd 1.20261019.1、compatibilityDate 2026-10-01、webcrypto_modern_algorithms で成功しました。Rust の driver は Cargo.lock を固定してオフラインでビルドします。同じ環境で `pnpm run check` も成功し、35 ファイル・3061 テスト、Rust のフォーマット・Clippy・テスト、CLI/workerd 検査、ビルドとデプロイの dry run を通過しました。Rust は 1.99.0-nightly（12c36e253）です。

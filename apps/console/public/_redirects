@@ -1,4 +1,5 @@
 /tokens / 200
+/cli-sessions / 200
 /requests / 200
 /requests/history / 200
 /integrations / 200

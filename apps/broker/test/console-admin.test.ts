@@ -26,6 +26,27 @@ beforeEach(async () => {
 });
 afterEach(() => db.close());
 describe('delegation HTTP wire', () => {
+  it('revokes only the chosen session, records the Console actor and leaves token status unconfirmed', async () => {
+    db.exec(`INSERT INTO workload_sessions VALUES ('other','cli','public2','thumb2','ml-dsa-65',1500,NULL);`);
+    expect((await handlers.sessions(request())).status).toBe(200);
+    const response = await handlers.sessions(request({ sessionId: 'workload' }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ sessionId: 'workload', sessionRevoked: true, tokenRevocation: 'unconfirmed' });
+    expect(await (await handlers.sessions(request())).json()).toEqual({ sessions: [{ id: 'other', label: '', expiresAt: 1500 }] });
+    expect(db.prepare('SELECT human_id, human_session_id, target_kind, target_id FROM revocations').all()).toEqual([
+      { human_id: 'alice', human_session_id: 'console', target_kind: 'workload_session', target_id: 'workload' },
+    ]);
+    expect((await handlers.sessions(request({ sessionId: 'workload' }))).status).toBe(409);
+  });
+  it('preserves session mutation guards and rolls back when audit cannot be recorded', async () => {
+    expect((await handlers.sessions(request({ sessionId: 'workload' }, { Origin: 'https://evil.test' }))).status).toBe(403);
+    expect((await handlers.sessions(request(undefined, { Cookie: '' }))).status).toBe(401);
+    expect((await handlers.sessions(request({ sessionId: 'missing' }))).status).toBe(409);
+    expect((await handlers.sessions(request({ sessionId: 'workload', extra: true }))).status).toBe(400);
+    db.exec("CREATE TRIGGER unavailable BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT,'offline'); END;");
+    expect((await handlers.sessions(request({ sessionId: 'workload' }))).status).toBe(503);
+    expect(db.prepare("SELECT revoked_at FROM workload_sessions WHERE id='workload'").get()).toEqual({ revoked_at: null });
+  });
   it('returns exact empty catalog without discovering provider permissions', async () => {
     const response = await handlers.delegation(request());
     expect(response.status).toBe(200);

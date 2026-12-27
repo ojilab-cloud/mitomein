@@ -1,4 +1,4 @@
-import { repositoryRead } from '../github/repository-policy.js';
+import { repositoryOperation } from '../github/repository-policy.js';
 import { classifyPermission, isSupportedPermissionLevel, permissionResourceKind } from '../github/scope.js';
 import type { AuthorityActionKind } from '../store/authority.js';
 import type { Capability } from './policy.js';
@@ -15,7 +15,7 @@ function githubCapability(c: Capability): boolean {
   const operation = /^github:([a-z_]+):(read|write)$/.exec(c.operation);
   return !!resource && !!operation && Number.isSafeInteger(Number(resource[2]))
     && isSupportedPermissionLevel(operation[1]!, operation[2])
-    && (resource[1] === 'repositories' ? repositoryRead(c.operation) : permissionResourceKind(operation[1]!) === resource[1]);
+    && (resource[1] === 'repositories' ? repositoryOperation(c.operation) : permissionResourceKind(operation[1]!) === resource[1]);
 }
 // Unknown providers fail closed. Add a provider here only with its admission contract.
 const providers: Readonly<Record<string, (capability: Capability) => boolean>> = { github: githubCapability };

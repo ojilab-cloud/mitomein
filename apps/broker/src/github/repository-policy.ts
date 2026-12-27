@@ -1,19 +1,21 @@
 import type { Capability, EvaluationInput } from '../domain/policy.js';
-import type { ResolvedScope } from './scope.js';
+import { isSupportedPermissionLevel, permissionResourceKind, type ResolvedScope } from './scope.js';
 
-export function repositoryRead(operation: string): boolean {
-  return operation === 'github:metadata:read' || operation === 'github:contents:read';
+export function repositoryOperation(operation: string): boolean {
+  const match = /^github:([a-z_]+):(read|write)$/.exec(operation);
+  return !!match && permissionResourceKind(match[1]!) === 'repository'
+    && isSupportedPermissionLevel(match[1]!, match[2]);
 }
 
 type PolicyEvidence = Pick<EvaluationInput, 'authority' | 'policies'>;
 
-/** Resolve organization read rules only against the exact repository set verified by GitHub.
+/** Resolve organization repository rules only against the exact repository set verified by GitHub.
  * Keep overlapping rules so an explicit denial or approval requirement still takes precedence.
  */
 export function resolveRepositoryRules({ authority, policies }: PolicyEvidence, scope: ResolvedScope): PolicyEvidence {
   const group = `github:repositories:${scope.organizationId}`;
   const expand = <T extends Capability>(rule: T): T[] =>
-    rule.resource === group && repositoryRead(rule.operation)
+    rule.resource === group && repositoryOperation(rule.operation)
       ? scope.repositoryIds.map(id => ({ ...rule, resource: `github:repository:${id}` }))
       : [rule];
   return {

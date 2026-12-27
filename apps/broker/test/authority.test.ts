@@ -54,11 +54,13 @@ describe('authority provider admission and shared Policy grammar', () => {
   it.each(['workflows', 'administration', 'secrets', 'repository_hooks', 'members', 'organization_administration',
     'organization_secrets', 'organization_hooks', 'organization_self_hosted_runners'])('never admits mandatory Permit for %s', permission => {
     const organization = ['members', 'organization_administration', 'organization_secrets', 'organization_hooks', 'organization_self_hosted_runners'].includes(permission);
-    const rule = { resource: `github:${organization ? 'organization' : 'repository'}:1`, operation: `github:${permission}:write` };
-    for (const effect of ['Permit', 'RequireApproval', 'Deny']) {
-      const command = parseAuthorityCommand({ ...base, kind: 'policy_version_create', expiresAt: 1000,
-        policy: { ...policy, rules: [{ ...rule, effect }] } });
-      expect(command !== null).toBe(effect !== 'Permit');
+    for (const kind of organization ? ['organization'] : ['repository', 'repositories']) {
+      const rule = { resource: `github:${kind}:1`, operation: `github:${permission}:write` };
+      for (const effect of ['Permit', 'RequireApproval', 'Deny']) {
+        const command = parseAuthorityCommand({ ...base, kind: 'policy_version_create', expiresAt: 1000,
+          policy: { ...policy, rules: [{ ...rule, effect }] } });
+        expect(command !== null).toBe(effect !== 'Permit');
+      }
     }
   });
   it('normalizes replacement absence but does not accept fields on other kinds', () => {

@@ -16,6 +16,9 @@ interface VmScope {
   readonly presenterKeyRef: string;
 }
 export interface CurrentEnvironment extends LoginScope, VmScope {
+  /** Trusted authority resolved this currently active registration for this VM,
+   * Workload and presenter key under the registered Human and host. */
+  readonly guestRegistrationId: string;
   readonly login: 'active' | 'locked' | 'logged-out';
   readonly running: boolean;
   readonly revoked: boolean;
@@ -84,8 +87,9 @@ function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest,
   if (!selected || selected.policy.condition.kind !== 'hyperv') return unavailable();
   const target = selected.policy.condition.target;
   if (target.host !== c.host || (target.kind !== 'all-vms' && (target.kind !== 'vm'
-    || target.vm !== c.vm || target.presenterKeyRef !== c.presenterKeyRef))) return unavailable();
-  if (![c.human, c.host, c.loginGeneration, c.vm, c.runGeneration, c.workload, c.presenterKeyRef].every(nonempty)
+    || target.vm !== c.vm || target.presenterKeyRef !== c.presenterKeyRef
+    || !nonempty(target.guestRegistrationId) || target.guestRegistrationId !== c.guestRegistrationId))) return unavailable();
+  if (![c.human, c.host, c.loginGeneration, c.vm, c.runGeneration, c.workload, c.presenterKeyRef, c.guestRegistrationId].every(nonempty)
     || !c.hostRegistered || c.revoked || !c.running || (c.login !== 'active' && c.login !== 'locked')
     || !time(c.vmPermissionUntil) || !time(c.loginUntil) || c.vmPermissionUntil <= now || c.loginUntil <= now
     || request.parentId !== null || request.context.delegator.kind !== 'human' || request.context.delegator.id !== c.human

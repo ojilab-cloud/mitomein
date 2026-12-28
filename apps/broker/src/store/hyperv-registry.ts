@@ -13,7 +13,8 @@ export interface HypervGuestEnrollment {
   readonly humanId: string;
   readonly host: string;
   readonly vm: string;
-  /** Stable OS account identity, not a display name or a process ID. */
+  /** Human-registered OS account identity bound to this guest key, not a
+   * host-observed signer UID or process ID. */
   readonly osUser: string;
   readonly workload: string;
   readonly publicJwk: Readonly<{ kty: 'AKP'; alg: 'ML-DSA-65'; pub: string }>;
@@ -25,8 +26,9 @@ export interface HypervRemoval {
 }
 /** Trusted authority, not an input parser. Host success requires the registered
  * Human's explicit approval and physical TPM protection of this exact key.
- * Guest success requires that Human's approval and authenticated VM/OS user/
- * Workload/key binding to the exact parent registration ID.
+ * Guest success requires that Human's registered OS user/Workload/key mapping
+ * and authenticated VM/key association with the exact parent registration ID.
+ * It does not claim host-side observation of the signer's guest UID/process.
  * Removal requires the same Human's authenticated decision for this ID.
  * No production authority is supplied by this module. */
 export interface HypervRegistrationVerifier {

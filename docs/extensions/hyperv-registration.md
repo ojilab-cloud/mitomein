@@ -16,15 +16,17 @@
 
 保存処理は、未検証の候補を登録情報として受け入れません。候補と検証結果を複製し、検証成功した結果だけから保存値を作ります。失敗、例外、不正な形、未登録・別人の所有関係、重複は保存せず、登録 ID を返しません。ホスト鍵は Web Crypto で P-256 公開点として取り込めることも確認します。ゲスト鍵は ML-DSA-65 の公開 JWK に限定し、標準パッケージで形式を確認して Thumbprint を計算した後、Web Crypto で検証用公開鍵として取り込めることも確認します。公開メンバーだけを保存し、秘密鍵や任意の追加メンバーは保存しません。
 
-本人承認や TPM 確認の実装を、この保存処理で代替しません。[Console 用の未登録 handler factory](../../apps/broker/src/http/console-hyperv-hosts.ts)は、既存の本人セッションと CSRF 検査、登録専用の署名、全桁指紋と物理ホストの確認同意を検証し、同じ registry の登録・解除経路へ渡します。公開 router、製品 entrypoint、Console 画面、Windows との通信には接続していません。内部試験用の検証者を製品で注入し、未確認の入力を検証成功に変換することは、この契約に反します。
+本人承認や TPM 確認の実装を、この保存処理で代替しません。[Console 用 handler](../../apps/broker/src/http/console-hyperv-hosts.ts)は、既存の本人セッションと CSRF 検査、登録専用の署名、全桁指紋と物理ホストの確認同意を検証し、同じ registry の登録・解除経路へ渡します。[公開 router](../../apps/broker/src/app.ts)は既存と同じ Cookie 認証で4経路を接続します。CLI 署名による代替認証は受け付けません。Windows との実通信と本番反映は別途確認します。内部試験用の検証者を製品で注入し、未確認の入力を検証成功に変換することは、この契約に反します。
 
-## Console 本人による登録と解除（公開入口には未接続）
+## Console 本人による登録と解除
 
-本人の既存 Console セッションで challenge を取得し、専用サービスの署名付き packet と全桁指紋、物理ホスト上で保護報告を確認した明示同意を提示します。登録時点にも同じ有効セッション、CSRF、challenge の対応と期限を確認します。未確認の boolean だけで鍵を登録せず、署名の成功を TPM の独立証明として扱いません。
+[Console のホスト登録・解除画面](../../apps/console/README.md#hyper-v-ホストの登録と解除)は、本人の既存 Console セッションで challenge を取得し、専用サービスの署名付き packet と全桁指紋、物理ホスト上で保護報告を確認した明示同意を提示する操作を提供します。challenge と packet は本人が手動で転送し、Agent に預ける必要はありません。画面は署名対象の raw 公開点から SHA-256 を計算して64桁を表示し、別経路の指紋を空欄に入力して全桁照合し、既定 off の確認欄を選ぶまで送信しません。候補変更後は照合と同意を破棄し、変更前の非同期計算結果を反映しません。packet を保存領域、ログ、URL に出力しません。
 
-HTTP パスは接続時の候補であり、現時点では公開されません。全応答は no-store、no-referrer です。Cookie は既存の本人専用 Console セッションを使い、POST には同一 origin の Origin と application/json を要求します。クエリーは拒否します。
+登録時点にも同じ有効セッション、CSRF、challenge の対応と期限を確認します。未確認の boolean だけで鍵を登録せず、署名の成功を TPM の独立証明として扱いません。
 
-| method とパス候補 | 入力と出力 |
+以下の HTTP パスは Broker の router に接続されています。handler の応答は no-store、no-referrer です。Cookie は既存の本人専用 Console セッションを使い、POST には同一 origin の Origin と application/json を要求します。クエリーは拒否し、未定義パスとメソッド違いは認証前に404・405を返します。POST 本文は宣言された Content-Length だけでなく、読み取る実バイト数を10 KiBまでに制限し、超過や不正な JSON は400で拒否します。
+
+| method とパス | 入力と出力 |
 | --- | --- |
 | POST /v1/console/hyperv/hosts/challenges | 空オブジェクト。challenge、brokerOrigin、issuedAt、expiresAt を返す |
 | POST /v1/console/hyperv/hosts | payload、signature、fingerprint、confirmedPhysicalTpm。成功時201と登録 id |
@@ -92,6 +94,6 @@ payload と signature はパディングなしの正規 Base64url です。finge
 
 ## 配備互換性と検証範囲
 
-0013 は新規テーブル・索引・トリガーの追加だけです。0001〜0012、既存の view とデータ、製品の保存形式、DB binding、デプロイ設定、公開入口は変更しません。旧 Worker は追加前と同じテーブルを使えます。新しい内部登録機能を利用する環境では先に 0013 の適用が必要ですが、migration の適用だけで機能は有効になりません。本番への適用と製品への接続は別途承認が必要です。
+0013 は新規テーブル・索引・トリガーの追加だけです。0001〜0012、既存の view とデータ、製品の保存形式、DB binding、デプロイ設定、公開入口は変更しません。旧 Worker は追加前と同じテーブルを使えます。新しい内部登録機能を利用する環境では先に 0013 の適用が必要です。Console 登録・解除の入口には0014も必要です。router の接続と、本番への migration 適用・配布は区別し、本番反映には別途承認が必要です。
 
-[ローカル D1 の検査](../../apps/broker/test/hyperv-registry.test.ts)は既存 schema と合成データの保持、未承認・別人の拒否、同時登録の一意性、親解除と子保存の競合、解除後の解決停止、再登録後の旧 ID 非復活と子の再登録、権限の非作成を対象にします。[既存の発行判定検査](../../apps/broker/test/authentication-freshness.test.ts)では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認します。[登録確認のローカル D1 検査](../../apps/broker/test/hyperv-enrollment.test.ts)は、未ログインと CSRF、別セッション、未同意・指紋不一致・署名改変・別用途・別 origin・保護報告不足、並行登録、重複、REPLACE、監査失敗ロールバック、解除後の旧 packet 拒否と新 ID の再登録、期限切れ・セッション撤回、秘密非保存を確認します。実 Windows、TPM の真正性、本人による物理確認や OS 利用者と鍵の対応登録、実ホストの証言、リモート D1、本番の発行確定との競合は未検証です。
+[ローカル D1 の検査](../../apps/broker/test/hyperv-registry.test.ts)は既存 schema と合成データの保持、未承認・別人の拒否、同時登録の一意性、親解除と子保存の競合、解除後の解決停止、再登録後の旧 ID 非復活と子の再登録、権限の非作成を対象にします。[既存の発行判定検査](../../apps/broker/test/authentication-freshness.test.ts)では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認します。[登録確認のローカル D1 検査](../../apps/broker/test/hyperv-enrollment.test.ts)は、実 router を通じて Cookie 認証、CSRF、no-store・no-referrer、本文サイズとクエリーの拒否、別セッション、未同意・指紋不一致・署名改変・別用途・別 origin・保護報告不足、並行登録、重複、REPLACE、監査失敗ロールバック、解除後の旧 packet 拒否と新 ID の再登録、期限切れ・セッション撤回、秘密非保存を確認します。実 Windows、TPM の真正性、本人による物理確認や OS 利用者と鍵の対応登録、実ホストの証言、リモート D1、本番の発行確定との競合は未検証です。

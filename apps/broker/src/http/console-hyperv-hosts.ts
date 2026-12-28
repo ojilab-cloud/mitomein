@@ -15,7 +15,27 @@ const reply = (response: Response): Response => {
   response.headers.set('Referrer-Policy', 'no-referrer');
   return response;
 };
-/** Unregistered factory: no public router, production binding or CLI fallback. */
+// Bound the transferred packet before parsing, including requests without Content-Length.
+async function readCandidate(request: Request): Promise<unknown> {
+  const maximum = 10240;
+  const length = request.headers.get('Content-Length');
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > maximum)) return undefined;
+  const reader = request.body?.getReader();
+  if (!reader) return undefined;
+  try {
+    const bytes = new Uint8Array(maximum);
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > maximum) { void reader.cancel().catch(() => {}); return undefined; }
+      bytes.set(value, size); size += value.length;
+    }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, size)));
+  } catch { return undefined; }
+  finally { reader.releaseLock(); }
+}
+/** Console Cookie authentication only; no CLI or signed-request fallback. */
 export function createConsoleHypervHostHandlers(deps: {
   database: StoreDatabase; config?: ConsoleLoginConfig; now(): number;
 }) {
@@ -39,7 +59,7 @@ export function createConsoleHypervHostHandlers(deps: {
       try {
         const ctx = await context(request, 'POST');
         if (ctx instanceof Response) return reply(ctx);
-        const value: unknown = await request.json().catch(() => null);
+        const value = await readCandidate(request);
         if (!isObject(value) || !exactKeys(value, [])) return reply(problem(400));
         const challenge = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
         const expiresAt = Math.min(ctx.now + 300, ctx.session.expiresAt);
@@ -52,7 +72,8 @@ export function createConsoleHypervHostHandlers(deps: {
       try {
         const ctx = await context(request, 'POST');
         if (ctx instanceof Response) return reply(ctx);
-        const candidate: unknown = await request.json().catch(() => null);
+        const candidate = await readCandidate(request);
+        if (candidate === undefined) return reply(problem(400));
         const id = await ctx.registry.registerHost(candidate, ctx.now);
         return reply(id ? Response.json({ id }, { status: 201 }) : problem(409));
       } catch { return reply(problem(503)); }
@@ -61,7 +82,8 @@ export function createConsoleHypervHostHandlers(deps: {
       try {
         const ctx = await context(request, 'POST');
         if (ctx instanceof Response) return reply(ctx);
-        const candidate: unknown = await request.json().catch(() => null);
+        const candidate = await readCandidate(request);
+        if (candidate === undefined) return reply(problem(400));
         const removed = await ctx.registry.remove(candidate, ctx.now);
         return reply(removed && isObject(candidate) ? Response.json({ id: candidate.id, revoked: true }) : problem(409));
       } catch { return reply(problem(503)); }

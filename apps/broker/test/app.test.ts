@@ -27,7 +27,8 @@ const configured: ProductionEnvironment = {
 const signed = [['GET', '/v1/delegation'], ['POST', '/v1/delegation'], ['GET', '/v1/permissions'], ['GET', '/v1/session'], ['POST', '/v1/session/logout'], ['POST', '/v1/requests'], ['GET', `/v1/requests/${id}`],
   ['POST', `/v1/requests/${id}/cancel`], ['GET', `/v1/grants/${id}`],
   ['POST', `/v1/grants/${id}/credentials`], ['POST', `/v1/issuances/${id}/revocation`]] as const;
-const consoleRoutes = [['GET', '/v1/console/overview'], ['GET', '/v1/console/tokens'], ['HEAD', '/v1/console/delegation'], ['GET', '/v1/console/delegation'], ['POST', '/v1/console/delegation'], ['GET', '/v1/console/permissions'],
+const consoleRoutes = [['GET', '/v1/console/hyperv/hosts'], ['POST', '/v1/console/hyperv/hosts/challenges'],
+  ['POST', '/v1/console/hyperv/hosts'], ['POST', '/v1/console/hyperv/hosts/removals'], ['GET', '/v1/console/overview'], ['GET', '/v1/console/tokens'], ['HEAD', '/v1/console/delegation'], ['GET', '/v1/console/delegation'], ['POST', '/v1/console/delegation'], ['GET', '/v1/console/permissions'],
   ['GET', '/v1/console/login'], ['GET', '/v1/console/callback'],
   ['GET', '/v1/console/session'], ['POST', '/v1/console/logout'],
   ['GET', '/v1/console/requests?state=pending'], ['GET', `/v1/console/requests/${id}`],
@@ -49,7 +50,7 @@ describe('Composed production boundary', () => {
         const response = await broker.fetch(request('DELETE', path!));
         expect(response.status).toBe(405);
         expect(response.headers.get('allow')).toBe(path === '/v1/console/delegation' ? 'HEAD, GET, POST'
-          : path?.endsWith('/delegation') ? 'GET, POST' : method);
+          : path?.endsWith('/delegation') || path === '/v1/console/hyperv/hosts' ? 'GET, POST' : method);
       }
     }
   });

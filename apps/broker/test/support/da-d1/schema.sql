@@ -1,0 +1,16 @@
+CREATE TABLE da_config (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), body TEXT NOT NULL);
+CREATE TABLE da_policies (id TEXT PRIMARY KEY, binding TEXT NOT NULL, body TEXT NOT NULL);
+CREATE INDEX da_policies_binding ON da_policies(binding);
+CREATE TABLE da_approvals (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE da_withdrawals (kind TEXT NOT NULL CHECK (kind IN ('policy', 'approval')), id TEXT NOT NULL, PRIMARY KEY(kind, id));
+CREATE TABLE da_delegations (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES da_delegations(id), body TEXT NOT NULL);
+CREATE TRIGGER da_config_no_update BEFORE UPDATE ON da_config BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_config_no_delete BEFORE DELETE ON da_config BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_policies_no_update BEFORE UPDATE ON da_policies BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_policies_no_delete BEFORE DELETE ON da_policies BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_approvals_no_update BEFORE UPDATE ON da_approvals BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_approvals_no_delete BEFORE DELETE ON da_approvals BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_withdrawals_no_update BEFORE UPDATE ON da_withdrawals BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_withdrawals_no_delete BEFORE DELETE ON da_withdrawals BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_delegations_no_update BEFORE UPDATE ON da_delegations BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+CREATE TRIGGER da_delegations_no_delete BEFORE DELETE ON da_delegations BEGIN SELECT RAISE(ABORT, 'immutable'); END;

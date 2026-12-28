@@ -30,9 +30,9 @@ CREATE TRIGGER hyperv_direct_permit_delete BEFORE DELETE ON hyperv_direct_permit
   SELECT RAISE(ABORT, 'direct permit cannot be deleted');
 END;
 -- Unlink rows are immutable and undeletable (0010), so their count strictly grows
--- at each unlink; linked_at alone cannot distinguish a relink in the same second.
+-- at each unlink. Reconfirming the same identity only updates its timestamp.
 CREATE VIEW hyperv_direct_live AS
-SELECT p.*, b.id AS binding_id, a.linked_github_user_id AS github_user_id, a.linked_at,
+SELECT p.*, b.id AS binding_id, a.linked_github_user_id AS github_user_id,
   (SELECT count(*) FROM github_identity_unlinks u WHERE u.human_id = p.human_id) AS unlink_count
 FROM hyperv_direct_permits p
 JOIN hyperv_guests g ON g.id = p.guest_id AND g.host_id = p.host_id AND g.revoked_at IS NULL
@@ -48,7 +48,6 @@ CREATE TABLE hyperv_direct_challenges (
   permit_id TEXT NOT NULL REFERENCES hyperv_direct_permits(id),
   binding_id TEXT NOT NULL REFERENCES github_installation_bindings(id),
   github_user_id INTEGER NOT NULL,
-  linked_at INTEGER NOT NULL,
   unlink_count INTEGER NOT NULL,
   issued_at INTEGER NOT NULL CHECK (issued_at >= 0),
   expires_at INTEGER NOT NULL CHECK (expires_at > issued_at AND expires_at <= issued_at + 60)
@@ -68,7 +67,6 @@ CREATE TABLE hyperv_direct_issuances (
   challenge TEXT NOT NULL UNIQUE,
   binding_id TEXT NOT NULL REFERENCES github_installation_bindings(id),
   github_user_id INTEGER NOT NULL,
-  linked_at INTEGER NOT NULL,
   unlink_count INTEGER NOT NULL,
   valid_until INTEGER NOT NULL,
   claimed_at INTEGER NOT NULL CHECK (claimed_at < valid_until),
@@ -94,7 +92,7 @@ CREATE TRIGGER hyperv_direct_claim_update BEFORE UPDATE ON hyperv_direct_issuanc
     NEW.id IS NOT OLD.id OR NEW.permit_id IS NOT OLD.permit_id OR NEW.request_id IS NOT OLD.request_id
     OR NEW.request_digest IS NOT OLD.request_digest OR NEW.challenge IS NOT OLD.challenge
     OR NEW.binding_id IS NOT OLD.binding_id OR NEW.github_user_id IS NOT OLD.github_user_id
-    OR NEW.linked_at IS NOT OLD.linked_at OR NEW.unlink_count IS NOT OLD.unlink_count OR NEW.valid_until IS NOT OLD.valid_until OR NEW.claimed_at IS NOT OLD.claimed_at
+    OR NEW.unlink_count IS NOT OLD.unlink_count OR NEW.valid_until IS NOT OLD.valid_until OR NEW.claimed_at IS NOT OLD.claimed_at
     OR (NEW.state IS NOT OLD.state AND NOT ((OLD.state = 'claimed' AND NEW.state IN ('issued', 'unknown', 'failed'))
       OR (OLD.state = 'issued' AND NEW.state = 'delivered')));
 END;

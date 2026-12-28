@@ -153,7 +153,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     await expect(db.prepare(`UPDATE hyperv_direct_challenges SET issued_at = issued_at + 1,
       expires_at = expires_at + 1 WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow();
     await expect(db.prepare(`INSERT OR REPLACE INTO hyperv_direct_challenges
-      SELECT challenge, permit_id, binding_id, github_user_id, linked_at, unlink_count, issued_at + 1, expires_at + 1
+      SELECT challenge, permit_id, binding_id, github_user_id, unlink_count, issued_at + 1, expires_at + 1
       FROM hyperv_direct_challenges WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow();
     // Issuing again removes expired rows without touching live ones.
     const live = (await challengeFor())!.challenge, stale = (await challengeFor({}, now - 60))!.challenge;
@@ -245,10 +245,12 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect(await account()).toEqual(before);
     };
     // Confirming the link again without an unlink still changes its time.
-    const reconfirm = async () => { await db.prepare("UPDATE github_accounts SET linked_at = ? WHERE human_id = 'owner'").bind(++linkedAt).run(); };
+    const uninterrupted = await signed();
+    await db.prepare("UPDATE github_accounts SET linked_at = ? WHERE human_id = 'owner'").bind(++linkedAt).run();
+    expect((await send(uninterrupted)).status).toBe('delivered');
     // A challenge issued before unlink cannot use the relinked same target, both
     // before the lookup and between the lookup and the claim.
-    for (const change of [rebind, () => relink(), relinkSameSecond, reconfirm]) {
+    for (const change of [rebind, () => relink(), relinkSameSecond]) {
       const before = minted, early = await signed();
       await change();
       expect((await send(early)).status).toBe('rejected');
@@ -261,7 +263,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     }
     // Nor can a claimed issuance be delivered on the replacement: its IAT is
     // revoked early, while the unchanged permit still serves a new challenge.
-    for (const change of [rebind, () => relink(), relinkSameSecond, reconfirm]) {
+    for (const change of [rebind, () => relink(), relinkSameSecond]) {
       const before = revoked, claimed = await signed(), challenge = claimed.headers.get('x-test-challenge')!;
       onMint = change;
       expect(await send(claimed)).toEqual({ status: 'withheld' });

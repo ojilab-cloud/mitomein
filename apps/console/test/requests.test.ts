@@ -1,11 +1,22 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { createConsoleApi } from "../src/requests/api.js";
-import { parseCliLogin, parseList, parseRequest } from "../src/requests/model.js";
+import { parseCliLogin, parseList, parseRequest, parseLocator } from "../src/requests/model.js";
 import { fixture } from "./fixtures.js";
 
 const cliLogin = { label: "ssh-host", initiatorIp: "192.0.2.1", initiatorCountry: "JP", createdAt: 100, expiresAt: 700, sessionLifetimeSeconds: 3600 };
 
+it("parses only canonical per-login integer-hour preferences", () => {
+  const id = "A".repeat(43);
+  for (let hours = 1; hours <= 24; hours++) {
+    expect(parseLocator(`#cli-login=${id}&session-ttl=${hours}h`)).toEqual({ kind: "cli-login", id, requestedHours: hours });
+  }
+  expect(parseLocator(`#cli-login=${id}`)).toEqual({ kind: "cli-login", id });
+  expect(parseLocator(`#request=${id}&session-ttl=24h`)).toBeNull();
+  for (const value of ["0h", "25h", "1.5h", "01h", "+1h", "24", "24H", "24h\n", "24h&session-ttl=1h", "24h&extra=1", "%32%34h"]) {
+    expect(parseLocator(`#cli-login=${id}&session-ttl=${value}`)).toBeNull();
+  }
+});
 it("parses CLI details strictly without adding fragment content", () => {
   expect(parseCliLogin(cliLogin)).toEqual(cliLogin);
   expect(parseCliLogin({ ...cliLogin, maxSessionHours: 24 })).toEqual({ ...cliLogin, maxSessionHours: 24 });

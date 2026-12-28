@@ -3,7 +3,7 @@ use crate::{
     broker::{
         BrokerClient, Error, LoginClient, LoginSession, LogoutView, Submission, transport::*,
     },
-    command::SessionName,
+    command::{SessionName, SessionTtl},
     config::{ProviderRevocation, RunConfig},
     exec::{Credential, ProcessResult, Revocation},
     flow::{self, FlowConfig, ProviderRevoker},
@@ -103,7 +103,7 @@ pub fn establish<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     config: &RunConfig,
     out: &mut impl Write,
 ) -> Result<(SessionKey, LoginSession), LoginFailure> {
-    establish_with(transport, clock, entropy, sleep, config, out, || {
+    establish_with(transport, clock, entropy, sleep, config, None, out, || {
         SessionKey::generate()
             .map(|key| (key, ()))
             .map_err(|_| LoginFailure::KeyGeneration)
@@ -118,6 +118,7 @@ fn establish_with<T: Transport, C: Clock, E: Entropy, S: Sleep, K>(
     entropy: &mut E,
     sleep: &mut S,
     config: &RunConfig,
+    session_ttl: Option<SessionTtl>,
     out: &mut impl Write,
     mut fresh: impl FnMut() -> Result<(SessionKey, K), LoginFailure>,
 ) -> Result<(SessionKey, LoginSession, K), LoginFailure> {
@@ -135,10 +136,15 @@ fn establish_with<T: Transport, C: Clock, E: Entropy, S: Sleep, K>(
             Err(Error::Conflict) if attempt == 0 => continue,
             other => other.map_err(LoginFailure::Broker)?,
         };
+        // begin_login has already checked the Broker URL against its exact expected value.
+        let verification_url = match session_ttl {
+            Some(ttl) => format!("{}&session-ttl={}h", started.verification_url, ttl.hours()),
+            None => started.verification_url,
+        };
         writeln!(
             out,
             "Open: {}\nCode: {}\nExpires: {}",
-            started.verification_url, started.confirmation_code, started.expires_at
+            verification_url, started.confirmation_code, started.expires_at
         )
         .and_then(|_| out.flush())
         .map_err(|_| LoginFailure::Output)?;
@@ -368,6 +374,7 @@ fn logout_key<T: Transport, C: Clock, E: Entropy>(
 pub fn login<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     store: &RuntimeStore,
     name: &SessionName,
+    session_ttl: Option<SessionTtl>,
     transport: &mut T,
     clock: &C,
     entropy: &mut E,
@@ -387,18 +394,26 @@ pub fn login<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     let Ok(binding) = binding(config) else {
         return ExitCode::from(2);
     };
-    let (key, established, seed) =
-        match establish_with(transport, clock, entropy, sleep, config, out, || {
+    let (key, established, seed) = match establish_with(
+        transport,
+        clock,
+        entropy,
+        sleep,
+        config,
+        session_ttl,
+        out,
+        || {
             let mut seed = Zeroizing::new([0; 32]);
             getrandom::fill(seed.as_mut()).map_err(|_| LoginFailure::KeyGeneration)?;
             Ok((SessionKey::from_seed(*seed), seed))
-        }) {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = writeln!(out, "{}", error.message());
-                return ExitCode::from(3);
-            }
-        };
+        },
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(out, "{}", error.message());
+            return ExitCode::from(3);
+        }
+    };
     let (human, workload, expires) = match established {
         LoginSession::Created {
             human_session_id,

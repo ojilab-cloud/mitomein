@@ -222,10 +222,11 @@ export function parseCliLogin(value: unknown): CliLoginDetail {
     ...(typeof maxSessionHours === "number" ? { maxSessionHours } : {}),
   };
 }
-export function parseLocator(fragment: string): { kind: "request" | "cli-login"; id: string } | null {
-  const match = /^#(request|cli-login)=([A-Za-z0-9_-]{43})$/.exec(fragment);
-  if (!match || match[0] !== fragment) return null;
-  return { kind: match[1] as "request" | "cli-login", id: match[2]! };
+export function parseLocator(fragment: string): { kind: "request"; id: string } | { kind: "cli-login"; id: string; requestedHours?: number } | null {
+  const match = /^#(request|cli-login)=([A-Za-z0-9_-]{43})(?:&session-ttl=([1-9]|1[0-9]|2[0-4])h)?$/.exec(fragment);
+  if (!match || match[0] !== fragment || match[1] === "request" && match[3] !== undefined) return null;
+  if (match[1] === "request") return { kind: "request", id: match[2]! };
+  return { kind: "cli-login", id: match[2]!, ...(match[3] === undefined ? {} : { requestedHours: Number(match[3]) }) };
 }
 export const stateLabels: Record<RequestState, string> = {
   pending: "承認待ち", approved: "承認済み", rejected: "拒否済み", cancelled: "取り消し済み", expired: "期限切れ",

@@ -919,6 +919,10 @@ fn login_201_strict_shapes_types_ids_and_safe_expiry() {
         ),
         (
             "verificationUrl",
+            json!(format!("{ORIGIN}/#cli-login={ID}&session-ttl=24h")),
+        ),
+        (
+            "verificationUrl",
             json!(format!("{ORIGIN}/v1/cli-logins/{ID}/start")),
         ),
         ("confirmationCode", json!("ABCI-EF01")),

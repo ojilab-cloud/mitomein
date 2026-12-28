@@ -21,6 +21,22 @@ impl SessionName {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionTtl(u8);
+impl SessionTtl {
+    pub fn parse(value: &str) -> Result<Self, UsageError> {
+        let hours = value.strip_suffix('h').ok_or(UsageError)?;
+        let hours = hours.parse::<u8>().map_err(|_| UsageError)?;
+        if !(1..=24).contains(&hours) || value != format!("{hours}h") {
+            return Err(UsageError);
+        }
+        Ok(Self(hours))
+    }
+    pub fn hours(self) -> u8 {
+        self.0
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
@@ -33,6 +49,7 @@ pub enum Command {
     Login {
         config: PathBuf,
         session: SessionName,
+        session_ttl: Option<SessionTtl>,
     },
     Logout {
         config: PathBuf,
@@ -69,7 +86,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
     if !run && first != "login" && first != "logout" {
         return Err(UsageError);
     }
-    let (mut config, mut request, mut session) = (None, None, None);
+    let (mut config, mut request, mut session, mut session_ttl) = (None, None, None, None);
     loop {
         let Some(option) = args.next() else {
             if run {
@@ -83,7 +100,11 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
             }
             break;
         }
-        if option != "--config" && option != "--session" && !(run && option == "--request") {
+        if option != "--config"
+            && option != "--session"
+            && !(run && option == "--request")
+            && !(first == "login" && option == "--session-ttl")
+        {
             return Err(UsageError);
         }
         let value = args.next().ok_or(UsageError)?;
@@ -91,7 +112,12 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         {
             return Err(UsageError);
         }
-        if option == "--session" {
+        if option == "--session-ttl" {
+            if session_ttl.is_some() {
+                return Err(UsageError);
+            }
+            session_ttl = Some(SessionTtl::parse(value.to_str().ok_or(UsageError)?)?);
+        } else if option == "--session" {
             if session.is_some() {
                 return Err(UsageError);
             }
@@ -112,7 +138,11 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
     if !run {
         let session = session.ok_or(UsageError)?;
         return Ok(if first == "login" {
-            Command::Login { config, session }
+            Command::Login {
+                config,
+                session,
+                session_ttl,
+            }
         } else {
             Command::Logout { config, session }
         });

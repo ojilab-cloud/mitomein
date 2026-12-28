@@ -39,7 +39,7 @@ it('routes physical confirmation and possession through one live Console challen
       expect(response.headers.get('Content-Type')).toBe(response.ok ? 'application/json' : 'application/problem+json');
       return response;
     };
-    const list = () => broker.fetch(new Request(`${origin}/v1/console/hyperv/hosts`, { headers: { Cookie: `__Host-mitomein-session=${token}` } }));
+    const list = (target = origin) => broker.fetch(new Request(`${target}/v1/console/hyperv/hosts`, { headers: { Cookie: `__Host-mitomein-session=${token}` } }));
     expect((await send('/challenges', {}, token, 'https://other.test')).status).toBe(403);
     expect((await send('/challenges', {}, 'A'.repeat(43))).status).toBe(401);
     // Header checks precede parsing, and the actual byte bound also covers chunked bodies.
@@ -63,11 +63,12 @@ it('routes physical confirmation and possession through one live Console challen
     const key = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     const point = new Uint8Array(await crypto.subtle.exportKey('raw', key.publicKey));
     const fingerprint = await hypervDigest(point);
-    async function packet(c: Awaited<ReturnType<typeof challenge>>, overrides: { domain?: string; report?: unknown; origin?: string } = {}) {
+    async function packet(c: Awaited<ReturnType<typeof challenge>>, overrides: { domain?: string; report?: unknown; origin?: string } = {}, signingKey = key) {
+      const publicPoint = new Uint8Array(await crypto.subtle.exportKey('raw', signingKey.publicKey));
       const payload = new TextEncoder().encode(JSON.stringify([overrides.domain ?? HYPERV_REGISTRATION_DOMAIN,
-        overrides.origin ?? origin, c.challenge, c.issuedAt, c.expiresAt, base64urlEncode(point), overrides.report ?? HYPERV_PROTECTION_REPORT]));
+        overrides.origin ?? origin, c.challenge, c.issuedAt, c.expiresAt, base64urlEncode(publicPoint), overrides.report ?? HYPERV_PROTECTION_REPORT]));
       return { payload: base64urlEncode(payload), signature: base64urlEncode(new Uint8Array(await crypto.subtle.sign(
-        { name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, payload))), fingerprint, confirmedPhysicalTpm: true };
+        { name: 'ECDSA', hash: 'SHA-256' }, signingKey.privateKey, payload))), fingerprint: await hypervDigest(publicPoint), confirmedPhysicalTpm: true };
     }
     const c = await challenge(), good = await packet(c);
     expect(c.brokerOrigin).toBe(origin); expect(c.expiresAt).toBe(c.issuedAt + 300);
@@ -82,6 +83,7 @@ it('routes physical confirmation and possession through one live Console challen
     const concurrent = await Promise.all(Array.from({ length: 4 }, () => send('', good)));
     expect(concurrent.map(r => r.status).sort()).toEqual([201, 409, 409, 409]);
     const id = (await concurrent.find(r => r.status === 201)!.json() as { id: string }).id;
+    expect((await list('https://other.test')).status).toBe(403);
     const listed = await list();
     expect(listed.headers.get('Cache-Control')).toBe('no-store'); expect(listed.headers.get('Referrer-Policy')).toBe('no-referrer');
     expect(await listed.json()).toEqual({ hosts: [{ id, fingerprint, createdAt: now, revokedAt: null }] });
@@ -119,6 +121,15 @@ it('routes physical confirmation and possession through one live Console challen
     const replacementId = (await replacement.json() as { id: string }).id;
     expect(replacementId).not.toBe(id);
     expect((await send('/removals', { id: replacementId, confirmed: true })).status).toBe(200);
+    const sharedChallenge = await challenge();
+    const alternateKeys = await Promise.all(Array.from({ length: 3 }, () =>
+      crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])));
+    const alternatePackets = await Promise.all(alternateKeys.map(k => packet(sharedChallenge, {}, k)));
+    const singleUse = await Promise.all(alternatePackets.slice(0, 2).map(p => send('', p)));
+    expect(singleUse.map(r => r.status).sort()).toEqual([201, 409]);
+    expect((await send('', alternatePackets[2])).status).toBe(409);
+    const singleUseId = (await singleUse.find(r => r.status === 201)!.json() as { id: string }).id;
+    expect((await send('/removals', { id: singleUseId, confirmed: true })).status).toBe(200);
     const stale = await packet(await challenge());
     let clockReads = 0;
     const delayed = createBroker({ database: db, consoleLogin: config, now: () => now + (clockReads++ === 0 ? 0 : 300) });
@@ -135,7 +146,7 @@ it('routes physical confirmation and possession through one live Console challen
       },
     } });
     expect((await racing.fetch(request('', revokedSession))).status).toBe(409);
-    expect((await d1.prepare('SELECT count(*) AS n FROM hyperv_hosts').all()).results).toEqual([{ n: 2 }]);
+    expect((await d1.prepare('SELECT count(*) AS n FROM hyperv_hosts').all()).results).toEqual([{ n: 3 }]);
     expect((await send('', revokedSession)).status).toBe(401);
     expect((await list()).status).toBe(401);
     expect((await d1.prepare('SELECT count(*) AS n FROM delegation_policies').all()).results).toEqual([{ n: 0 }]);

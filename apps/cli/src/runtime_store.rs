@@ -64,6 +64,7 @@ impl From<std::io::Error> for Error {
 pub struct RuntimeStore {
     runtime: OwnedFd,
     directory: OwnedFd,
+    directory_name: &'static str,
 }
 
 /// Exclusive ownership of one named record lasts until this guard is dropped.
@@ -90,6 +91,14 @@ impl RuntimeStore {
     /// Explicit path entry point for isolated callers and tests. Does not create
     /// the runtime directory, repair existing permissions, or follow any symlink.
     pub fn open(path: &Path) -> Result<Self, Error> {
+        Self::open_directory(path, DIRECTORY)
+    }
+
+    pub(crate) fn open_guest(path: &Path) -> Result<Self, Error> {
+        Self::open_directory(path, "mitomein-guest")
+    }
+
+    fn open_directory(path: &Path, directory_name: &'static str) -> Result<Self, Error> {
         if !path.is_absolute()
             || path
                 .as_os_str()
@@ -112,18 +121,18 @@ impl RuntimeStore {
         }
         validate(&fs::fstat(&runtime)?, true)?;
         // mkdir is atomic; concurrent creators must validate the winning entry.
-        let created = match fs::mkdirat(&runtime, DIRECTORY, PRIVATE_DIR) {
+        let created = match fs::mkdirat(&runtime, directory_name, PRIVATE_DIR) {
             Ok(()) => true,
             Err(Errno::EXIST) => false,
             Err(error) => return Err(error.into()),
         };
-        let directory = match open_directory(&runtime, DIRECTORY) {
+        let directory = match open_directory(&runtime, directory_name) {
             Ok(fd) => fd,
             Err(error) => {
                 if created {
                     // A umask that removes owner-read can prevent opening even
                     // our own new directory. Fail closed without stranding it.
-                    let _ = fs::unlinkat(&runtime, DIRECTORY, AtFlags::REMOVEDIR);
+                    let _ = fs::unlinkat(&runtime, directory_name, AtFlags::REMOVEDIR);
                 }
                 return Err(error);
             }
@@ -133,7 +142,11 @@ impl RuntimeStore {
             fs::fchmod(&directory, PRIVATE_DIR)?;
         }
         validate(&fs::fstat(&directory)?, true)?;
-        let store = Self { runtime, directory };
+        let store = Self {
+            runtime,
+            directory,
+            directory_name,
+        };
         store.validate_directory()?;
         Ok(store)
     }
@@ -187,7 +200,11 @@ impl RuntimeStore {
         validate(&fs::fstat(&self.runtime)?, true)?;
         let held = fs::fstat(&self.directory)?;
         validate(&held, true)?;
-        let named = fs::statat(&self.runtime, DIRECTORY, AtFlags::SYMLINK_NOFOLLOW)?;
+        let named = fs::statat(
+            &self.runtime,
+            self.directory_name,
+            AtFlags::SYMLINK_NOFOLLOW,
+        )?;
         if !same_file(&held, &named) {
             return Err(Error::UnsafeEntry);
         }
@@ -230,6 +247,15 @@ impl LockedStore<'_> {
 
     /// Publish a complete replacement by rename, never truncate an existing file.
     pub fn replace(&self, bytes: &[u8]) -> Result<(), Error> {
+        self.publish(bytes, false)
+    }
+
+    /// Atomically create a record without replacing any existing directory entry.
+    pub fn create(&self, bytes: &[u8]) -> Result<(), Error> {
+        self.publish(bytes, true)
+    }
+
+    fn publish(&self, bytes: &[u8], create_only: bool) -> Result<(), Error> {
         if bytes.len() > MAX_BYTES {
             return Err(Error::TooLarge);
         }
@@ -252,12 +278,22 @@ impl LockedStore<'_> {
             validate(&fs::fstat(&file)?, false)?;
             self.validate()?;
             self.validate_record()?;
-            fs::renameat(
-                &self.store.directory,
-                &name,
-                &self.store.directory,
-                self.name.as_str(),
-            )?;
+            if create_only {
+                fs::renameat_with(
+                    &self.store.directory,
+                    &name,
+                    &self.store.directory,
+                    self.name.as_str(),
+                    fs::RenameFlags::NOREPLACE,
+                )?;
+            } else {
+                fs::renameat(
+                    &self.store.directory,
+                    &name,
+                    &self.store.directory,
+                    self.name.as_str(),
+                )?;
+            }
             fs::fsync(&self.store.directory)?;
             Ok(())
         })();

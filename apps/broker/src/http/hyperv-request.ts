@@ -40,6 +40,8 @@ interface RegisteredObservation {
   readonly guest: CurrentHypervGuest;
   readonly request: HypervDaRequestBinding;
   readonly attestation: EnvironmentEvidence['attestation'];
+  /** Configured HTTP signature acceptance deadline, including allowed skew. */
+  readonly signatureUntil: number;
 }
 
 /** The challenge authority identifies the target registrations. Their IDs must also
@@ -88,6 +90,6 @@ export async function verifyHypervRequest(db: D1Database, request: Request, host
     const observation = await verifyHypervHostRequestEvidence(receipt, { status: 'verified', value: host },
       { status: 'verified', value: binding });
     if (observation.status !== 'verified' || observation.value.vm !== guest.vm) return unavailable();
-    return { status: 'verified', value: { guest, request: binding, attestation: observation.value } };
+    return { status: 'verified', value: { guest, request: binding, attestation: observation.value, signatureUntil: profile.selected.retainUntil } };
   } catch { return unavailable(); }
 }

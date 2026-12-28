@@ -10,7 +10,7 @@ Windows 実機ではまだ一度も実行していません。サービスの登
 
 1. 開始処理は START_PENDING を報告し、プロセスのトークンを確認します。不合格なら RUNNING を報告せずに停止します。
 2. SCM が RUNNING の報告を受理した後に、初めてワーカーを作ります。[NCryptOpenStorageProvider](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptopenstorageprovider) はサービスの開始処理からの呼び出しを禁じており、デッドロックの恐れがあるためです。
-3. ワーカーは PCP を開き、provider の Impl Type を読んで、成否によらずハンドルを解放します。hardware bit がなければ失敗とし、別の provider には切り替えません。
+3. ワーカーは PCP を開き、provider の Impl Type を読んで、成否によらずハンドルを解放します。hardware bit があり software bit がない場合だけ合格とし、別の provider には切り替えません。
 4. 確認できた場合、ワーカーはハンドルを持たずに停止要求を待ちます。確認できなければサービスを停止します。
 5. 停止要求またはシャットダウンを受けると STOP_PENDING を報告し、ワーカーの終了を待ってから STOPPED を報告します。
 
@@ -40,7 +40,7 @@ PCP の確認が 30 秒以内に終わらない場合と、停止要求から 20
 | E0980002 | TokenUser が専用 virtual account ではない |
 | E0980003 / E0980004 | 許可しないグループ / 特権がある |
 | E0980011 | PCP を確認する前に停止要求を受けた |
-| E0980012 / E0980013 | Impl Type の長さが不正 / hardware bit がない |
+| E0980012 / E0980013 | Impl Type の長さが不正 / hardware bit がないか、software bit がある |
 | E0980021 | ワーカーで例外が発生した |
 | E0980022 | SCM が RUNNING の報告を受理しなかった |
 | E0980031 / E0980032 | [登録ワーカー](../service-host/README.md)の待ち受け / 署名の失敗。このサービス本体では発生しない |
@@ -52,9 +52,11 @@ PCP の確認が 30 秒以内に終わらない場合と、停止要求から 20
 
 - Windows に `NT SERVICE\MitomeinHyperVHostEvidence` を解決させ、その SID がプロセスの TokenUser と完全に一致することを求めます。LocalSystem、NetworkService、対話ユーザー、別サービスのアカウントは受け入れません。
 - グループは、Users 以外の BUILTIN グループ、ローカルまたはドメインのアカウント領域のグループ、SYSTEM を拒否します。Administrators と Hyper-V Administrators もここに含まれます。無効または拒否専用の所属も拒否します。
-- 特権は許可リスト方式です。[NetworkService の既定値](https://learn.microsoft.com/en-us/windows/win32/services/networkservice-account)と一般利用者の権利だけを認め、無効な特権も検査します。virtual account が実際に持つ特権は未実測で、一覧にないものがあれば E0980004 で停止します。その場合は、実測値を見て本人が判断するまで一覧を広げません。
+- 特権は許可リスト方式です。[NetworkService の既定値](https://learn.microsoft.com/en-us/windows/win32/services/networkservice-account)から SeImpersonate と SeAssignPrimaryToken を除いたものと、一般利用者の権利だけを認めます。無効な特権も、保有者が有効にできるため同じ条件で拒否します。virtual account が実際に持つ特権は未実測で、一覧にないものがあれば E0980004 で停止します。その場合は、実測値を見て本人が判断するまで一覧を広げません。
 
-許可リストには SeImpersonate と SeAssignPrimaryToken が含まれます。悪用されると権限昇格につながるため、配備時に SCM の必要特権の設定で除くかどうかを別途検討します。この確認は、サービスの登録内容、実行ファイルの真正性、配置先や鍵の ACL を証明しません。
+SeImpersonate と SeAssignPrimaryToken は、ゲストの入力を解析するプロセスから別のアカウントへ昇格する手段になるため認めません。サービスの既定のトークンには含まれると見込まれます。その場合、配備時に [SCM の必要特権](../HOST-SETUP.md#必要特権の制限)で除かなければ、このサービスは E0980004 で停止します。トークンから特権を除く処理は、このサービスにはありません。
+
+この確認は、サービスの登録内容、実行ファイルの真正性、配置先や鍵の ACL を証明しません。
 
 ## 合成検査
 
@@ -64,9 +66,10 @@ Linux で `tests/check.sh` に Mono 6.8 を展開したディレクトリを渡�
 
 - RUNNING が受理される前に CNG を呼ばないこと、受理されなければ呼ばないこと
 - 失敗、時間切れ、開始直後の停止を終了コード 0 にしないこと
+- Impl Type が hardware を示さないか、software も示す provider を拒否すること
 - PCP を開けた場合に必ず解放し、ワーカーの終了前に STOPPED を報告しないこと
 - 署名の完了、超過、停止が競合しても、遅れた署名を返さず、次の署名も許さないこと
-- 専用アカウント以外と、許可しないグループ・特権を拒否すること
+- 専用アカウント以外と、許可しないグループ・特権を拒否すること。SeImpersonate と SeAssignPrimaryToken は無効な状態でも拒否すること
 - 不正な長さや範囲外のポインターを含むトークン情報を拒否すること
 - 完成した実行ファイルが、鍵や署名の API を取り込んでいないこと
 
@@ -82,7 +85,7 @@ Windows 11 Pro で、`676530f` のサービス本体5ファイルと [HyperVHost
 
 - 実際の SCM での開始・停止・シャットダウン
 - virtual account の TokenUser、グループ、特権の実際の値と、開始処理中の SID の解決
-- 専用アカウントから PCP を開けるか、Impl Type に hardware bit が付くか、所要時間が上限に収まるか
+- 専用アカウントから PCP を開けるか、Impl Type に hardware bit が付き software bit が付かないか、所要時間が上限に収まるか
 - 時間切れで終了したときの SCM の記録と、CNG 側の資源の解放
 
 PCP に到達できても、物理 TPM の存在や TPM 2.0 への対応、固定鍵を開けることは分かりません。OS のシャットダウン時は、20 秒を待たずに Windows がプロセスを終了することがあります。

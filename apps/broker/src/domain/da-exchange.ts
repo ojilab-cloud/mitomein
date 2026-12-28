@@ -1,6 +1,6 @@
 import { verifyMlDsa65 } from '@mitomein/http-message-signatures';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import { daTime, verifyOffline, withinDaScope, type SignedAssertion } from './da-assertion.js';
+import { daCapabilities, daString, daTime, validDaAssertion, verifyOffline, withinDaScope, type SignedAssertion } from './da-assertion.js';
 import type { Capability, Evidence } from './policy.js';
 
 export interface DaExchangeRequest {
@@ -53,8 +53,13 @@ export type DaExchangeResult<T> =
   | { readonly status: 'unavailable' }
   | { readonly status: 'outcome-unknown' };
 
+const validRequest = (r: DaExchangeRequest): boolean => daString(r.audience) && daString(r.delegatee)
+  && daString(r.recipient) && (r.useMode === 'direct' || r.useMode === 'proxy')
+  && daCapabilities(r.permissions) && daTime(r.expiresAt);
+
 /** Internal proof transcript; no public protocol or canonical JSON contract. */
 export function daExchangeProofBytes(signed: SignedAssertion, nonce: string, request: DaExchangeRequest): Uint8Array<ArrayBuffer> {
+  if (!daString(nonce) || !validDaAssertion(signed.assertion) || !validRequest(request)) throw new Error('Invalid DA proof input');
   return new Uint8Array(new TextEncoder().encode(JSON.stringify(['mitomein-da-exchange-v1', nonce, signed.assertion, request])));
 }
 
@@ -64,8 +69,8 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
   exchange: (presentation: DaPresentation) => Promise<DaExchangeResult<T>>;
 } {
   const config = { ...input, trusted: { ...input.trusted }, ceiling: structuredClone(input.ceiling) };
-  if (!config.audience || !config.recipient || !config.trusted.issuer || !daTime(config.expiresAt)
-    || !daTime(config.nonceTtl) || config.nonceTtl === 0 || config.ceiling.length === 0
+  if (!daString(config.audience) || !daString(config.recipient) || !daString(config.trusted.issuer) || !daTime(config.expiresAt)
+    || !daTime(config.nonceTtl) || config.nonceTtl === 0 || !daCapabilities(config.ceiling) || config.ceiling.length === 0
     || !['direct', 'proxy'].includes(config.useMode)) throw new Error('Invalid verifier configuration');
   const live = (now: number, start: number, end: number): boolean => daTime(now) && now >= start && now < end;
   return {
@@ -80,11 +85,13 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
     async exchange(presentation) {
       // Snapshot before the first await: the proof, decisions and adapter receive
       // the same request even if its owner changes the original while verifying.
-      const p = structuredClone(presentation);
-      const { request: r, signed } = p;
-      const d = signed.assertion.delegation;
       const reject = (reason: Extract<DaExchangeResult<T>, { status: 'rejected' }>['reason']): DaExchangeResult<T> => ({ status: 'rejected', reason });
       try {
+        const p = structuredClone(presentation);
+        const { request: r, signed } = p;
+        if (!validRequest(r) || !validDaAssertion(signed.assertion) || !daString(p.nonce)
+          || !(p.proof instanceof ArrayBuffer) || !(signed.signature instanceof ArrayBuffer)) return reject('binding');
+        const d = signed.assertion.delegation;
         if (!d.id || !r.delegatee || r.audience !== config.audience || r.recipient !== config.recipient || r.useMode !== config.useMode) return reject('binding');
         const now = config.now();
         const end = Math.min(d.expiresAt, config.expiresAt, r.expiresAt);
@@ -102,7 +109,7 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
         const plan = resolved.value;
         const effective = structuredClone({ permissions: plan.permissions, expiresAt: plan.expiresAt });
         const issue = plan.issue;
-        if (effective.permissions.length === 0 || !withinDaScope(effective.permissions, r.permissions)
+        if (!daCapabilities(effective.permissions) || effective.permissions.length === 0 || !withinDaScope(effective.permissions, r.permissions)
           || !withinDaScope(r.permissions, effective.permissions) || !daTime(effective.expiresAt)
           || effective.expiresAt > end) return reject('unenforceable');
         const claimTime = config.now();

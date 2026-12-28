@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import { assertionBytes, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
+import { assertionBytes, verifyOffline, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
 import { createDaExchangeVerifier, daExchangeProofBytes, type DaExchangeConfig, type DaExchangeLedger,
   type DaExchangeRequest, type DaPresentation } from '../src/domain/da-exchange.js';
 import { SqliteExchangeLedger } from './support/da-exchange-ledger.js';
@@ -84,6 +84,36 @@ describe('independent DA single exchange verifier', () => {
     expect(f.issue).not.toHaveBeenCalled();
   });
 
+  it('rejects a valid proof by a key other than the DA-bound presenter', async () => {
+    const f = await fixture();
+    const claim = vi.spyOn(f.ledger, 'claim');
+    const other = await keys();
+    expect(await f.verifier.exchange(await f.presentation(f.request, f.signed, undefined, other)))
+      .toEqual({ status: 'rejected', reason: 'binding' });
+    expect(claim).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it.each(['audience', 'recipient', 'useMode'] as const)('checks verifier %s independently of DA and presenter signatures', async field => {
+    const f = await fixture();
+    const claim = vi.spyOn(f.ledger, 'claim');
+    const value = field === 'useMode' ? 'proxy' : 'other';
+    const request = { ...f.request, [field]: value } as DaExchangeRequest;
+    const assertion: Assertion = field === 'audience' ? { ...f.signed.assertion, audience: value }
+      : { ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation,
+        context: { ...f.signed.assertion.delegation.context, [field]: value } } } as Assertion;
+    const signed = await f.sign(assertion);
+    const p = await f.presentation(request, signed);
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'binding' });
+    expect(claim).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.issue).not.toHaveBeenCalled();
+    const matching = createDaExchangeVerifier({ ...f.config, [field]: value } as DaExchangeConfig<string>);
+    const nonce = (await matching.challenge()).nonce;
+    expect(await matching.exchange(await f.presentation(request, signed, nonce))).toMatchObject({ status: 'issued' });
+  });
+
   it.each(['request', 'nonce', 'assertion', 'key', 'signature'] as const)('rejects proof %s substitution without burning a valid challenge', async field => {
     const f = await fixture();
     const p = await f.presentation();
@@ -158,6 +188,18 @@ describe('independent DA single exchange verifier', () => {
     expect(f.issue).toHaveBeenCalledTimes(2);
   });
 
+  it('rejects a nonempty Provider plan strictly narrower than the requested rights', async () => {
+    const f = await fixture();
+    const claim = vi.spyOn(f.ledger, 'claim');
+    const verifier = createDaExchangeVerifier({ ...f.config, ceiling: [read, write] });
+    f.prepare.mockResolvedValue({ status: 'verified', value: { permissions: [read], expiresAt: 25, issue: f.issue } });
+    expect(await verifier.exchange(await f.presentation({ ...f.request, permissions: [read, write] })))
+      .toEqual({ status: 'rejected', reason: 'unenforceable' });
+    expect(f.prepare).toHaveBeenCalledTimes(1);
+    expect(claim).not.toHaveBeenCalled();
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
   it.each(['unavailable', 'extra-rights', 'extended-deadline'] as const)('never issues an unenforceable Provider plan: %s', async failure => {
     const f = await fixture();
     f.prepare.mockImplementation(async r => failure === 'unavailable' ? { status: 'unavailable', reason: 'Cannot enforce deadline' }
@@ -167,6 +209,58 @@ describe('independent DA single exchange verifier', () => {
     expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'unenforceable' });
     expect(f.issue).not.toHaveBeenCalled();
     expect(f.ledger.db.prepare('SELECT * FROM exchange_claims').all()).toHaveLength(0);
+  });
+
+  it.each([
+    'issuer', 'audience', 'presenterKeyRef', 'delegation.id', 'delegation.context.request',
+    'delegation.context.delegator.id', 'delegation.context.delegatee', 'delegation.context.recipient',
+    'delegation.parentId', 'delegation.approvalId', 'delegation.policies.0.policyId',
+    'delegation.permissions.0.resource', 'delegation.permissions.0.operation',
+    'delegation.policies.0.capabilities.0.resource', 'delegation.policies.0.capabilities.0.operation',
+  ])('fails closed on non-primitive signed identifier %s before claiming or issuing', async path => {
+    const f = await fixture();
+    const claim = vi.spyOn(f.ledger, 'claim');
+    for (const value of [{ id: 'unexpected' }, ['unexpected'], 42, true]) {
+      const assertion = structuredClone(f.signed.assertion);
+      const parts = path.split('.');
+      let target = assertion as unknown as Record<string, unknown>;
+      for (const part of parts.slice(0, -1)) target = target[part] as Record<string, unknown>;
+      target[parts.at(-1)!] = value;
+      const bytes = new TextEncoder().encode(JSON.stringify(assertion));
+      const signed = { assertion, signature: await crypto.subtle.sign('ML-DSA-65', f.da.privateKey, bytes) };
+      const nonce = (await f.verifier.challenge()).nonce;
+      const proof = await crypto.subtle.sign('ML-DSA-65', f.presenter.privateKey,
+        new TextEncoder().encode(JSON.stringify(['mitomein-da-exchange-v1', nonce, assertion, f.request])));
+      expect(() => assertionBytes(assertion)).toThrow();
+      expect(await verifyOffline(signed, f.config.trusted, { ...f.request,
+        presenterKeyRef: f.signed.assertion.presenterKeyRef, permissions: assertion.delegation.permissions }, 10)).toBe(false);
+      expect(await f.verifier.exchange({ signed, nonce, proof, request: f.request, presenterJwk: f.jwk }))
+        .toEqual({ status: 'rejected', reason: 'binding' });
+    }
+    expect(claim).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it.each(['audience', 'delegatee', 'recipient', 'nonce'] as const)('fails closed on non-primitive presentation %s', async field => {
+    const f = await fixture();
+    const claim = vi.spyOn(f.ledger, 'claim');
+    const p = await f.presentation();
+    const bad = field === 'nonce' ? { ...p, nonce: { id: p.nonce } }
+      : { ...p, request: { ...p.request, [field]: { id: p.request[field] } } };
+    expect(await f.verifier.exchange(bad as unknown as DaPresentation)).toEqual({ status: 'rejected', reason: 'binding' });
+    expect(claim).not.toHaveBeenCalled();
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it('contains malformed structures and uncloneable inputs within the failure result', async () => {
+    const f = await fixture();
+    const claim = vi.spyOn(f.ledger, 'claim');
+    for (const p of [null, {}, { signed: null }, { request: () => undefined }]) {
+      expect(await f.verifier.exchange(p as unknown as DaPresentation)).toEqual({ status: 'unavailable' });
+    }
+    expect(claim).not.toHaveBeenCalled();
+    expect(f.issue).not.toHaveBeenCalled();
   });
 
   it('rechecks time at claim and after storage latency', async () => {

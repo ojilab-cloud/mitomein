@@ -43,11 +43,12 @@ it('binds physical confirmation and possession to one live Console challenge and
     const key = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     const point = new Uint8Array(await crypto.subtle.exportKey('raw', key.publicKey));
     const fingerprint = await hypervDigest(point);
-    async function packet(c: Awaited<ReturnType<typeof challenge>>, overrides: { domain?: string; report?: unknown; origin?: string } = {}) {
+    async function packet(c: Awaited<ReturnType<typeof challenge>>, overrides: { domain?: string; report?: unknown; origin?: string } = {}, signingKey = key) {
+      const publicPoint = new Uint8Array(await crypto.subtle.exportKey('raw', signingKey.publicKey));
       const payload = new TextEncoder().encode(JSON.stringify([overrides.domain ?? HYPERV_REGISTRATION_DOMAIN,
-        overrides.origin ?? origin, c.challenge, c.issuedAt, c.expiresAt, base64urlEncode(point), overrides.report ?? HYPERV_PROTECTION_REPORT]));
+        overrides.origin ?? origin, c.challenge, c.issuedAt, c.expiresAt, base64urlEncode(publicPoint), overrides.report ?? HYPERV_PROTECTION_REPORT]));
       return { payload: base64urlEncode(payload), signature: base64urlEncode(new Uint8Array(await crypto.subtle.sign(
-        { name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, payload))), fingerprint, confirmedPhysicalTpm: true };
+        { name: 'ECDSA', hash: 'SHA-256' }, signingKey.privateKey, payload))), fingerprint: await hypervDigest(publicPoint), confirmedPhysicalTpm: true };
     }
     const c = await challenge(), good = await packet(c);
     for (const bad of [
@@ -95,6 +96,15 @@ it('binds physical confirmation and possession to one live Console challenge and
     const replacementId = (await replacement.json() as { id: string }).id;
     expect(replacementId).not.toBe(id);
     expect((await handlers.remove(request({ id: replacementId, confirmed: true }))).status).toBe(200);
+    const sharedChallenge = await challenge();
+    const alternateKeys = await Promise.all(Array.from({ length: 3 }, () =>
+      crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])));
+    const alternatePackets = await Promise.all(alternateKeys.map(k => packet(sharedChallenge, {}, k)));
+    const singleUse = await Promise.all(alternatePackets.slice(0, 2).map(p => handlers.register(request(p))));
+    expect(singleUse.map(r => r.status).sort()).toEqual([201, 409]);
+    expect((await handlers.register(request(alternatePackets[2]))).status).toBe(409);
+    const singleUseId = (await singleUse.find(r => r.status === 201)!.json() as { id: string }).id;
+    expect((await handlers.remove(request({ id: singleUseId, confirmed: true }))).status).toBe(200);
     const stale = await packet(await challenge());
     let clockReads = 0;
     const delayed = createConsoleHypervHostHandlers({ database: db, config, now: () => now + (clockReads++ === 0 ? 0 : 300) });
@@ -111,7 +121,7 @@ it('binds physical confirmation and possession to one live Console challenge and
       },
     } });
     expect((await racing.register(request(revokedSession))).status).toBe(409);
-    expect((await d1.prepare('SELECT count(*) AS n FROM hyperv_hosts').all()).results).toEqual([{ n: 2 }]);
+    expect((await d1.prepare('SELECT count(*) AS n FROM hyperv_hosts').all()).results).toEqual([{ n: 3 }]);
     expect((await handlers.register(request(revokedSession))).status).toBe(401);
     expect((await list()).status).toBe(401);
     expect((await d1.prepare('SELECT count(*) AS n FROM delegation_policies').all()).results).toEqual([{ n: 0 }]);

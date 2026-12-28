@@ -5,6 +5,8 @@ import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import { HypervRegistry, type HypervGuestEnrollment, type HypervHostEnrollment, type HypervRegistrationVerifier, type HypervRemoval } from '../src/store/hyperv-registry.js';
 import type { Evidence } from '../src/domain/policy.js';
 import { readMigrations, schemaQuery, splitSql } from './support/migrations.js';
+import { HypervEnrollmentStore } from '../src/store/hyperv-enrollment.js';
+import { ConsoleLoginStore } from '../src/store/login.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const unavailable = <T>(): Evidence<T> => ({ status: 'unavailable', reason: 'Not approved' });
@@ -43,7 +45,15 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
       async verifyRemoval(c) { return typeof c === 'string' && removals.has(c) ? verified(removals.get(c)!) : unavailable(); },
     };
     const registry = HypervRegistry.fromD1(db as unknown as D1Database, verifier);
-    const approved = { humanId: 'owner', publicKey, humanConfirmedHostTpmReport: true } as const;
+    const sessionId = 'synthetic-console';
+    await new ConsoleLoginStore(db as unknown as D1Database).createSession(
+      { id: sessionId, humanId: 'owner', expiresAt: 1000 }, '0'.repeat(64));
+    const confirmation = async () => {
+      const challengeHash = crypto.randomUUID().replaceAll('-', '').repeat(2);
+      await new HypervEnrollmentStore(db as unknown as D1Database).challenge(challengeHash, 'owner', sessionId, 1, 301);
+      return { sessionId, challengeHash, payloadDigest: '1'.repeat(64) };
+    };
+    const approved = { humanId: 'owner', publicKey, humanConfirmedHostTpmReport: true, confirmation: await confirmation() } as const;
     hosts.set('approved-host', approved);
     hosts.set('wrong-owner', { ...approved, humanId: 'other' });
     hosts.set('not-tpm', Object.assign(structuredClone(approved), { humanConfirmedHostTpmReport: false }));
@@ -72,8 +82,8 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
     const resolved = await registry.resolveGuest('owner', host, guest!);
     expect(resolved).toEqual(verified({ ...guests.get('approved-guest')!, id: guest, presenterKeyRef: await jwkThumbprint(publicJwk) }));
     expect((await registry.resolveGuest('other', host, guest!)).status).toBe('unavailable');
-    removals.set('wrong-removal', { kind: 'host', humanId: 'other', id: host });
-    removals.set('remove-host', { kind: 'host', humanId: 'owner', id: host });
+    removals.set('wrong-removal', { kind: 'host', humanId: 'other', id: host, confirmation: { sessionId } });
+    removals.set('remove-host', { kind: 'host', humanId: 'owner', id: host, confirmation: { sessionId } });
     expect(await registry.remove('unapproved', 3)).toBe(false);
     expect(await registry.remove('wrong-removal', 3)).toBe(false);
     guests.set('racing-guest', { ...guests.get('approved-guest')!, workload: 'racing-workload',
@@ -89,6 +99,7 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
     expect(await registry.registerGuest('approved-guest', 4)).toBeNull();
     expect(await registry.remove('remove-host', 4)).toBe(false);
 
+    hosts.set('approved-host', { ...approved, confirmation: await confirmation() });
     const newHost = await registry.registerHost('approved-host', 4);
     expect(newHost).not.toBeNull();
     expect(newHost).not.toBe(host);

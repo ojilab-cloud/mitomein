@@ -12,7 +12,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | [Delegation Policy の拡張](delegation-policy.md) | [DA の設計契約](../design/delegation-authority.md)への案内、外部属性の条件、複数申請の影響、再委譲の未決事項 |
 | [DA の発行判定と検証者の内部プロトタイプ](da-issuance-prototype.md) | 本番と分離した発行・祖先撤回、非接続署名検証、提示鍵の所持証明、一回交換と Provider 発行結果照合・保留・失効の合成実証 |
 | [Attestation と UV の独立した鮮度判定](authentication-freshness.md) | 承認済みの既定期間・VM 間 UV 再利用・失効方針、現在状態と単一 Policy の Hyper-V 対象照合、都度 UV の一回消費の内部実証、観測ごとに独立した証明と実ホスト接続の境界 |
-| [Hyper-V の登録情報と現在の鍵解決](hyperv-registration.md) | TPM 保護鍵の本人確認と登録専用署名、未登録 Console handler 契約、短命 challenge と原子的な actor 監査、D1 の登録・解除・現在鍵解決と権限付与の分離 |
+| [Hyper-V の登録情報と現在の鍵解決](hyperv-registration.md) | TPM 保護鍵の本人確認と登録専用署名、Console の本人確認画面と Cookie 認証 API、短命 challenge と原子的な actor 監査、D1 の登録・解除・現在鍵解決と権限付与の分離 |
 | [Hyper-V Socket の接続元 VM を確認するローカル試作](../../scripts/hyperv-peer/README.md) | 本人が一時実行する Windows/Linux 両端、通信層の VM ID と Running の照合、手動登録の権限と復旧、署名付き実通信の結果と限界 |
 | [実行基盤と Workload Identity の連携](workload-identity.md) | Windows ホストの TPM 保護鍵と Linux ユーザーの信頼範囲、Federation、Attestation、WIMSE による身元と要求鍵の束縛 |
 | [Workload Authorization Grant（WAG）](wag.md) | Workload ごとの事前登録を省き、外部の OAuth 認可サーバーとどう連携するか |

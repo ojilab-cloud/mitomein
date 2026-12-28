@@ -1,0 +1,105 @@
+import { Miniflare } from 'miniflare';
+import { expect, it } from 'vitest';
+import { base64urlEncode } from '@mitomein/base64url';
+import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
+import { HypervRegistry, type HypervGuestEnrollment, type HypervHostEnrollment, type HypervRegistrationVerifier, type HypervRemoval } from '../src/store/hyperv-registry.js';
+import type { Evidence } from '../src/domain/policy.js';
+import { readMigrations, schemaQuery, splitSql } from './support/migrations.js';
+
+const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
+const unavailable = <T>(): Evidence<T> => ({ status: 'unavailable', reason: 'Not approved' });
+
+it('keeps existing D1 data/schema and resolves only live, approved identity/key registrations', async () => {
+  const mf = new Miniflare({
+    workers: [{ config: { name: 'hyperv-registry', compatibilityDate: '2026-10-01',
+      manifest: { mainModule: 'empty.js', modules: { 'empty.js': { type: 'esm', contents: 'export default {};' } } },
+      env: { DB: { type: 'd1', id: 'isolated-hyperv-registry' } },
+    }, dev: { outboundService: { type: 'fetcher', handler() { throw new Error('Outbound forbidden'); } } } }],
+    host: '127.0.0.1', port: 0,
+  });
+  try {
+    const db = await mf.getD1Database('DB');
+    const migrations = readMigrations();
+    for (const migration of migrations.slice(0, -1)) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));
+    await db.prepare("INSERT INTO humans VALUES ('owner', 'https://op.test', 'subject')").run();
+    await db.prepare(`INSERT INTO permission_sets VALUES ('existing-set', 'owner', 'Existing', '', '[{"resource":"repository:1","operation":"read"}]', 1, NULL)`).run();
+    const before = await db.prepare(schemaQuery).all();
+    await db.batch(splitSql(migrations.at(-1)!).map(sql => db.prepare(sql)));
+    const after = await db.prepare(schemaQuery).all<{ name: string }>();
+    expect(after.results.filter(r => !r.name.startsWith('hyperv_'))).toEqual(before.results);
+    expect((await db.prepare("SELECT name FROM permission_sets WHERE id = 'existing-set'").all()).results).toEqual([{ name: 'Existing' }]);
+
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+    const guestPair = await crypto.subtle.generateKey('ML-DSA-65', true, ['sign', 'verify']) as CryptoKeyPair;
+    const exported = await crypto.subtle.exportKey('jwk', guestPair.publicKey);
+    const publicJwk = { kty: 'AKP', alg: 'ML-DSA-65', pub: (exported as JsonWebKey & { pub: string }).pub } as const;
+    const hosts = new Map<string, HypervHostEnrollment>();
+    const guests = new Map<string, HypervGuestEnrollment>();
+    const removals = new Map<string, HypervRemoval>();
+    const verifier: HypervRegistrationVerifier = {
+      async verifyHost(c) { return typeof c === 'string' && hosts.has(c) ? verified(hosts.get(c)!) : unavailable(); },
+      async verifyGuest(c) { return typeof c === 'string' && guests.has(c) ? verified(guests.get(c)!) : unavailable(); },
+      async verifyRemoval(c) { return typeof c === 'string' && removals.has(c) ? verified(removals.get(c)!) : unavailable(); },
+    };
+    const registry = HypervRegistry.fromD1(db as unknown as D1Database, verifier);
+    hosts.set('approved-host', { humanId: 'owner', publicKey, tpmProtected: true });
+    hosts.set('wrong-owner', { humanId: 'other', publicKey, tpmProtected: true });
+    hosts.set('not-tpm', Object.assign(structuredClone(hosts.get('approved-host')!), { tpmProtected: false }));
+    hosts.set('invalid-point', { humanId: 'owner', publicKey: new Uint8Array(65).fill(4), tpmProtected: true });
+    expect(await registry.registerHost('not-tpm', 1)).toBeNull();
+    expect(await registry.registerHost('invalid-point', 1)).toBeNull();
+    expect(await registry.registerHost('unapproved', 1)).toBeNull();
+    expect(await registry.registerHost('wrong-owner', 1)).toBeNull();
+    const competing = await Promise.all(Array.from({ length: 4 }, () => registry.registerHost('approved-host', 1)));
+    expect(competing.filter(Boolean)).toHaveLength(1);
+    const host = competing.find(id => id !== null)!;
+    expect(await registry.resolveHost('owner', host)).toEqual(verified({ humanId: 'owner', host, publicKey }));
+    expect((await registry.resolveHost('other', host)).status).toBe('unavailable');
+    guests.set('approved-guest', { humanId: 'owner', host, vm: 'vm-id', osUser: 'uid:1000', workload: 'workload', publicJwk });
+    guests.set('wrong-guest-owner', { ...guests.get('approved-guest')!, humanId: 'other' });
+    expect(await registry.registerGuest('unapproved', 2)).toBeNull();
+    expect(await registry.registerGuest('wrong-guest-owner', 2)).toBeNull();
+    guests.set('malformed-key', { ...guests.get('approved-guest')!, publicJwk: { ...publicJwk, pub: base64urlEncode(new Uint8Array(32)) } });
+    expect(await registry.registerGuest('malformed-key', 2)).toBeNull();
+    const guest = await registry.registerGuest('approved-guest', 2);
+    expect(guest).not.toBeNull();
+    expect(await registry.registerGuest('approved-guest', 2)).toBeNull();
+    const resolved = await registry.resolveGuest('owner', host, guest!);
+    expect(resolved).toEqual(verified({ ...guests.get('approved-guest')!, id: guest, presenterKeyRef: await jwkThumbprint(publicJwk) }));
+    expect((await registry.resolveGuest('other', host, guest!)).status).toBe('unavailable');
+    removals.set('wrong-removal', { kind: 'host', humanId: 'other', id: host });
+    removals.set('remove-host', { kind: 'host', humanId: 'owner', id: host });
+    expect(await registry.remove('unapproved', 3)).toBe(false);
+    expect(await registry.remove('wrong-removal', 3)).toBe(false);
+    guests.set('racing-guest', { ...guests.get('approved-guest')!, workload: 'racing-workload',
+      publicJwk: { ...publicJwk, pub: base64urlEncode(new Uint8Array(1952).fill(8)) } });
+    const otherClient = HypervRegistry.fromD1(db as unknown as D1Database, verifier);
+    const [removed, racing] = await Promise.all([otherClient.remove('remove-host', 3), registry.registerGuest('racing-guest', 3)]);
+    expect(removed).toBe(true);
+    if (racing) expect((await registry.resolveGuest('owner', host, racing)).status).toBe('unavailable');
+    expect((await registry.resolveHost('owner', host)).status).toBe('unavailable');
+    expect((await registry.resolveGuest('owner', host, guest!)).status).toBe('unavailable');
+    expect(await registry.registerGuest('approved-guest', 4)).toBeNull();
+    expect(await registry.remove('remove-host', 4)).toBe(false);
+
+    const newHost = await registry.registerHost('approved-host', 4);
+    expect(newHost).not.toBeNull();
+    expect(newHost).not.toBe(host);
+    guests.set('new-guest', { ...guests.get('approved-guest')!, host: newHost! });
+    const newGuest = await registry.registerGuest('new-guest', 5);
+    expect(newGuest).not.toBeNull();
+    expect(newGuest).not.toBe(guest);
+    expect((await registry.resolveGuest('owner', newHost!, guest!)).status).toBe('unavailable');
+    removals.set('remove-guest', { kind: 'guest', humanId: 'owner', id: newGuest! });
+    expect(await registry.remove('remove-guest', 6)).toBe(true);
+    expect((await registry.resolveGuest('owner', newHost!, newGuest!)).status).toBe('unavailable');
+    const replacement = await registry.registerGuest('new-guest', 7);
+    expect(replacement).not.toBeNull();
+    expect(replacement).not.toBe(newGuest);
+    expect((await registry.resolveGuest('owner', newHost!, newGuest!)).status).toBe('unavailable');
+    await expect(db.prepare('UPDATE hyperv_hosts SET revoked_at = NULL WHERE id = ?').bind(host).run()).rejects.toThrow();
+    await expect(db.prepare('DELETE FROM hyperv_guests WHERE id = ?').bind(guest).run()).rejects.toThrow();
+    expect((await db.prepare('SELECT count(*) AS n FROM delegation_policies').all()).results).toEqual([{ n: 0 }]);
+  } finally { await mf.dispose(); }
+});

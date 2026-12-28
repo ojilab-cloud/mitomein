@@ -21,8 +21,8 @@ internal static class SyntheticEnrollment
             {
                 Queue<long> clock = new Queue<long>(new long[] {
                     long.Parse(field[3], CultureInfo.InvariantCulture), long.Parse(field[4], CultureInfo.InvariantCulture) });
-                Console.WriteLine("packet " + new HostRegistrationSigner(new HostRegistrationTrust(field[0]), field[1], clock.Dequeue)
-                    .Sign(field[2]));
+                HostRegistrationSigner signer = new HostRegistrationSigner(new HostRegistrationTrust(field[0]), field[1], clock.Dequeue);
+                Console.WriteLine("packet " + SyntheticLifecycle.Within(window => signer.Sign(window, field[2])));
             }
             catch (HostRegistrationRefusedException refused) { Console.WriteLine("refused " + refused.Refusal); }
             catch (HostSignerRefusedException refused) { Console.WriteLine("refused key " + refused.Refusal); }

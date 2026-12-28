@@ -6,7 +6,7 @@ internal enum ServiceState { Stopped = 1, StartPending = 2, StopPending = 3, Run
 
 // Owns every state report. RUNNING only means that the process is alive; a zero exit code
 // requires a completed provider check and work that ended because a stop was requested.
-internal sealed class ServiceLifecycle
+internal sealed partial class ServiceLifecycle
 {
     // A signature may start during a wait; this bounds how late that wait notices it.
     private static readonly TimeSpan CheckInterval = TimeSpan.FromMilliseconds(250);
@@ -18,7 +18,8 @@ internal sealed class ServiceLifecycle
     private readonly Action abandon;
     private readonly TimeSpan providerLimit;
     private readonly TimeSpan stopLimit;
-    private readonly SigningWindow signing;
+    private readonly TimeSpan signingLimit;
+    private SigningWindow signing; // Assigned once, by SigningWindow.CreateFor.
 
     // Mutable because SCM delivers controls on another thread; guarded by gate.
     private readonly object gate = new object();
@@ -44,7 +45,8 @@ internal sealed class ServiceLifecycle
         this.abandon = abandon;
         this.providerLimit = providerLimit;
         this.stopLimit = stopLimit;
-        signing = new SigningWindow(signingLimit);
+        this.signingLimit = signingLimit;
+        SigningWindow.CreateFor(this);
     }
 
     public void Run()
@@ -58,21 +60,23 @@ internal sealed class ServiceLifecycle
         if (!Enter(ServiceState.Running, StopCode.None)) { Finish(StopCode.StatusNotAccepted); return; }
         Thread worker = new Thread(Work);
         worker.IsBackground = true;
-        worker.Start();
-
-        WaitHandle stopRequested = stop.Token.WaitHandle;
-        int first = WaitHandle.WaitAny(new WaitHandle[] { workerEnded, stopRequested, providerConfirmed }, providerLimit);
-        bool expired = first == WaitHandle.WaitTimeout
-            || (first == 2 && !Await(TimeSpan.MaxValue, workerEnded, stopRequested));
-        RequestStop();
-        // A stop does not extend a signature: whichever limit comes first ends the process.
-        if (expired || !Await(stopLimit, workerEnded))
+        bool ended;
+        try
         {
-            signing.Close(); // Stays effective even if the process fails to end.
-            abandon();
-            return;
+            worker.Start();
+            WaitHandle stopRequested = stop.Token.WaitHandle;
+            int first = WaitHandle.WaitAny(new WaitHandle[] { workerEnded, stopRequested, providerConfirmed }, providerLimit);
+            bool expired = first == WaitHandle.WaitTimeout
+                || (first == 2 && !Await(TimeSpan.MaxValue, workerEnded, stopRequested));
+            RequestStop();
+            // A stop does not extend a signature: whichever limit comes first ends the process.
+            ended = !expired && Await(stopLimit, workerEnded);
         }
-        Finish(workerResult);
+        // Nobody watches from here on. This holds even if the process fails to end or the
+        // work kept the window.
+        finally { signing.Close(); }
+        if (ended) Finish(workerResult);
+        else abandon();
     }
 
     // Returns false if limit or the current signature's limit passes before any handle is set.

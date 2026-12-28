@@ -29,6 +29,7 @@ internal static class JoinChecks
         int receiveChunk, int end, int delay, int sendChunk, int resetOnSend);
     [DllImport("Ws2_32.dll")] private static extern void synthetic_reconnect();
     [DllImport("Ws2_32.dll")] private static extern void synthetic_refuse_bind();
+    [DllImport("Ws2_32.dll")] private static extern void synthetic_fail(int stage, int code, int count);
     [DllImport("Ws2_32.dll")] private static extern int synthetic_listens();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_accepts();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_startups();
@@ -36,15 +37,18 @@ internal static class JoinChecks
     [DllImport("Ws2_32.dll")] private static extern int synthetic_bad_calls();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_sent(byte[] output);
 
-    private sealed class MarkerSigner : IGuestRegistrationObservationSigner
+    private sealed class MarkerSigner
     {
         public int Calls;
         public Action Before = delegate { };
-        public byte[] Sign(GuestRegistrationObservation observation)
+        public byte[] Sign(ServiceLifecycle.SigningWindow window, GuestRegistrationObservation observation)
         {
-            Calls++;
-            Before();
-            return Marker(observation.GetPayload());
+            return window.Run(delegate
+            {
+                Calls++;
+                Before();
+                return Marker(observation.GetPayload());
+            });
         }
     }
 
@@ -118,7 +122,7 @@ internal static class JoinChecks
         Fake.Reset();
         ShowRunningVm();
         arrange();
-        RegistrationWorker worker = new RegistrationWorker(new GuestRegistrationTrust(Origin, Host), 50123, 30, signer);
+        RegistrationWorker worker = new RegistrationWorker(new GuestRegistrationTrust(Origin, Host), 50123, 30, signer.Sign);
         Thread service = new Thread(delegate()
         {
             ServiceHost.Dispatch(delegate { return identity; }, worker.Run, fake_abandon,
@@ -280,6 +284,17 @@ internal static class JoinChecks
             Serve(signer, synthetic_refuse_bind, Nothing));
         Expect("unavailable listener: no effect", "0 0 0 0", Effects(signer));
 
+        bool answered = false;
+        Expect("aborted pending connection: the service keeps serving", Clean, Serve(signer,
+            delegate { synthetic_fail(1, 10053, 1); },
+            delegate { Until(delegate { return Closed(1); }); answered = AnsweredFor(Vm); fake_stop(); }));
+        Expect("aborted pending connection: the next one is answered", true, answered);
+
+        signer = new MarkerSigner();
+        Expect("failed listener ends the service", "starting running open read free stopping stopped:1066:e0980021",
+            Serve(signer, delegate { synthetic_fail(1, 10024, 1); }, Nothing));
+        Expect("failed listener: no effect", "0 0 0 0", Effects(signer));
+
         // Nothing may listen before the dedicated account, RUNNING and the provider are confirmed.
         Expect("rejected identity", "starting stopped:1066:e0980002",
             Serve(signer, Nothing, Nothing, Vm, identity: StopCode.NotDedicatedAccount));
@@ -296,9 +311,8 @@ internal static class JoinChecks
         List<string> signers = new List<string>();
         foreach (Type type in Assembly.GetExecutingAssembly().GetTypes())
             if (type.IsClass && typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(type)) signers.Add(type.Name);
-        // WatchedSigner only forwards to the signer it is given.
-        signers.Sort(StringComparer.Ordinal);
-        Expect("the only signer is the one in this check", "MarkerSigner WatchedSigner", string.Join(" ", signers));
+        // WindowSigner only forwards to the function it is given.
+        Expect("no signer besides the one in this check", "WindowSigner", string.Join(" ", signers));
         CheckExchange();
         CheckStop();
         CheckSigningLimit();

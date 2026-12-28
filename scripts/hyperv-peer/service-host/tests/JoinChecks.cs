@@ -37,15 +37,18 @@ internal static class JoinChecks
     [DllImport("Ws2_32.dll")] private static extern int synthetic_bad_calls();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_sent(byte[] output);
 
-    private sealed class MarkerSigner : IGuestRegistrationObservationSigner
+    private sealed class MarkerSigner
     {
         public int Calls;
         public Action Before = delegate { };
-        public byte[] Sign(GuestRegistrationObservation observation)
+        public byte[] Sign(ServiceLifecycle.SigningWindow window, GuestRegistrationObservation observation)
         {
-            Calls++;
-            Before();
-            return Marker(observation.GetPayload());
+            return window.Run(delegate
+            {
+                Calls++;
+                Before();
+                return Marker(observation.GetPayload());
+            });
         }
     }
 
@@ -119,7 +122,7 @@ internal static class JoinChecks
         Fake.Reset();
         ShowRunningVm();
         arrange();
-        RegistrationWorker worker = new RegistrationWorker(new GuestRegistrationTrust(Origin, Host), 50123, 30, signer);
+        RegistrationWorker worker = new RegistrationWorker(new GuestRegistrationTrust(Origin, Host), 50123, 30, signer.Sign);
         Thread service = new Thread(delegate()
         {
             ServiceHost.Dispatch(delegate { return identity; }, worker.Run, fake_abandon,
@@ -308,9 +311,8 @@ internal static class JoinChecks
         List<string> signers = new List<string>();
         foreach (Type type in Assembly.GetExecutingAssembly().GetTypes())
             if (type.IsClass && typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(type)) signers.Add(type.Name);
-        // WatchedSigner only forwards to the signer it is given.
-        signers.Sort(StringComparer.Ordinal);
-        Expect("the only signer is the one in this check", "MarkerSigner WatchedSigner", string.Join(" ", signers));
+        // WindowSigner only forwards to the function it is given.
+        Expect("no signer besides the one in this check", "WindowSigner", string.Join(" ", signers));
         CheckExchange();
         CheckStop();
         CheckSigningLimit();

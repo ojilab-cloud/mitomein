@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 // Drives the real CNG declarations against fake-cng.c with a published example key.
 // No result here is evidence about Windows, a TPM or the host key.
@@ -22,6 +23,8 @@ internal static class SignerChecks
     [DllImport("fake")] private static extern int fake_open_handles();
     [DllImport("fake")] private static extern int fake_bad_calls();
     [DllImport("fake")] private static extern int fake_signatures();
+    [DllImport("fake")] private static extern int fake_opened();
+    [DllImport("fake")] private static extern void fake_block(int block);
     [DllImport("fake")] private static extern int fake_verify(byte[] blob, byte[] hash, byte[] signature);
 
     // RFC 6979 A.2.5 public point as an ECS1 blob.
@@ -73,25 +76,25 @@ internal static class SignerChecks
         return bytes;
     }
 
-    private delegate byte[] Signer(string fingerprint, out byte[] payload);
+    private delegate byte[] Signer(ServiceLifecycle.SigningWindow window, string fingerprint, out byte[] payload);
 
-    private static byte[] SignGuest(string fingerprint, out byte[] payload)
+    private static byte[] SignGuest(ServiceLifecycle.SigningWindow window, string fingerprint, out byte[] payload)
     {
         GuestRegistrationObservation observation = Observe(1);
         payload = observation.GetPayload();
-        return new HostObservationSigner(fingerprint).Sign(observation);
+        return new HostObservationSigner(fingerprint).Sign(window, observation);
     }
 
-    private static byte[] SignHost(string fingerprint, out byte[] payload)
+    private static byte[] SignHost(ServiceLifecycle.SigningWindow window, string fingerprint, out byte[] payload)
     {
-        return SignHost(fingerprint, out payload, 200, 200);
+        return SignHost(window, fingerprint, out payload, 200, 200);
     }
 
-    private static byte[] SignHost(string fingerprint, out byte[] payload, params long[] clock)
+    private static byte[] SignHost(ServiceLifecycle.SigningWindow window, string fingerprint, out byte[] payload, params long[] clock)
     {
         payload = null;
         string text = new HostRegistrationSigner(new HostRegistrationTrust("https://console.invalid"), fingerprint,
-            new Queue<long>(clock).Dequeue).Sign("{\"challenge\":\"" + Encode(new byte[32])
+            new Queue<long>(clock).Dequeue).Sign(window, "{\"challenge\":\"" + Encode(new byte[32])
                 + "\",\"brokerOrigin\":\"https://console.invalid\",\"issuedAt\":100,\"expiresAt\":400}");
         Match packet = Regex.Match(text, "\\A\\{\"payload\":\"([A-Za-z0-9_-]+)\",\"signature\":\"([A-Za-z0-9_-]{86})\"\\}\\z");
         payload = Decode(packet.Groups[1].Value);
@@ -111,7 +114,7 @@ internal static class SignerChecks
         string outcome;
         try
         {
-            byte[] payload, signature = signer(fingerprint, out payload);
+            byte[] payload = null, signature = SyntheticLifecycle.Within(window => signer(window, fingerprint, out payload));
             using (SHA256 sha = SHA256.Create())
                 outcome = signature.Length == 64 && fake_verify(Blob, sha.ComputeHash(payload), signature) == 1 ? "signed" : "invalid";
         }
@@ -134,9 +137,9 @@ internal static class SignerChecks
 
     private static void CheckHostRegistration()
     {
-        byte[] payload;
+        byte[] payload = null;
         SyntheticHostKey.Healthy();
-        SignHost(Registered, out payload);
+        SyntheticLifecycle.Within(window => SignHost(window, Registered, out payload));
         Expect("host payload carries the point and report of the signing key", "[\"mitomein-hyperv-host-registration-v1\","
             + "\"https://console.invalid\",\"" + Encode(new byte[32]) + "\",100,400,\"" + Encode(HyperVHostKeyInspection.PublicPointFromBlob(Blob))
             + "\",[\"windows-pcp-tpm2-v1\",\"Microsoft Platform Crypto Provider\",true,2,true,true,0,2,true]]",
@@ -153,7 +156,8 @@ internal static class SignerChecks
 
     private static Signer At(long[] clock)
     {
-        return delegate(string fingerprint, out byte[] payload) { return SignHost(fingerprint, out payload, clock); };
+        return delegate(ServiceLifecycle.SigningWindow window, string fingerprint, out byte[] payload)
+        { return SignHost(window, fingerprint, out payload, clock); };
     }
 
     private static void CheckSigning()
@@ -162,13 +166,13 @@ internal static class SignerChecks
 
         SyntheticHostKey.Healthy();
         HostObservationSigner signer = new HostObservationSigner(Registered);
-        byte[] signature = signer.Sign(Observe(1));
+        byte[] signature = SyntheticLifecycle.Within(window => signer.Sign(window, Observe(1)));
         using (SHA256 sha = SHA256.Create())
             Expect("signature does not cover another observation", 0,
                 fake_verify(Blob, sha.ComputeHash(Observe(2).GetPayload()), signature));
         Property("Export Policy", 1);
         string second = "signed";
-        try { signer.Sign(Observe(1)); }
+        try { SyntheticLifecycle.Within(window => signer.Sign(window, Observe(1))); }
         catch (HostSignerRefusedException refused) { second = refused.Refusal.ToString(); }
         Expect("a key changed after one signature is refused", "Property 1", second + " " + fake_signatures());
     }
@@ -238,19 +242,64 @@ internal static class SignerChecks
             Refused("self-verification failure " + call, HostSignerRefusal.Signature, delegate { fake_fail((int)call); }, 1);
     }
 
+    private static string Attempt(Signer signer, ServiceLifecycle.SigningWindow window)
+    {
+        byte[] payload;
+        try { return signer(window, Registered, out payload).Length == 64 ? "signed" : "invalid"; }
+        catch (Exception refused) { return refused.GetType().Name; }
+    }
+
+    // The real signers under a real lifecycle, while the synthetic NCryptSignHash does not return.
+    private static void CheckWatch(string name, Signer signer)
+    {
+        const string abandoned = "StartPending Running StopPending abandoned";
+        foreach (bool stopped in new[] { false, true })
+        {
+            string label = name + (stopped ? ": stopped while signing" : ": signing limit without a stop");
+            SyntheticHostKey.Healthy();
+            fake_block(1);
+            string late = null, next = null;
+            ManualResetEvent ended = new ManualResetEvent(false);
+            string events = SyntheticLifecycle.Run(stopped ? 300 : 20000, stopped ? 20000 : 300, delegate(ServiceLifecycle.SigningWindow window, Action stop)
+            {
+                if (stopped) new Thread(delegate()
+                {
+                    while (fake_signatures() == 0) Thread.Sleep(1);
+                    stop();
+                }).Start();
+                late = Attempt(signer, window);
+                next = Attempt(signer, window);
+                ended.Set();
+            });
+            Expect(label + " ends the process", abandoned + " 1 True", events + " " + fake_signatures() + " " + (late == null));
+            fake_block(0);
+            ended.WaitOne(5000);
+            Expect(label + ": the late signature and the next one are refused", "TimeoutException InvalidOperationException 1 0",
+                late + " " + next + " " + fake_signatures() + " " + (fake_open_handles() + fake_bad_calls()));
+        }
+
+        SyntheticHostKey.Healthy();
+        ServiceLifecycle.SigningWindow kept = null;
+        SyntheticLifecycle.Run(5000, 5000, delegate(ServiceLifecycle.SigningWindow window, Action stop) { kept = window; });
+        Expect(name + ": no key use after the watch or without a window", "InvalidOperationException ArgumentNullException 0",
+            Attempt(signer, kept) + " " + Attempt(signer, null) + " " + fake_opened());
+    }
+
     // Inspects the compiled types: a new entry point or a key-changing import must fail here.
     private static void CheckSurface()
     {
-        Surface(typeof(HostObservationSigner), ".ctor(String) Sign(GuestRegistrationObservation)", "");
-        Surface(typeof(HostRegistrationSigner), ".ctor(HostRegistrationTrust,String,Func`1) Sign(String)", "");
-        Surface(typeof(PlatformHostKey), "Encode(Byte[]) RequireFingerprint(String) Sign(String,GuestRegistrationObservation) "
-            + "Sign(String,HostRegistrationChallenge,Func`1,HostRegistrationPayload&) get_EncodedPoint() get_ProtectionReport()",
+        Surface(typeof(HostObservationSigner), ".ctor(String) Sign(SigningWindow,GuestRegistrationObservation)", "");
+        Surface(typeof(HostRegistrationSigner), ".ctor(HostRegistrationTrust,String,Func`1) Sign(SigningWindow,String)", "");
+        Surface(typeof(PlatformHostKey), "Encode(Byte[]) RequireFingerprint(String) Sign(SigningWindow,String,GuestRegistrationObservation) "
+            + "Sign(SigningWindow,String,HostRegistrationChallenge,Func`1,HostRegistrationPayload&) get_EncodedPoint() get_ProtectionReport()",
             "BCryptCloseAlgorithmProvider BCryptDestroyKey BCryptImportKeyPair "
             + "BCryptOpenAlgorithmProvider BCryptVerifySignature NCryptExportKey NCryptFreeObject NCryptGetProperty NCryptOpenKey "
             + "NCryptOpenStorageProvider NCryptSignHash Tbsi_GetDeviceInfo");
         // Only a key that is open and checked can supply the point and the report.
         Surface(typeof(HostRegistrationPayload), "Create(HostRegistrationChallenge,PlatformHostKey,Func`1) GetPayload()", "");
-        Expect("only the guest signer fits the registration worker", "True False",
+        // No constructor may appear here: only a lifecycle can supply a window.
+        Surface(typeof(ServiceLifecycle.SigningWindow), "Close() CreateFor(ServiceLifecycle) Remaining() Run(Func`1)", "");
+        Expect("no key signer fits the transport without a window", "False False",
             typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(typeof(HostObservationSigner)) + " "
             + typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(typeof(HostRegistrationSigner)));
     }
@@ -286,6 +335,8 @@ internal static class SignerChecks
     {
         CheckSurface();
         CheckSigning();
+        CheckWatch("guest", SignGuest);
+        CheckWatch("host", SignHost);
         CheckHostRegistration();
         CheckIdentityAndKey();
         CheckAccess();

@@ -52,14 +52,15 @@ internal static class ServiceHost
 
     // The only work of the built service. The registration worker is not compiled into it:
     // there is no approved key, signer or trusted configuration to construct one with.
-    internal static uint WaitForStop(CancellationToken stop, SigningWindow signing)
+    internal static uint WaitForStop(CancellationToken stop, ServiceLifecycle.SigningWindow signing)
     {
         stop.WaitHandle.WaitOne();
         return StopCode.None;
     }
 
     // Returns false when SCM did not start this process.
-    internal static bool Dispatch(Func<uint> checkIdentity, Func<CancellationToken, SigningWindow, uint> serve,
+    internal static bool Dispatch(Func<uint> checkIdentity,
+        Func<CancellationToken, ServiceLifecycle.SigningWindow, uint> serve,
         Action abandon, TimeSpan providerLimit, TimeSpan stopLimit, TimeSpan signingLimit)
     {
         ControlHandler handler = null; // SCM keeps this pointer until the dispatcher returns.

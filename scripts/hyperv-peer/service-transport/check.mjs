@@ -36,12 +36,12 @@ try {
   const frame = (p = payload, s = signature, length = p.length, h = header) => Buffer.concat([Buffer.from(h), size(length), Buffer.from(p), Buffer.from(s)]);
   const valid = frame();
   const base = { vm, family: 34, request: valid, chunk: 65536, end: 0, delay: 0, sendChunk: 65536, sendReset: 0, port: 50123, seconds: 30,
-    origin, host, now, inventory: 'running', signer: 'marker', stopAfter: 0,
+    origin, host, now, inventory: 'running', signer: 'marker', later: now, stopAfter: 0,
     failStage: 0, failCode: 0, failCount: 0 };
   const acceptFails = 1, peerSetupFails = 2, listenerWaitFails = 3;
 
   // [expected outcome, changed inputs, expected signer calls (default 0)]
-  const answered = [{}, { chunk: 1, sendChunk: 1 }, { chunk: 7, sendChunk: 100 },
+  const answered = [{}, { chunk: 1, sendChunk: 1 }, { chunk: 7, sendChunk: 100 }, { signer: 'late', later: now + 199 },
     // Only that connection is lost; the next one is served.
     ...[acceptFails, peerSetupFails].flatMap(failStage => [10053, 10054].map(failCode => ({ failStage, failCode, failCount: 1 })))].map(change => ['Answered', change, 1]);
   const cases = [...answered,
@@ -60,6 +60,8 @@ try {
     ['Refused:Request', { request: Buffer.from(frame()).fill(0xff, header.length + 2, header.length + 3) }],
     ['Refused:Target', { vm: other }], ['Refused:Target', { host: 'other-parent' }], ['Refused:Target', { origin: 'https://other.invalid' }],
     ['Refused:Clock', { now: now + 200 }],
+    // The deadline passes, or the clock moves back, while the signer runs.
+    ...[now + 200, now - 1].map(later => ['Refused:Clock', { signer: 'late', later }, 1]),
     ...['paused', 'null', 'throw'].map(inventory => ['Refused:Inventory', { inventory }]),
     ...['short', 'null', 'throw'].map(signer => ['SignerFailed', { signer }, 1]),
     // Every read makes progress, yet the total budget still ends the connection.

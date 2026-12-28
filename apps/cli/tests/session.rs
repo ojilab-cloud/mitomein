@@ -392,6 +392,7 @@ fn named_login(
     session::login(
         store,
         &name(),
+        None,
         fake,
         &Time,
         &mut Random(0),
@@ -1013,6 +1014,7 @@ fn login_failure_messages_are_fixed_for_named_and_one_shot_commands() {
         let code = session::login(
             &store,
             &name(),
+            None,
             &mut fake,
             &Time,
             &mut Random(0),

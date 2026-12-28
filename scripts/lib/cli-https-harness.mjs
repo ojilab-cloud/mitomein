@@ -20,7 +20,7 @@ export function buildCliExecutable() {
 
 // All credentials, OP/GitHub responses and TLS roots are synthetic. The only
 // socket listener is loopback; unknown Worker outbound requests fail closed.
-export async function createCliHttpsHarness({ assets, githubPermissions = { metadata: 'read', contents: 'write' },
+export async function createCliHttpsHarness({ assets, cliSessionMaxHours, githubPermissions = { metadata: 'read', contents: 'write' },
   executable = buildCliExecutable() } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'mitomein-cli-https-'));
   const children = new Set();
@@ -91,6 +91,7 @@ export async function createCliHttpsHarness({ assets, githubPermissions = { meta
       env: {
         DB: { type: 'd1', id: 'cli-https' },
         PUBLIC_ORIGIN: { type: 'text', value: origin },
+        ...(cliSessionMaxHours === undefined ? {} : { CLI_SESSION_MAX_HOURS: { type: 'text', value: String(cliSessionMaxHours) } }),
         CLOCK: { type: 'fetcher', handler: () => RuntimeResponse.json(now()) },
         GITHUB: { type: 'fetcher', async handler(request) {
           return RuntimeResponse.json({ status: 'verified', value: await request.json() });
@@ -170,7 +171,7 @@ export async function createCliHttpsHarness({ assets, githubPermissions = { meta
         github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } }, grantDurationSeconds: 240 }));
       return { path, home, runConfig, configPath, requestPath };
     }
-    async function command(scope, { command = 'run', session, decision, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker', childArgv, managementArgs } = {}) {
+    async function command(scope, { command = 'run', session, sessionTtl, decision, onPairing, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker', childArgv, managementArgs } = {}) {
       const runConfig = { ...scope.runConfig };
       changeConfig(runConfig);
       // A unique config permits parallel invocations in the same runtime store.
@@ -178,6 +179,7 @@ export async function createCliHttpsHarness({ assets, githubPermissions = { meta
       writeFileSync(configPath, JSON.stringify(runConfig));
       const marker = join(scope.path, markerName);
       const args = [command, ...(managementArgs ?? []), '--config', configPath, ...(session ? ['--session', session] : [])];
+      if (sessionTtl !== undefined) args.push('--session-ttl', sessionTtl);
       if (command === 'run') args.push('--request', scope.requestPath, '--', ...(childArgv ?? ['sh', '-c',
         'test "$GH_TOKEN" = "$1" && : > "$2"', 'synthetic-child', token, marker]));
       const child = spawn(executable, args, {
@@ -198,12 +200,13 @@ export async function createCliHttpsHarness({ assets, githubPermissions = { meta
         if (!match || pairing) return;
         pairing = { url: match[1], code: match[2], expiresAt: Number(match[3]) };
         confirmationCodes.push(pairing.code);
-        if (!decision) return;
+        if (!decision && !onPairing) return;
         decisionPromise = (async () => {
+          if (onPairing) { await onPairing(pairing); return; }
           const url = new URL(pairing.url);
           assert.equal(url.origin, origin);
           assert.ok(pairing.expiresAt > now());
-          const id = url.hash.slice('#cli-login='.length);
+          const id = new URLSearchParams(url.hash.slice(1)).get('cli-login');
           assert.ok(id && url.hash.startsWith('#cli-login='));
           const detail = await browser(`/v1/console/cli-logins/${id}`);
           assert.equal(detail.status, 200);
@@ -221,7 +224,7 @@ export async function createCliHttpsHarness({ assets, githubPermissions = { meta
         assert.equal(signal, null, 'CLI timed out or was killed');
         if (managementArgs === undefined) assert.equal(stdout, '', 'CLI must leave stdout to the child');
         assert.equal(stdout.includes(token) || stderr.includes(token), false);
-        if (decision) {
+        if (decision || onPairing) {
           assert.ok(pairing, `CLI did not display pairing instructions (exit ${code}): ${stderr}`);
           for (const prefix of ['Open:', 'Code:']) assert.equal(stderr.split(prefix).length - 1, 1);
           assert.equal([...stderr.matchAll(/^Expires: [0-9]+$/gm)].length, 1, 'one pairing expiry');
@@ -268,7 +271,7 @@ export async function createCliHttpsHarness({ assets, githubPermissions = { meta
       assert.deepEqual(relayErrors, []);
     }
     return { directory, origin, db, requests, token, outputs, now, count, scope, command, executable, assertSafe, close,
-      browser, browserCookies: () => [...cookies].map(([name, value]) => ({ name, value, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' })), get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
+      browser, authorize: url => op.fetch(url), browserCookies: () => [...cookies].map(([name, value]) => ({ name, value, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' })), get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
   } catch (error) {
     await close();
     throw error;

@@ -11,6 +11,7 @@ interface Service { fetch(request: Request): Promise<Response> }
 interface Env {
   DB: StoreDatabase; CLOCK: Service; GITHUB: Service;
   PUBLIC_ORIGIN?: string;
+  CLI_SESSION_MAX_HOURS?: string;
   GITHUB_APP_CLIENT_ID?: string; GITHUB_APP_PRIVATE_KEY?: string;
 }
 
@@ -40,7 +41,8 @@ export default {
     const config = { ...consoleConfig, consoleOrigin: env.PUBLIC_ORIGIN ?? consoleConfig.consoleOrigin };
     return createBroker({ database: env.DB, now: () => now,
       signature: { publicOrigin: config.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
-      cliLogin: { loginLifetimeSeconds: 120, cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000 },
+      cliLogin: { loginLifetimeSeconds: 120, cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000,
+        ...(env.CLI_SESSION_MAX_HOURS === undefined ? {} : { maxSessionHours: Number(env.CLI_SESSION_MAX_HOURS) }) },
       limits: { approvalDurationSeconds: 120, maxGrantDurationSeconds: 300, permitMaxIssuances: 3 },
       consoleLogin: config, fetch: globalThis.fetch,
       githubApp: githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY }),

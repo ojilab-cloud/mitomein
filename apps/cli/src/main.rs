@@ -18,7 +18,7 @@ const HELP: &str = "Mitomein — Human-to-Workload delegation
 
 Usage: mitomein --help | --version
        mitomein shell  (print opt-in git/gh functions; set MITOMEIN_CONFIG first)
-       mitomein login --config <path> --session <name>
+       mitomein login --config <path> --session <name> [--session-ttl <1h..24h>]
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
        mitomein logout --config <path> --session <name>
        mitomein permission-set list|show <id>|delete <id>|clone <id> <new-name> --config <path> --session <name>
@@ -34,6 +34,8 @@ No update or replacement exists. Clone creates a new immutable object. Policies 
 
 Without --session, run pairs a memory-only session and attempts logout.
 Named sessions use only $XDG_RUNTIME_DIR/mitomein and require explicit names.
+login --session-ttl accepts integer hours (1h..24h) once, as a Console initial selection only.
+The owner can change it and must approve; deployment limits still apply. Omission keeps the existing default.
 Broker connection and timing settings must be explicit.";
 
 fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {
@@ -213,13 +215,18 @@ fn main() -> ExitCode {
                 Err(code) => ExitCode::from(code),
             }
         }
-        Command::Login { session: name, .. } => {
+        Command::Login {
+            session: name,
+            session_ttl,
+            ..
+        } => {
             let Ok(mut transport) = transport(&config) else {
                 return ExitCode::from(2);
             };
             session::login(
                 &store,
                 &name,
+                session_ttl,
                 &mut transport,
                 &SystemClock,
                 &mut entropy,

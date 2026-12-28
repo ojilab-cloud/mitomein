@@ -1,6 +1,7 @@
 import { evaluateAuthenticationFreshness, type AuthenticationFreshnessEvidence, type FreshnessLimits, type FreshnessSelection } from './authentication-freshness.js';
 import { advanceDaIssuanceTime, issueDaDelegation, type DaIssueRequest, type DaPolicy, type DaIssuanceChecks, type DaIssuanceResult, type DaIssuanceState } from './da-issuance.js';
 import type { Evidence } from './policy.js';
+import type { HypervDaRequestBinding } from './hyperv-host-evidence.js';
 
 export const defaultEnvironmentFreshness: FreshnessLimits = Object.freeze({ attestationMaxAge: 300, uvMaxAge: 86400 });
 interface LoginScope {
@@ -24,7 +25,9 @@ export interface CurrentEnvironment extends LoginScope, VmScope {
 }
 export interface EnvironmentEvidence {
   readonly authentication: AuthenticationFreshnessEvidence['authentication'];
-  readonly attestation: AuthenticationFreshnessEvidence['attestation'] & VmScope & { readonly host: string };
+  readonly attestation: AuthenticationFreshnessEvidence['attestation'] & VmScope & {
+    readonly host: string; readonly requestBinding: HypervDaRequestBinding;
+  };
   readonly uv: AuthenticationFreshnessEvidence['uv'] & LoginScope & (
     | { readonly mode: 'reusable' }
     | (VmScope & { readonly mode: 'operation'; readonly id: string; readonly operation: DaIssueRequest;
@@ -37,6 +40,8 @@ export interface EnvironmentPolicy {
   readonly uvMode: 'reusable' | 'operation';
 }
 export interface EnvironmentIssueInput {
+  /** Same trusted request/possession verifier used by the host-evidence adapter. */
+  readonly request: Evidence<HypervDaRequestBinding>;
   readonly evidence: Evidence<EnvironmentEvidence>;
   readonly current: Evidence<CurrentEnvironment>;
   /** Trusted Policy evaluation for the complete request, not requester preferences. */
@@ -67,7 +72,14 @@ function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest,
   const unavailable = (): DaIssuanceChecks['authentication'] => ({ status: 'unavailable', reason: 'Environment authentication not established' });
   if (input.evidence.status !== 'verified' || input.current.status !== 'verified' || input.policy.status !== 'verified'
     || input.checks.presenter.status !== 'verified' || input.checks.verifier.status !== 'verified') return unavailable();
+  if (input.request.status !== 'verified') return unavailable();
   const e = input.evidence.value, c = input.current.value, p = input.policy.value;
+  const expected = input.request.value, attested = e.attestation.requestBinding;
+  if (![expected.requestDigest, expected.challenge, expected.workload, expected.presenterKeyRef].every(nonempty)
+    || expected.requestDigest !== attested.requestDigest || expected.challenge !== attested.challenge
+    || expected.workload !== attested.workload || expected.presenterKeyRef !== attested.presenterKeyRef
+    || !sameOperation(expected.operation, attested.operation)
+    || expected.workload !== c.workload || expected.presenterKeyRef !== c.presenterKeyRef) return unavailable();
   const selected = policies.find(candidate => candidate.policy.id === p.policyId);
   if (!selected || selected.policy.condition.kind !== 'hyperv') return unavailable();
   const target = selected.policy.condition.target;
@@ -121,7 +133,11 @@ export class EnvironmentDaIssuer {
     this.#issuing = true;
     try {
       // Snapshot before invoking any external port, which cannot replace the operation.
-      const r = structuredClone(request), i = structuredClone(input);
+      const i = structuredClone(input);
+      // The method's request must agree, but only the authenticated packet supplies
+      // the operation forwarded to DA. No independent request can replace it.
+      if (i.request.status !== 'verified' || !sameOperation(request, i.request.value.operation)) return rejected();
+      const r = i.request.value.operation;
       this.#state = advanceDaIssuanceTime(this.#state, now);
       const authentication = evaluateEnvironmentAuthentication(this.#state.now, r, i, this.#state.policies);
       const candidate = issueDaDelegation(this.#state, r, { ...i.checks, authentication });

@@ -4,12 +4,14 @@ import { advanceDaIssuanceTime, createDaIssuanceState, issueDaDelegation, type D
 import type { Evidence } from '../src/domain/policy.js';
 import { EnvironmentDaIssuer, type CurrentEnvironment, type EnvironmentEvidence, type EnvironmentIssueInput } from '../src/domain/environment-authentication.js';
 import { withdrawDaEvidence } from '../src/domain/da-issuance.js';
-import { verifyHypervHostEvidence } from '../src/domain/hyperv-host-evidence.js';
+import { verifyHypervHostEvidence as verifyRawHostEvidence, verifyHypervHostRequestEvidence } from '../src/domain/hyperv-host-evidence.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const permissions = [{ resource: 'repository:1', operation: 'write' }];
 const context = { request: 'request', delegator: { kind: 'human' as const, id: 'owner' }, delegatee: 'workload', recipient: 'local', useMode: 'direct' as const };
 const request: DaIssueRequest = { context, permissions, ttl: 40, redelegates: false, parentId: null, approvalId: 'approval' };
+const requestBinding = (operation = request, presenterKeyRef = 'key') => structuredClone({ operation,
+  requestDigest: 'verified-request-digest', challenge: 'verified-challenge', workload: 'workload', presenterKeyRef });
 const policy: FreshnessLimits = { attestationMaxAge: 20, uvMaxAge: 50 };
 function observations(): AuthenticationFreshnessEvidence {
   return { authentication: { context, actor: 'workload', sessionId: 'session', sessionUntil: 100 },
@@ -36,9 +38,9 @@ function environmentInput(): EnvironmentIssueInput {
   const observed = observations();
   const evidence: EnvironmentEvidence = { authentication: observed.authentication,
     attestation: { ...observed.attestation, host: current.host, vm: current.vm, runGeneration: current.runGeneration,
-      workload: current.workload, presenterKeyRef: current.presenterKeyRef },
+      workload: current.workload, presenterKeyRef: current.presenterKeyRef, requestBinding: requestBinding() },
     uv: { ...observed.uv, mode: 'reusable', human: current.human, host: current.host, loginGeneration: current.loginGeneration } };
-  return { evidence: verified(evidence), current: verified(current), policy: verified({ policyId: 'policy', limits: policy, uvMode: 'reusable' }), selection: null,
+  return { request: verified(requestBinding()), evidence: verified(evidence), current: verified(current), policy: verified({ policyId: 'policy', limits: policy, uvMode: 'reusable' }), selection: null,
     checks: { presenter: verified({ context, presenterKeyRef: 'key', sessionUntil: 100 }),
       verifier: verified({ context, permissions, audience: 'broker' }), authority: verified(permissions), mandatoryApproval: verified([]) } };
 }
@@ -54,14 +56,20 @@ describe('current environment and UV scope composed with DA issuance', () => {
     const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
     const registered = verified({ host: 'host', publicKey });
-    const binding = { requestDigest: 'verified-request-digest', challenge: 'verified-challenge', workload: 'workload', presenterKeyRef: 'key' };
+    const binding = requestBinding();
     const fields: unknown[] = ['mitomein-hyperv-host-evidence-v1', 'host', binding.requestDigest, binding.challenge,
       'vm-1', 'run-1', 'workload', 'key', 10, 90];
     const sign = async (payload: Uint8Array) => ({ payload,
       signature: new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, new Uint8Array(payload))) });
     // Whitespace is deliberately not JSON.stringify's compact representation.
     const received = await sign(new TextEncoder().encode(JSON.stringify(fields, null, 1)));
-    const issueObservation = (attestation: Awaited<ReturnType<typeof verifyHypervHostEvidence>>, now = 10) =>
+    const verifyHypervHostEvidence = verifyHypervHostRequestEvidence;
+    const rawBinding = { requestDigest: binding.requestDigest, challenge: binding.challenge,
+      workload: binding.workload, presenterKeyRef: binding.presenterKeyRef };
+    // The #131 guest trial uses this same low-level verifier without any DA operation.
+    expect(await verifyRawHostEvidence(received, registered, verified(rawBinding))).toMatchObject({ status: 'verified',
+      value: { requestBinding: rawBinding } });
+    const issueObservation = (attestation: Awaited<ReturnType<typeof verifyHypervHostRequestEvidence>>, now = 10) =>
       new EnvironmentDaIssuer(initial(true), () => 'consumed').issue(now, request, { ...input,
         evidence: attestation.status === 'verified' ? verified({ ...evidence, attestation: attestation.value }) : attestation });
     const authenticated = await verifyHypervHostEvidence(received, registered, verified(binding));
@@ -96,10 +104,61 @@ describe('current environment and UV scope composed with DA issuance', () => {
     invalidUtf8[invalidUtf8.indexOf(88)] = 255;
     expect((await verifyHypervHostEvidence(await sign(invalidUtf8), registered, verified(binding))).status).toBe('unavailable');
     const mutable = { payload: received.payload.slice(), signature: received.signature.slice() };
-    const mutableHost = { host: 'host', publicKey: publicKey.slice() }, mutableBinding = { ...binding };
+    const mutableHost = { host: 'host', publicKey: publicKey.slice() }, mutableBinding = structuredClone(binding);
     const pending = verifyHypervHostEvidence(mutable, verified(mutableHost), verified(mutableBinding));
     mutable.payload.fill(0); mutable.signature.fill(0); mutableHost.publicKey.fill(0); mutableHost.host = 'other'; mutableBinding.challenge = 'other';
-    expect(issueObservation(await pending).status).toBe('issued');
+    const mutableOperation = { ...mutableBinding.operation, context: { ...mutableBinding.operation.context, request: 'mutated' }, ttl: 1 };
+    Object.assign(mutableBinding.operation, mutableOperation);
+    const snapshot = await pending;
+    expect(issueObservation(snapshot).status).toBe('issued');
+    if (snapshot.status !== 'verified') throw new Error('Expected authenticated snapshot');
+    // JavaScript callers cannot rewrite the authenticated operation after verification.
+    expect(() => Object.assign(snapshot.value.requestBinding.operation.context, { request: 'mutated' })).toThrow(TypeError);
+    expect(() => Object.assign(snapshot.value.requestBinding.operation.permissions[0]!, { operation: 'mutated' })).toThrow(TypeError);
+    expect(issueObservation(snapshot).status).toBe('issued');
+  });
+  it('rejects a verified A observation moved to valid B with reusable UV, while B itself issues', async () => {
+    const { input, evidence } = confirmedEnvironment();
+    const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const registered = verified({ host: 'host', publicKey: new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey)) });
+    const bindingA = { ...requestBinding(), requestDigest: 'digest-A', challenge: 'challenge-A' };
+    const b: DaIssueRequest = { ...request, context: { ...context, request: 'request-B' }, ttl: 39 };
+    const state = initial(true);
+    const stateB = { ...state, approvals: [...state.approvals, { ...state.approvals[0]!, id: 'approval-B', context: b.context }] };
+    const requestB = { ...b, approvalId: 'approval-B' };
+    const bindingB = { ...bindingA, operation: requestB, requestDigest: 'digest-B', challenge: 'challenge-B' };
+    const inputB: EnvironmentIssueInput = { ...input, request: verified(bindingB), evidence: verified({ ...evidence,
+      authentication: { ...evidence.authentication, context: b.context } }), checks: { ...input.checks,
+      presenter: verified({ context: b.context, presenterKeyRef: 'key', sessionUntil: 100 }),
+      verifier: verified({ context: b.context, permissions, audience: 'broker' }) } };
+    const observe = async (binding: typeof bindingA) => {
+      const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
+        binding.requestDigest, binding.challenge, 'vm-1', 'run-1', binding.workload, binding.presenterKeyRef, 10, 90]));
+      return verifyHypervHostRequestEvidence({ payload, signature: new Uint8Array(await crypto.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, payload)) }, registered, verified(binding));
+    };
+    const a = await observe(bindingA), ownB = await observe(bindingB);
+    const issueWith = (attestation: typeof a) => new EnvironmentDaIssuer(stateB, () => { throw new Error('Reusable UV must not consume'); })
+      .issue(10, requestB, { ...inputB, evidence: attestation.status === 'verified'
+        ? verified({ ...evidence, authentication: { ...evidence.authentication, context: b.context }, attestation: attestation.value }) : attestation });
+    expect(issueWith(ownB)).toMatchObject({ status: 'issued', delegation: { context: b.context, presenterKeyRef: 'key' } });
+    expect(issueWith(a)).toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    // Even identical context/digest/challenge cannot hide a different operation.
+    const shorterB = { ...requestB, ttl: 38 };
+    const shorterBinding = { ...bindingB, operation: shorterB };
+    const shorterObservation = await observe(shorterBinding);
+    const issueShorter = (attestation: typeof a) => new EnvironmentDaIssuer(stateB, () => 'consumed').issue(10, shorterB,
+      { ...inputB, request: verified(shorterBinding), evidence: attestation.status === 'verified'
+        ? verified({ ...evidence, authentication: { ...evidence.authentication, context: b.context }, attestation: attestation.value }) : attestation });
+    expect(issueShorter(shorterObservation).status).toBe('issued');
+    expect(issueShorter(ownB)).toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    for (const field of ['requestDigest', 'challenge'] as const) {
+      const changedInput = { ...inputB, request: verified({ ...bindingB, [field]: 'different' }),
+        evidence: ownB.status === 'verified' ? verified({ ...evidence,
+          authentication: { ...evidence.authentication, context: b.context }, attestation: ownB.value }) : ownB };
+      expect(new EnvironmentDaIssuer(stateB, () => 'consumed').issue(10, requestB, changedInput))
+        .toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    }
   });
   it('matches only the selected Policy host and VM/key target, never CLI permissions or names', () => {
     const { input, evidence, current } = confirmedEnvironment();
@@ -122,10 +181,10 @@ describe('current environment and UV scope composed with DA issuance', () => {
     ] as const) {
       const c = { ...current, ...change };
       for (const [index, policyId] of ['policy', 'specific'].entries()) {
-        const i: EnvironmentIssueInput = { ...input, current: verified(c),
+        const i: EnvironmentIssueInput = { ...input, request: verified(requestBinding(request, c.presenterKeyRef)), current: verified(c),
           policy: verified({ policyId, limits: policy, uvMode: 'reusable' }),
           evidence: verified({ ...evidence, attestation: { ...evidence.attestation, host: c.host, vm: c.vm,
-            presenterKeyRef: c.presenterKeyRef }, uv: { ...evidence.uv, host: c.host } }),
+            presenterKeyRef: c.presenterKeyRef, requestBinding: requestBinding(request, c.presenterKeyRef) }, uv: { ...evidence.uv, host: c.host } }),
           checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: c.presenterKeyRef, sessionUntil: 100 }) } };
         const result = new EnvironmentDaIssuer(state, () => 'consumed').issue(10, request, i);
         expect(result.status, `${policyId}: ${JSON.stringify(change)}`).toBe(expected[index]);
@@ -162,9 +221,10 @@ describe('current environment and UV scope composed with DA issuance', () => {
     const issuer = new EnvironmentDaIssuer(initial(true), () => { throw new Error('Reusable UV must not consume'); });
     expect(issuer.issue(10, request, input)).toMatchObject({ status: 'issued', delegation: { expiresAt: 30 } });
     const secondVm = { ...current, vm: 'vm-2', runGeneration: 'run-2', presenterKeyRef: 'key-2', login: 'locked' as const };
-    const secondInput: EnvironmentIssueInput = { ...input, current: verified(secondVm),
+    const secondInput: EnvironmentIssueInput = { ...input, request: verified(requestBinding(request, secondVm.presenterKeyRef)), current: verified(secondVm),
       evidence: verified({ ...evidence, attestation: { ...evidence.attestation, vm: secondVm.vm,
-        runGeneration: secondVm.runGeneration, presenterKeyRef: secondVm.presenterKeyRef } }),
+        runGeneration: secondVm.runGeneration, presenterKeyRef: secondVm.presenterKeyRef,
+        requestBinding: requestBinding(request, secondVm.presenterKeyRef) } }),
       checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: 'key-2', sessionUntil: 100 }) } };
     expect(issuer.issue(10, request, secondInput)).toMatchObject({ status: 'issued', delegation: { presenterKeyRef: 'key-2' } });
     for (const change of [{ human: 'other' }, { host: 'other' }, { loginGeneration: 'new-login' }, { vm: 'other' },
@@ -173,7 +233,7 @@ describe('current environment and UV scope composed with DA issuance', () => {
       expect(issuer.issue(10, request, { ...input, current: verified({ ...current, ...change }) })).toMatchObject({ status: 'rejected' });
     }
     expect(issuer.issue(10, request, { ...secondInput, evidence: verified(evidence) })).toMatchObject({ status: 'rejected' });
-    for (const field of ['current', 'evidence', 'policy'] as const) {
+    for (const field of ['current', 'evidence', 'policy', 'request'] as const) {
       expect(issuer.issue(10, request, { ...input, [field]: { status: 'unavailable', reason: 'Unverified' } })).toMatchObject({ status: 'rejected' });
     }
     const refreshedAttestation = { ...evidence, attestation: { ...evidence.attestation, observedAt: 50 } };
@@ -202,8 +262,9 @@ describe('current environment and UV scope composed with DA issuance', () => {
         evidence: verified({ ...evidence, attestation: { ...evidence.attestation, ...changed }, uv: operationUv }),
         checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: changed.presenterKeyRef ?? 'key', sessionUntil: 100 }) } };
       expect(issuer.issue(10, request, moved)).toMatchObject({ status: 'rejected' });
-      const legitimate = { ...moved, policy: input.policy, evidence: verified({ ...evidence,
-        attestation: { ...evidence.attestation, ...changed } }) };
+      const binding = requestBinding(request, changed.presenterKeyRef ?? 'key');
+      const legitimate = { ...moved, request: verified(binding), policy: input.policy, evidence: verified({ ...evidence,
+        attestation: { ...evidence.attestation, ...changed, requestBinding: structuredClone(binding) } }) };
       expect(new EnvironmentDaIssuer(initial(true), () => 'consumed').issue(10, request, legitimate)).toMatchObject({ status: 'issued' });
     }
     expect(issuer.issue(10, request, { ...operationInput, evidence: verified({ ...evidence,

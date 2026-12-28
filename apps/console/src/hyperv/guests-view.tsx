@@ -16,22 +16,24 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; onLogged
   const [uid, setUid] = createSignal("");
   const [workload, setWorkload] = createSignal("");
   const [thumbprint, setThumbprint] = createSignal("");
-  const [fixed, setFixed] = createSignal<{ readonly target: GuestTarget; readonly challenge: Challenge } | null>(null);
+  const [fixed, setFixed] = createSignal<{ readonly target: GuestTarget; readonly hostFingerprint: string; readonly challenge: Challenge } | null>(null);
   const [pop, setPop] = createSignal("");
   const [observation, setObservation] = createSignal("");
   const [consent, setConsent] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [invalid, setInvalid] = createSignal(false);
+  const [challengeFailed, setChallengeFailed] = createSignal(false);
   const [message, setMessage] = createSignal("");
   const [elapsed, setElapsed] = createSignal(false);
   let active = true;
+  let hostSelect: HTMLSelectElement | undefined, prepareButton: HTMLButtonElement | undefined, fixedTarget: HTMLElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => { active = false; clearTimeout(timer); });
   const loggedOut = (error: unknown) => { if (error instanceof ApiError && error.status === 401) { props.onLoggedOut(); return true; } return false; };
   const date = (seconds: number) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" }).format(new Date(seconds * 1000));
   const selected = () => hosts().find(h => h.id === host() && h.revokedAt === null);
   const expired = () => elapsed() || fixed() !== null && Date.now() >= fixed()!.challenge.expiresAt * 1000;
-  function clearProofs() { setPop(""); setObservation(""); setConsent(false); setInvalid(false); }
+  function clearProofs() { setPop(""); setObservation(""); setConsent(false); setInvalid(false); setChallengeFailed(false); }
   function edit() { clearTimeout(timer); setFixed(null); clearProofs(); }
   function close() { if (busy()) return; edit(); setDrawer(null); }
   function begin() { if (busy()) return; edit(); setHost(""); setVm(""); setUid(""); setWorkload(""); setThumbprint(""); setDrawer("register"); }
@@ -45,14 +47,16 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; onLogged
     event.preventDefault();
     if (!active || busy() || fixed()) return;
     const target = { host: host(), vm: vm(), uid: Number(uid()), workload: workload(), thumbprint: thumbprint() };
-    if (!selected() || !/^(0|[1-9]\d{0,9})$/.test(uid()) || !validGuestTarget(target)) { setInvalid(true); return; }
-    setBusy(true); setInvalid(false); setMessage("");
+    const parent = selected();
+    if (!parent || !/^(0|[1-9]\d{0,9})$/.test(uid()) || !validGuestTarget(target)) { setInvalid(true); return; }
+    setBusy(true); setInvalid(false); setChallengeFailed(false); setMessage("");
     try { const challenge = await props.api.challenge(target); if (active) {
-      setFixed({ target, challenge }); setElapsed(false);
+      setElapsed(false); setFixed({ target, hostFingerprint: parent.fingerprint, challenge });
       timer = setTimeout(() => setElapsed(true), Math.max(0, challenge.expiresAt * 1000 - Date.now()));
     } }
-    catch (error) { if (active && !loggedOut(error)) setMessage(t.uncertain); }
-    finally { if (active) setBusy(false); }
+    // Issuing never registers a guest, but even a 409 does not prove that no challenge was stored.
+    catch (error) { if (active && !loggedOut(error)) setChallengeFailed(true); }
+    finally { if (active) { setBusy(false); (fixed() ? fixedTarget : prepareButton)?.focus(); } }
   }
   async function mutate(operation: () => Promise<void>, success: string) {
     if (!active || busy()) return;
@@ -88,19 +92,24 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; onLogged
         <button disabled={busy() || !consent()} on:click={() => { if (consent()) void mutate(() => props.api.remove(d.id), t.removed); }}>{t.confirmRemove}</button>
       </>}>
         <p>{t.authority}</p><p>{t.mapping}</p><p>{t.service}</p>
-        <form on:submit={event => void prepare(event)}><fieldset disabled={busy() || fixed() !== null}>
-          <label for="guest-host">{t.host}</label><select id="guest-host" required value={host()} on:change={e => { clearProofs(); setHost(e.currentTarget.value); }}><option value="">{t.choose}</option><For each={hosts().filter(h => h.revokedAt === null)}>{h => <option value={h.id}>{h.id}</option>}</For></select>
+        <Show when={!fixed()}><form on:submit={event => void prepare(event)}><fieldset disabled={busy()}>
+          <label for="guest-host">{t.host}</label><select ref={hostSelect} id="guest-host" required value={host()} on:change={e => { clearProofs(); setHost(e.currentTarget.value); }}><option value="">{t.choose}</option><For each={hosts().filter(h => h.revokedAt === null)}>{h => <option value={h.id}>{h.id}</option>}</For></select>
           <Show when={selected()} keyed>{h => <dl><dt>{t.hostFingerprint}</dt><dd><code>{h.fingerprint}</code></dd></dl>}</Show>
           <label>{t.vm}<input required maxlength={256} value={vm()} autocomplete="off" on:input={e => { clearProofs(); setVm(e.currentTarget.value); }} /></label>
           <label>{t.uid}<input required inputmode="numeric" pattern="(0|[1-9][0-9]{0,9})" maxlength={10} value={uid()} autocomplete="off" on:input={e => { clearProofs(); setUid(e.currentTarget.value); }} /></label>
           <label>{t.workload}<input required maxlength={256} value={workload()} autocomplete="off" on:input={e => { clearProofs(); setWorkload(e.currentTarget.value); }} /></label>
           <label>{t.thumbprint}<input required maxlength={43} value={thumbprint()} autocomplete="off" spellcheck={false} on:input={e => { clearProofs(); setThumbprint(e.currentTarget.value); }} /></label>
-          <Show when={!fixed()}><button disabled={busy() || !selected()}>{t.prepare}</button></Show>
-        </fieldset></form>
+          <Show when={challengeFailed()}><p role="alert">{t.challengeFailed}</p></Show>
+          <button ref={prepareButton} disabled={busy() || !selected()}>{t.prepare}</button>
+        </fieldset></form></Show>
         <Show when={!hosts().some(h => h.revokedAt === null)}><p>{t.noHosts}</p></Show>
         <Show when={fixed()} keyed>{f => <>
+          <section ref={fixedTarget} tabindex="-1" aria-label={t.fixedTarget}><dl><dt>{t.host}</dt><dd><code>{f.target.host}</code></dd>
+            <dt>{t.hostFingerprint}</dt><dd><code>{f.hostFingerprint}</code></dd><dt>{t.vm}</dt><dd><code>{f.target.vm}</code></dd>
+            <dt>{t.uid}</dt><dd><code>{f.target.uid}</code></dd><dt>{t.workload}</dt><dd><code>{f.target.workload}</code></dd>
+            <dt>{t.thumbprint}</dt><dd><code>{f.target.thumbprint}</code></dd></dl></section>
           <label>{t.challenge}<textarea readonly rows={7} value={JSON.stringify(guestCliChallenge(f.target, f.challenge))} /></label><p>{t.expires}: {date(f.challenge.expiresAt)}</p>
-          <button disabled={busy()} on:click={edit}>{t.edit}</button>
+          <button disabled={busy()} on:click={() => { edit(); hostSelect?.focus(); }}>{t.edit}</button>
           <Show when={expired()}><p role="alert">{t.expired}</p></Show>
           <fieldset disabled={busy() || expired()}>
             <label>{t.pop}<textarea rows={5} maxlength={22000} value={pop()} autocomplete="off" spellcheck={false} on:input={e => { setPop(e.currentTarget.value); setConsent(false); setInvalid(false); }} /></label>

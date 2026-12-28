@@ -39,7 +39,7 @@ try {
   const hostPacket = { payload: b64(hostPayload), signature: await sign(hostPayload), fingerprint: digest(Buffer.from(point)), confirmedPhysicalTpm: true };
   const registeredHost = await h.browser(hostPath, hostPacket); assert.equal(registeredHost.status, 201);
   const host = registeredHost.json().id;
-  const target = { host, vm: 'synthetic-vm', uid: process.getuid(), workload: 'synthetic-workload', thumbprint: publicInfo.thumbprint };
+  const target = { host, vm: `synthetic-vm-${'v'.repeat(60)}`, uid: process.getuid(), workload: `synthetic-workload-${'w'.repeat(60)}`, thumbprint: publicInfo.thumbprint };
   const authorityTables = ['delegation_policies', 'workload_sessions', 'grants', 'issuances'];
   const before = await Promise.all(authorityTables.map(name => h.count(name)));
   browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
@@ -55,7 +55,32 @@ try {
   await page.getByRole('link', { name: 'Hyper-V ゲスト', exact: true }).last().click();
   await page.getByRole('heading', { name: 'Hyper-V ゲスト', exact: true }).waitFor();
   const drawer = page.locator('mitomein-drawer');
-  async function begin() {
+  const prepare = drawer.getByRole('button', { name: '対象を固定してチャレンジを発行', exact: true });
+  const cdp = await context.newCDPSession(page);
+  // The failure must be exposed inside the modal, beside a focused retry button, with the input kept.
+  async function assertIssueFailure() {
+    const alert = drawer.getByRole('alert').filter({ hasText: 'チャレンジを取得できませんでした。' });
+    await alert.waitFor();
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    assert.ok(nodes.some(node => !node.ignored && node.role?.value === 'alert'), 'failure must reach the accessibility tree');
+    assert.equal(await prepare.evaluate(button => button === document.activeElement), true, 'retry must be focused');
+    assert.equal(await alert.evaluate(element => { const r = element.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), true);
+    assert.equal(await drawer.getByLabel('VM ID', { exact: true }).inputValue(), target.vm);
+    assert.equal(await drawer.getByLabel('親ホスト登録 ID', { exact: true }).inputValue(), host);
+  }
+  async function assertFixedTarget() {
+    const region = drawer.getByRole('region', { name: '固定した登録対象', exact: true });
+    assert.equal(await region.evaluate(element => element === document.activeElement), true);
+    const values = await region.locator('code').evaluateAll(codes => codes.map(code => {
+      const selection = getSelection(); selection.selectAllChildren(code);
+      const text = selection.toString(); selection.removeAllRanges();
+      const box = code.closest('mitomein-drawer').shadowRoot.querySelector('.body').getBoundingClientRect();
+      return { text, inside: [...code.getClientRects()].every(r => r.left >= box.left && r.right <= box.right) };
+    }));
+    assert.deepEqual(values.map(v => v.text), [host, hostPacket.fingerprint, target.vm, String(target.uid), target.workload, target.thumbprint]);
+    assert.ok(values.every(v => v.inside), 'fixed values must wrap inside the drawer');
+  }
+  async function fill() {
     await page.getByRole('button', { name: 'ゲストを登録', exact: true }).click();
     await drawer.getByLabel('親ホスト登録 ID', { exact: true }).selectOption(host);
     await drawer.getByLabel('VM ID', { exact: true }).fill(target.vm);
@@ -64,12 +89,15 @@ try {
     const fingerprint = drawer.getByLabel('別経路で確認したゲスト鍵指紋（43文字）', { exact: true });
     assert.equal(await fingerprint.inputValue(), '', 'fingerprint must be independently entered');
     await fingerprint.fill(target.thumbprint);
-    const prepare = drawer.getByRole('button', { name: '対象を固定してチャレンジを発行', exact: true });
+  }
+  async function begin() {
+    await fill();
     await prepare.focus(); await prepare.press('Enter');
     const challengeField = drawer.getByLabel('ゲスト CLI へ転送するチャレンジ JSON', { exact: true });
     await challengeField.waitFor();
     const challenge = JSON.parse(await challengeField.inputValue());
-    assert.equal(await drawer.getByLabel('VM ID', { exact: true }).isDisabled(), true);
+    assert.equal(await drawer.getByLabel('VM ID', { exact: true }).count(), 0);
+    await assertFixedTarget();
     const pop = cli('registration-pop', challenge);
     const popDigest = digest(bytes(['mitomein-hyperv-guest-pop-digest-v1', pop.payload, pop.signature]));
     async function observed(overrides = {}) {
@@ -79,6 +107,18 @@ try {
     }
     return { challenge, pop, observation: await observed(), wrongHost: await observed({ host: crypto.randomUUID() }) };
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fill();
+  await page.route('**/hyperv/guests/challenges', route => route.abort(), { times: 1 });
+  await prepare.press('Enter'); await assertIssueFailure();
+  await prepare.press('Enter');
+  await drawer.getByLabel('ゲスト CLI へ転送するチャレンジ JSON', { exact: true }).waitFor();
+  assert.equal(await drawer.getByRole('alert').count(), 0);
+  await assertFixedTarget();
+  await drawer.getByRole('button', { name: '対象を変更', exact: true }).click();
+  assert.equal(await drawer.getByLabel('親ホスト登録 ID', { exact: true }).inputValue(), host);
+  await drawer.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
   const draft = await begin();
   await drawer.getByLabel('ゲスト鍵所持証明 JSON', { exact: true }).fill(JSON.stringify(draft.pop));
   await drawer.getByLabel('ホスト観測署名 JSON', { exact: true }).fill(JSON.stringify(draft.observation));
@@ -135,7 +175,11 @@ try {
   await page.getByText('ゲストを登録しました。', { exact: true }).waitFor();
   list = (await h.browser(guestPath)).json().guests; assert.equal(list.length, 2);
   const secondId = list.find(g => g.revokedAt === null).id; assert.notEqual(secondId, firstId);
+  await fill();
   assert.equal((await h.browser(hostPath + '/removals', { id: host, confirmed: true })).status, 200);
+  const refused = page.waitForResponse(response => response.url().endsWith('/hyperv/guests/challenges'));
+  await prepare.press('Enter');
+  assert.equal((await refused).status(), 409); await assertIssueFailure();
   await page.reload();
   const unavailableGuest = page.locator('main li').filter({ has: page.locator('strong code', { hasText: secondId }) });
   await unavailableGuest.waitFor();

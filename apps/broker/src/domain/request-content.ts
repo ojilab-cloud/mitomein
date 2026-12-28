@@ -48,9 +48,10 @@ export function parseRequestSubmission(value: unknown): RequestSubmission | null
   return value as unknown as RequestSubmission;
 }
 
-/** RFC 8785 subset: well-formed strings, safe integers, arrays, plain JSON objects. */
+/** RFC 8785 subset: null, booleans, well-formed strings, safe integers, arrays, plain JSON objects. */
 export function canonicalJson(value: unknown): string {
   if (value === null) return 'null';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'string' && value.isWellFormed()) return JSON.stringify(value);
   if (typeof value === 'number' && Number.isSafeInteger(value)) return JSON.stringify(value);
   if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';

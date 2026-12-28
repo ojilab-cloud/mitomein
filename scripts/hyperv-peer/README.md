@@ -1,10 +1,10 @@
 # Hyper-V Socket の接続元 VM を確認するローカル試作
 
-[実行環境の認証設計](../../docs/extensions/authentication-freshness.md)に関連する #98 の、Windows 11 Pro ホストと Linux VM の通信相手を確認する試作です。製品の CLI、Broker、認証セッションには接続しません。ホストの物理 TPM、鍵、署名、UV、稼働世代、VM 内のプロセスは検証しません。
+[実行環境の認証設計](../../docs/extensions/authentication-freshness.md)に関連する #98 の、Windows 11 Pro ホストと Linux VM の通信相手を確認する試作です。製品の CLI、Broker、認証セッションには接続しません。既定モードはホストの鍵や署名を扱いません。[任意選択の署名観測](#試験用の署名観測)では使い捨て鍵を一時固定して #130 の検証器に接続します。どちらも物理 TPM による保護の第三者確認、UV、稼働世代、VM 内のプロセスは検証しません。
 
 ## 成功条件と通信範囲
 
-ゲストは親ホストの VSOCK CID 2 に、秘密を含まない固定の合成要求を一回だけ送ります。再試行、IP 通信、外部サービスへの接続、ファイル保存はありません。ホストは一接続で終了し、要求以外の本文やゲスト申告の VM ID を受け付けません。
+ゲストは親ホストの VSOCK CID 2 に、秘密を含まない固定の合成要求を一回だけ送ります。再試行、IP 通信、外部サービスへの接続、ファイル保存はありません。ホストは一接続で終了し、各モードで定めた要求以外の本文やゲスト申告の VM ID を受け付けません。
 
 ホストは Winsock の accept が返す SOCKADDR_HV.VmId を、ホストで選択した ExpectedVmId と比較します。その ID で Get-VM を改めて実行し、Id の一致と State が Running であることを確認してから応答します。ホストの最終 JSON が peer-running-observed で、peerVmId と inventoryVmId が一致し、ゲストも応答を確認した場合だけ、今回の通信と稼働情報の照合に成功したと扱います。
 
@@ -47,7 +47,7 @@ PowerShell の実行ポリシー、WDAC、Constrained Language Mode などで拒
 
 ホストのソケット待機は既定で開始から合計 60 秒、ゲストは接続から応答確認まで合計 15 秒です。`-TimeoutSeconds` と `--timeout` は 1〜120 秒で明示変更できます。ソケットは非ブロッキングで、一回の select に残り時間だけを渡します。Get-VM や Add-Type の処理時間に強制上限はありません。管理 API 自体が停止した場合は別の PowerShell から当該の試作プロセスだけを終了し、未確認として記録してください。
 
-通常終了・捕捉した失敗では finally でソケットを閉じ、プロセスの終了でも OS が回収します。中断時は今回起動した powershell.exe だけを終了します。ホストに常駐処理、タスク、鍵や TPM オブジェクトは作成しません。
+通常終了・捕捉した失敗では finally でソケットを閉じ、プロセスの終了でも OS が回収します。中断時は今回起動した powershell.exe だけを終了します。ホストに常駐処理、タスク、永続鍵は作成しません。署名観測モードの無名一時鍵は終了時にハンドルを解放します。
 
 登録キーは終了時に自動削除しません。本人が管理者のレジストリエディターで、控えたパスが今回新規作成したキーであり、ElementName が上記の値で、ほかの値・サブキーや利用者による変更がないことを確認して、そのキー一つだけを削除します。既存キーだった場合や所有が不明な場合は削除せず確認します。親の GuestCommunicationServices や他のサービスキーは削除しません。必要なら転送した試作ファイルも本人が削除します。
 
@@ -63,6 +63,34 @@ PowerShell の実行ポリシー、WDAC、Constrained Language Mode などで拒
 
 Running は問い合わせ時の観測であり、要求・応答との原子的な一貫性や、その後の稼働継続を保証しません。ホスト管理者、OS、Hyper-V を信頼する前提です。正規 VM による中継、VM 内の別プロセス、コピー・復元による同一性、物理 TPM 保護鍵やホストの健全性は未検証です。この成功を Attestation、ログイン、VM 利用許可、Policy の許可に変換する処理はありません。
 
+## 試験用の署名観測
+
+このモードは、accept と Get-VM の照合結果を一度だけ署名し、Linux から既存の [verifyHypervHostEvidence](../../apps/broker/src/domain/hyperv-host-evidence.ts) を実行するための手動実証です。新しい検証器や製品の認証経路は作りません。MVP 完了条件の署名改変検出に関する部品実証であり、ログイン・Attestation・Policy・Credential の完了条件を満たしません。
+
+実機での通信には別途許可が必要です。2026-12-28 の別途の実測では Windows PowerShell 5.1 x64 の通常権限で無名一時 CNG 鍵の生成・署名に成功していますが、Get-VM は権限不足、試作用サービスは未登録でした。現在の前提のままこのモードの通信を実施せず、設定変更・UAC・権限追加で回避しません。
+
+### コンパイルだけの安全な確認
+
+本人が通常権限の Windows PowerShell 5.1 x64 で対象コミットと転送ファイルの SHA-256 を照合し、既存の `host.ps1 -CompileOnly` を実行します。新しい CNG 宣言もコンパイルしますが、鍵生成、Get-VM、署名、ソケット、設定変更は行いません。成功は compiled-only と終了コードで確認し、拒否された場合は保護設定を変更せず中止します。
+
+### 別途許可後の一回の確認
+
+必要な既存権限と試作用登録があり、実通信の許可がある場合だけ、前節の本人による手順のホスト起動に `-SignedObservation` を追加します。対象 VM の完全な ID はホストの Get-VM から指定します。CompileOnly との同時指定ではコンパイルだけを行います。
+
+ホストは接続を待つ前に Microsoft Platform Crypto Provider で無名一時 ECDSA_P256 鍵を作り、公開点65バイトの SHA-256 指紋を publicPointSha256 として表示します。本人がこの64文字の小文字 hex を、ソケット応答とは独立した経路で Linux の操作者に伝えます。これは今回の鍵だけの一時固定であり、永続登録や TPM 出自の証明ではありません。CNG 呼び出しには UI を抑止するフラグを指定し、UI が必要な場合は失敗させます。鍵名、秘密鍵エクスポート、永続化、別プロバイダーへのフォールバックはありません。
+
+Linux は Node.js 24 と Python 3 を使います。`node scripts/hyperv-peer/guest-signed.mjs --fingerprint` に、独立経路で受け取った指紋を引数として渡します。既存と同じ `--port` と `--timeout` も選べます。指紋未指定や引数不正は接続前に拒否します。ホストの合計ソケット期限内に開始できない場合は、その試行を失敗として終了し、自動再試行しません。
+
+ゲストは実行ごとの32バイト乱数 challenge と固定の試験用識別子だけを送信します。ホストは要求長、文字種、末尾 EOF を検査し、最初の accept で得た VM ID と ExpectedVmId、その VM ID の Get-VM の Id と Running を照合した後だけ署名します。要求に VM ID、任意本文、署名対象データ、鍵参照を渡す入口はありません。
+
+署名対象は #130 の10要素 UTF-8 JSON 配列です。VM ID と UTC epoch 秒の観測時刻はホストの実測値です。host、requestDigest、runGeneration、workload、presenterKeyRef は synthetic を含む試験専用の合成値で、実際のホスト登録、要求 digest、稼働世代、提示鍵の所持証明ではありません。有効期間は試験専用の60秒とし、ホストと Linux の時計を確認します。
+
+ホストは SHA-256 の結果を NCryptSignHash に渡し、P1363 署名64バイトを作ります。公開鍵は ECS1 の72バイト blob から raw65バイトへ変換します。応答には公開鍵・payload・署名のみを base64 で返し、4096バイトを上限とします。ゲストは独立経路の指紋と公開点の SHA-256 が一致した場合だけ、その試験鍵と今回の challenge を #130 に渡します。応答中の鍵を無条件に信頼しません。
+
+両端の終了コードとホストの peerVmId・inventoryVmId・Running を照合し、ゲストの trial-pinned-observation-verified、署名対象改変と別 challenge の拒否を確認します。ゲストの正常結果でも提示鍵所持・製品登録・TPM 出自は false のままです。公開鍵・署名本体・challenge を記録する必要はありません。対象コミット、実行環境、権限の前提、観測時刻、確認した段階、未確認の範囲を記録します。
+
+秘密鍵と CNG ハンドル、接続は一回のプロセスの間だけ保持します。指紋は実行ごとに取り直し、製品の信頼済み鍵へ追加しません。試作自体はファイル保存や設定変更を行いません。既存のサービス登録の扱いと中断時の復旧は前節の手順に従い、所有が不明な設定を削除しません。
+
 ## この変更で実行できる検査
 
-Linux では `python3 scripts/hyperv-peer/guest.py --help` と `python3 -m py_compile scripts/hyperv-peer/guest.py` を通信なしで実行できます。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できます。不正な port/timeout も接続前に拒否します。Windows の C# コンパイル、AF_HYPERV、accept の VM ID、Get-VM 照合、実際の権限、両端通信は、この Linux 作業環境では未検証です。Windows の実行結果が得られるまで #98 の実機確認済みとは扱いません。
+Linux では `node scripts/hyperv-peer/guest-signed.mjs --help` と `python3 scripts/hyperv-peer/guest.py --help` と `python3 -m py_compile scripts/hyperv-peer/guest.py` を通信なしで実行できます。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できます。不正な port/timeout も接続前に拒否します。Windows の C# コンパイル、AF_HYPERV、accept の VM ID、Get-VM 照合、実際の権限、両端通信は、この Linux 作業環境では未検証です。Windows の実行結果が得られるまで #98 の実機確認済みとは扱いません。

@@ -6,6 +6,7 @@ export interface FreshnessLimits {
   readonly attestationMaxAge: number;
   readonly uvMaxAge: number;
 }
+export type FreshnessSelection = Partial<FreshnessLimits>;
 type Observation<K extends 'attestation' | 'uv'> = {
   readonly kind: K;
   readonly observedAt: number;
@@ -17,17 +18,20 @@ export interface AuthenticationFreshnessEvidence {
   readonly uv: Observation<'uv'>;
 }
 const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
-const age = (n: number): boolean => time(n) && n > 0;
+const age = (n: unknown): n is number => typeof n === 'number' && time(n) && n > 0;
 const limitsValid = (limits: FreshnessLimits): boolean => age(limits.attestationMaxAge) && age(limits.uvMaxAge);
+const selectionValid = (selection: FreshnessSelection): boolean =>
+  (!('attestationMaxAge' in selection) || age(selection.attestationMaxAge))
+  && (!('uvMaxAge' in selection) || age(selection.uvMaxAge));
 
 /** Internal prototype only. The trusted caller must verify both observations and
  * their applicability to this exact authentication before constructing evidence.
  * This does not authenticate an environment or establish a UV reuse scope. */
 export function evaluateAuthenticationFreshness(now: number,
   evidence: Evidence<AuthenticationFreshnessEvidence>, policy: FreshnessLimits,
-  selection: FreshnessLimits | null): DaIssuanceChecks['authentication'] {
+  selection: FreshnessSelection | null): DaIssuanceChecks['authentication'] {
   const unavailable = (): DaIssuanceChecks['authentication'] => ({ status: 'unavailable', reason: 'Authentication freshness not established' });
-  if (!time(now) || !limitsValid(policy) || (selection !== null && !limitsValid(selection))
+  if (!time(now) || !limitsValid(policy) || (selection !== null && !selectionValid(selection))
     || evidence.status !== 'verified') return unavailable();
   const { authentication, attestation, uv } = evidence.value;
   if (attestation.kind !== 'attestation' || uv.kind !== 'uv' || !time(authentication.sessionUntil)) return unavailable();

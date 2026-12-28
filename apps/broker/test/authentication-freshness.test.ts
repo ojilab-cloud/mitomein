@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateAuthenticationFreshness, type AuthenticationFreshnessEvidence, type FreshnessLimits } from '../src/domain/authentication-freshness.js';
+import { evaluateAuthenticationFreshness, type AuthenticationFreshnessEvidence, type FreshnessLimits, type FreshnessSelection } from '../src/domain/authentication-freshness.js';
 import { advanceDaIssuanceTime, createDaIssuanceState, issueDaDelegation, type DaIssuanceChecks, type DaIssueRequest } from '../src/domain/da-issuance.js';
 import type { Evidence } from '../src/domain/policy.js';
 
@@ -18,7 +18,7 @@ function initial() {
       condition: { kind: 'cli' as const }, rule: 'ApprovalRequest' as const, validFrom: 0, validUntil: 100, maxGrantDuration: 40, permissions } }],
     approvals: [{ id: 'approval', context, permissions, validFrom: 0, validUntil: 45, allowsRedelegation: false }] }));
 }
-function issue(now: number, evidence: Evidence<AuthenticationFreshnessEvidence>, selection: FreshnessLimits | null = null,
+function issue(now: number, evidence: Evidence<AuthenticationFreshnessEvidence>, selection: FreshnessSelection | null = null,
   state = initial()) {
   const checks: DaIssuanceChecks = { authentication: evaluateAuthenticationFreshness(now, evidence, policy, selection),
     presenter: verified({ context, presenterKeyRef: 'key', sessionUntil: 100 }),
@@ -53,14 +53,22 @@ describe('independent authentication freshness composed with DA issuance', () =>
   });
 
   it('allows selection only to tighten Policy, with absence retaining both Policy limits', () => {
-    for (const selection of [null, { attestationMaxAge: 200, uvMaxAge: 500 }]) {
+    for (const selection of [null, {}, { attestationMaxAge: 200 }, { uvMaxAge: 500 }]) {
       expect(issue(10, verified(observations()), selection)).toMatchObject({ status: 'issued', delegation: { expiresAt: 30 } });
     }
-    expect(issue(10, verified(observations()), { attestationMaxAge: 5, uvMaxAge: 12 }))
+    expect(issue(10, verified(observations()), { attestationMaxAge: 5 }))
+      .toMatchObject({ status: 'issued', delegation: { expiresAt: 15 } });
+    expect(issue(10, verified(observations()), { uvMaxAge: 12 }))
       .toMatchObject({ status: 'issued', delegation: { expiresAt: 12 } });
-    for (const invalid of [0, -1, 1.5, NaN, Infinity]) {
-      expect(issue(10, verified(observations()), { ...policy, uvMaxAge: invalid })).toMatchObject({ status: 'rejected' });
-      expect(evaluateAuthenticationFreshness(10, verified(observations()), { ...policy, attestationMaxAge: invalid }, null).status).toBe('unavailable');
+    for (const invalid of [0, -1, 1.5, NaN, Infinity, undefined, null]) {
+      for (const field of ['attestationMaxAge', 'uvMaxAge'] as const) {
+        const selection: FreshnessSelection = {};
+        Object.assign(selection, { [field]: invalid });
+        expect(issue(10, verified(observations()), selection)).toMatchObject({ status: 'rejected' });
+      }
+      if (typeof invalid === 'number') {
+        expect(evaluateAuthenticationFreshness(10, verified(observations()), { ...policy, attestationMaxAge: invalid }, null).status).toBe('unavailable');
+      }
     }
   });
 

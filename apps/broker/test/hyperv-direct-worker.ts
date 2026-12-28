@@ -1,0 +1,69 @@
+import { base64urlDecode } from '@mitomein/base64url';
+import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
+import { createGithubScopeResolver } from '../src/github/resolver.js';
+import { createHypervDirectIssuer } from '../src/http/hyperv-direct.js';
+import { HypervDirectStore, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
+import { GithubIdentityStore } from '../src/store/github-identity.js';
+import { GitHubInstallationStore } from '../src/store/github-installations.js';
+
+const verified = <T>(value: T) => ({ status: 'verified' as const, value });
+const now = 1_800_000_000;
+/** Test-only authorities. These commands, header inputs and synthetic UV are not
+ * imported by any production entry and must never be used as real verification. */
+export default {
+  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string }): Promise<Response> {
+    const store = new HypervDirectStore(env.DB, {
+      async confirm(candidate) {
+        if (typeof candidate !== 'string') return { status: 'unavailable', reason: 'Missing fixture confirmation' };
+        return verified({ id: candidate, humanId: 'owner', host: 'host', guest: candidate === 'permit-reregistered' ? 'guest-new' : 'guest', organizationId: 29,
+          installationId: 17, repositoryId: 31, validFrom: candidate === 'scheduled' ? now + 1 : candidate === 'permit-reregistered' ? now : now - 1, validUntil: now + 600,
+          maxTtl: 300, authorityReference: 'explicit-synthetic-human-decision' } satisfies HypervDirectPermit);
+      },
+      async withdraw(candidate) {
+        return typeof candidate === 'string' ? verified({ humanId: 'owner', permitId: candidate })
+          : { status: 'unavailable', reason: 'Missing fixture withdrawal' };
+      },
+    });
+    const path = new URL(request.url).pathname;
+    if (path === '/test/confirm') return Response.json(await store.confirm(await request.json()));
+    if (path === '/test/withdraw') return Response.json(await store.withdraw(await request.json(), now));
+    let clock = now;
+    let observations = 0;
+    const scenario = request.headers.get('x-test-environment');
+    const key = await importGithubAppKey(env.APP_PEM);
+    const provider = { fetch: globalThis.fetch, now: () => clock, jwt: () => githubAppJwt(key, 'synthetic-client', clock) };
+    const resolveGithubScope = createGithubScopeResolver({ app: { key, clientId: 'synthetic-client' },
+      store: new GitHubInstallationStore(env.DB), identityStore: new GithubIdentityStore(env.DB), ...provider });
+    const issue = createHypervDirectIssuer({ database: env.DB, store, provider, resolveGithubScope,
+      signatureConfiguration: { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 },
+      async environment(o) {
+        observations++;
+        if (scenario === 'expiry-during-provider' && observations > 1) clock = now + 301;
+        if (scenario === 'signature-expiry-before-claim' || (scenario === 'signature-expiry-during-provider' && observations > 1)) clock = now + 61;
+        if (scenario === 'challenge-expiry-before-claim') clock = now + 31;
+        if (scenario === 'challenge-expiry-during-provider' && observations > 1) clock = now + 11;
+        if (scenario === 'refresh-attestation') {
+          // An untrusted mutation of this port's independent copy cannot refresh
+          // the verified observation retained by the issuance owner.
+          Object.assign(o.attestation, { observedAt: now, validUntil: now + 300 });
+        }
+        const c = o.request.operation.context;
+        return { selection: null, current: verified({ human: 'owner', host: 'host', loginGeneration: 'login-1',
+          vm: 'vm-1', runGeneration: scenario === 'run-mismatch' ? 'run-2' : 'run-1', workload: 'workload',
+          presenterKeyRef: o.guest.presenterKeyRef, guestRegistrationId: o.guest.id, login: 'active' as const,
+          running: scenario !== 'stopped' && !(scenario === 'stop-during-provider' && observations > 1),
+          revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600 }),
+          evidence: verified({ authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
+            attestation: o.attestation, uv: { kind: 'uv' as const, mode: 'reusable' as const, observedAt: now - 1,
+              validUntil: scenario === 'uv-expired' ? now : now + 600, human: 'owner', host: 'host',
+              loginGeneration: scenario === 'login-mismatch' ? 'login-2' : 'login-1' } }) };
+      } });
+    const result = await issue(request, {
+      payload: base64urlDecode(request.headers.get('x-trial-host-payload') ?? ''),
+      signature: base64urlDecode(request.headers.get('x-trial-host-signature') ?? ''),
+    }, verified({ humanId: 'owner', host: 'host', guest: request.headers.get('x-test-challenge-guest')!, challenge: request.headers.get('x-test-challenge')!,
+      permitId: request.headers.get('x-test-challenge-permit')!,
+      challengeUntil: now + (scenario === 'challenge-expiry-during-provider' ? 10 : scenario === 'challenge-expiry-before-claim' ? 30 : 600) }));
+    return Response.json(result.status === 'delivered' ? { ...result, token: result.token.reveal() } : result);
+  },
+};

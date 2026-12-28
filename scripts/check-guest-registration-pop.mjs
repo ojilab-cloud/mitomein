@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,8 @@ assert.equal(built.status, 0, built.stderr);
 const binary = join(root, 'target/debug/mitomein');
 // Importing the existing sender must neither run its main nor create keys/connections.
 const imported = spawnSync(process.execPath, ['--input-type=module', '-e',
-  "await import('./scripts/hyperv-peer/guest-signed.mjs')"], { cwd: root, encoding: 'utf8', timeout: 5000 });
+  "await import('./scripts/hyperv-peer/guest-signed.mjs'); await import('./scripts/hyperv-peer/guest-link-once.mjs')"],
+{ cwd: root, encoding: 'utf8', timeout: 5000 });
 assert.equal(imported.status, 0);
 assert.equal(imported.stdout, '');
 assert.equal(imported.stderr, '');
@@ -44,6 +45,36 @@ const reject = output => {
   assert(!output.stderr.includes(request.challenge));
 };
 try {
+  const onceScratch = join(directory, 'once-scratch');
+  mkdirSync(onceScratch, { mode: 0o700 });
+  const once = args => spawnSync(process.execPath, ['scripts/hyperv-peer/guest-link-once.mjs', ...args], {
+    cwd: root, encoding: 'utf8', timeout: 15000, env: { ...process.env, TMPDIR: onceScratch },
+  });
+  const onceArgs = ['--vm', '12345678-1234-1234-1234-123456789abc', '--port', '50099'];
+  const offline = once(['--offline-only', ...onceArgs]);
+  assert.equal(offline.status, 0);
+  assert.equal(offline.stderr, '');
+  const ready = JSON.parse(offline.stdout);
+  assert.equal(ready.result, 'trial-guest-link-offline-ready');
+  assert.equal(ready.guestPossessionVerified, true);
+  assert.equal(ready.transportAttempted, false);
+  assert.equal(ready.observationVerified, false);
+  for (const [key, value] of Object.entries(ready)) if (key !== 'result') assert.equal(typeof value, 'boolean');
+  assert.deepEqual(readdirSync(onceScratch), [], 'offline-only must remove its temporary guest key');
+  // None of these argument combinations permits transport; never test a valid send here.
+  for (const args of [onceArgs, ['--send-once', ...onceArgs],
+    ['--send-once', '--fingerprint', '0'.repeat(64), '--vm', onceArgs[1], '--port', '50098'],
+    ['--send-once', '--fingerprint', 'invalid', ...onceArgs],
+    ['--offline-only', '--send-once', '--fingerprint', '0'.repeat(64), ...onceArgs],
+    ['--offline-only', '--vm', 'invalid', '--port', '50099']]) {
+    const refused = once(args);
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stdout, '');
+    assert.deepEqual(JSON.parse(refused.stderr), {
+      result: 'trial-guest-link-not-verified', transportAttempted: false, productRegistration: false,
+    });
+    assert.deepEqual(readdirSync(onceScratch), []);
+  }
   reject(call('registration-pop', request));
   const keyPath = join(directory, 'mitomein-guest/identity');
   assert(!existsSync(keyPath), 'signing must not initialize a missing key');
@@ -112,8 +143,9 @@ try {
   const changedGuestSignature = Buffer.from(linkedPacket.signature, 'base64url');
   changedGuestSignature[0] ^= 1;
   assert.equal(await link({ ...linkedPacket, signature: changedGuestSignature.toString('base64url') }), undefined);
-  const secondPacket = JSON.parse(call('registration-pop', { ...linkRequest, challenge: randomBytes(32).toString('base64url') }).stdout);
-  const secondContext = { ...linkContext, challenge: JSON.parse(Buffer.from(secondPacket.payload, 'base64url').toString())[2] };
+  const secondRequest = { ...linkRequest, challenge: randomBytes(32).toString('base64url') };
+  const secondPacket = JSON.parse(call('registration-pop', secondRequest).stdout);
+  const secondContext = { ...linkContext, challenge: secondRequest.challenge };
   assert(await verify(secondPacket, secondContext));
   assert.equal(await link(secondPacket, secondContext), undefined, 'another valid registration PoP must not reuse the observation');
   const otherDirectory = join(directory, 'other-key');

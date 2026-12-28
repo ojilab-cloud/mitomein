@@ -32,6 +32,10 @@ export default {
     const path = new URL(request.url).pathname;
     if (path === '/test/confirm') return Response.json(await store.confirm(await request.json()));
     if (path === '/test/withdraw') return Response.json(await store.withdraw(await request.json(), now));
+    if (path === '/test/relink') {
+      const at = await request.json<number>(), identity = new GithubIdentityStore(env.DB);
+      return Response.json([await identity.unlink('owner', 'console', at), await identity.link('owner', { userId: 7, login: 'synthetic-user' }, at)]);
+    }
     if (path === '/test/challenge') {
       const { target, at } = await request.json<{ target: unknown; at: number }>();
       return Response.json(await store.challenge(target, () => at));

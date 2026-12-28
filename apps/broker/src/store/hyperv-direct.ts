@@ -37,6 +37,8 @@ export interface DirectBasis {
   readonly bindingId: string;
   readonly githubUserId: number;
   readonly linkedAt: number;
+  /** Append-only unlink history; distinguishes a relink within one second. */
+  readonly unlinkCount: number;
 }
 /** Trial limit for collecting the guest signature and host evidence. */
 const challengeLifetime = 60;
@@ -88,8 +90,8 @@ export class HypervDirectStore {
       (SELECT challenge FROM hyperv_direct_challenges WHERE expires_at <= ? ORDER BY expires_at LIMIT 100)`).bind(now).all();
     const challenge = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
     const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_challenges
-      (challenge, permit_id, binding_id, github_user_id, linked_at, issued_at, expires_at)
-      SELECT ?, id, binding_id, github_user_id, linked_at, ?, min(?, valid_until) FROM hyperv_direct_live
+      (challenge, permit_id, binding_id, github_user_id, linked_at, unlink_count, issued_at, expires_at)
+      SELECT ?, id, binding_id, github_user_id, linked_at, unlink_count, ?, min(?, valid_until) FROM hyperv_direct_live
       WHERE id = ? AND human_id = ? AND host_id = ? AND guest_id = ? AND valid_from <= ? AND valid_until > ?
       RETURNING expires_at`).bind(challenge, now, now + challengeLifetime, t.permitId, t.humanId, t.host, t.guest, now, now)
       .all<{ expires_at: number }>();
@@ -101,19 +103,19 @@ export class HypervDirectStore {
   async challenged(challenge: string, now: number): Promise<{ readonly basis: DirectBasis; readonly until: number } | null> {
     const { results } = await this.db.prepare(`SELECT l.*, c.expires_at AS challenge_until
       FROM hyperv_direct_challenges c JOIN hyperv_direct_live l ON l.id = c.permit_id AND l.binding_id = c.binding_id
-        AND l.github_user_id = c.github_user_id AND l.linked_at = c.linked_at
+        AND l.github_user_id = c.github_user_id AND l.linked_at = c.linked_at AND l.unlink_count = c.unlink_count
       WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at > ? AND l.valid_from <= ? AND l.valid_until > ?`)
       .bind(challenge, now, now, now, now).all<{
         id: string; human_id: string; host_id: string; guest_id: string; organization_id: number;
         installation_id: number; repository_id: number; valid_from: number; valid_until: number;
         max_ttl: number; authority_reference: string; binding_id: string; github_user_id: number; linked_at: number;
-        challenge_until: number;
+        unlink_count: number; challenge_until: number;
       }>();
     const p = results[0];
     return p ? { until: p.challenge_until, basis: { permit: { id: p.id, humanId: p.human_id, host: p.host_id, guest: p.guest_id,
       organizationId: p.organization_id, installationId: p.installation_id, repositoryId: p.repository_id,
       validFrom: p.valid_from, validUntil: p.valid_until, maxTtl: p.max_ttl, authorityReference: p.authority_reference },
-      bindingId: p.binding_id, githubUserId: p.github_user_id, linkedAt: p.linked_at } } : null;
+      bindingId: p.binding_id, githubUserId: p.github_user_id, linkedAt: p.linked_at, unlinkCount: p.unlink_count } } : null;
   }
 
   /** One statement orders permission/registration/unlink withdrawal against claim
@@ -122,16 +124,16 @@ export class HypervDirectStore {
   async claim(issuanceId: string, basis: DirectBasis, request: { readonly id: string; readonly digest: string; readonly challenge: string },
     until: number, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_issuances
-      (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, linked_at, valid_until, claimed_at, state)
-      SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.linked_at, ?, ?, 'claimed'
+      (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, linked_at, unlink_count, valid_until, claimed_at, state)
+      SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.linked_at, l.unlink_count, ?, ?, 'claimed'
       FROM hyperv_direct_live l JOIN hyperv_direct_challenges c ON c.permit_id = l.id AND c.binding_id = l.binding_id
-        AND c.github_user_id = l.github_user_id AND c.linked_at = l.linked_at
+        AND c.github_user_id = l.github_user_id AND c.linked_at = l.linked_at AND c.unlink_count = l.unlink_count
       WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
-        AND l.id = ? AND l.binding_id = ? AND l.github_user_id = ? AND l.linked_at = ?
+        AND l.id = ? AND l.binding_id = ? AND l.github_user_id = ? AND l.linked_at = ? AND l.unlink_count = ?
         AND l.valid_from <= ? AND l.valid_until >= ? AND ? > ?
       ON CONFLICT DO NOTHING RETURNING id`)
       .bind(issuanceId, request.id, request.digest, until, now, request.challenge, now, until, basis.permit.id,
-        basis.bindingId, basis.githubUserId, basis.linkedAt, now, until, until, now).all();
+        basis.bindingId, basis.githubUserId, basis.linkedAt, basis.unlinkCount, now, until, until, now).all();
     return results.length === 1;
   }
 
@@ -148,7 +150,7 @@ export class HypervDirectStore {
         AND expires_at > ? AND valid_until > ? AND EXISTS (
         SELECT 1 FROM hyperv_direct_live b WHERE b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
           AND b.binding_id = hyperv_direct_issuances.binding_id AND b.github_user_id = hyperv_direct_issuances.github_user_id
-          AND b.linked_at = hyperv_direct_issuances.linked_at
+          AND b.linked_at = hyperv_direct_issuances.linked_at AND b.unlink_count = hyperv_direct_issuances.unlink_count
       ) RETURNING id`).bind(now, id, now, now, now, now).all();
     return results.length === 1;
   }

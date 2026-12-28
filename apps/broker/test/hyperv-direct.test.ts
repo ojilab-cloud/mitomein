@@ -72,7 +72,8 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
         .bind(base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey))), now - 60),
       db.prepare("INSERT INTO hyperv_guests VALUES ('guest', 'host', 'vm-1', '1000', 'workload', ?, ?, ?, NULL)")
         .bind(JSON.stringify(guest.publicJwk), guest.keyId, now - 60),
-      db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', 1)"),
+      db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('console', 'owner', 'console', ?)").bind(now + 600),
+      db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now),
       db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
     ]);
     const command = async (path: string, body: unknown = permit) => (await runtime.dispatchFetch('https://broker.example/test/' + path,
@@ -226,21 +227,26 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect(revoked).toBe(before + 1);
     }
     let binding = 'binding', linkedAt = now;
+    const account = () => db.prepare("SELECT * FROM github_accounts WHERE human_id = 'owner'").first();
     const rebind = async () => {
       const next = `binding-${++serial}`;
       await db.prepare("UPDATE github_installation_bindings SET unbound_by = 'owner', unbound_at = ? WHERE id = ?").bind(now, binding).run();
       await db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES (?, 17, 29, 'owner', 'new-confirmation', ?)").bind(next, now).run();
       binding = next;
     };
-    const relink = async () => {
-      await db.batch([
-        db.prepare("UPDATE github_accounts SET linked_github_user_id = NULL, linked_login = NULL, linked_at = NULL WHERE human_id = 'owner'"),
-        db.prepare("UPDATE github_accounts SET linked_github_user_id = 7, linked_login = 'new-link', linked_at = ? WHERE human_id = 'owner'").bind(linkedAt++),
-      ]);
+    // The product store unlinks through migration 0010 and links the same user.
+    const relink = async (at = ++linkedAt) => { expect(await command('relink', at)).toEqual([true, 'linked']); };
+    // Same user and second: the resulting account row is indistinguishable.
+    const relinkSameSecond = async () => {
+      const before = await account();
+      await relink(linkedAt);
+      expect(await account()).toEqual(before);
     };
+    // Confirming the link again without an unlink still changes its time.
+    const reconfirm = async () => { await db.prepare("UPDATE github_accounts SET linked_at = ? WHERE human_id = 'owner'").bind(++linkedAt).run(); };
     // A challenge issued before unlink cannot use the relinked same target, both
     // before the lookup and between the lookup and the claim.
-    for (const change of [rebind, relink]) {
+    for (const change of [rebind, () => relink(), relinkSameSecond, reconfirm]) {
       const before = minted, early = await signed(), late = await signed();
       await change();
       expect((await send(early)).status).toBe('rejected');
@@ -253,12 +259,18 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect(minted).toBe(before);
       expect((await send(await signed())).status).toBe('delivered');
     }
-    // GitHub unbind and rebind with a new ID cannot retarget a pending issuance.
-    onMint = rebind;
-    expect((await send(await signed())).status).toBe('withheld');
-    // Unlink/relink does not turn a previous identity observation into a lease.
-    onMint = relink;
-    expect((await send(await signed())).status).toBe('withheld');
+    // Nor can a claimed issuance be delivered on the replacement: its IAT is
+    // revoked early, while the unchanged permit still serves a new challenge.
+    for (const change of [rebind, () => relink(), relinkSameSecond, reconfirm]) {
+      const before = revoked, claimed = await signed(), challenge = claimed.headers.get('x-test-challenge')!;
+      onMint = change;
+      expect(await send(claimed)).toEqual({ status: 'withheld' });
+      expect(onMint).toBeUndefined();
+      expect(revoked).toBe(before + 1);
+      expect(await db.prepare('SELECT state, delivered_at, withheld_reason, revocation FROM hyperv_direct_issuances WHERE challenge = ?').bind(challenge).first())
+        .toEqual({ state: 'issued', delivered_at: null, withheld_reason: 'basis-changed', revocation: 'confirmed' });
+      expect((await send(await signed())).status).toBe('delivered');
+    }
     // Registration removal also wins against delivery after a confirmed claim.
     const beforeRemoval = await signed(), retarget = await signed({ guest: 'guest-new' });
     onMint = async () => { await db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'guest'").bind(now).run(); };

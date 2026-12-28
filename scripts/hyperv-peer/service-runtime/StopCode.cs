@@ -13,4 +13,6 @@ internal static class StopCode
     public const uint WorkerFaulted = 0xE0980021;
     public const uint StatusNotAccepted = 0xE0980022;
     public const uint Abandoned = 0xE0980023;
+    public const uint RegistrationListenerUnavailable = 0xE0980031;
+    public const uint RegistrationSignerFailed = 0xE0980032;
 }

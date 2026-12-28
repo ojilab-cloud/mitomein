@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 // Entry point for the fixed own-process service. It has no installer, interactive mode,
 // arguments, configuration, communication or key operation.
@@ -44,11 +45,20 @@ internal static class ServiceHost
     public static int Main()
     {
         if (Environment.OSVersion.Platform != PlatformID.Win32NT || IntPtr.Size != 8) return NotStarted;
-        return Dispatch(ServiceIdentity.Check, Abandon, ProviderLimit, StopLimit) ? 0 : NotStarted;
+        return Dispatch(ServiceIdentity.Check, WaitForStop, Abandon, ProviderLimit, StopLimit) ? 0 : NotStarted;
+    }
+
+    // The only work of the built service. The registration worker is not compiled into it:
+    // there is no approved key, signer or trusted configuration to construct one with.
+    internal static uint WaitForStop(CancellationToken stop)
+    {
+        stop.WaitHandle.WaitOne();
+        return StopCode.None;
     }
 
     // Returns false when SCM did not start this process.
-    internal static bool Dispatch(Func<uint> checkIdentity, Action abandon, TimeSpan providerLimit, TimeSpan stopLimit)
+    internal static bool Dispatch(Func<uint> checkIdentity, Func<CancellationToken, uint> serve, Action abandon,
+        TimeSpan providerLimit, TimeSpan stopLimit)
     {
         ControlHandler handler = null; // SCM keeps this pointer until the dispatcher returns.
         ServiceMain main = delegate
@@ -58,7 +68,7 @@ internal static class ServiceHost
                 IntPtr handle = IntPtr.Zero;
                 ServiceLifecycle lifecycle = new ServiceLifecycle(
                     delegate(ServiceState state, uint code) { return Report(handle, state, code, stopLimit); },
-                    checkIdentity, ProviderReachability.Check, abandon, providerLimit, stopLimit);
+                    checkIdentity, ProviderReachability.Check, serve, abandon, providerLimit, stopLimit);
                 handler = delegate(int control, int eventType, IntPtr data, IntPtr context)
                 {
                     if (control == ControlStop || control == ControlShutdown) lifecycle.RequestStop();

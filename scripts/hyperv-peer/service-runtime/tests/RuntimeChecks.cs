@@ -39,7 +39,7 @@ internal static class RuntimeChecks
     private static string Drive(Scenario scenario, Func<uint> identity)
     {
         fake_reset(ref scenario);
-        bool dispatched = ServiceHost.Dispatch(identity, fake_abandon,
+        bool dispatched = ServiceHost.Dispatch(identity, ServiceHost.WaitForStop, fake_abandon,
             TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(400));
         string events = Marshal.PtrToStringAnsi(fake_events()).Trim();
         return dispatched ? events : "not-dispatched";

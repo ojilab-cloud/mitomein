@@ -42,6 +42,9 @@ void fake_reset(const scenario_t *next) {
     scenario = *next; events[0] = 0; stop_due = finished = 0; handler = 0;
 }
 const char *fake_events(void) { return events; }
+void fake_stop(void) {
+    pthread_mutex_lock(&lock); stop_due = 1; pthread_cond_broadcast(&changed); pthread_mutex_unlock(&lock);
+}
 void fake_abandon(void) {
     record("abandoned");
     pthread_mutex_lock(&lock); finished = 1; pthread_cond_broadcast(&changed); pthread_mutex_unlock(&lock);

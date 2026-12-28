@@ -5,7 +5,7 @@ CREATE TABLE hyperv_hosts (
   public_key TEXT NOT NULL CHECK (length(public_key) = 87),
   created_at INTEGER NOT NULL CHECK (created_at >= 0),
   revoked_at INTEGER CHECK (revoked_at >= created_at)
-) STRICT;
+) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX hyperv_host_current_key ON hyperv_hosts(public_key) WHERE revoked_at IS NULL;
 CREATE TABLE hyperv_guests (
   id TEXT PRIMARY KEY,
@@ -17,10 +17,23 @@ CREATE TABLE hyperv_guests (
   thumbprint TEXT NOT NULL CHECK (length(thumbprint) = 43),
   created_at INTEGER NOT NULL CHECK (created_at >= 0),
   revoked_at INTEGER CHECK (revoked_at >= created_at)
-) STRICT;
+) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX hyperv_guest_current_workload ON hyperv_guests(host_id, workload) WHERE revoked_at IS NULL;
 CREATE UNIQUE INDEX hyperv_guest_current_key ON hyperv_guests(host_id, thumbprint) WHERE revoked_at IS NULL;
-CREATE TRIGGER hyperv_guest_live_parent BEFORE INSERT ON hyperv_guests BEGIN
+-- REPLACE can silently delete conflicts without firing DELETE triggers. Exclude
+-- implicit rowid collisions and guard every primary and partial unique key.
+CREATE TRIGGER hyperv_host_insert BEFORE INSERT ON hyperv_hosts BEGIN
+  SELECT RAISE(ABORT, 'hyperv: existing host') WHERE EXISTS (
+    SELECT 1 FROM hyperv_hosts WHERE id = NEW.id
+      OR (NEW.revoked_at IS NULL AND revoked_at IS NULL AND public_key = NEW.public_key)
+  );
+END;
+CREATE TRIGGER hyperv_guest_insert BEFORE INSERT ON hyperv_guests BEGIN
+  SELECT RAISE(ABORT, 'hyperv: existing guest') WHERE EXISTS (
+    SELECT 1 FROM hyperv_guests WHERE id = NEW.id
+      OR (NEW.revoked_at IS NULL AND revoked_at IS NULL AND host_id = NEW.host_id
+          AND (workload = NEW.workload OR thumbprint = NEW.thumbprint))
+  );
   SELECT RAISE(ABORT, 'hyperv: inactive parent') WHERE NOT EXISTS (
     SELECT 1 FROM hyperv_hosts WHERE id = NEW.host_id AND revoked_at IS NULL AND created_at <= NEW.created_at
   );

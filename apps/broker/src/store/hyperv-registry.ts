@@ -7,7 +7,8 @@ import type { StoreDatabase } from './index.js';
 export interface HypervHostEnrollment {
   readonly humanId: string;
   readonly publicKey: Uint8Array;
-  readonly tpmProtected: true;
+  /** Human checked the local TPM report on the physical host, not remote attestation. */
+  readonly humanConfirmedHostTpmReport: true;
 }
 export interface HypervGuestEnrollment {
   readonly humanId: string;
@@ -64,7 +65,7 @@ export class HypervRegistry {
       const evidence = structuredClone(await this.verifier.verifyHost(structuredClone(candidate)));
       if (evidence.status !== 'verified') return null;
       const h = evidence.value;
-      if (!nonempty(h.humanId) || h.tpmProtected !== true || !(h.publicKey instanceof Uint8Array)
+      if (!nonempty(h.humanId) || h.humanConfirmedHostTpmReport !== true || !(h.publicKey instanceof Uint8Array)
         || h.publicKey.length !== 65 || h.publicKey[0] !== 4) return null;
       const point = new Uint8Array(h.publicKey);
       await crypto.subtle.importKey('raw', point, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);

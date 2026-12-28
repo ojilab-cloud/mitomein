@@ -43,10 +43,11 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
       async verifyRemoval(c) { return typeof c === 'string' && removals.has(c) ? verified(removals.get(c)!) : unavailable(); },
     };
     const registry = HypervRegistry.fromD1(db as unknown as D1Database, verifier);
-    hosts.set('approved-host', { humanId: 'owner', publicKey, tpmProtected: true });
-    hosts.set('wrong-owner', { humanId: 'other', publicKey, tpmProtected: true });
-    hosts.set('not-tpm', Object.assign(structuredClone(hosts.get('approved-host')!), { tpmProtected: false }));
-    hosts.set('invalid-point', { humanId: 'owner', publicKey: new Uint8Array(65).fill(4), tpmProtected: true });
+    const approved = { humanId: 'owner', publicKey, humanConfirmedHostTpmReport: true } as const;
+    hosts.set('approved-host', approved);
+    hosts.set('wrong-owner', { ...approved, humanId: 'other' });
+    hosts.set('not-tpm', Object.assign(structuredClone(approved), { humanConfirmedHostTpmReport: false }));
+    hosts.set('invalid-point', { ...approved, publicKey: new Uint8Array(65).fill(4) });
     expect(await registry.registerHost('not-tpm', 1)).toBeNull();
     expect(await registry.registerHost('invalid-point', 1)).toBeNull();
     expect(await registry.registerHost('unapproved', 1)).toBeNull();
@@ -65,6 +66,9 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
     const guest = await registry.registerGuest('approved-guest', 2);
     expect(guest).not.toBeNull();
     expect(await registry.registerGuest('approved-guest', 2)).toBeNull();
+    await expect(db.prepare(`INSERT OR REPLACE INTO hyperv_guests
+      SELECT 'changed', host_id, 'other-vm', os_user, workload, public_jwk, thumbprint, created_at, NULL
+      FROM hyperv_guests WHERE id = ?`).bind(guest).run()).rejects.toThrow();
     const resolved = await registry.resolveGuest('owner', host, guest!);
     expect(resolved).toEqual(verified({ ...guests.get('approved-guest')!, id: guest, presenterKeyRef: await jwkThumbprint(publicJwk) }));
     expect((await registry.resolveGuest('other', host, guest!)).status).toBe('unavailable');
@@ -77,6 +81,8 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
     const otherClient = HypervRegistry.fromD1(db as unknown as D1Database, verifier);
     const [removed, racing] = await Promise.all([otherClient.remove('remove-host', 3), registry.registerGuest('racing-guest', 3)]);
     expect(removed).toBe(true);
+    await expect(db.prepare(`INSERT OR REPLACE INTO hyperv_hosts
+      SELECT id, human_id, public_key, created_at, NULL FROM hyperv_hosts WHERE id = ?`).bind(host).run()).rejects.toThrow();
     if (racing) expect((await registry.resolveGuest('owner', host, racing)).status).toBe('unavailable');
     expect((await registry.resolveHost('owner', host)).status).toBe('unavailable');
     expect((await registry.resolveGuest('owner', host, guest!)).status).toBe('unavailable');

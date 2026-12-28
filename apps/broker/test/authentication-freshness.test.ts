@@ -34,7 +34,7 @@ function issue(now: number, evidence: Evidence<AuthenticationFreshnessEvidence>,
 function environmentInput(): EnvironmentIssueInput {
   const current: CurrentEnvironment = { human: 'owner', host: 'host', loginGeneration: 'login-1', vm: 'vm-1',
     runGeneration: 'run-1', workload: 'workload', presenterKeyRef: 'key', login: 'active', running: true,
-    revoked: false, hostRegistered: true, vmPermissionUntil: 100, loginUntil: 100 };
+    revoked: false, hostRegistered: true, guestRegistrationId: 'guest-registration-1', vmPermissionUntil: 100, loginUntil: 100 };
   const observed = observations();
   const evidence: EnvironmentEvidence = { authentication: observed.authentication,
     attestation: { ...observed.attestation, host: current.host, vm: current.vm, runGeneration: current.runGeneration,
@@ -160,20 +160,22 @@ describe('current environment and UV scope composed with DA issuance', () => {
         .toMatchObject({ status: 'rejected', state: { delegations: [] } });
     }
   });
-  it('matches only the selected Policy host and VM/key target, never CLI permissions or names', () => {
+  it('matches only the selected Policy host and VM/key/registration target, never CLI permissions or names', () => {
     const { input, evidence, current } = confirmedEnvironment();
     const base = initial(true);
     const all = base.policies[0]!;
     const specific = { ...all, policy: { ...all.policy, id: 'specific', condition: { kind: 'hyperv' as const,
-      target: { kind: 'vm' as const, host: 'host', vm: 'vm-1', presenterKeyRef: 'key' } } } };
+      target: { kind: 'vm' as const, host: 'host', vm: 'vm-1', presenterKeyRef: 'key', guestRegistrationId: 'guest-registration-1' } } } };
     const state = { ...base, policies: [all, specific, ...initial().policies.map(p => ({ ...p, policy: { ...p.policy, id: 'cli' } }))] };
     for (const [change, expected] of [
       [{}, ['issued', 'issued']],
-      [{ vm: 'vm-2', presenterKeyRef: 'key-2' }, ['issued', 'rejected']],
-      [{ vm: 'new-vm', presenterKeyRef: 'new-key' }, ['issued', 'rejected']],
+      [{ vm: 'vm-2', presenterKeyRef: 'key-2', guestRegistrationId: 'guest-registration-2' }, ['issued', 'rejected']],
+      [{ vm: 'new-vm', presenterKeyRef: 'new-key', guestRegistrationId: 'guest-registration-new-vm' }, ['issued', 'rejected']],
       [{ host: 'other-host' }, ['rejected', 'rejected']],
       [{ vm: 'same-name-different-id' }, ['issued', 'rejected']],
       [{ presenterKeyRef: 'replacement-key' }, ['issued', 'rejected']],
+      [{ guestRegistrationId: 'reregistered-same-vm-and-key' }, ['issued', 'rejected']],
+      [{ guestRegistrationId: '' }, ['rejected', 'rejected']],
       [{ running: false }, ['rejected', 'rejected']],
       [{ revoked: true }, ['rejected', 'rejected']],
       [{ hostRegistered: false }, ['rejected', 'rejected']],
@@ -197,6 +199,18 @@ describe('current environment and UV scope composed with DA issuance', () => {
         { ...input, policy: verified({ policyId, limits: policy, uvMode: 'reusable' }) })).toMatchObject({ status: 'rejected' });
     }
     expect(new EnvironmentDaIssuer(initial(), () => 'consumed').issue(10, input)).toMatchObject({ status: 'rejected' });
+    // Old/malformed trusted snapshots cannot omit the active registration even for a wildcard.
+    const missingRegistration = structuredClone(current);
+    Reflect.deleteProperty(missingRegistration, 'guestRegistrationId');
+    expect(new EnvironmentDaIssuer(state, () => 'consumed').issue(10, { ...input, current: verified(missingRegistration) }))
+      .toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    const missingTargetRegistration = structuredClone(specific);
+    Reflect.deleteProperty(missingTargetRegistration.policy.condition.target, 'guestRegistrationId');
+    expect(() => createDaIssuanceState({ human: 'owner', maxTtl: 40, now: 10 }, verified({ human: 'owner',
+      policies: [missingTargetRegistration], approvals: base.approvals }))).toThrow();
+    expect(new EnvironmentDaIssuer({ ...state, policies: [missingTargetRegistration] }, () => 'consumed').issue(10,
+      { ...input, policy: verified({ policyId: 'specific', limits: policy, uvMode: 'reusable' }) }))
+      .toMatchObject({ status: 'rejected', state: { delegations: [] } });
     const selectedInput = { ...input, policy: verified({ policyId: 'specific', limits: policy, uvMode: 'reusable' as const }) };
     for (const deniedState of [
       withdrawDaEvidence(state, verified({ human: 'owner', reference: { kind: 'policy', id: 'specific' } })),
@@ -220,7 +234,7 @@ describe('current environment and UV scope composed with DA issuance', () => {
     const { input, evidence, current } = confirmedEnvironment();
     const issuer = new EnvironmentDaIssuer(initial(true), () => { throw new Error('Reusable UV must not consume'); });
     expect(issuer.issue(10, input)).toMatchObject({ status: 'issued', delegation: { expiresAt: 30 } });
-    const secondVm = { ...current, vm: 'vm-2', runGeneration: 'run-2', presenterKeyRef: 'key-2', login: 'locked' as const };
+    const secondVm = { ...current, guestRegistrationId: 'guest-registration-2', vm: 'vm-2', runGeneration: 'run-2', presenterKeyRef: 'key-2', login: 'locked' as const };
     const secondInput: EnvironmentIssueInput = { ...input, request: verified(requestBinding(request, secondVm.presenterKeyRef)), current: verified(secondVm),
       evidence: verified({ ...evidence, attestation: { ...evidence.attestation, vm: secondVm.vm,
         runGeneration: secondVm.runGeneration, presenterKeyRef: secondVm.presenterKeyRef,

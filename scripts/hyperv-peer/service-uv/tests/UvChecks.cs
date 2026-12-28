@@ -151,7 +151,7 @@ internal static class UvChecks
             Expect("event " + type, "Absent", w.Get());
             w = new World();
             w.DuringVerify = delegate { w.Uv.SessionChanged(type, 2); };
-            Expect("event " + type + " during the question", "LogonChanged Absent", w.Uv.Confirm() + " " + w.Get());
+            Expect("event " + type + " during the question", "Interrupted Absent", w.Uv.Confirm() + " " + w.Get());
         }
         World other = Confirmed();
         other.Uv.SessionChanged(Logoff, 3);
@@ -162,10 +162,10 @@ internal static class UvChecks
         World early = new World();
         bool sent = false;
         early.DuringRead = delegate { if (!sent) { sent = true; early.Uv.SessionChanged(Logoff, 2); } };
-        Expect("logoff during the first reading", "LogonChanged Absent", early.Uv.Confirm() + " " + early.Get());
+        Expect("logoff during the first reading", "Interrupted Absent", early.Uv.Confirm() + " " + early.Get());
         World late = Confirmed();
         late.DuringRead = delegate { late.Uv.SessionChanged(Logoff, 2); };
-        Expect("logoff while reading a held one", "LogonChanged Absent", late.Get() + " " + late.Get());
+        Expect("logoff while reading a held one", "Interrupted Absent", late.Get() + " " + late.Get());
 
         World locked = Confirmed();
         locked.Uv.SessionChanged(Lock, 2);

@@ -45,7 +45,9 @@ internal interface IUserVerifier
     VerificationOutcome Verify(LogonObservation logon);
 }
 
-internal enum UvRefusal { None, Closed, Busy, Logon, LogonChanged, NotVerified, Clock, Absent, Expired }
+// LogonChanged: two readings differ. Interrupted: a session event or a newer verification came
+// in between, which does not say that the person logged off.
+internal enum UvRefusal { None, Closed, Busy, Logon, LogonChanged, Interrupted, NotVerified, Clock, Absent, Expired }
 
 // Standard UV only. It names no operation, so it is neither a per-operation UV nor an approval.
 internal sealed class StandardUserVerification
@@ -158,7 +160,7 @@ internal sealed class SessionUserVerification
         lock (gate)
         {
             if (closed) return UvRefusal.Closed;
-            if (mine.Ended) return UvRefusal.LogonChanged;
+            if (mine.Ended) return UvRefusal.Interrupted;
             record = confirmed;
             return UvRefusal.None;
         }
@@ -182,7 +184,7 @@ internal sealed class SessionUserVerification
         {
             if (closed) return UvRefusal.Closed;
             // Discarded or replaced while reading: this answer is about the old one.
-            if (!ReferenceEquals(record, held)) return UvRefusal.LogonChanged;
+            if (!ReferenceEquals(record, held)) return UvRefusal.Interrupted;
             if (refusal != UvRefusal.None) record = null;
             else verification = held.Verification;
             return refusal;
@@ -190,7 +192,8 @@ internal sealed class SessionUserVerification
     }
 
     // SERVICE_CONTROL_SESSIONCHANGE. Can only take a verification away. A missing notification
-    // proves nothing, which is why TryGetCurrent reads the logon itself.
+    // proves nothing, which is why TryGetCurrent reads the logon itself. A disconnect is not a
+    // logoff, but whether the same logon continues across it is unconfirmed, so it discards too.
     public void SessionChanged(uint eventType, int sessionId)
     {
         if (eventType == SessionLock || eventType == SessionUnlock) return;

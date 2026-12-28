@@ -92,9 +92,9 @@ payload と signature はパディングなしの正規 Base64url です。finge
 | POST /v1/console/hyperv/guests | target、challenge、issuedAt、expiresAt、pop、observation、confirmed。201と新規 id |
 | POST /v1/console/hyperv/guests/removals | id と confirmed。200と id、revoked |
 
-登録の target は challenge 発行時の5メンバーと同一です。pop は CLI が返す4メンバー、observation は payload と signature の正規 Base64url とします。confirmed は true を必要とします。未確認・対象不一致・期限切れ・競合は409、未ログインは401、本人や CSRF の拒否は403、設定や依存の利用不可は503です。CLI 署名による代替認証や、packet 内のホスト鍵を信頼する経路は設けません。
+登録の target は challenge 発行時の5メンバーと同一です。pop は CLI が返す4メンバー、observation は payload と signature の正規 Base64url とします。confirmed は true を必要とします。未ログインは401、本人や CSRF の拒否は403、設定・認証依存・一覧取得の利用不可は503です。認証後の challenge 発行・登録・解除は、未確認・対象不一致・期限切れ・競合に加え、検証や保存中の依存失敗も409になります。409だけでは拒否と結果不明を区別できないため、同じ操作を自動再送せず、一覧を読み直して現在の登録状態を確認します。CLI 署名による代替認証や、packet 内のホスト鍵を信頼する経路は設けません。
 
-[本人のゲスト画面](../../apps/console/README.md#hyper-v-ゲストの登録と解除)は有効な親登録 ID・ホスト指紋を示し、別経路のゲスト指紋・VM・UID・Workload を本人が入力して固定します。CLI に渡す JSON は既存7メンバーだけです。対象の変更は challenge と packet、確認を破棄します。一覧は親解除済みを利用不能と表示し、再登録でも旧 ID を復活させません。Windows 用署名サービスは未接続と明示し、署名済みの正規観測なしには登録しません。
+[本人のゲスト画面](../../apps/console/README.md#hyper-v-ゲストの登録と解除)は有効な親登録 ID・ホスト指紋を示し、別経路のゲスト指紋・VM・UID・Workload を本人が入力して固定します。CLI に渡す JSON は既存7メンバーだけです。対象を変更すると、Console が保持する challenge と packet、確認を破棄します。Broker 側の challenge は対象の変更では取り消されず、使用や解除による取消しがなければ期限（最長300秒）で失効します。一覧は親解除済みを利用不能と表示し、再登録でも旧 ID を復活させません。Windows 用署名サービスは未接続と明示し、署名済みの正規観測なしには登録しません。
 
 ## D1 が保持する事実
 
@@ -123,6 +123,6 @@ payload と signature はパディングなしの正規 Base64url です。finge
 
 ## 配備互換性と検証範囲
 
-0013 は新規テーブル・索引・トリガーの追加だけです。0001〜0012、既存の view とデータ、製品の保存形式、DB binding、デプロイ設定、公開入口は変更しません。旧 Worker は追加前と同じテーブルを使えます。新しい内部登録機能を利用する環境では先に 0013 の適用が必要です。Console のホスト登録・解除の入口には0014、内部のゲスト登録・解除には0015も必要です。router の接続と、本番への migration 適用・配布は区別し、本番反映には別途承認が必要です。
+0013 は新規テーブル・索引・トリガーの追加だけです。0001〜0012、既存の view とデータ、製品の保存形式、DB binding、デプロイ設定、公開入口は変更しません。旧 Worker は追加前と同じテーブルを使えます。新しい内部登録機能を利用する環境では先に 0013 の適用が必要です。Console のホスト登録・解除の入口には0014、Console のゲスト登録・解除の入口には0015も必要です。router の接続と、本番への migration 適用・配布は区別し、本番反映には別途承認が必要です。
 
-[ローカル D1 の検査](../../apps/broker/test/hyperv-registry.test.ts)は既存 schema と合成データの保持、未承認・別人の拒否、同時登録の一意性、親解除と子保存の競合、解除後の解決停止、再登録後の旧 ID 非復活と子の再登録、権限の非作成を対象にします。[既存の発行判定検査](../../apps/broker/test/authentication-freshness.test.ts)では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認します。[登録確認のローカル D1 検査](../../apps/broker/test/hyperv-enrollment.test.ts)は、実 router を通じて Cookie 認証、CSRF、no-store・no-referrer、本文サイズとクエリーの拒否、別セッション、未同意・指紋不一致・署名改変・別用途・別 origin・保護報告不足、並行登録、重複、REPLACE、監査失敗ロールバック、解除後の旧 packet 拒否と新 ID の再登録、期限切れ・セッション撤回、秘密非保存を確認します。[ゲスト内部保存のローカル D1 検査](../../apps/broker/test/hyperv-guest-enrollment.test.ts)は実 ML-DSA-65/P-256 署名を照合し、確認不足、別 Session、並行再送、旧 packet、解除・再登録、最短期限と Session 撤回、親解除との競合、監査失敗時のロールバックと秘密非保存、権限非作成を確認します。実 Windows、TPM の真正性、本人による物理確認や OS 利用者と鍵の対応登録、実ホストの証言、リモート D1、本番の発行確定との競合は未検証です。
+[ローカル D1 の検査](../../apps/broker/test/hyperv-registry.test.ts)は既存 schema と合成データの保持、未承認・別人の拒否、同時登録の一意性、親解除と子保存の競合、解除後の解決停止、再登録後の旧 ID 非復活と子の再登録、権限の非作成を対象にします。[既存の発行判定検査](../../apps/broker/test/authentication-freshness.test.ts)では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認します。[登録確認のローカル D1 検査](../../apps/broker/test/hyperv-enrollment.test.ts)は、実 router を通じて Cookie 認証、CSRF、no-store・no-referrer、本文サイズとクエリーの拒否、別セッション、未同意・指紋不一致・署名改変・別用途・別 origin・保護報告不足、並行登録、重複、REPLACE、監査失敗ロールバック、解除後の旧 packet 拒否と新 ID の再登録、期限切れ・セッション撤回、秘密非保存を確認します。[ゲスト登録のローカル D1 検査](../../apps/broker/test/hyperv-guest-enrollment.test.ts)は、公開 router を通じて challenge 発行、実 ML-DSA-65/P-256 署名による登録、並行・再送の拒否、一覧の公開項目、解除を確認します。内部境界では、確認不足、別 Session、並行再送、旧 packet、解除・再登録、最短期限と Session 撤回、親解除との競合、監査失敗時のロールバックと秘密非保存、権限非作成を確認します。実 Windows、TPM の真正性、本人による物理確認や OS 利用者と鍵の対応登録、実ホストの証言、リモート D1、本番の発行確定との競合は未検証です。

@@ -91,6 +91,16 @@ Linux は Node.js 24 と Python 3 を使います。`node scripts/hyperv-peer/gu
 
 秘密鍵と CNG ハンドル、接続は一回のプロセスの間だけ保持します。指紋は実行ごとに取り直し、製品の信頼済み鍵へ追加しません。試作自体はファイル保存や設定変更を行いません。既存のサービス登録の扱いと中断時の復旧は前節の手順に従い、所有が不明な設定を削除しません。
 
+## 登録 PoP との合成ローカル結合
+
+[#144 の実 CLI で作る登録 PoP との結合](../../docs/extensions/hyperv-guest-registration-pop.md#署名付き-vm-観測とのローカル結合)は `pnpm run test:guest-registration-pop` で検査します。合成ゲスト鍵、新規乱数 challenge、合成 P-256 ホスト鍵を使い、実 Broker 部品をローカル workerd で実行します。この検査では Windows、実鍵、VM ソケット、外部サービスを使いません。
+
+結合では、固定 domain と PoP の payload・signature の正規 Base64url 文字列を含む三要素 JSON 配列の UTF-8 SHA-256 を、既存の署名観測形式の challenge に入れます。期待ゲスト鍵、独立経路のホスト指紋、VM ID、digest、両期限を照合します。観測の requestDigest・Workload・提示鍵欄などは引き続き合成値であり、製品の要求署名へ変換しません。
+
+既存の送信 CLI と、副作用のない観測検証・PoP 準備・結合検証を分離しています。import だけでは送信も鍵生成も起きず、検証のやり直しで送信されることもありません。結合専用の送信コマンドは追加していません。将来の実通信一回には別途承認が必要であり、過去の通信や操作を再実行する手順ではありません。送信失敗を自動再試行せず、packet・署名・challenge を永続ログへ残しません。
+
+結合しても正規 VM による中継を排除できず、Windows はゲスト内の UID を観測しません。本人の同意、登録対応、TPM 出自、運用上の許可は未確認のままです。合成署名の成功を実 VM 接続の証拠や製品登録の成功とは扱いません。
+
 ## この変更で実行できる検査
 
 Linux では `node scripts/hyperv-peer/guest-signed.mjs --help` と `python3 scripts/hyperv-peer/guest.py --help` と `python3 -m py_compile scripts/hyperv-peer/guest.py` を通信なしで実行できます。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できます。不正な port/timeout も接続前に拒否します。これらの検査だけでは Windows 側の動作や通信の成立は確認できません。

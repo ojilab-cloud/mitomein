@@ -54,6 +54,7 @@ try {
       env: { DB: { type: 'd1', id: 'isolated-service-enrollment' } },
     }, dev: { outboundService: { type: 'fetcher', handler() { throw new Error('Outbound forbidden'); } } } }],
     host: '127.0.0.1', port: 0,
+    cf: false, // The default downloads and caches this machine's connection details.
   });
   const db = await mf.getD1Database('DB');
   for (const migration of readMigrations()) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));

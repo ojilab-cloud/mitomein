@@ -30,7 +30,7 @@
 
 ## ローカル検査
 
-依存関係を導入したリポジトリのルートで `node scripts/hyperv-peer/service-enrollment/tests/check.mjs --mono-root <Mono の展開先>` を実行します。Linux と、展開済みの Mono 6.8 が必要です。外部とは通信せず、ローカル D1 が loopback だけで待ち受けます。`pnpm run check` には含めていません。
+依存関係を導入したリポジトリのルートで `node scripts/hyperv-peer/service-enrollment/tests/check.mjs --mono-root <Mono の展開先>` を実行します。Linux と、展開済みの Mono 6.8 が必要です。ローカル D1 は loopback だけで待ち受けます。初回検査では Miniflare が既定で外部から接続情報を取得してキャッシュしたため、`cf: false` で取得を無効にしました。`pnpm run check` には含めていません。
 
 Mono で動かす C# が合成の読み取り値から署名対象を作り、書き出し不可の一時 P-256 鍵で署名します。それを実際の Console の packet 読み取り、Broker の router、登録検証、全 migration を適用したローカル D1 に渡します。
 

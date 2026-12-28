@@ -93,4 +93,4 @@ Linux は Node.js 24 と Python 3 を使います。`node scripts/hyperv-peer/gu
 
 ## この変更で実行できる検査
 
-Linux では Node 24 の `node --test scripts/hyperv-peer/guest-signed.test.mjs` で、実行時に生成した合成鍵と実際の #130 による受理、独立指紋の不一致、改変、challenge 不一致、期限切れを通信なしで確認できます。これは CNG や Hyper-V の実測ではありません。`node scripts/hyperv-peer/guest-signed.mjs --help` と `python3 scripts/hyperv-peer/guest.py --help` と `python3 -m py_compile scripts/hyperv-peer/guest.py` を通信なしで実行できます。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できます。不正な port/timeout も接続前に拒否します。Windows の C# コンパイル、AF_HYPERV、accept の VM ID、Get-VM 照合、実際の権限、両端通信は、この Linux 作業環境では未検証です。Windows の実行結果が得られるまで #98 の実機確認済みとは扱いません。
+Linux では `node scripts/hyperv-peer/guest-signed.mjs --help` と `python3 scripts/hyperv-peer/guest.py --help` と `python3 -m py_compile scripts/hyperv-peer/guest.py` を通信なしで実行できます。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できます。不正な port/timeout も接続前に拒否します。Windows の C# コンパイル、AF_HYPERV、accept の VM ID、Get-VM 照合、実際の権限、両端通信は、この Linux 作業環境では未検証です。Windows の実行結果が得られるまで #98 の実機確認済みとは扱いません。

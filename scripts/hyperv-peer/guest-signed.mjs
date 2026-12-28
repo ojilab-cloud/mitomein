@@ -2,7 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { verifyHypervHostEvidence } from '../../apps/broker/src/domain/hyperv-host-evidence.ts';
 
 const verified = (value) => ({ status: 'verified', value });
@@ -19,7 +19,7 @@ function decode(value, length) {
 }
 
 /** Pin from an independent operator channel, never from the socket response. */
-export async function verifyResponse(response, fingerprint, challenge, now = Math.floor(Date.now() / 1000)) {
+async function verifyResponse(response, fingerprint, challenge, now = Math.floor(Date.now() / 1000)) {
   if (!/^[0-9a-f]{64}$/.test(fingerprint) || !/^[0-9a-f]{64}$/.test(challenge))
     throw new Error('Expected a lowercase SHA-256 fingerprint and a fresh challenge');
   if (typeof response !== 'string' || Buffer.byteLength(response) > 4096) throw new Error('Oversized response');
@@ -69,6 +69,4 @@ async function main() {
   console.log(JSON.stringify(await verifyResponse(child.stdout, values.fingerprint, challenge)));
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  main().catch((error) => { console.error(`NOT VERIFIED: ${error.message}`); process.exitCode = 1; });
-}
+main().catch((error) => { console.error(`NOT VERIFIED: ${error.message}`); process.exitCode = 1; });

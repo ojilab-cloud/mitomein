@@ -179,7 +179,7 @@ def check_interoperability(mono, temporary):
     env = {"MONO_PATH": str(libraries), "MONO_CFG_DIR": str(mono / "etc"), "HOME": str(temporary), "LC_ALL": "C.UTF-8"}
     succeed("cc", "-std=c11", "-D_DEFAULT_SOURCE", "-fno-builtin", "-shared", "-fPIC", "-Wl,-Bsymbolic",
             "-o", stub, transport / "synthetic-winsock.c")
-    succeed(runtime, libraries / "mcs.exe", "-langversion:5", "-unsafe", "-warn:4", "-warnaserror", "-r:System.Core.dll",
+    succeed(runtime, libraries / "mcs.exe", "-langversion:5", "-warn:4", "-warnaserror", "-r:System.Core.dll",
             f"-out:{fixture}", HERE.parent / "service-wire/GuestRegistrationObservation.cs",
             *(transport / name for name in ("GuestRegistrationExchange.cs", "HyperVRegistrationSocket.cs", "SyntheticTransport.cs")), env=env)
     Path(f"{fixture}.config").write_text(f'<configuration><dllmap dll="Ws2_32.dll" target="{stub}"/></configuration>')

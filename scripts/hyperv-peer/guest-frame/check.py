@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Offline check: real CLI -> real guest script -> local socket -> real C# host code.
+"""Offline check: real CLI -> guest script -> real C# host code -> guest script -> real Broker matcher.
 
 AF_VSOCK is replaced by a Unix socket pair, so nothing leaves this process tree.
-The C# host runs on Mono over its in-memory Winsock stand-in with a marker signer.
+The C# host runs on Mono over its in-memory Winsock stand-in. synthetic-broker.mjs
+signs with a throwaway P-256 key and runs the Broker matcher over in-memory SQLite.
 """
 
 import argparse
 import base64
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -35,6 +35,10 @@ RealSocket = socket.socket
 
 def b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def unb64(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 def drain(peer):
@@ -167,7 +171,24 @@ def check_frames():
     return count
 
 
-def check_interoperability(mono, temporary):
+@contextlib.contextmanager
+def broker():
+    """Yield a call(command, **input) function served by synthetic-broker.mjs."""
+    with subprocess.Popen(["node", HERE / "synthetic-broker.mjs"], cwd=ROOT, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        def call(command, **values):
+            process.stdin.write(json.dumps({"command": command, **values}) + "\n")
+            process.stdin.flush()
+            line = process.stdout.readline()
+            assert line, "the Broker helper stopped"
+            return json.loads(line)
+
+        yield call
+        process.stdin.close()
+        assert process.wait(30) == 0
+
+
+def check_interoperability(mono, temporary, broker_call):
     def succeed(*command, **options):
         run = subprocess.run(command, capture_output=True, timeout=600, **options)
         assert run.returncode == 0, (run.stdout + run.stderr).decode(errors="replace")
@@ -191,13 +212,13 @@ def check_interoperability(mono, temporary):
     def cli(action):
         return [ROOT / "target/debug/mitomein", "guest-key", action, "--store-dir", store]
 
-    succeed(*cli("init"), env=cli_env)
+    thumbprint = json.loads(succeed(*cli("init"), env=cli_env))["thumbprint"]
     before = {path: path.read_bytes() for path in store.rglob("*") if path.is_file()}
     now, vm, parent = int(time.time()), str(uuid.uuid4()), str(uuid.uuid4())
     origin, challenge = "https://broker.invalid", b64(os.urandom(32))
-    claim = json.dumps({"brokerOrigin": origin, "challenge": challenge, "issuedAt": now - 10, "expiresAt": now + 240,
-                        "host": parent, "vm": vm, "workload": 'work"\\load'}).encode()
-    seen = []
+    claim = {"brokerOrigin": origin, "challenge": challenge, "issuedAt": now - 10, "expiresAt": now + 240,
+             "host": parent, "vm": vm, "workload": 'work"\\load'}
+    matcher = broker_call("register", humanId="human", host=parent)["matcher"]
 
     def host(outcome, accepted):
         def serve(peer):
@@ -205,36 +226,39 @@ def check_interoperability(mono, temporary):
             assert request, "the guest sent no request"
             fields = {"vm": accepted, "family": 34, "request": request, "chunk": 7, "end": 0, "delay": 0, "sendChunk": 100,
                       "sendReset": 0, "port": PORT, "seconds": 30, "origin": origin, "host": parent, "now": now,
-                      "inventory": "running", "signer": "marker", "stopAfter": 0}
+                      "inventory": "running", "signer": "external", "stopAfter": 0}
             line = " ".join(f"{name}={base64.b64encode(value if isinstance(value, bytes) else str(value).encode()).decode()}"
                             for name, value in fields.items())
-            reply = succeed(runtime, fixture, env=env, input=(line + "\n").encode()).decode().split()
-            assert reply[0] == outcome, reply[0]
-            seen.append(request)
+            with subprocess.Popen([runtime, fixture], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                process.stdin.write(line + "\n")
+                process.stdin.flush()
+                reply = process.stdout.readline().split()
+                if reply[0] == "sign":
+                    # Only the C# signing boundary asks for a signature, over the payload it built.
+                    signed = broker_call("sign", payload=b64(base64.b64decode(reply[1])))["signature"]
+                    process.stdin.write(base64.b64encode(unb64(signed)).decode() + "\n")
+                    process.stdin.flush()
+                    reply = process.stdout.readline().split()
+            assert process.returncode == 0 and reply[0] == outcome, reply[0]
             peer.sendall(base64.b64decode(reply[-1][1:]))
         return serve
 
     def pipeline(serve):
-        with subprocess.Popen(cli("registration-pop"), env=cli_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            process.stdin.write(claim)
-            process.stdin.close()
-            result = run_guest(process.stdout, serve, timeout=60)
-        assert process.returncode == 0
-        return result
+        pop = succeed(*cli("registration-pop"), env=cli_env, input=json.dumps(claim).encode())
+        return json.loads(pop), run_guest(io.BytesIO(pop), serve, timeout=60)
 
-    result = pipeline(host("Answered", vm))
+    pop, result = pipeline(host("Answered", vm))
     assert (result.status, result.err, result.connected) == (0, "", [(2, PORT)])
-    observation = {name: base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
-                   for name, value in json.loads(result.out)["unverifiedObservation"].items()}
-    body = seen[0][len(guest.REQUEST_HEADER) + 2:].decode()
-    digest = hashlib.sha256(json.dumps(["mitomein-hyperv-guest-pop-digest-v1", body[:-4412], body[-4412:]],
-                                       separators=(",", ":")).encode()).hexdigest()
-    assert json.loads(observation["payload"]) == [
-        "mitomein-hyperv-guest-observation-v1", origin, parent, vm, challenge, digest, now, now + 240]
-    # The marker shows that the host's signer output arrived intact; it is not a signature.
-    assert observation["signature"] == hashlib.sha512(observation["payload"]).digest()
+    # The matcher checks both signatures, the PoP digest and every target field. The expected
+    # target comes from this check's own inputs, never from the exchanged packets.
+    match = broker_call("match", pop=pop, observation=json.loads(result.out)["unverifiedObservation"],
+                        target={**claim, "humanId": "human", "uid": os.getuid(), "thumbprint": thumbprint})["match"]
+    assert match, "the real Broker matcher must accept what the guest printed"
+    assert {name: match[name] for name in ("kind", "humanId", "host", "vm", "uid", "workload", "thumbprint", "observedAt", "validUntil")} == {
+        "kind": "guest-registration-observation-match", "humanId": "human", "host": parent, "vm": vm, "uid": os.getuid(),
+        "workload": claim["workload"], "thumbprint": thumbprint, "observedAt": now, "validUntil": now + 240}
 
-    refuse("host accepted another VM", pipeline(host("Refused:Target", str(uuid.uuid4()))),
+    refuse("host accepted another VM", pipeline(host("Refused:Target", str(uuid.uuid4())))[1],
            "the host closed without a complete response; it gives no reason")
     # A CLI that cannot sign prints nothing, and nothing may be sent in its place.
     failed = subprocess.run(cli("registration-pop"), env=cli_env, input=b"{}", capture_output=True)
@@ -243,6 +267,7 @@ def check_interoperability(mono, temporary):
            "stdin is not a registration PoP", connections=0)
     assert {path: path.read_bytes() for path in store.rglob("*") if path.is_file()} == before
     assert not (temporary / "unused-home").exists()
+    return matcher
 
 
 def main():
@@ -250,10 +275,10 @@ def main():
     parser.add_argument("--mono-root", type=Path, required=True, help="extracted Mono 6.8 root")
     args = parser.parse_args()
     count = check_frames()
-    with tempfile.TemporaryDirectory(prefix="mitomein-guest-frame-") as directory:
-        check_interoperability(args.mono_root.resolve(), Path(directory))
-    print(f"Guest frame: {count} synthetic frame cases; real CLI -> guest -> real C# answered once and refused once. "
-          "Local sockets and marker signature only.")
+    with tempfile.TemporaryDirectory(prefix="mitomein-guest-frame-") as directory, broker() as call:
+        matcher = check_interoperability(args.mono_root.resolve(), Path(directory), call)
+    print(f"Guest frame: {count} synthetic frame cases; real CLI -> guest -> real C# -> guest matched by Broker ({matcher}) "
+          "and refused once. Local sockets and a synthetic P-256 key only; nothing registered.")
 
 
 if __name__ == "__main__":

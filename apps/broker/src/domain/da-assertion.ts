@@ -12,7 +12,13 @@ export interface Assertion {
 /** Internal compact JWS candidate; not a published wire contract. */
 export type SignedAssertion = string;
 export const DA_ASSERTION_TYP = 'mitomein-da-experiment+jws';
-const DA_KEY_ID = 'configured-da-key';
+/** Preconfigured for one instance; never selected from assertion claims or URLs. */
+export interface DaVerificationTrust {
+  readonly issuer: string;
+  /** Empty means stop all assertion verification after this configuration is applied. */
+  readonly keys: readonly { readonly kid: string; readonly publicKey: CryptoKey }[];
+}
+const keyId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 export interface ExpectedUse {
   readonly audience: string;
   readonly presenterKeyRef: string;
@@ -51,11 +57,13 @@ export const daTime = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
  * records; callers supply only an ID, never assertion fields or a record body. */
 export function createDaAssertionSigner(config: {
   readonly issuer: string;
+  readonly kid: string;
   readonly privateKey: CryptoKey;
   readonly readDelegation: (id: string) => Promise<DaDelegation | null>;
 }): (delegationId: string) => Promise<SignedAssertion | null> {
-  const { issuer, privateKey, readDelegation } = config;
-  if (!daString(issuer) || privateKey.type !== 'private' || privateKey.algorithm.name !== 'ML-DSA-65') throw new Error('Unsupported DA signing key');
+  const { issuer, kid, privateKey, readDelegation } = config;
+  if (!daString(issuer) || !keyId(kid) || privateKey.type !== 'private' || privateKey.algorithm.name !== 'ML-DSA-65'
+    || !privateKey.usages.includes('sign')) throw new Error('Unsupported DA signing key');
   return async delegationId => {
     if (!daString(delegationId)) throw new Error('Invalid delegation ID');
     const record = await readDelegation(delegationId);
@@ -64,18 +72,22 @@ export function createDaAssertionSigner(config: {
     if (delegation.id !== delegationId) throw new Error('Delegation ID mismatch');
     const assertion: Assertion = { format: 'offline-da-experiment', version: 1, issuer, delegation };
     if (!validDaAssertion(assertion)) throw new Error('Invalid DA assertion');
-    return signJwt({ alg: 'ML-DSA-65', kid: DA_KEY_ID, privateKey }, DA_ASSERTION_TYP, assertion);
+    return signJwt({ alg: 'ML-DSA-65', kid, privateKey }, DA_ASSERTION_TYP, assertion);
   };
 }
 
 /** Verify the received compact signing input before interpreting its payload. */
-export async function readDaAssertion(signed: SignedAssertion, trusted: { readonly issuer: string; readonly publicKey: CryptoKey }): Promise<Assertion | null> {
+export async function readDaAssertion(signed: SignedAssertion, trusted: DaVerificationTrust): Promise<Assertion | null> {
   try {
-    if (!daString(signed) || !daString(trusted.issuer)) return null;
-    const verified = await verifyJws(signed, { algorithms: ['ML-DSA-65'], typ: DA_ASSERTION_TYP,
-      keys: [{ alg: 'ML-DSA-65', kid: DA_KEY_ID, publicKey: trusted.publicKey }] });
+    const issuer = trusted.issuer;
+    const keys = trusted.keys.map(key => ({ alg: 'ML-DSA-65' as const, kid: key.kid, publicKey: key.publicKey }));
+    if (!daString(signed) || !daString(issuer) || keys.length === 0
+      || new Set(keys.map(key => key.kid)).size !== keys.length
+      || keys.some(key => !keyId(key.kid) || key.publicKey.type !== 'public'
+        || key.publicKey.algorithm.name !== 'ML-DSA-65' || !key.publicKey.usages.includes('verify'))) return null;
+    const verified = await verifyJws(signed, { algorithms: ['ML-DSA-65'], typ: DA_ASSERTION_TYP, keys });
     const assertion = verified.payload as unknown as Assertion;
-    if (!validDaAssertion(assertion) || assertion.issuer !== trusted.issuer) return null;
+    if (!validDaAssertion(assertion) || assertion.issuer !== issuer) return null;
     return assertion;
   } catch { return null; }
 }
@@ -97,7 +109,7 @@ export function matchesDaUse(assertion: Assertion, expected: ExpectedUse, now: n
 }
 
 /** Authenticate the compact bytes once, then check independently configured bindings. */
-export async function verifyOffline(signed: SignedAssertion, trusted: { readonly issuer: string; readonly publicKey: CryptoKey },
+export async function verifyOffline(signed: SignedAssertion, trusted: DaVerificationTrust,
   expected: ExpectedUse, now: number): Promise<boolean> {
   const assertion = await readDaAssertion(signed, trusted);
   return assertion !== null && matchesDaUse(assertion, expected, now);

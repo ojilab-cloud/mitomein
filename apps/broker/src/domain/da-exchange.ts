@@ -1,6 +1,6 @@
 import { verifyMlDsa65 } from '@mitomein/http-message-signatures';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import { daCapabilities, daString, daTime, readDaAssertion, matchesDaUse, withinDaScope, type SignedAssertion } from './da-assertion.js';
+import { daCapabilities, daString, daTime, readDaAssertion, matchesDaUse, withinDaScope, type DaVerificationTrust, type SignedAssertion } from './da-assertion.js';
 import type { Capability, Evidence } from './policy.js';
 
 export interface DaExchangeRequest {
@@ -34,7 +34,7 @@ export interface DaExchangePlan<T> {
   readonly issue: () => Promise<T>;
 }
 export interface DaExchangeConfig<T> {
-  readonly trusted: { readonly issuer: string; readonly publicKey: CryptoKey };
+  readonly trusted: DaVerificationTrust;
   readonly audience: string;
   readonly recipient: string;
   readonly useMode: 'direct' | 'proxy';
@@ -68,7 +68,8 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
   challenge: () => Promise<{ readonly nonce: string; readonly expiresAt: number }>;
   exchange: (presentation: DaPresentation) => Promise<DaExchangeResult<T>>;
 } {
-  const config = { ...input, trusted: { ...input.trusted }, ceiling: structuredClone(input.ceiling) };
+  const config = { ...input, trusted: { issuer: input.trusted.issuer,
+    keys: input.trusted.keys.map(key => ({ ...key })) }, ceiling: structuredClone(input.ceiling) };
   if (!daString(config.audience) || !daString(config.recipient) || !daString(config.trusted.issuer) || !daTime(config.expiresAt)
     || !daTime(config.nonceTtl) || config.nonceTtl === 0 || !daCapabilities(config.ceiling) || config.ceiling.length === 0
     || !['direct', 'proxy'].includes(config.useMode)) throw new Error('Invalid verifier configuration');

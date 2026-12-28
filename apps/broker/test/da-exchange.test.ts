@@ -38,7 +38,7 @@ async function fixture(mode: 'direct' | 'proxy' = 'direct') {
   };
   const result = issueDaDelegation(state, { context, permissions: [read, write], ttl: 20, redelegates: false, parentId: null, approvalId: null }, checks);
   if (result.status !== 'issued') throw new Error('Expected issuance');
-  const signed = await createDaAssertionSigner({ issuer: 'instance-da', privateKey: da.privateKey,
+  const signed = await createDaAssertionSigner({ issuer: 'instance-da', kid: 'configured-da-key', privateKey: da.privateKey,
     readDelegation: async id => result.state.delegations.find(d => d.id === id) ?? null })(result.delegation.id);
   if (!signed) throw new Error('Expected committed assertion');
   const assertion = inspectAssertion(signed);
@@ -51,7 +51,7 @@ async function fixture(mode: 'direct' | 'proxy' = 'direct') {
   const issue = vi.fn(async () => 'synthetic-credential');
   const prepare = vi.fn<DaExchangeConfig<string>['prepare']>(async r => ({ status: 'verified', value: {
     permissions: r.permissions, expiresAt: r.expiresAt, issue } }));
-  const config: DaExchangeConfig<string> = { trusted: { issuer: 'instance-da', publicKey: da.publicKey }, audience: 'verifier',
+  const config: DaExchangeConfig<string> = { trusted: { issuer: 'instance-da', keys: [{ kid: 'configured-da-key', publicKey: da.publicKey }] }, audience: 'verifier',
     recipient: request.recipient, useMode: mode, ceiling: [read], expiresAt: 28, nonceTtl: 5, now: () => clock.now, ledger, prepare };
   const verifier = createDaExchangeVerifier(config);
   const presentation = async (r = request, s = signed, nonce?: string, pair = presenter): Promise<DaPresentation> => {
@@ -73,6 +73,23 @@ describe('independent DA single exchange verifier', () => {
     expect(network).not.toHaveBeenCalled();
     expect(f.assertion.delegation.expiresAt).toBe(30);
     expect(f.ledger.db.prepare('SELECT issuer, delegation_id FROM exchange_claims').all()).toEqual([{ issuer: 'instance-da', delegation_id: 'delegation-0' }]);
+  });
+
+  it('snapshots trust inputs; only a newly configured verifier observes a supplied stop', async () => {
+    const f = await fixture();
+    const key = { ...f.config.trusted.keys[0]! };
+    const keys = [key];
+    const trusted = { issuer: f.config.trusted.issuer, keys };
+    const verifier = createDaExchangeVerifier({ ...f.config, trusted });
+    Object.assign(key, { kid: 'changed-after-construction' });
+    keys.splice(0);
+    const stopped = createDaExchangeVerifier({ ...f.config, trusted });
+    Object.assign(trusted, { issuer: 'changed-after-construction' });
+    const p = await f.presentation();
+    expect(await stopped.exchange(p)).toEqual({ status: 'rejected', reason: 'binding' });
+    expect(f.issue).not.toHaveBeenCalled();
+    expect(await verifier.exchange(p)).toMatchObject({ status: 'issued' });
+    expect(f.issue).toHaveBeenCalledTimes(1);
   });
 
   it('allows exactly one of eight concurrent exchanges and rejects fresh proofs/nonces after reopening storage', async () => {
@@ -152,7 +169,7 @@ describe('independent DA single exchange verifier', () => {
     ];
     for (const changed of cases) expect(await f.verifier.exchange(changed)).toMatchObject({ status: 'rejected' });
     for (const publicKey of [(await keys()).publicKey, ed.publicKey, f.da.privateKey]) {
-      expect(await createDaExchangeVerifier({ ...f.config, trusted: { ...f.config.trusted, publicKey } }).exchange(p)).toMatchObject({ status: 'rejected' });
+      expect(await createDaExchangeVerifier({ ...f.config, trusted: { ...f.config.trusted, keys: [{ kid: 'configured-da-key', publicKey }] } }).exchange(p)).toMatchObject({ status: 'rejected' });
     }
     expect(f.issue).not.toHaveBeenCalled();
   });

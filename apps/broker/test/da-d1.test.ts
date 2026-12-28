@@ -105,12 +105,12 @@ describe('isolated local D1 DA persistence', () => {
       const db = await mf.getD1Database('DB');
       const store = new LocalDaStore(db);
       const pair = await crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as CryptoKeyPair;
-      const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey, readDelegation: id => store.readDelegation(id) });
+      const sign = createDaAssertionSigner({ issuer: 'instance-da', kid: 'configured-da-key', privateKey: pair.privateKey, readDelegation: id => store.readDelegation(id) });
       const signed = await sign(committed.id);
       if (!signed) throw new Error('Expected committed assertion');
       expect(inspectAssertion(signed).delegation).toEqual(committed);
       const expected = { audience: 'local-broker', presenterKeyRef: 'key-w2', delegatee: 'w2', recipient: 'local', useMode: 'direct' as const, permissions: [read] };
-      const trusted = { issuer: 'instance-da', publicKey: pair.publicKey };
+      const trusted = { issuer: 'instance-da', keys: [{ kid: 'configured-da-key', publicKey: pair.publicKey }] };
       expect(await verifyOffline(signed, trusted, expected, 2)).toBe(true);
       expect(await verifyOffline(signed, trusted, { ...expected, audience: 'another-verifier' }, 2)).toBe(false);
       expect(await verifyOffline(signed, trusted, { ...expected, presenterKeyRef: 'another-key' }, 2)).toBe(false);

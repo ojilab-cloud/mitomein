@@ -12,7 +12,7 @@ const keys = () => crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verif
 
 async function signIssued(result: DaIssuanceResult, privateKey: CryptoKey): Promise<SignedAssertion | null> {
   if (result.status !== 'issued') return null;
-  const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey,
+  const sign = createDaAssertionSigner({ issuer: 'instance-da', kid: 'configured-da-key', privateKey,
     readDelegation: async id => result.state.delegations.find(d => d.id === id) ?? null });
   return sign(result.delegation.id);
 }
@@ -62,7 +62,7 @@ async function sample() {
   const pair = await keys();
   const signed = await signIssued(history.third, pair.privateKey);
   if (!signed) throw new Error('Expected a signed assertion');
-  return { ...history, pair, signed, assertion: inspectAssertion(signed), trusted: { issuer: 'instance-da', publicKey: pair.publicKey } };
+  return { ...history, pair, signed, assertion: inspectAssertion(signed), trusted: { issuer: 'instance-da', keys: [{ kid: 'configured-da-key', publicKey: pair.publicKey }] } };
 }
 
 describe('DA signing from committed records and disconnected verification', () => {
@@ -98,7 +98,7 @@ describe('DA signing from committed records and disconnected verification', () =
     const input = checks(req);
     const result = issued(issueDaDelegation(fixture().state, req, input));
     const pair = await keys();
-    const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey,
+    const sign = createDaAssertionSigner({ issuer: 'instance-da', kid: 'configured-da-key', privateKey: pair.privateKey,
       readDelegation: async id => result.state.delegations.find(d => d.id === id) ?? null });
     const first = await sign(result.delegation.id);
     if (!first) throw new Error('Expected stored assertion');
@@ -109,7 +109,7 @@ describe('DA signing from committed records and disconnected verification', () =
     // @ts-expect-error Signing accepts only an ID, not alternate binding values.
     const again = await sign(inspectAssertion(first).delegation.id, { audience: 'another-verifier', presenterKeyRef: 'another-key' });
     expect(inspectAssertion(again!)).toEqual(inspectAssertion(first));
-    const trusted = { issuer: 'instance-da', publicKey: pair.publicKey };
+    const trusted = { issuer: 'instance-da', keys: [{ kid: 'configured-da-key', publicKey: pair.publicKey }] };
     const use = { ...expected, delegatee: 'w1' };
     expect(await verifyOffline(again!, trusted, use, 1)).toBe(true);
     expect(await verifyOffline(again!, trusted, { ...use, audience: 'another-verifier' }, 1)).toBe(false);
@@ -122,10 +122,10 @@ describe('DA signing from committed records and disconnected verification', () =
 
   it('rejects a failed or mismatched committed-record lookup rather than signing caller content', async () => {
     const { pair, third } = await sample();
-    const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey,
+    const sign = createDaAssertionSigner({ issuer: 'instance-da', kid: 'configured-da-key', privateKey: pair.privateKey,
       readDelegation: async () => third.delegation });
     await expect(sign('another-id')).rejects.toThrow('Delegation ID mismatch');
-    const unavailable = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey,
+    const unavailable = createDaAssertionSigner({ issuer: 'instance-da', kid: 'configured-da-key', privateKey: pair.privateKey,
       readDelegation: async () => { throw new Error('Store unavailable'); } });
     await expect(unavailable(third.delegation.id)).rejects.toThrow('Store unavailable');
   });
@@ -197,13 +197,31 @@ describe('DA signing from committed records and disconnected verification', () =
     expect(await verifyOffline(`${segments[0]}.${segments[1]}.${base64urlEncode(damaged)}`, trusted, expected, 3)).toBe(false);
     expect(await verifyOffline(`${segments[0]}.${segments[1]}.`, trusted, expected, 3)).toBe(false);
     const otherDa = await keys();
-    expect(await verifyOffline(signed, { ...trusted, publicKey: otherDa.publicKey }, expected, 3)).toBe(false);
+    expect(await verifyOffline(signed, { ...trusted, keys: [{ kid: 'configured-da-key', publicKey: otherDa.publicKey }] }, expected, 3)).toBe(false);
     expect(await verifyOffline(signed, { ...trusted, issuer: 'another-instance' }, expected, 3)).toBe(false);
     const ed = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']) as CryptoKeyPair;
-    expect(await verifyOffline(signed, { ...trusted, publicKey: ed.publicKey }, expected, 3)).toBe(false);
-    expect(await verifyOffline(signed, { ...trusted, publicKey: otherDa.privateKey }, expected, 3)).toBe(false);
+    expect(await verifyOffline(signed, { ...trusted, keys: [{ kid: 'configured-da-key', publicKey: ed.publicKey }] }, expected, 3)).toBe(false);
+    expect(await verifyOffline(signed, { ...trusted, keys: [{ kid: 'configured-da-key', publicKey: otherDa.privateKey }] }, expected, 3)).toBe(false);
     await expect(signIssued(third, ed.privateKey)).rejects.toThrow('Unsupported DA signing key');
     await expect(signIssued(third, pair.publicKey)).rejects.toThrow('Unsupported DA signing key');
+  });
+
+  it('requires explicit unambiguous registered kids and rejects malformed trust without fallback', async () => {
+    const { signed, trusted, pair, third } = await sample();
+    const original = trusted.keys[0]!;
+    for (const keys of [[], [{ ...original, kid: 'unregistered' }], [original, original],
+      [original, { ...original, kid: ' ' }], [{ ...original, kid: '' }]]) {
+      expect(await verifyOffline(signed, { ...trusted, keys }, expected, 3)).toBe(false);
+    }
+    for (const kid of ['', ' ', new String('key')]) {
+      expect(() => createDaAssertionSigner({ issuer: trusted.issuer, kid: kid as string, privateKey: pair.privateKey,
+        readDelegation: async () => third.delegation })).toThrow('Unsupported DA signing key');
+    }
+    const sign = createDaAssertionSigner({ issuer: trusted.issuer, kid: 'explicit-next-key', privateKey: pair.privateKey,
+      readDelegation: async () => third.delegation });
+    const next = (await sign(third.delegation.id))!;
+    expect(await verifyOffline(next, trusted, expected, 3)).toBe(false);
+    expect(await verifyOffline(next, { ...trusted, keys: [{ ...original, kid: 'explicit-next-key' }] }, expected, 3)).toBe(true);
   });
 
   it.each(['policy', 'approval'] as const)('refuses to sign a new descendant after each ancestor %s withdrawal; issued assertions retain their deadline', async kind => {

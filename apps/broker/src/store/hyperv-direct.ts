@@ -36,7 +36,8 @@ export interface DirectBasis {
   readonly permit: HypervDirectPermit;
   readonly bindingId: string;
   readonly githubUserId: number;
-  /** Append-only unlink history; distinguishes a relink within one second. */
+  /** Append-only unlink history. Only this tells a relink of the same user from a
+   * reconfirmation, so every product unlink must go through that history. */
   readonly unlinkCount: number;
 }
 /** Trial limit for collecting the guest signature and host evidence. */
@@ -78,7 +79,8 @@ export class HypervDirectStore {
     return result.results.length === 1;
   }
 
-  /** One statement orders issuance against withdrawal, removal and unlink. */
+  /** Requires a live basis when issued. A later withdrawal, removal or unlink is
+   * caught by the lookup and claim, not by this statement. */
   async challenge(candidate: unknown, clock: () => number): Promise<{ readonly challenge: string; readonly expiresAt: number } | null> {
     const confirmed = structuredClone(await this.authority.challenge(structuredClone(candidate)));
     if (confirmed.status !== 'verified') return null;

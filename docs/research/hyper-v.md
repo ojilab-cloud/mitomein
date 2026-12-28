@@ -32,6 +32,7 @@ Windows 11 Pro の Hyper-V 上で、Linux ゲストの鍵を使った申請と�
 - **仕様**：WMI の [Enable Account](https://learn.microsoft.com/en-us/windows/win32/wmisdk/access-to-wmi-namespaces) は名前空間内のインスタンスの読み取りを許す。名前空間への接続後に[プロバイダーが独自に認可する](https://learn.microsoft.com/en-us/windows/win32/wmisdk/maintaining-wmi-security)ため、接続に成功しても対象 VM が見えるとは限らない。
 - **仕様**：[Msvm_ComputerSystem](https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem) の提供元は VMMS で、UAC による制限を受ける場合がある。取得結果が 0 件なら、対象が存在しない場合と呼び出し元から見えない場合を区別できない。どちらも稼働中とは判定しない。
 - **実機**：標準の .NET Framework と System.Management で作成した照会部品を、Windows 11 Pro の一般権限の対話プロセスから一度実行した。VM ID を一件に限定した WMI v2 の直接照会は `NotVisible`（最初の行を取得できず）になった。アクセス拒否の例外は発生していない。状態値を検査する前に処理を打ち切ったため、停止とも正常稼働とも判定していない。
+- **実機**：別の時点に、本人の承認で一時昇格したプロセスから同じソースで同じ VM を一度照会した。対象と一致する一件を取得し、`EnabledState` が 2、`HealthState` が 5、`OperationalStatus` が 2 の一要素だけという検査に通った。グループや ACL の変更はしていない。二度の観測は同時ではないため、一般権限で 0 件だった原因を権限差だけに絞ることはできない。
 - **未確認**：Windows 11 Pro でこのクラスを読むのに必要な最小権限は、調べた公式資料からは特定できなかった。`Get-VM`、HCS、WMI の直接照会は別々に扱う。対話ユーザーでの結果だけでは、専用仮想アカウントの可否も分からない。
 - **権限の範囲**：照会条件で VM ID を一件に絞っても、呼び出し主体がほかの VM を読めないことは保証できない。Windows Server の[グループの説明](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups)では Hyper-V Administrators は Hyper-V の全機能を利用できる。読み取り専用のグループではない。
 - **未採用の案**：管理権限が必要なら、署名鍵にアクセスできない照会専用サービスに管理操作を分離する案がある。ただしそのサービスの侵害で VM を操作される危険は残る。署名側が照会元を認証し、照会結果を今回の接続と対応付ける必要もある。

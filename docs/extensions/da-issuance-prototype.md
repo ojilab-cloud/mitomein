@@ -115,4 +115,14 @@ DA の最大 TTL は初期設定にあり、申請とは分離しています。
 
 claim は Delegation 本体とは別の使用済み記録です。並行要求、再送、新しい nonce と署名での再試行も同じ Delegation を二重行使できません。発行例外は結果不明として返し、claim を解放しません。発行成功の応答を失った場合も再発行せず、再取得の仕組みは導入しません。Provider 側で発行が遅延しても計画の絶対期限を延ばさないことがアダプターの前提です。
 
-[交換テスト](../../apps/broker/test/da-exchange.test.ts)は、合成鍵・合成 Credential と [試験専用 SQLite 台帳](../../apps/broker/test/support/da-exchange-ledger.ts)を使います。直接利用と Proxy の受領者照合、改ざん・鍵不一致、未発行・期限切れ・別宛先 nonce、八件並行、別 Delegation での nonce 再利用、DB 再オープン後の再送、上限超過、強制不能、入力変更、claim 前後の期限到来、発行例外・claim 応答喪失を検査します。再実行は `pnpm exec vitest run apps/broker/test/da-exchange.test.ts apps/broker/test/da-offline-assertion.test.ts` です。本番台帳と保持期間、実 Credential 発行、CLI Session 非依存の実 GitHub 利用は未接続であり、この部品検証だけでは #60 全体の完了とはしません。
+## Provider 発行結果の照合と保留
+
+交換器は事前計画の権限と期限を複製して固定し、発行後も信頼済みアダプターが実応答から確認した Evidence を照合します。対象は Capability の resource、実効権限は operation とその全組合せで表します。アダプターは省略や暗黙の権限も含めて確認し、要求をそのまま写した値を検証結果にしません。交換器は実対象・実効権限の集合と実満了が計画に一致する場合だけ、発行後の時計を再確認して値を返します。より狭い権限・早い満了も計画不一致として保留します。
+
+発行後の過大・不明・不一致は provider-result、正常な応答でも発行中の満了・時計異常は expiry として withheld を返します。値と Provider 診断は返しません。アダプターがその Credential の失効関数を提供した場合は一回要求し、Provider の確認だけを confirmed とします。失効の例外・不明応答・内部待機上限の 5 秒到達は unknown、失効先を得られない場合は not-attempted です。待機上限は内部試作の値で、Provider 処理の中断や期限内の失効を保証しません。発行自体の例外・応答喪失は outcome-unknown と not-attempted を返し、応答を受けて保留・失効要求した場合と区別します。いずれも claim を解放しません。
+
+同じ workerd/D1 検査で、合成実応答の正常、対象違い、過大・欠落権限、過大・欠落期限、発行中の満了と時計巻き戻り、発行応答喪失、失効例外、失効先なし、同じ nonce と別 nonce の再送を確認します。合成の秘密用マーカーが失敗結果や D1 の claim に含まれないことも検査します。部品テストは不正な実行時型、共有計画の発行中変更、失効の実待機上限も扱います。GitHub と同じ発行時刻から 1 時間固定の期限を合成すると、委譲期限を超えるため発行と claim がゼロになることを確認します。
+
+この照合と失効要求は、事前に期限を強制できない Provider を発行可能にするものではありません。実 GitHub の応答解析・期限強制・失効、製品配送、秘密の受領者、信頼の起点、Proxy 採否、本番台帳への結果記録と migration は対象外です。再実行は `pnpm exec vitest run apps/broker/test/da-exchange.test.ts apps/broker/test/da-runtime.test.ts` です。
+
+[交換テスト](../../apps/broker/test/da-exchange.test.ts)は、合成鍵・合成 Credential と [試験専用 SQLite 台帳](../../apps/broker/test/support/da-exchange-ledger.ts)を使います。直接利用と Proxy の受領者照合、改ざん・鍵不一致、未発行・期限切れ・別宛先 nonce、八件並行、別 Delegation での nonce 再利用、DB 再オープン後の再送、上限超過、強制不能、入力変更、claim 前後の期限到来、発行例外・claim 応答喪失を検査します。発行後の応答照合と失効処理は上記の保留契約に従います。再実行は `pnpm exec vitest run apps/broker/test/da-exchange.test.ts apps/broker/test/da-offline-assertion.test.ts` です。本番台帳と保持期間、実 Credential 発行、CLI Session 非依存の実 GitHub 利用は未接続であり、この部品検証だけでは #60 全体の完了とはしません。

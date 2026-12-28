@@ -10,7 +10,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | --- | --- |
 | [GitHub Actions のジョブからの権限申請](github-actions.md) | ジョブの身元をどう確認し、Workflow の編集とは独立して実行時の権限を委譲するか |
 | [Delegation Policy の拡張](delegation-policy.md) | [DA の設計契約](../design/delegation-authority.md)への案内、外部属性の条件、複数申請の影響、再委譲の未決事項 |
-| [DA の発行判定と検証者の内部プロトタイプ](da-issuance-prototype.md) | 本番と分離した発行・祖先撤回、非接続署名検証、提示鍵の所持証明と一回交換の実証 |
+| [DA の発行判定と検証者の内部プロトタイプ](da-issuance-prototype.md) | 本番と分離した発行・祖先撤回、非接続署名検証、提示鍵の所持証明、一回交換と Provider 発行結果照合・保留・失効の合成実証 |
 | [実行基盤と Workload Identity の連携](workload-identity.md) | 端末鍵、Federation、Attestation の信頼起点と再認証条件、WIMSE による身元と要求鍵の束縛 |
 | [Workload Authorization Grant（WAG）](wag.md) | Workload ごとの事前登録を省き、外部の OAuth 認可サーバーとどう連携するか |
 | [Proxy と Phantom Token](proxy.md) | 隔離環境に外部サービスの認証情報を渡さずに権限を行使する仕組みと、導入時の判断事項 |

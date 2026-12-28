@@ -1,4 +1,4 @@
-import type { Capability, EvaluationInput } from '../domain/policy.js';
+import type { Capability, Evidence } from '../domain/policy.js';
 import { isSupportedPermissionLevel, permissionResourceKind, type ResolvedScope } from './scope.js';
 
 export function repositoryOperation(operation: string): boolean {
@@ -7,12 +7,13 @@ export function repositoryOperation(operation: string): boolean {
     && isSupportedPermissionLevel(match[1]!, match[2]);
 }
 
-type PolicyEvidence = Pick<EvaluationInput, 'policies'>;
+type PolicyEvidence<T> = { readonly policies: Evidence<readonly T[]> };
 
 /** Expand repository groups only within the installation scope verified by GitHub.
  * Organization permissions and explicit repository atoms are never reinterpreted.
  */
-export function resolveRepositoryRules({ policies }: PolicyEvidence, scope: ResolvedScope): PolicyEvidence {
+export function resolveRepositoryRules<T extends { readonly permissions: readonly Capability[] }>(
+  { policies }: PolicyEvidence<T>, scope: ResolvedScope): PolicyEvidence<T> {
   const group = `github:repositories:${scope.organizationId}`;
   const expand = (permission: Capability): Capability[] =>
     permission.resource === group && repositoryOperation(permission.operation)

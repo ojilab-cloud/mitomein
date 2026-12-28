@@ -1,5 +1,5 @@
 import { evaluateAuthenticationFreshness, type AuthenticationFreshnessEvidence, type FreshnessLimits, type FreshnessSelection } from './authentication-freshness.js';
-import { advanceDaIssuanceTime, issueDaDelegation, type DaIssueRequest, type DaIssuanceChecks, type DaIssuanceResult, type DaIssuanceState } from './da-issuance.js';
+import { advanceDaIssuanceTime, issueDaDelegation, type DaIssueRequest, type DaPolicy, type DaIssuanceChecks, type DaIssuanceResult, type DaIssuanceState } from './da-issuance.js';
 import type { Evidence } from './policy.js';
 
 export const defaultEnvironmentFreshness: FreshnessLimits = Object.freeze({ attestationMaxAge: 300, uvMaxAge: 86400 });
@@ -32,6 +32,7 @@ export interface EnvironmentEvidence {
   );
 }
 export interface EnvironmentPolicy {
+  readonly policyId: string;
   readonly limits: FreshnessSelection;
   readonly uvMode: 'reusable' | 'operation';
 }
@@ -61,11 +62,17 @@ const sameOperation = (a: DaIssueRequest, b: DaIssueRequest): boolean => {
 
 /** Internal root-VM prototype. Inputs come from trusted verifiers and current
  * authorities, never decoded requester claims. This does not verify a TPM/UV. */
-function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest, input: EnvironmentIssueInput): DaIssuanceChecks['authentication'] {
+function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest, input: EnvironmentIssueInput,
+  policies: readonly DaPolicy[]): DaIssuanceChecks['authentication'] {
   const unavailable = (): DaIssuanceChecks['authentication'] => ({ status: 'unavailable', reason: 'Environment authentication not established' });
   if (input.evidence.status !== 'verified' || input.current.status !== 'verified' || input.policy.status !== 'verified'
     || input.checks.presenter.status !== 'verified' || input.checks.verifier.status !== 'verified') return unavailable();
   const e = input.evidence.value, c = input.current.value, p = input.policy.value;
+  const selected = policies.find(candidate => candidate.policy.id === p.policyId);
+  if (!selected || selected.policy.condition.kind !== 'hyperv') return unavailable();
+  const target = selected.policy.condition.target;
+  if (target.host !== c.host || (target.kind !== 'all-vms' && (target.kind !== 'vm'
+    || target.vm !== c.vm || target.presenterKeyRef !== c.presenterKeyRef))) return unavailable();
   if (![c.human, c.host, c.loginGeneration, c.vm, c.runGeneration, c.workload, c.presenterKeyRef].every(nonempty)
     || !c.hostRegistered || c.revoked || !c.running || (c.login !== 'active' && c.login !== 'locked')
     || !time(c.vmPermissionUntil) || !time(c.loginUntil) || c.vmPermissionUntil <= now || c.loginUntil <= now
@@ -83,10 +90,13 @@ function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest,
     attestationMaxAge: Math.min(defaultEnvironmentFreshness.attestationMaxAge, p.limits.attestationMaxAge ?? Infinity),
     uvMaxAge: Math.min(defaultEnvironmentFreshness.uvMaxAge, p.limits.uvMaxAge ?? Infinity),
   };
-  return evaluateAuthenticationFreshness(now, { status: 'verified', value: {
+  const authentication = evaluateAuthenticationFreshness(now, { status: 'verified', value: {
     authentication: { ...e.authentication, sessionUntil: Math.min(e.authentication.sessionUntil, c.vmPermissionUntil, c.loginUntil) },
     attestation: e.attestation, uv: e.uv,
   } }, limits, input.selection);
+  return authentication.status === 'verified'
+    ? { status: 'verified', value: { ...authentication.value, environmentPolicyId: selected.policy.id } }
+    : authentication;
 }
 
 export type ConsumeOperationUv = (id: string) => 'consumed' | 'already-used' | 'unknown';
@@ -113,7 +123,7 @@ export class EnvironmentDaIssuer {
       // Snapshot before invoking any external port, which cannot replace the operation.
       const r = structuredClone(request), i = structuredClone(input);
       this.#state = advanceDaIssuanceTime(this.#state, now);
-      const authentication = evaluateEnvironmentAuthentication(this.#state.now, r, i);
+      const authentication = evaluateEnvironmentAuthentication(this.#state.now, r, i, this.#state.policies);
       const candidate = issueDaDelegation(this.#state, r, { ...i.checks, authentication });
       if (candidate.status !== 'issued') return structuredClone(candidate);
       if (i.evidence.status !== 'verified') return rejected();

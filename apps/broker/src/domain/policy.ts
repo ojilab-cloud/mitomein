@@ -75,7 +75,7 @@ const capabilityOrder = (a: Capability, b: Capability): number => compare(a.reso
  * the owner, session and requested lifetime. One sufficient source per atom is
  * retained; overlap with ApprovalRequest cannot weaken a Permit.
  */
-export function evaluateDelegatedCapabilities(capabilities: readonly Capability[], policies: readonly DelegationPolicy[]): {
+export function evaluateDelegatedCapabilities(capabilities: readonly Capability[], policies: readonly Pick<DelegationPolicy, 'id' | 'rule' | 'permissions'>[]): {
   readonly decision: 'Permit' | 'ApprovalRequest' | 'NotDelegated';
   readonly policies: readonly PolicyReference[];
 } {

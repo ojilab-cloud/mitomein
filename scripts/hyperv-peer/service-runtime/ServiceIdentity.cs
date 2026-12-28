@@ -59,11 +59,21 @@ internal static class ServiceIdentity
 
     public static uint Check()
     {
+        SecurityIdentifier account;
+        return Check(out account);
+    }
+
+    // account is the SID Windows resolved for the service, and is set only on success.
+    public static uint Check(out SecurityIdentifier account)
+    {
+        account = null;
         try
         {
             SecurityIdentifier expected = (SecurityIdentifier)new NTAccount(HyperVHostSetupPolicy.ServiceAccount)
                 .Translate(typeof(SecurityIdentifier));
-            return Evaluate(expected, ReadProcessToken());
+            uint result = Evaluate(expected, ReadProcessToken());
+            if (result == StopCode.None) account = expected;
+            return result;
         }
         catch (Exception) { return StopCode.IdentityUnavailable; }
     }

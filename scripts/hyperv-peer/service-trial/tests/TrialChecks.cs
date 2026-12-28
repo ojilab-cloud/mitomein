@@ -87,8 +87,9 @@ internal static class TrialChecks
         List<string> changes = host.Calls.FindAll(delegate(string call) { return Array.IndexOf(Changing, call) >= 0; });
         Expect("order of changes", "CreateDirectory WriteFile CreateService SetSid SetPrivileges SetDemandStart Start RequestStop DeleteService DeleteDirectory",
             string.Join(" ", changes));
-        Expect("restrictions are read back before enabling", true, host.Calls.IndexOf("ReadConfiguration") < host.Calls.IndexOf("SetDemandStart"));
-        Expect("and again before starting", "ReadConfiguration", host.Calls[host.Calls.IndexOf("Start") - 3]);
+        Expect("restrictions are read back before enabling", "InspectDisabled", host.Calls[host.Calls.IndexOf("SetDemandStart") - 1]);
+        Expect("and again right before starting", "InspectDemandStart", host.Calls[host.Calls.IndexOf("Start") - 1]);
+        Expect("and right before deleting", "InspectRemoval", host.Calls[host.Calls.IndexOf("DeleteService") - 1]);
         Expect("exit code", "0 0", report.ExitCode + " " + report.SpecificExitCode);
         Check("no profile, nothing left", "Completed passed", delegate(FakeHost h) { h.MakesProfile = false; });
     }
@@ -135,32 +136,17 @@ internal static class TrialChecks
             Action<PlacementFacts> alter = placements[i];
             Check("placement " + i, "Place not-passed Directory:Present:Cleanup", delegate(FakeHost h) { h.AlterPlacement = alter; });
         }
-        Action<ServiceFacts>[] services = {
-            delegate(ServiceFacts f) { f.Name = "Other"; }, delegate(ServiceFacts f) { f.DisplayName = "Other"; },
-            delegate(ServiceFacts f) { f.Account = "LocalSystem"; }, delegate(ServiceFacts f) { f.ImagePath = f.ImagePath.Trim('"'); },
-            delegate(ServiceFacts f) { f.Type = 0x20; }, delegate(ServiceFacts f) { f.StartType = 2; },
-            delegate(ServiceFacts f) { f.ErrorControl = 3; }, delegate(ServiceFacts f) { f.SidType = 0; },
-            delegate(ServiceFacts f) { f.LoadOrderGroup = "g"; }, delegate(ServiceFacts f) { f.Dependencies = new[] { "RpcSs" }; },
-            delegate(ServiceFacts f) { f.Triggers = 1; }, delegate(ServiceFacts f) { f.DelayedStart = true; },
-            delegate(ServiceFacts f) { f.RecoveryActions = 1; }, delegate(ServiceFacts f) { f.RecoveryOnError = true; },
-            delegate(ServiceFacts f) { f.RecoveryCommand = "x"; }, delegate(ServiceFacts f) { f.RequiredPrivileges = new string[0]; },
-            delegate(ServiceFacts f) { f.RequiredPrivileges = new[] { "SeImpersonatePrivilege" }; },
-            delegate(ServiceFacts f) { f.RequiredPrivileges = new[] { "SeChangeNotifyPrivilege", "SeImpersonatePrivilege" }; },
-            delegate(ServiceFacts f) { f.Descriptor = null; },
-            // Start, stop, change configuration, and write DACL for interactive users.
-            delegate(ServiceFacts f) { f.Descriptor = FakeHost.Descriptor(FakeHost.ServiceSddl + "(A;;RP;;;IU)"); },
-            delegate(ServiceFacts f) { f.Descriptor = FakeHost.Descriptor(FakeHost.ServiceSddl + "(A;;WP;;;IU)"); },
-            delegate(ServiceFacts f) { f.Descriptor = FakeHost.Descriptor(FakeHost.ServiceSddl + "(A;;DC;;;IU)"); },
-            delegate(ServiceFacts f) { f.Descriptor = FakeHost.Descriptor(FakeHost.ServiceSddl + "(A;;WD;;;IU)"); },
-        };
-        for (int i = 0; i < services.Length; i++)
-        {
-            Action<ServiceFacts> alter = services[i];
-            Check("disabled service " + i, "Restrict not-passed Service:Present:Cleanup Directory:Present:Cleanup",
-                delegate(FakeHost h) { h.AlterService = alter; });
-            Check("enabled service " + i, "Enable not-passed Service:Present:Cleanup Directory:Present:Cleanup",
-                delegate(FakeHost h) { int reads = 0; h.AlterService = delegate(ServiceFacts f) { if (++reads == 2) alter(f); }; });
-        }
+        const string Left = " Service:Present:Cleanup Directory:Present:Cleanup";
+        foreach (KeyValuePair<ServiceTrialStage, string> each in new Dictionary<ServiceTrialStage, string> {
+            { ServiceTrialStage.Disabled, "Restrict not-passed" + Left }, { ServiceTrialStage.DemandStart, "Enable not-passed" + Left },
+            { ServiceTrialStage.Removal, "Recheck passed" + Left + " Profile:Present:Cleanup" } })
+            foreach (ServiceTrialVerdict verdict in new[] { null, new ServiceTrialVerdict(ServiceTrialItem.Access, false), new ServiceTrialVerdict(ServiceTrialItem.Status, true) })
+            {
+                ServiceTrialStage refused = each.Key;
+                ServiceTrialVerdict answer = verdict;
+                Check(refused + " verdict " + (answer == null ? "missing" : answer.Refused.ToString()), each.Value,
+                    delegate(FakeHost h) { h.AlterVerdict = delegate(ServiceTrialStage stage, ServiceTrialVerdict real) { return stage == refused ? answer : real; }; });
+            }
     }
 
     private static void CheckService()
@@ -220,7 +206,7 @@ internal static class TrialChecks
             FakeHost host = new FakeHost { FaultAt = i, Interfere = delegate(FakeHost h) { h.Reconfigure(); } };
             TrialReport report = Run(host);
             CheckInvariants("reconfigured" + at, host, report);
-            if (i > healthy.IndexOf("CreateService") && i <= delete - 3) // Read before the last two status checks.
+            if (i > healthy.IndexOf("CreateService") && i < delete)
                 Expect("reconfigured" + at + ": not deleted", 0, host.Count("DeleteService"));
 
             host = new FakeHost { FaultAt = i, Interfere = delegate(FakeHost h) { h.ExtraFile = h.FolderThere; } };
@@ -233,7 +219,7 @@ internal static class TrialChecks
             CheckInvariants("restarted" + at, host, report);
             if (host.OtherProcessAlive)
             {
-                if (i < delete - 1) Expect("restarted" + at + ": not deleted", 0, host.Count("DeleteService"));
+                if (i < delete) Expect("restarted" + at + ": not deleted", 0, host.Count("DeleteService"));
                 Expect("restarted" + at + ": its files stay", 0, host.Count("DeleteDirectory"));
                 Expect("restarted" + at + ": not stopped", i <= start ? 0 : 1, host.Count("RequestStop"));
             }

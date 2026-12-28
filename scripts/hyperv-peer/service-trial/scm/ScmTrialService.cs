@@ -1,18 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
-
-// Reads the configuration of the created service for the policy of the flow. Both members borrow
-// the handle, which can also change the service: they must only query it and never close it.
-// They throw if anything is unreadable or refused, and report only what they have read.
-internal interface ITrialConfigurationReader
-{
-    // Also refuses a service that is not stopped or has ever been started.
-    ServiceFacts ReadBeforeStart(SafeHandle service, string executablePath, bool enabled);
-    // The service has run by now, so its status is judged separately.
-    ServiceFacts ReadForRemoval(SafeHandle service);
-}
 
 internal sealed class ScmHandle : SafeHandle
 {
@@ -20,17 +8,13 @@ internal sealed class ScmHandle : SafeHandle
 
     [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern bool CloseServiceHandle(IntPtr handle);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    private static extern ScmHandle OpenSCManagerW(string machine, string database, int access);
-
-    // The manager of this computer. Invalid if refused.
-    public static ScmHandle OpenManager(int access) { return OpenSCManagerW(null, null, access); }
 
     public override bool IsInvalid { get { return handle == IntPtr.Zero; } }
     protected override bool ReleaseHandle() { return CloseServiceHandle(handle); }
 }
 
 // The one service that this process created, reached only through the handle of that creation.
+// That handle is also the only evidence of its name, which SCM does not report back.
 // Nothing here can open a service by name, change an ACL or a right, or end a process.
 // Trial only. It has no entry point and has never run on Windows.
 internal sealed class ScmTrialService : ITrialService
@@ -43,15 +27,13 @@ internal sealed class ScmTrialService : ITrialService
     private const int ServiceSidInfo = 5, RequiredPrivilegesInfo = 6; // SERVICE_CONFIG_* levels.
     private const int MarkedForDelete = 1072, ServiceExists = 1073, DuplicateDisplayName = 1078;
 
-    // SCM expands %variables%, so a path with one does not name a fixed file.
-    private static readonly Regex QuotedPath = new Regex(
-        "\\A\"([A-Z]:\\\\[^\"%/]+\\\\" + Regex.Escape(TrialPolicy.FileName) + ")\"\\z", RegexOptions.CultureInvariant);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct Status { public int Type, State, Accepted; public uint Exit, Specific; public int CheckPoint, WaitHint; }
     [StructLayout(LayoutKind.Sequential)]
     private struct ProcessStatus { public Status Service; public int ProcessId, Flags; }
 
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern ScmHandle OpenSCManagerW(string machine, string database, int access);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern ScmHandle CreateServiceW(ScmHandle manager, string name, string displayName, int access, int type,
         int start, int errorControl, string path, string group, IntPtr tag, string dependencies, string account, string password);
@@ -73,26 +55,26 @@ internal sealed class ScmTrialService : ITrialService
 
     private readonly ScmHandle handle;
     private readonly string executablePath;
-    private readonly ITrialConfigurationReader reader;
-    private bool enabled, startAttempted, started, stopAttempted;
+    private bool startAttempted, started, stopAttempted;
     private ScmTrialProcess process;
 
-    private ScmTrialService(ScmHandle handle, string executablePath, ITrialConfigurationReader reader)
+    private ScmTrialService(ScmHandle handle, string executablePath)
     {
         this.handle = handle;
         this.executablePath = executablePath;
-        this.reader = reader;
     }
 
     /// <summary>Creates the fixed service on this computer, disabled. Never opens an existing one.</summary>
     /// <param name="imagePath">The quoted absolute path, without arguments.</param>
     /// <returns>Exists and Refused only if certainly nothing was created. Throws if that is unknown.</returns>
-    public static Creation CreateDisabled(string imagePath, ITrialConfigurationReader reader, out ITrialService service)
+    public static Creation CreateDisabled(string imagePath, out ITrialService service)
     {
         service = null;
-        Match path = QuotedPath.Match(imagePath ?? "");
-        if (IntPtr.Size != 8 || reader == null || !path.Success) return Creation.Refused;
-        using (ScmHandle manager = ScmHandle.OpenManager(CreateAndConnect))
+        string path = (imagePath ?? "").Trim('"');
+        // Nothing is created that the inspection would refuse for its path alone.
+        if (IntPtr.Size != 8 || imagePath != "\"" + path + "\"" || !path.EndsWith("\\" + TrialPolicy.FileName, StringComparison.Ordinal)
+            || !ServiceTrialPolicy.IsPlainProgram(path)) return Creation.Refused;
+        using (ScmHandle manager = OpenSCManagerW(null, null, CreateAndConnect))
         {
             if (manager.IsInvalid) return Creation.Refused;
             ScmHandle created = CreateServiceW(manager, HyperVHostSetupPolicy.ServiceName, HyperVHostSetupPolicy.ServiceName,
@@ -101,7 +83,7 @@ internal sealed class ScmTrialService : ITrialService
             int error = Marshal.GetLastWin32Error();
             if (!created.IsInvalid)
             {
-                service = new ScmTrialService(created, path.Groups[1].Value, reader);
+                service = new ScmTrialService(created, path);
                 return Creation.Created;
             }
             if (error == ServiceExists || error == MarkedForDelete) return Creation.Exists;
@@ -131,15 +113,9 @@ internal sealed class ScmTrialService : ITrialService
     {
         TrialPolicy.Require(!startAttempted && ChangeServiceConfigW(handle, NoChange, HyperVHostSetupPolicy.ServiceDemandStart,
             NoChange, null, null, IntPtr.Zero, null, null, null, null));
-        enabled = true;
     }
 
-    public ServiceFacts ReadConfiguration()
-    {
-        ServiceFacts facts = startAttempted ? reader.ReadForRemoval(handle) : reader.ReadBeforeStart(handle, executablePath, enabled);
-        TrialPolicy.Require(facts != null);
-        return facts;
-    }
+    public ServiceTrialVerdict Inspect(ServiceTrialStage stage) { return ServiceTrialPolicy.Inspect(handle, executablePath, stage); }
 
     public ServiceStatusFacts ReadStatus()
     {
@@ -165,11 +141,10 @@ internal sealed class ScmTrialService : ITrialService
         }
     }
 
-    // Reads the configuration again, so that no caller can start what was not just confirmed.
+    // Inspects again, so that no caller can start what was not just confirmed.
     public void Start()
     {
-        TrialPolicy.Require(enabled && !startAttempted);
-        TrialPolicy.RequireService(ReadConfiguration(), executablePath, true);
+        TrialPolicy.Require(!startAttempted && Inspect(ServiceTrialStage.DemandStart).Matches);
         startAttempted = true;
         TrialPolicy.Require(StartServiceW(handle, 0, IntPtr.Zero));
         started = true;
@@ -209,14 +184,11 @@ internal sealed class ScmTrialService : ITrialService
     }
 
     // Repeats the conditions of the flow, because this is the last place that can refuse.
-    // SCM has no conditional deletion, so a change after these reads goes unnoticed.
+    // SCM has no conditional deletion, so a change after the inspection goes unnoticed.
     public void Delete()
     {
-        TrialPolicy.Require(process != null);
-        TrialPolicy.RequireService(ReadConfiguration(), executablePath, true);
-        TrialPolicy.Require(process.HasExited);
-        ServiceStatusFacts status = ReadStatus();
-        TrialPolicy.Require(status.State == TrialServiceState.Stopped && status.ProcessId == 0);
+        TrialPolicy.Require(process != null && process.HasExited);
+        TrialPolicy.Require(Inspect(ServiceTrialStage.Removal).Matches);
         TrialPolicy.Require(DeleteService(handle));
     }
 

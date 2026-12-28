@@ -94,8 +94,7 @@ internal sealed class ServiceTrial
     private void Register()
     {
         stage = TrialStage.Register;
-        string path = directory.ExecutablePath;
-        string imagePath = TrialPolicy.ImagePath(path);
+        string imagePath = TrialPolicy.ImagePath(directory.ExecutablePath);
         serviceOwner = Ownership.Uncertain;
         serviceOwner = Owner(host.CreateDisabledService(imagePath, out service), service);
         TrialPolicy.Require(serviceOwner == Ownership.Ours);
@@ -103,14 +102,14 @@ internal sealed class ServiceTrial
         stage = TrialStage.Restrict;
         service.SetUnrestrictedSid();
         service.SetRequiredPrivileges(TrialPolicy.RequiredPrivileges());
-        TrialPolicy.RequireService(service.ReadConfiguration(), path, false);
+        TrialPolicy.Require(service.Inspect(ServiceTrialStage.Disabled).Matches);
 
         stage = TrialStage.Enable;
         service.SetDemandStart();
-        RequireUnchanged();
+        TrialPolicy.RequirePlacement(directory.Read(), content);
         // Still absent, so a profile seen after the start can be attributed to it.
         TrialPolicy.Require(host.FindProfile() == Presence.Absent);
-        TrialPolicy.Require(service.ReadStatus().State == TrialServiceState.Stopped);
+        TrialPolicy.Require(service.Inspect(ServiceTrialStage.DemandStart).Matches);
     }
 
     private void StartAndStop()
@@ -147,9 +146,10 @@ internal sealed class ServiceTrial
     private void Remove()
     {
         stage = TrialStage.Recheck;
-        RequireUnchanged();
-        // Someone else may have started it again since the stop.
-        TrialPolicy.Require(service.ReadStatus().State == TrialServiceState.Stopped && process.HasExited);
+        TrialPolicy.RequirePlacement(directory.Read(), content);
+        TrialPolicy.Require(process.HasExited);
+        // Last, because someone else may have started it again since the stop.
+        TrialPolicy.Require(service.Inspect(ServiceTrialStage.Removal).Matches);
 
         stage = TrialStage.RemoveService;
         service.Delete();
@@ -174,12 +174,6 @@ internal sealed class ServiceTrial
         directory = null;
         TrialPolicy.Require(host.FindDirectory() == Presence.Absent);
         directoryOwner = Ownership.None;
-    }
-
-    private void RequireUnchanged()
-    {
-        TrialPolicy.RequirePlacement(directory.Read(), content);
-        TrialPolicy.RequireService(service.ReadConfiguration(), directory.ExecutablePath, true);
     }
 
     // Any process other than the one from our single start means that someone else is acting too.

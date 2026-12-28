@@ -14,8 +14,7 @@ mono="$mono_root/usr/bin/mono-sgen"
 
 compile() {
     unshare -Urn "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
-        -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" "$@" "$inspection/ServiceTrialSnapshot.cs" \
-        "$inspection/ServiceTrialPolicy.cs" "$inspection/../HyperVHostSetupPolicy.cs"
+        -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" "$@" "$inspection"/*.cs "$inspection/../HyperVHostSetupPolicy.cs"
 }
 
 # The component alone needs no other reference and has no entry point.

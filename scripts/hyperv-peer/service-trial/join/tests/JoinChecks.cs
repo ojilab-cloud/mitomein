@@ -15,7 +15,7 @@ internal static class JoinChecks
     private const string Parent = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;OICIIO;GA;;;CO)(A;;0x1200a9;;;BU)";
     private const string WritableParent = "O:BAD:P(A;;FA;;;BA)(A;;0x1301bf;;;BU)";
     private const string Service = "O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
-    private const int OurFolder = 1, OurFile = 2, LastFileAction = 12, LastServiceAction = 4, CallFailed = 1726;
+    private const int OurFolder = 1, OurFile = 2, LastFileAction = 12, LastServiceAction = 5, CallFailed = 1726;
     private static readonly byte[] Artifact = { 77, 90, 1, 2, 3 };
     private static readonly ServicePlan Healthy = new ServicePlan { FaultAt = -1 };
     private static int failures, runs;

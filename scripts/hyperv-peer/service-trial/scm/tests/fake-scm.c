@@ -19,9 +19,9 @@ static char manager_object, service_object, process_object;
  * act: something another administrator does right before that call. */
 typedef struct {
     int32_t fault_at, fault, error, act;
-    int32_t open_as_other, foreign_image, lingers, exit_code, tag, reset, protect, ran_before, other_name;
+    int32_t open_as_other, foreign_image, lingers, exit_code, tag, reset, protect, ran_before;
 } plan_t;
-enum { RESTART = 1, RECONFIGURE, REPLACE_PROCESS, SET_RESET_PERIOD };
+enum { RESTART = 1, RECONFIGURE, REPLACE_PROCESS, SET_RESET_PERIOD, RUN_BRIEFLY };
 
 static plan_t plan;
 static struct {
@@ -32,7 +32,7 @@ static struct {
     int32_t descriptor_size;
 } now;
 static char calls[16384];
-static int32_t count, unexpected;
+static int32_t count, unexpected, unreadable, ran_briefly;
 
 static size_t length(const wide *s) { size_t n = 0; while (s[n]) n++; return n; }
 static void copy(wide *to, const wide *from) { memcpy(to, from, 2 * (length(from) + 1)); }
@@ -44,16 +44,18 @@ static int is(const wide *w, const char *s) {
 
 void fake_reset(const plan_t *p, const uint8_t *descriptor, int32_t size, int32_t exists) {
     memset(&now, 0, sizeof now);
-    plan = *p; calls[0] = 0; count = unexpected = 0;
+    plan = *p; calls[0] = 0; count = unexpected = unreadable = ran_briefly = 0;
     memcpy(now.descriptor, descriptor, (size_t)size);
     now.descriptor_size = size; now.exists = exists; now.state = STOPPED;
 }
 const char *fake_calls(void) { return calls; }
-/* 0 service exists, 1 another process alive, 2 open handles, 3 unexpected use, 4 access of the creation */
+/* 0 service exists, 1 another process alive, 2 open handles, 3 unexpected use, 4 access of the creation,
+ * 5 someone else's run came and went */
 int32_t fake_get(int32_t what) {
-    int32_t values[] = { now.exists, now.other_alive, now.manager_open + now.service_open + now.process_open, unexpected, now.access };
+    int32_t values[] = { now.exists, now.other_alive, now.manager_open + now.service_open + now.process_open, unexpected, now.access, ran_briefly };
     return values[what];
 }
+void fake_unreadable(int32_t on) { unreadable = on; }
 void fake_pass(int32_t ms) {
     now.age += ms;
     if (now.age < 1000) return;
@@ -74,6 +76,7 @@ static int enter(const char *name) {
     }
     if (plan.act == RECONFIGURE) now.recovery = 1;
     if (plan.act == SET_RESET_PERIOD) plan.reset = 60;
+    if (plan.act == RUN_BRIEFLY && now.exists && !now.marked && now.state == STOPPED && now.start == 3) { now.exit = 5; ran_briefly = 1; }
     if (plan.act == REPLACE_PROCESS && now.process_alive) {
         now.process_alive = 0; now.other_alive = 1; now.pid = OTHER_PID; now.state = RUNNING;
     }
@@ -91,7 +94,7 @@ static int32_t usable(const void *service) { return need(service == SERVICE && n
 
 void *OpenSCManagerW(const wide *machine, const wide *database, int32_t access) {
     if (enter("OpenSCManager")) return NULL;
-    need(!machine && !database && access == (now.service_open ? 1 : 3));
+    need(!machine && !database && access == 3);
     if (!leave()) return NULL;
     now.manager_open++;
     return MANAGER;
@@ -115,16 +118,6 @@ int32_t CloseServiceHandle(void *handle) {
     now.service_open--;
     if (now.marked && now.state == STOPPED) now.exists = 0;
     return 1;
-}
-int32_t GetServiceKeyNameW(void *manager, const wide *display, wide *name, int32_t *size) {
-    const char *key = plan.other_name ? "Other" : "MitomeinHyperVHostEvidence";
-    if (enter("KeyName")) return 0;
-    need(manager == MANAGER && now.manager_open == 1);
-    if (!now.exists || !is(display, "MitomeinHyperVHostEvidence")) return fail(1060);
-    if ((size_t)*size <= strlen(key)) return fail(122);
-    *size = (int32_t)strlen(key);
-    for (int32_t i = 0; i <= *size; i++) name[i] = (uint8_t)key[i];
-    return leave();
 }
 int32_t ChangeServiceConfigW(void *service, int32_t type, int32_t start, int32_t control, const wide *path, const wide *group,
                              void *tag, const wide *dependencies, const wide *account, const wide *password, const wide *display) {
@@ -170,6 +163,7 @@ int32_t DeleteService(void *service) {
 static int32_t answer(const char *name, const void *data, int32_t size, void *buffer, int32_t room, int32_t *needed) {
     *needed = size;
     if (room < size) return fail(122);
+    if (unreadable) return fail(5);
     if (enter(name)) return 0;
     memcpy(buffer, data, (size_t)size);
     return leave();

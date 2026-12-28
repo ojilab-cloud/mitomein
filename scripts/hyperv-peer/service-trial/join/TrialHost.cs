@@ -60,7 +60,7 @@ internal sealed class TrialHost : ITrialHost, IDisposable
 
     public Creation CreateDisabledService(string imagePath, out ITrialService service)
     {
-        return ScmTrialService.CreateDisabled(imagePath, new InspectedConfiguration(), out service);
+        return ScmTrialService.CreateDisabled(imagePath, out service);
     }
 
     private TrialPlacement OpenPlacement()

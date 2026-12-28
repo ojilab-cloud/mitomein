@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Generic;
+using System.Management;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+
+// Runs the joined service path against the existing SCM/CNG, Winsock and WMI stand-ins.
+// The peer, the PoP and the signature marker are synthetic; nothing here is evidence
+// about Windows, a VM or a key.
+internal static class JoinChecks
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Scenario
+    {
+        public uint OpenStatus, PropertyStatus, PropertyValue, PropertySize, FreeStatus;
+        public uint StopWhen, BlockOpenMs, RejectState;
+    }
+
+    [DllImport("fake")] private static extern void fake_reset(ref Scenario scenario);
+    [DllImport("fake")] private static extern IntPtr fake_events();
+    [DllImport("fake")] private static extern void fake_stop();
+    [DllImport("fake")] private static extern void fake_abandon();
+    [DllImport("Ws2_32.dll")]
+    private static extern void synthetic_reset(byte[] vm, int family, byte[] request, int length,
+        int receiveChunk, int end, int delay, int sendChunk, int resetOnSend);
+    [DllImport("Ws2_32.dll")] private static extern void synthetic_reconnect();
+    [DllImport("Ws2_32.dll")] private static extern void synthetic_refuse_bind();
+    [DllImport("Ws2_32.dll")] private static extern int synthetic_listens();
+    [DllImport("Ws2_32.dll")] private static extern int synthetic_accepts();
+    [DllImport("Ws2_32.dll")] private static extern int synthetic_startups();
+    [DllImport("Ws2_32.dll")] private static extern int synthetic_open();
+    [DllImport("Ws2_32.dll")] private static extern int synthetic_bad_calls();
+    [DllImport("Ws2_32.dll")] private static extern int synthetic_sent(byte[] output);
+
+    private sealed class MarkerSigner : IGuestRegistrationObservationSigner
+    {
+        public int Calls;
+        public Action Before = delegate { };
+        public byte[] Sign(GuestRegistrationObservation observation)
+        {
+            Calls++;
+            Before();
+            return Marker(observation.GetPayload());
+        }
+    }
+
+    private const string Origin = "https://broker.invalid", Host = "synthetic-parent";
+    private const string Clean = "starting running open read free stopping stopped:0:00000000";
+    private static readonly Guid Vm = Guid.NewGuid();
+    private static readonly string Challenge = Encode(new byte[32]);
+    private static int failures;
+
+    private static void Expect(string name, object expected, object actual)
+    {
+        bool passed = Equals(expected, actual);
+        if (!passed) failures++;
+        Console.WriteLine("{0} {1}{2}", passed ? "ok  " : "FAIL", name,
+            passed ? "" : string.Format("\n  expected: {0}\n  actual:   {1}", expected, actual));
+    }
+
+    private static byte[] Marker(byte[] payload)
+    {
+        using (SHA512 sha = SHA512.Create()) return sha.ComputeHash(payload);
+    }
+
+    private static string Encode(byte[] bytes)
+    {
+        return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    private static byte[] Request()
+    {
+        long now = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks / TimeSpan.TicksPerSecond;
+        string payload = Encode(Encoding.ASCII.GetBytes("[\"mitomein-hyperv-guest-registration-v1\",\"" + Origin + "\",\""
+            + Challenge + "\"," + (now - 10) + "," + (now + 200) + ",\"" + Host + "\",\"" + Vm + "\",1000,\"workload\",\""
+            + Encode(new byte[1952]) + "\"]"));
+        List<byte> request = new List<byte>(Encoding.ASCII.GetBytes("mitomein-hyperv-guest-registration-request-v1\n"));
+        request.Add((byte)(payload.Length >> 8));
+        request.Add((byte)payload.Length);
+        request.AddRange(Encoding.ASCII.GetBytes(payload + Encode(new byte[3309])));
+        return request.ToArray();
+    }
+
+    private static void ShowRunningVm()
+    {
+        Fake.Rows.Add(new Dictionary<string, object> {
+            { "CreationClassName", "Msvm_ComputerSystem" }, { "Name", Vm.ToString("D").ToUpperInvariant() },
+            { "EnabledState", (ushort)2 }, { "HealthState", (ushort)5 }, { "OperationalStatus", new ushort[] { 2 } },
+        });
+    }
+
+    private static void Until(Func<bool> condition)
+    {
+        for (int i = 0; i < 1000; i++)
+        {
+            if (condition()) return;
+            Thread.Sleep(5);
+        }
+        throw new TimeoutException("The synthetic peer did not reach the expected state.");
+    }
+
+    private static bool Closed(int connections) { return synthetic_accepts() == connections && synthetic_open() == 1; }
+
+    // One service run: a VM that is visible and running, a valid request, and a healthy provider,
+    // unless the arrangement changes them. drive must lead to a stop.
+    private static string Serve(MarkerSigner signer, Action arrange, Action drive, Guid accepted, int family = 34,
+        uint identity = StopCode.None, uint providerValue = 1, uint rejectState = 0, int stopMilliseconds = 5000)
+    {
+        Scenario scenario = new Scenario { PropertyValue = providerValue, PropertySize = 4, RejectState = rejectState };
+        byte[] request = Request();
+        fake_reset(ref scenario);
+        synthetic_reset(accepted.ToByteArray(), family, request, request.Length, 65536, 0, 0, 65536, 0);
+        Fake.Reset();
+        ShowRunningVm();
+        arrange();
+        RegistrationWorker worker = new RegistrationWorker(new GuestRegistrationTrust(Origin, Host), 50123, 30, signer);
+        Thread service = new Thread(delegate()
+        {
+            ServiceHost.Dispatch(delegate { return identity; }, worker.Run, fake_abandon,
+                TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(stopMilliseconds));
+        });
+        service.IsBackground = true;
+        service.Start();
+        drive();
+        if (!service.Join(10000)) throw new TimeoutException("The service did not stop.");
+        return Marshal.PtrToStringAnsi(fake_events()).Trim();
+    }
+
+    private static string Serve(MarkerSigner signer, Action arrange, Action drive) { return Serve(signer, arrange, drive, Vm); }
+
+    private static void Nothing() { }
+
+    private static byte[] Sent()
+    {
+        byte[] sent = new byte[65536];
+        Array.Resize(ref sent, synthetic_sent(sent));
+        return sent;
+    }
+
+    // sent bytes, signer calls, WMI queries, then sockets, Winsock references and misuse left behind.
+    private static string Effects(MarkerSigner signer)
+    {
+        return string.Join(" ", Sent().Length, signer.Calls, Fake.Queries,
+            synthetic_open() + synthetic_startups() + synthetic_bad_calls() + Fake.OpenHandles);
+    }
+
+    private static bool AnsweredFor(Guid vm)
+    {
+        byte[] sent = Sent(), header = Encoding.ASCII.GetBytes("mitomein-hyperv-guest-registration-response-v1\n");
+        if (sent.Length < header.Length + 2) return false;
+        int length = sent[header.Length] << 8 | sent[header.Length + 1];
+        if (sent.Length != header.Length + 2 + length + 64) return false;
+        byte[] payload = new byte[length], signature = new byte[64];
+        Array.Copy(sent, header.Length + 2, payload, 0, length);
+        Array.Copy(sent, header.Length + 2 + length, signature, 0, 64);
+        return Encoding.ASCII.GetString(sent, 0, header.Length) == Encoding.ASCII.GetString(header)
+            && Encoding.ASCII.GetString(payload).StartsWith("[\"mitomein-hyperv-guest-observation-v1\",\"" + Origin + "\",\""
+                + Host + "\",\"" + vm + "\",\"" + Challenge + "\",\"", StringComparison.Ordinal)
+            && Convert.ToBase64String(signature) == Convert.ToBase64String(Marker(payload));
+    }
+
+    private static void CheckExchange()
+    {
+        MarkerSigner signer = new MarkerSigner();
+        bool answered = false;
+        Expect("running VM: one answer, then a clean stop", Clean, Serve(signer, Nothing,
+            delegate { Until(delegate { return Closed(1); }); answered = AnsweredFor(Vm); fake_stop(); }));
+        Expect("running VM: the response is the signed observation of the accepted VM", true, answered);
+        Expect("running VM: one signature and one lookup", "1 1 0", Effects(signer).Split(new[] { ' ' }, 2)[1]);
+        Expect("running VM: only the accepted VM is looked up", true,
+            Fake.LastQuery.EndsWith("WHERE Name = '" + Vm.ToString("D").ToUpperInvariant() + "'", StringComparison.Ordinal));
+
+        signer = new MarkerSigner();
+        string refused = null;
+        Expect("invisible VM: the service keeps serving", Clean, Serve(signer, Fake.Rows.Clear, delegate
+        {
+            Until(delegate { return Closed(1); });
+            refused = Sent().Length + " " + signer.Calls + " " + Fake.Queries;
+            ShowRunningVm();
+            synthetic_reconnect();
+            Until(delegate { return Closed(2); });
+            answered = AnsweredFor(Vm);
+            fake_stop();
+        }));
+        Expect("invisible VM: no response and no signature after one lookup", "0 0 1", refused);
+        Expect("invisible VM: a later visible one is answered", true, answered);
+
+        signer = new MarkerSigner();
+        Expect("PoP for another VM: clean stop", Clean, Serve(signer, Nothing,
+            delegate { Until(delegate { return Closed(1); }); fake_stop(); }, Guid.NewGuid()));
+        Expect("PoP for another VM: no response, signature or lookup", "0 0 0 0", Effects(signer));
+    }
+
+    private static void CheckStop()
+    {
+        MarkerSigner signer = new MarkerSigner();
+        Expect("stop while waiting for a guest", Clean, Serve(signer, Nothing,
+            delegate { Until(delegate { return Closed(1); }); fake_stop(); }, Vm, family: 1));
+        Expect("stop while waiting: no effect", "0 0 0 0", Effects(signer));
+
+        signer = new MarkerSigner();
+        ManualResetEvent lookup = new ManualResetEvent(false);
+        Expect("stop during the lookup", Clean, Serve(signer, delegate { Fake.Block = lookup; }, delegate
+        {
+            Until(delegate { return Fake.Queries == 1; });
+            fake_stop();
+            Until(delegate { return Marshal.PtrToStringAnsi(fake_events()).Contains("stopping"); });
+            lookup.Set();
+        }));
+        Expect("stop during the lookup: no response or signature", "0 0 1 0", Effects(signer));
+
+        signer = new MarkerSigner { Before = delegate
+        {
+            fake_stop();
+            Until(delegate { return Marshal.PtrToStringAnsi(fake_events()).Contains("stopping"); });
+        } };
+        Expect("stop during the signature", Clean, Serve(signer, Nothing, Nothing));
+        Expect("stop during the signature: it is not sent", "0 1 1 0", Effects(signer));
+
+        ManualResetEvent stuck = new ManualResetEvent(false);
+        signer = new MarkerSigner { Before = delegate { fake_stop(); stuck.WaitOne(); } };
+        Expect("stuck signer is never reported as STOPPED", "starting running open read free stopping abandoned",
+            Serve(signer, Nothing, Nothing, Vm, stopMilliseconds: 300));
+        stuck.Set(); // Let the abandoned worker leave the stand-ins before the next run.
+        Until(delegate { return synthetic_open() == 0 && synthetic_startups() == 0; });
+        Expect("stuck signer: a late signature is not sent", 0, Sent().Length);
+    }
+
+    private static void CheckFailures()
+    {
+        MarkerSigner signer = new MarkerSigner { Before = delegate { throw new InvalidOperationException(); } };
+        Expect("failed signer ends the service", "starting running open read free stopping stopped:1066:e0980032",
+            Serve(signer, Nothing, Nothing));
+        Expect("failed signer: no response", "0 1 1 0", Effects(signer));
+
+        signer = new MarkerSigner();
+        Expect("unavailable listener ends the service", "starting running open read free stopping stopped:1066:e0980031",
+            Serve(signer, synthetic_refuse_bind, Nothing));
+        Expect("unavailable listener: no effect", "0 0 0 0", Effects(signer));
+
+        // Nothing may listen before the dedicated account, RUNNING and the provider are confirmed.
+        Expect("rejected identity", "starting stopped:1066:e0980002",
+            Serve(signer, Nothing, Nothing, Vm, identity: StopCode.NotDedicatedAccount));
+        Expect("rejected identity: no listener", 0, synthetic_listens());
+        Expect("RUNNING not accepted", "starting rejected stopped:1066:e0980022", Serve(signer, Nothing, Nothing, Vm, rejectState: 4));
+        Expect("RUNNING not accepted: no listener", 0, synthetic_listens());
+        Expect("software provider", "starting running open read free stopping stopped:1066:e0980013",
+            Serve(signer, Nothing, Nothing, Vm, providerValue: 2));
+        Expect("software provider: no listener", 0, synthetic_listens());
+    }
+
+    public static int Main()
+    {
+        List<string> signers = new List<string>();
+        foreach (Type type in Assembly.GetExecutingAssembly().GetTypes())
+            if (type.IsClass && typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(type)) signers.Add(type.Name);
+        Expect("the only signer is the one in this check", "MarkerSigner", string.Join(" ", signers));
+        CheckExchange();
+        CheckStop();
+        CheckFailures();
+        Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
+        return failures == 0 ? 0 : 1;
+    }
+}

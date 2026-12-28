@@ -4,7 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { LISTENER = 10, PEER = 11, WOULD_BLOCK = 10035, RESET = 10054 };
+enum { LISTENER = 10, PEER = 11, ACCESS_DENIED = 10013, WOULD_BLOCK = 10035, RESET = 10054 };
 enum { END_EOF, END_STALL, END_RESET, END_OVERLONG };
 enum { SEND_RESET = 1, SEND_OVERLONG };
 
@@ -14,6 +14,7 @@ static struct address remote, bound;
 static unsigned char request[65536], response[65536];
 static int request_length, received, sent, chunk, end, delay_ms, send_chunk, send_reset;
 static int pending, startups, open_sockets, bad_calls, spurious_accept, spurious_recv, spurious_send;
+static int listens, accepts, refuse_bind;
 
 void synthetic_reset(const unsigned char *vm, int family, const unsigned char *bytes, int length,
                      int receive_chunk, int ending, int delay, int write_chunk, int reset_on_send) {
@@ -23,9 +24,14 @@ void synthetic_reset(const unsigned char *vm, int family, const unsigned char *b
     memcpy(request, bytes, (size_t)length);
     request_length = length; chunk = receive_chunk; end = ending; delay_ms = delay;
     send_chunk = write_chunk; send_reset = reset_on_send;
-    received = sent = startups = open_sockets = bad_calls = 0;
+    received = sent = startups = open_sockets = bad_calls = listens = accepts = refuse_bind = 0;
     pending = spurious_accept = spurious_recv = spurious_send = 1;
 }
+/* Offers the same request on a further connection; call only while no peer is open. */
+void synthetic_reconnect(void) { received = sent = 0; pending = 1; }
+void synthetic_refuse_bind(void) { refuse_bind = 1; }
+int synthetic_listens(void) { return listens; }
+int synthetic_accepts(void) { return accepts; }
 int synthetic_startups(void) { return startups; }
 int synthetic_open(void) { return open_sockets; }
 int synthetic_bad_calls(void) { return bad_calls; }
@@ -46,10 +52,11 @@ long socket(int family, int type, int protocol) {
 int bind(long s, const struct address *address, int length) {
     static const unsigned char any[16];
     require(s == LISTENER && length == 36 && address->family == 34 && !memcmp(address->vm, any, 16));
+    if (refuse_bind) return fail(ACCESS_DENIED);
     bound = *address;
     return 0;
 }
-int listen(long s, int backlog) { require(s == LISTENER && backlog > 0); return 0; }
+int listen(long s, int backlog) { require(s == LISTENER && backlog > 0); listens++; return 0; }
 int ioctlsocket(long s, unsigned command, unsigned *value) {
     require((s == LISTENER || s == PEER) && command == 0x8004667e && *value == 1);
     return 0;
@@ -73,6 +80,7 @@ long accept(long s, struct address *address, int *length) {
     pending = 0;
     *address = remote;
     open_sockets |= 2;
+    accepts++;
     return PEER;
 }
 int recv(long s, unsigned char *bytes, int length, int flags) {

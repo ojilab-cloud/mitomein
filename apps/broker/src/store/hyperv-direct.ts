@@ -60,8 +60,8 @@ export class HypervDirectStore {
     const confirmed = structuredClone(await this.authority.withdraw(structuredClone(candidate)));
     if (confirmed.status !== 'verified') return false;
     const result = await this.db.prepare(`UPDATE hyperv_direct_permits SET revoked_at = ?
-      WHERE id = ? AND human_id = ? AND revoked_at IS NULL AND valid_from <= ? RETURNING id`)
-      .bind(now, confirmed.value.permitId, confirmed.value.humanId, now).all();
+      WHERE id = ? AND human_id = ? AND revoked_at IS NULL RETURNING id`)
+      .bind(now, confirmed.value.permitId, confirmed.value.humanId).all();
     return result.results.length === 1;
   }
 

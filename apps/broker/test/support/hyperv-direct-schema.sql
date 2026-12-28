@@ -11,7 +11,7 @@ CREATE TABLE hyperv_direct_permits (
   valid_until INTEGER NOT NULL CHECK (valid_until > valid_from),
   max_ttl INTEGER NOT NULL CHECK (max_ttl BETWEEN 1 AND 3600),
   authority_reference TEXT NOT NULL CHECK (length(authority_reference) > 0),
-  revoked_at INTEGER CHECK (revoked_at >= valid_from)
+  revoked_at INTEGER CHECK (revoked_at >= 0)
 ) STRICT, WITHOUT ROWID;
 CREATE TRIGGER hyperv_direct_permit_insert BEFORE INSERT ON hyperv_direct_permits BEGIN
   SELECT RAISE(ABORT, 'direct permit ID cannot be replaced') WHERE EXISTS (

@@ -16,7 +16,7 @@ export default {
       async confirm(candidate) {
         if (typeof candidate !== 'string') return { status: 'unavailable', reason: 'Missing fixture confirmation' };
         return verified({ id: candidate, humanId: 'owner', host: 'host', guest: candidate === 'permit-reregistered' ? 'guest-new' : 'guest', organizationId: 29,
-          installationId: 17, repositoryId: 31, validFrom: candidate === 'permit-reregistered' ? now : now - 1, validUntil: now + 600,
+          installationId: 17, repositoryId: 31, validFrom: candidate === 'scheduled' ? now + 1 : candidate === 'permit-reregistered' ? now : now - 1, validUntil: now + 600,
           maxTtl: 300, authorityReference: 'explicit-synthetic-human-decision' } satisfies HypervDirectPermit);
       },
       async withdraw(candidate) {

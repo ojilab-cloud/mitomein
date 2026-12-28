@@ -99,6 +99,10 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     // Registration and linked GitHub authority do not confer VM permission.
     expect((await send(await signed())).status).toBe('rejected');
     expect(minted).toBe(0);
+    // A future authorization must be cancellable before its first usable second.
+    expect(await command('confirm', 'scheduled')).toBe(true);
+    expect(await command('withdraw', 'scheduled')).toBe(true);
+    expect(await db.prepare("SELECT id FROM hyperv_direct_live WHERE id = 'scheduled'").first()).toBeNull();
     await confirm();
     const success = await send(await signed());
     expect(success).toMatchObject({ status: 'delivered', token: fake.token, expiresAt: now + 3600 });

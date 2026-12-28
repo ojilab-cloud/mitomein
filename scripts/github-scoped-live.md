@@ -2,7 +2,7 @@
 
 This command connects browser authorization, immutable user identity, a single
 private repository's Contents read scope, the isolated gh/Git proof from PR #34,
-and individual token revocation. It prepares Issue #27; offline tests do not
+and individual token revocation. It prepares Issue #27; local checks do not
 establish live GitHub compatibility. It is not a Broker integration or a change
 to the MVP's authentication design.
 
@@ -108,15 +108,14 @@ other processes under the same UID. Follow the proof guide's transport-failure
 and dry-run interpretation limits. JSON records runtime, commit, expected IDs,
 versions, stage outcomes, proof outcomes and revocation checks, not secrets.
 
-## Offline verification
+## Verification boundary
 
-Run `pnpm run test:scoped-proof` to check both the live orchestrator and the proof harness.
-The tests use synthetic tokens, a fake GitHub transport, and real dummy gh/Git
-children. They check polling, exact scope, metadata mismatches, private targets,
-identity, ID/name/owner mismatches, unknown issuance, child failure, cleanup
-failure, secret-free reports, isolated child credentials and read-only dry-run
-interpretation. Both test files also run in `pnpm run check` and CI.
-No real authorization or remote environment change is performed by these tests.
+Verification of the orchestrator and proof harness requires the separately
+approved live invocation above, not a simulated GitHub transport or dummy gh/Git
+executables.
+The runtime checks for exact scope, identity, private targets, child isolation,
+sanitized reports and individual revocation remain in the commands themselves.
+`pnpm run check` neither authorizes this measurement nor proves live compatibility.
 
 ## Official references
 

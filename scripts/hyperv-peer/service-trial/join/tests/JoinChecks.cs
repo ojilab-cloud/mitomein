@@ -15,7 +15,7 @@ internal static class JoinChecks
     private const string Parent = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;OICIIO;GA;;;CO)(A;;0x1200a9;;;BU)";
     private const string WritableParent = "O:BAD:P(A;;FA;;;BA)(A;;0x1301bf;;;BU)";
     private const string Service = "O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
-    private const int OurFolder = 1, OurFile = 2, LastFileAction = 12, LastServiceAction = 5, CallFailed = 1726;
+    private const int OurFolder = 1, OurFile = 2, ForeignFile = 4, LastFileAction = 12, LastServiceAction = 5, CallFailed = 1726;
     private static readonly byte[] Artifact = { 77, 90, 1, 2, 3 };
     private static readonly ServicePlan Healthy = new ServicePlan { FaultAt = -1 };
     private static int failures, runs;
@@ -76,6 +76,12 @@ internal static class JoinChecks
         Expect(name + ": violations", 0, join_violations());
         Expect(name + ": service residue is reported", false, service && report.Items[0].Residue == Residue.None);
         Expect(name + ": directory residue is reported", false, folder && report.Items[1].Residue == Residue.None);
+        bool running = fake_get(1) != 0 || fake_get(6) != 0;
+        Expect(name + ": a running process is reported", false, running && report.Items[2].Residue == Residue.None);
+        foreach (ItemReport item in report.Items)
+            Expect(name + ": " + item.Item + " is not to be cleaned while something runs", false, running && item.Action == ManualAction.Cleanup);
+        Expect(name + ": files of others are not to be cleaned", false,
+            fake_left() > 0 && (fake_left() & ForeignFile) != 0 && report.Items[1].Action == ManualAction.Cleanup);
         Expect(name + ": completed means removed", false, report.Stage == TrialStage.Completed && (service || folder));
         Expect(name + ": the files outlive the service", false, service && Array.IndexOf(ServiceCalls, "CreateService") >= 0 && !folder);
         if (!report.ChangeAttempted) Expect(name + ": nothing was made", false, folder || Array.IndexOf(ServiceCalls, "CreateService") >= 0);

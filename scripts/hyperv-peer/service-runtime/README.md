@@ -1,6 +1,6 @@
 # Windows 常駐ホストサービスの最小ライフサイクル（試作）
 
-[初回セットアップ条件](../HOST-SETUP.md) · [ホスト鍵の登録準備](../HOST-KEY.md) · [実行基盤の信頼範囲](../../../docs/extensions/workload-identity.md)
+[初回セットアップ条件](../HOST-SETUP.md) · [ホスト鍵の登録準備](../HOST-KEY.md) · [実行基盤の信頼範囲](../../../docs/extensions/workload-identity.md) · [一回限りの試験フロー](../service-trial/README.md)
 
 固定サービスとして SCM から起動し、自分の実行主体を確認した後、鍵を使わずに Microsoft Platform Crypto Provider（PCP）へ到達できるかを一度だけ調べる試作です。製品の実装言語は決めていません。既存の Windows 側の試作に合わせて C# 5 と .NET Framework を使います。
 

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { base64urlDecode, base64urlEncode } from '@mitomein/base64url';
+import { inspectAssertion, signAssertion, signAssertionText } from './support/da-wire.js';
 import { advanceDaIssuanceTime, createDaIssuanceState, issueDaDelegation, withdrawDaEvidence,
   type DaContext, type DaIssueRequest, type DaIssuanceChecks, type DaIssuanceResult,
   type DaPolicy } from '../src/domain/da-issuance.js';
@@ -60,10 +62,37 @@ async function sample() {
   const pair = await keys();
   const signed = await signIssued(history.third, pair.privateKey);
   if (!signed) throw new Error('Expected a signed assertion');
-  return { ...history, pair, signed, trusted: { issuer: 'instance-da', publicKey: pair.publicKey } };
+  return { ...history, pair, signed, assertion: inspectAssertion(signed), trusted: { issuer: 'instance-da', publicKey: pair.publicKey } };
 }
 
 describe('DA signing from committed records and disconnected verification', () => {
+  it.each([
+    'format', 'version', 'issuer', 'delegation', 'delegation.id', 'delegation.audience', 'delegation.presenterKeyRef',
+    'delegation.context', 'delegation.context.request', 'delegation.context.delegator', 'delegation.context.delegator.kind',
+    'delegation.context.delegator.id', 'delegation.context.delegatee', 'delegation.context.recipient', 'delegation.context.useMode',
+    'delegation.permissions', 'delegation.permissions.0.resource', 'delegation.permissions.0.operation',
+    'delegation.issuedAt', 'delegation.expiresAt', 'delegation.redelegates', 'delegation.parentId', 'delegation.approvalId',
+    'delegation.policies', 'delegation.policies.0.policyId', 'delegation.policies.0.capabilities',
+  ])('rejects a trusted-key signature missing required member %s', async path => {
+    const { assertion, pair, trusted } = await sample();
+    const parts = path.split('.');
+    let target = assertion as unknown as Record<string, unknown>;
+    for (const part of parts.slice(0, -1)) target = target[part] as Record<string, unknown>;
+    delete target[parts.at(-1)!];
+    expect(await verifyOffline(await signAssertion(assertion, pair.privateKey), trusted, expected, 3)).toBe(false);
+  });
+
+  it('rejects unsupported type/version, extra members and ambiguous signed payloads', async () => {
+    const { assertion, pair, trusted } = await sample();
+    for (const change of [{ format: 'JWT' }, { version: 2 }, { version: '1' }, { extra: 'unknown' }]) {
+      expect(await verifyOffline(await signAssertion({ ...assertion, ...change }, pair.privateKey), trusted, expected, 3)).toBe(false);
+    }
+    const text = JSON.stringify(assertion);
+    for (const invalid of [text.replace('"version":1', '"version":2,"version":1'), 'null', '[]', '{}']) {
+      expect(await verifyOffline(await signAssertionText(invalid, pair.privateKey), trusted, expected, 3)).toBe(false);
+    }
+  });
+
   it('can only sign stored bindings for an ID, even after issuance inputs and returned copies change', async () => {
     const req = request(0);
     const input = checks(req);
@@ -78,15 +107,15 @@ describe('DA signing from committed records and disconnected verification', () =
     Object.assign(input.presenter.value, { presenterKeyRef: 'another-key' });
     Object.assign(result.delegation, { audience: 'another-verifier', presenterKeyRef: 'another-key' });
     // @ts-expect-error Signing accepts only an ID, not alternate binding values.
-    const again = await sign(first.assertion.delegation.id, { audience: 'another-verifier', presenterKeyRef: 'another-key' });
-    expect(again?.assertion).toEqual(first.assertion);
+    const again = await sign(inspectAssertion(first).delegation.id, { audience: 'another-verifier', presenterKeyRef: 'another-key' });
+    expect(inspectAssertion(again!)).toEqual(inspectAssertion(first));
     const trusted = { issuer: 'instance-da', publicKey: pair.publicKey };
     const use = { ...expected, delegatee: 'w1' };
     expect(await verifyOffline(again!, trusted, use, 1)).toBe(true);
     expect(await verifyOffline(again!, trusted, { ...use, audience: 'another-verifier' }, 1)).toBe(false);
     expect(await verifyOffline(again!, trusted, { ...use, presenterKeyRef: 'another-key' }, 1)).toBe(false);
     expect(await sign('not-committed')).toBeNull();
-    await expect(sign(new String(first.assertion.delegation.id) as unknown as string)).rejects.toThrow('Invalid delegation ID');
+    await expect(sign(new String(inspectAssertion(first).delegation.id) as unknown as string)).rejects.toThrow('Invalid delegation ID');
     // @ts-expect-error A record body is not an identifier from committed storage.
     await expect(sign(result.delegation)).rejects.toThrow('Invalid delegation ID');
   });
@@ -104,8 +133,8 @@ describe('DA signing from committed records and disconnected verification', () =
     const { signed, trusted, third } = await sample();
     const network = vi.spyOn(globalThis, 'fetch').mockImplementation(() => { throw new Error('Network forbidden'); });
     try {
-      expect(signed.assertion.delegation).toEqual(third.delegation);
-      expect(signed.assertion.delegation).toMatchObject({ id: 'delegation-2', issuedAt: 3, expiresAt: 20,
+      expect(inspectAssertion(signed).delegation).toEqual(third.delegation);
+      expect(inspectAssertion(signed).delegation).toMatchObject({ id: 'delegation-2', issuedAt: 3, expiresAt: 20,
         parentId: 'delegation-1', approvalId: 'approval-2', policies: [{ policyId: 'policy-2', capabilities: [read] }] });
       expect(await verifyOffline(signed, trusted, expected, 3)).toBe(true);
       expect(await verifyOffline(signed, trusted, expected, 19)).toBe(true);
@@ -150,20 +179,23 @@ describe('DA signing from committed records and disconnected verification', () =
   ];
   it.each(mutations)('rejects changed signed %s even when the verifier expects that changed binding', async (_name, change) => {
     const { signed, trusted } = await sample();
-    const assertion = change(signed.assertion);
+    const assertion = change(inspectAssertion(signed));
+    const segments = signed.split('.');
+    const tampered = `${segments[0]}.${base64urlEncode(new TextEncoder().encode(JSON.stringify(assertion)))}.${segments[2]}`;
     const changedExpectation: ExpectedUse = { audience: assertion.delegation.audience, presenterKeyRef: assertion.delegation.presenterKeyRef,
       delegatee: assertion.delegation.context.delegatee, recipient: assertion.delegation.context.recipient,
       useMode: assertion.delegation.context.useMode, permissions: assertion.delegation.permissions };
-    expect(await verifyOffline({ ...signed, assertion }, { ...trusted, issuer: assertion.issuer }, changedExpectation, 3)).toBe(false);
+    expect(await verifyOffline(tampered, { ...trusted, issuer: assertion.issuer }, changedExpectation, 3)).toBe(false);
   });
 
   it('rejects damaged signatures, untrusted DA keys, issuer mismatch and other algorithms without fallback', async () => {
     const { signed, trusted, third, pair } = await sample();
     expect(pair.privateKey.extractable).toBe(false);
-    const damaged = new Uint8Array(signed.signature.slice(0));
+    const segments = signed.split('.');
+    const damaged = base64urlDecode(segments[2]!);
     damaged[0] = damaged[0]! ^ 1;
-    expect(await verifyOffline({ ...signed, signature: damaged.buffer }, trusted, expected, 3)).toBe(false);
-    expect(await verifyOffline({ ...signed, signature: new ArrayBuffer(0) }, trusted, expected, 3)).toBe(false);
+    expect(await verifyOffline(`${segments[0]}.${segments[1]}.${base64urlEncode(damaged)}`, trusted, expected, 3)).toBe(false);
+    expect(await verifyOffline(`${segments[0]}.${segments[1]}.`, trusted, expected, 3)).toBe(false);
     const otherDa = await keys();
     expect(await verifyOffline(signed, { ...trusted, publicKey: otherDa.publicKey }, expected, 3)).toBe(false);
     expect(await verifyOffline(signed, { ...trusted, issuer: 'another-instance' }, expected, 3)).toBe(false);

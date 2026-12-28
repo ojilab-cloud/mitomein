@@ -44,6 +44,9 @@ importers:
 
   apps/broker:
     dependencies:
+      '@mitomein/base64url':
+        specifier: workspace:*
+        version: link:../../packages/base64url
       '@mitomein/digest-fields':
         specifier: workspace:*
         version: link:../../packages/digest-fields

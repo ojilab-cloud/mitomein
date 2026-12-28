@@ -4,6 +4,7 @@
   "license": "MIT-0",
   "type": "module",
   "dependencies": {
+    "@mitomein/base64url": "workspace:*",
     "@mitomein/digest-fields": "workspace:*",
     "@mitomein/http-message-signatures": "workspace:*",
     "@mitomein/jwk-thumbprint": "workspace:*",

@@ -1,3 +1,4 @@
+import { signAssertionText } from '../da-wire.js';
 import { DaD1Store } from '../../../src/store/da.js';
 import { createDaAssertionSigner } from '../../../src/domain/da-assertion.js';
 import type { DaIssueRequest, DaIssuanceChecks } from '../../../src/domain/da-issuance.js';
@@ -10,7 +11,7 @@ export default {
     const store = new DaD1Store(env.DB);
     const input = await request.json() as {
       config: Parameters<DaD1Store['initialize']>[0]; confirmed: Parameters<DaD1Store['initialize']>[1];
-      request: DaIssueRequest; checks: DaIssuanceChecks; now: number; id: string;
+      request: DaIssueRequest; checks: DaIssuanceChecks; now: number; id: string; text: string;
       confirmation: Parameters<DaD1Store['withdraw']>[0];
     };
     switch (new URL(request.url).pathname) {
@@ -18,13 +19,19 @@ export default {
         await store.initialize(input.config, input.confirmed);
         pair = await crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as CryptoKeyPair;
         return Response.json(await crypto.subtle.exportKey('jwk', pair.publicKey));
+      // Adversarial trusted-key fixtures bypass the real ID-only signer solely
+      // to exercise the independent verifier with unusual or invalid payloads.
+      case '/synthetic-sign-text': {
+        if (!pair) throw new Error('Uninitialized synthetic signing key');
+        return Response.json(await signAssertionText(input.text, pair.privateKey));
+      }
       case '/issue': return Response.json(await store.issue(input.request, input.checks, input.now));
       case '/withdraw': await store.withdraw(input.confirmation); return Response.json({ status: 'withdrawn' });
       case '/sign': {
         if (!pair) throw new Error('Uninitialized synthetic signing key');
         const sign = createDaAssertionSigner({ issuer: 'synthetic-da', privateKey: pair.privateKey, readDelegation: id => store.readDelegation(id) });
         const signed = await sign(input.id);
-        return Response.json(signed ? { ...signed, signature: [...new Uint8Array(signed.signature)] } : null);
+        return Response.json(signed);
       }
       default: return new Response(null, { status: 404 });
     }

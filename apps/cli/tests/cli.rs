@@ -15,6 +15,9 @@ fn help_describes_explicit_named_sessions_and_one_shot_default() {
         "[--session <name>]",
         "Without --session",
         "$XDG_RUNTIME_DIR/mitomein",
+        "--session-ttl <1h..24h>",
+        "Console initial selection only",
+        "deployment limits still apply",
     ] {
         assert!(help.contains(text));
     }

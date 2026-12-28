@@ -40,7 +40,7 @@ try {
     const select = page.getByLabel("ログインの有効期間");
     await select.waitFor({ state: "visible" });
     if (ceiling !== 24) await page.waitForFunction(() => document.querySelector("select option[value='4']")?.disabled);
-    assert.equal(await select.inputValue(), "6");
+    assert.equal(await select.inputValue(), String(Math.min(6, ceiling)));
     assert.equal(await select.locator("option").count(), 24);
     await select.focus();
     await select.press("Home");
@@ -54,7 +54,7 @@ try {
     const decisions = await page.evaluate(() => window.calls.filter(call => call.method === "POST"));
     assert.equal(decisions.length, 1);
     assert.deepEqual(decisions[0].body, { decision: "approve", confirmationCode: "ABCD-1234", sessionHours: hours });
-    console.log(`Chrome: default 6h, ceiling ${ceiling}h, keyboard selection and ${hours}h approval passed`);
+    console.log(`Chrome: default bounded to ceiling ${ceiling}h, keyboard selection and ${hours}h approval passed`);
   }
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }

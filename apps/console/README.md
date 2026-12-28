@@ -58,7 +58,7 @@ CLI ペアリングの直リンクは、認証後に確認画面を直接開き�
 
 実ブラウザの検査は Console のビルド後に `node apps/console/test/browser-shell.mjs` で実行します。既定は Chrome で、実行ファイルは `CHROME_BIN` で指定できます。`BROWSER=firefox` または `BROWSER=webkit` で Playwright 配布の Firefox または WebKit を選べます。必要なブラウザは `pnpm exec playwright-core install firefox webkit` で取得し、任意の配置先を `PLAYWRIGHT_BROWSERS_PATH` で指定します。結果と画像は Git 管理外の `target/console-shell-browser/<engine>/` に残します。
 
-`pnpm run test:console:cli-sessions` は Chrome と実 CLI、実 Broker/workerd、ローカル D1 を接続する限定検査です。workerd の静的アセット配信でビルド済み Console と `_redirects`・`_headers` を読み込み、同名の2セッションから発行できること、Drawer のキャンセルでは変更しないこと、確定後は指定したセッションだけ発行を拒否し、他方は発行を続けられること、再読込後も失効が反映されることを確認します。結果と画像は `target/console-cli-sessions/` に残します。OP・GitHub・TLS は合成で、実サービスや本番の秘密は使いません。`CHROME_BIN` で Chrome の場所を指定できます。
+`pnpm run test:console:cli-sessions` は Chrome と実 CLI、実 Broker/workerd、ローカル D1 を接続する限定検査です。workerd の静的アセット配信でビルド済み Console と `_redirects`・`_headers` を読み込み、同名の2セッションから発行できること、Drawer のキャンセルでは変更しないこと、確定後は指定したセッションだけ発行を拒否し、他方は発行を続けられること、再読込後も失効が反映されることを確認します。続けて `login --session-ttl` の未指定・24 時間・OIDC 復帰後の選び直し・次回既定値への復帰と、上限 3 時間での初期選択制限・最終承認 API の上限超過拒否を検査します。承認した時間を両セッションと CLI 保存記録の実期限に照合します。結果と画像は `target/console-cli-sessions/` に残します。OP・GitHub・TLS は合成で、実サービスや本番の秘密は使いません。`CHROME_BIN` で Chrome の場所を指定できます。
 
 通常のブラウザ検査は、ビルド済みファイルと CSP をテスト用オリジンから返し、API 応答を合成します。直リンク、再読み込み、戻る・進む、Navigation API がない場合のページ移動、PC と狭い画面、動きを減らす設定での操作を検査します。合成の認証復帰、承認・拒否、外部連携、Policy・Permission Set 作成、Drawer のキーボード操作と送信値も対象です。[環境別の結果と未確認範囲](browser-verification.md)に検証記録を残します。
 

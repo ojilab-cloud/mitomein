@@ -26,7 +26,8 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
 
   function login(): void {
     const page = route();
-    remember("id" in page && !finished ? `#${page.kind}=${page.id}` : paths["id" in page ? "pending" : page.kind]);
+    const preference = page.kind === "cli-login" && page.requestedHours !== undefined ? `&session-ttl=${page.requestedHours}h` : "";
+    remember("id" in page && !finished ? `#${page.kind}=${page.id}${preference}` : paths["id" in page ? "pending" : page.kind]);
     setAvailable(false);
     setSession("login");
   }
@@ -75,7 +76,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
     switch (target.kind) {
       case "home": case "tokens": return <Activity api={activity} page={target.kind} onLoggedOut={login} />;
       case "request": return <RequestPage api={props.api} id={target.id} onLoggedOut={login} onState={setList} />;
-      case "cli-login": return <CliLoginPage api={props.api} id={target.id} onLoggedOut={login} onDone={() => { finished = true; }} />;
+      case "cli-login": return <CliLoginPage api={props.api} id={target.id} requestedHours={target.requestedHours} onLoggedOut={login} onDone={() => { finished = true; }} />;
       case "sessions": return <SessionsPage api={sessions} onLoggedOut={login} />;
       case "integrations": return <GithubPage api={github} onLoggedOut={login} navigate={url => { remember(paths.integrations); location.assign(url); }} />;
       case "policy": case "permission-sets": return <PolicyPage api={props.authority} githubApi={github} mode={target.kind} onLoggedOut={login} onDenied={denied} />;

@@ -15,7 +15,7 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [GitHub 組織連携だけの配布](deploy-github-org.md) | CLI・申請・発行を有効にせず、組織連携、Webhook、Queue 同期を配布・確認する手順 |
 | [CLI の Permission Set 操作](cli-presets.md) | 権限、Permission Set、Policy の照会、変更の提案、Console での確定 |
 | [CLI の内部 API](cli.md) | ローカル実行、Broker プロトコル、再試行とオフライン検査の範囲 |
-| [名前付きセッションと再利用](cli-session.md) | `mitomein login`・`run --session`・`logout` の仕様、ログイン時間の選択、保存先の保護、束縛と期限、一回完結との違い |
+| [名前付きセッションと再利用](cli-session.md) | `mitomein login`・`run --session`・`logout` の仕様、`login --session-ttl` による初期選択と本人の承認、保存先の保護、束縛と期限、一回完結との違い |
 | [Broker の管理 API](../../apps/broker/admin-contract.md) | 不変な集合と Policy の作成、提案受理、不可逆な廃止・取り消し |
 | [Delegation Policy](../design/delegation-policy.md) | Condition × Permission Set × Rule、加算的な評価、個別承認と失効 |
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |

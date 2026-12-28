@@ -4,7 +4,7 @@
 
 ## 表示とナビゲーション
 
-[SolidJS のページ](src/Console.tsx)を[標準リンク](src/Layout.tsx)で移動します。概要は `/`、トークンは `/tokens`、CLI セッションは `/cli-sessions`、承認待ちは `/requests`、判断の履歴は `/requests/history`、外部連携は `/integrations`、ポリシーは `/policies`、独立した Permission Sets は `/permission-sets` です。各 URL を直接開けます。Navigation API がないブラウザでは通常のページ移動になります。申請と CLI ログインの確認用 URL は、引き続きフラグメントで対象を指定します。
+[SolidJS のページ](src/Console.tsx)を[標準リンク](src/Layout.tsx)で移動します。概要は `/`、トークンは `/tokens`、CLI セッションは `/cli-sessions`、Hyper-V ホストは `/hyperv-hosts`、承認待ちは `/requests`、判断の履歴は `/requests/history`、外部連携は `/integrations`、ポリシーは `/policies`、独立した Permission Sets は `/permission-sets` です。各 URL を直接開けます。Navigation API がないブラウザでは通常のページ移動になります。申請と CLI ログインの確認用 URL は、引き続きフラグメントで対象を指定します。
 
 概要には承認待ち一覧の先頭5件と、配信済みで期限内かつ失効申請のないトークンの件数を表示します。発行結果や失効が不明なものは「要確認」として別に数えます。GitHub への照会ではなく、[Broker の記録](../broker/console-read-contract.md)に基づく表示です。
 
@@ -15,6 +15,14 @@
 本人の有効な CLI セッションを表示名と有効期限で一覧表示します。「詳細」で完全な Workload Session ID を確認し、「このセッションを失効」で共通 Drawer を開きます。同じ表示名のセッションも ID で区別し、Drawer で対象と影響を確認して「失効する」を押すまで変更しません。
 
 失効後は対象セッションの新規発行・再発行・未引き渡しトークンの取得を停止します。他のセッションと、配信済みの GitHub トークンは別に扱います。この操作では配信済みトークンの失効を確認できないため、GitHub が定めた期限まで利用できる可能性を表示します。応答が失われた場合は成功とせず、変更を自動再送せずに「再取得」を提示します。[API 契約](../broker/admin-contract.md#cli-session-management)に対象と結果を定義しています。
+
+## Hyper-V ホストの登録と解除
+
+「Hyper-V ホスト」から共通 Drawer で登録を開始し、取得したチャレンジ JSON を本人が物理ホストへ手動転送します。戻ってきた署名パケットを貼り付けると、署名対象の非圧縮公開点から SHA-256 指紋を計算して64桁すべてを表示します。本人が物理ホスト上で対象鍵のローカル TPM 保護報告を確認し、別経路で得た指紋を空欄へ入力して全桁照合し、既定で未選択の確認欄を選ぶまで登録しません。Agent にパケットを預ける必要はありません。
+
+Console は今回のチャレンジとオリジンを照合しますが、署名・登録条件・本人の最終検証は Broker が行います。ローカル報告は、Broker による独立した物理 TPM 証明ではありません。パケット変更後は照合入力と確認を破棄し、変更前の非同期計算結果も反映しません。パケットをログ、保存領域、URL に出力しません。登録だけでは VM 利用許可や委譲権限は付与されません。
+
+解除は完全な登録 ID と指紋、配下ゲストの解決停止、不可逆性を表示し、既定で未選択の確認欄を選んで確定します。既発行の GitHub トークンは最長1時間残る可能性を表示します。操作結果が不明な場合は自動再送せず一覧を読み直し、解除済み登録も区別して表示します。[登録の信頼境界](../../docs/extensions/hyperv-registration.md)に従う画面であり、Broker の公開 router と本番接続は別の作業です。
 
 ## 独立したポリシー
 
@@ -55,6 +63,8 @@ CLI ペアリングの直リンクは、認証後に確認画面を直接開き�
 ## ローカルでの検証
 
 `pnpm exec vitest run apps/console/test` は、直リンク、認証復帰、判断、競合と失敗、連携と解除、独立したポリシーとセット、提案の承認、同じ表示名のセッションの区別、期限なし、必須個別承認、画面離脱後の応答の無効化を検査します。`pnpm exec tsc -p apps/console/tsconfig.json` と `pnpm run check:boundaries` で型と依存境界を確認します。
+
+Hyper-V の限定ブラウザ検査は、Console のビルド後に `node apps/console/test/browser-hyperv.mjs` で実行します。実 Chrome と合成 API を使い、1280 px と390 pxで登録・全桁照合・既定 off の確認欄・候補変更時の無効化・二重送信防止・解除のキャンセルと競合・再読込・保存領域へのパケット非出力を検査します。実ホスト、TPM、Broker の署名検証、公開 API は検証しません。画像は `target/console-hyperv-browser/` に残します。
 
 実ブラウザの検査は Console のビルド後に `node apps/console/test/browser-shell.mjs` で実行します。既定は Chrome で、実行ファイルは `CHROME_BIN` で指定できます。`BROWSER=firefox` または `BROWSER=webkit` で Playwright 配布の Firefox または WebKit を選べます。必要なブラウザは `pnpm exec playwright-core install firefox webkit` で取得し、任意の配置先を `PLAYWRIGHT_BROWSERS_PATH` で指定します。結果と画像は Git 管理外の `target/console-shell-browser/<engine>/` に残します。
 

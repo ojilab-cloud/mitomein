@@ -6,16 +6,16 @@ in an offline run. It supports the acceptance checks for operation without
 long-lived credentials, rejection outside the delegated scope, and absence of
 tokens in logs and persistent authentication files.
 
-## Offline checks
+## Verification boundary
 
-Run `pnpm run test:scoped-proof` from the repository root. The tests launch dummy
-gh and Git executables, including a real shell execution of the credential helper.
-They need no credentials or network and also run in `pnpm run check` and CI.
+Scope enforcement and token rejection require the actual GitHub API and trusted
+gh/Git binaries. Dummy executables and a simulated API are not maintained as a
+parallel implementation of these probes. `pnpm run check` does not run this live
+measurement or establish GitHub compatibility.
 
 For the Device Flow orchestrator that issues, checks and individually revokes
 Contents-read tokens, see [the live command guide](github-scoped-live.md).
 It invokes this harness as a child, treating push dry run as diagnostic for read-only scope.
-Its offline tests also run in `pnpm run test:scoped-proof`.
 
 ## Live invocation, in a separately approved task
 

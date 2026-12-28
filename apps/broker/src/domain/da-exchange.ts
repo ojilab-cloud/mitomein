@@ -27,11 +27,20 @@ export interface DaExchangeLedger {
   claim(input: { readonly nonce: string; readonly audience: string; readonly issuer: string;
     readonly delegationId: string; readonly now: number }): Promise<boolean>;
 }
+export type DaRevocation = 'confirmed' | 'unknown' | 'not-attempted';
+export interface DaProviderResult<T> {
+  readonly value: T;
+  /** The trusted adapter derives this from the actual Provider response, including
+   * all targets and implicit rights; never echo the request as evidence. */
+  readonly observed: Evidence<{ readonly permissions: readonly Capability[]; readonly expiresAt: number }>;
+  /** Confirm only a Provider-confirmed revocation of this issued credential. */
+  readonly revoke?: () => Promise<'confirmed' | 'unknown'>;
+}
 export interface DaExchangePlan<T> {
   readonly permissions: readonly Capability[];
   readonly expiresAt: number;
   /** The trusted adapter must enforce precisely these effective rights/deadline. */
-  readonly issue: () => Promise<T>;
+  readonly issue: () => Promise<DaProviderResult<T>>;
 }
 export interface DaExchangeConfig<T> {
   readonly trusted: DaVerificationTrust;
@@ -51,7 +60,8 @@ export type DaExchangeResult<T> =
   | { readonly status: 'issued'; readonly value: T }
   | { readonly status: 'rejected'; readonly reason: 'binding' | 'proof' | 'scope' | 'expiry' | 'unenforceable' | 'used' }
   | { readonly status: 'unavailable' }
-  | { readonly status: 'outcome-unknown' };
+  | { readonly status: 'outcome-unknown'; readonly revocation: 'not-attempted' }
+  | { readonly status: 'withheld'; readonly reason: 'provider-result' | 'expiry'; readonly revocation: DaRevocation };
 
 const validRequest = (r: DaExchangeRequest): boolean => daString(r.audience) && daString(r.delegatee)
   && daString(r.recipient) && (r.useMode === 'direct' || r.useMode === 'proxy')
@@ -120,9 +130,38 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
         if (!await config.ledger.claim({ nonce: p.nonce, audience: config.audience, issuer: config.trusted.issuer, delegationId: d.id, now: claimTime })) return reject('used');
         // Claims are permanent, even if the Provider throws or the response is lost.
         // Recheck after storage latency; an expired claim is burned, not retried.
-        if (!live(config.now(), claimTime, Math.min(end, effective.expiresAt))) return reject('expiry');
-        try { return { status: 'issued', value: await issue() }; }
-        catch { return { status: 'outcome-unknown' }; }
+        const issueTime = config.now();
+        if (!live(issueTime, claimTime, Math.min(end, effective.expiresAt))) return reject('expiry');
+        let result: DaProviderResult<T>;
+        try { result = await issue(); }
+        catch { return { status: 'outcome-unknown', revocation: 'not-attempted' }; }
+        let revoke: DaProviderResult<T>['revoke'];
+        let reason: 'provider-result' | 'expiry' = 'provider-result';
+        try {
+          revoke = result.revoke;
+          const observed = structuredClone(result.observed);
+          if (observed.status === 'verified') {
+            const actual = observed.value;
+            if (daCapabilities(actual.permissions) && actual.permissions.length > 0
+              && withinDaScope(actual.permissions, effective.permissions) && withinDaScope(effective.permissions, actual.permissions)
+              && daTime(actual.expiresAt) && actual.expiresAt === effective.expiresAt) {
+              reason = 'expiry';
+              if (live(config.now(), issueTime, Math.min(end, actual.expiresAt))) return { status: 'issued', value: result.value };
+            }
+          }
+        } catch { /* Malformed observations and clock failures never expose the value. */ }
+        let revocation: DaRevocation = 'not-attempted';
+        if (typeof revoke === 'function') {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            // Cleanup is best effort, not a substitute for pre-issuance enforcement.
+            const outcome = await Promise.race([Promise.resolve().then(() => revoke!()),
+              new Promise<'unknown'>(resolve => { timer = setTimeout(() => resolve('unknown'), 5000); })]);
+            revocation = outcome === 'confirmed' ? 'confirmed' : 'unknown';
+          } catch { revocation = 'unknown'; }
+          finally { if (timer !== undefined) clearTimeout(timer); }
+        }
+        return { status: 'withheld', reason, revocation };
       } catch {
         // This includes a lost claim response: never proceed or issue on uncertainty.
         return { status: 'unavailable' };

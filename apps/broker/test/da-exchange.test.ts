@@ -6,7 +6,7 @@ import { inspectAssertion, signAssertion } from './support/da-wire.js';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import { validDaAssertion, createDaAssertionSigner, verifyOffline, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
 import { createDaExchangeVerifier, daExchangeProofBytes, type DaExchangeConfig, type DaExchangeLedger,
-  type DaExchangeRequest, type DaPresentation } from '../src/domain/da-exchange.js';
+  type DaExchangeRequest, type DaPresentation, type DaProviderResult } from '../src/domain/da-exchange.js';
 import { createDaIssuanceState, issueDaDelegation, type DaContext, type DaIssuanceChecks } from '../src/domain/da-issuance.js';
 import { SqliteExchangeLedger } from './support/da-exchange-ledger.js';
 
@@ -48,7 +48,8 @@ async function fixture(mode: 'direct' | 'proxy' = 'direct') {
   const request: DaExchangeRequest = { audience: 'verifier', delegatee: 'workload', recipient: assertion.delegation.context.recipient,
     useMode: mode, permissions: [read], expiresAt: 25 };
   const clock = { now: 10 };
-  const issue = vi.fn(async () => 'synthetic-credential');
+  const issue = vi.fn(async (): Promise<DaProviderResult<string>> => ({ value: 'synthetic-credential',
+    observed: { status: 'verified', value: { permissions: [read], expiresAt: 25 } } }));
   const prepare = vi.fn<DaExchangeConfig<string>['prepare']>(async r => ({ status: 'verified', value: {
     permissions: r.permissions, expiresAt: r.expiresAt, issue } }));
   const config: DaExchangeConfig<string> = { trusted: { issuer: 'instance-da', keys: [{ kid: 'configured-da-key', publicKey: da.publicKey }] }, audience: 'verifier',
@@ -343,10 +344,117 @@ describe('independent DA single exchange verifier', () => {
     expect(f.ledger.db.prepare('SELECT delegation_id FROM exchange_claims').all()).toEqual([{ delegation_id: 'delegation-0' }]);
   });
 
+  it.each([
+    { permissions: [read, write], expiresAt: 25 },
+    { permissions: [{ resource: 'repository:2', operation: 'read' }], expiresAt: 25 },
+    { permissions: [], expiresAt: 25 },
+    { permissions: [read], expiresAt: 26 },
+    { permissions: [read], expiresAt: 24 },
+    { permissions: [read], expiresAt: NaN },
+    { permissions: [read], expiresAt: new Number(25) },
+    { permissions: [{ resource: new String('repository:1'), operation: 'read' }], expiresAt: 25 },
+  ])('withholds mismatched or malformed actual Provider result %j and confirms cleanup', async actual => {
+    const f = await fixture();
+    const revoke = vi.fn(async () => 'confirmed' as const);
+    f.issue.mockResolvedValue({ value: 'secret', observed: { status: 'verified', value: actual }, revoke } as unknown as DaProviderResult<string>);
+    const p = await f.presentation();
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'withheld', reason: 'provider-result', revocation: 'confirmed' });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'used' });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['unavailable', 'null', 'missing', 'throws', 'unknown', 'no-revoke'] as const)('contains unknown observations and cleanup failures: %s', async failure => {
+    const f = await fixture();
+    const revoke = vi.fn(async () => {
+      if (failure === 'throws') throw new Error('secret');
+      return 'unknown' as const;
+    });
+    const observed = failure === 'null' ? null : failure === 'missing' ? { status: 'verified', value: {} }
+      : { status: 'unavailable', reason: 'secret' };
+    f.issue.mockResolvedValue({ value: 'secret', observed, ...(failure === 'no-revoke' ? {} : { revoke }) } as unknown as DaProviderResult<string>);
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'withheld', reason: 'provider-result',
+      revocation: failure === 'no-revoke' ? 'not-attempted' : 'unknown' });
+    expect(revoke).toHaveBeenCalledTimes(failure === 'no-revoke' ? 0 : 1);
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([9, 25, 30, NaN, Infinity])('rechecks the clock after issuing and withholds at %s', async now => {
+    const f = await fixture();
+    const revoke = vi.fn(async () => 'confirmed' as const);
+    f.issue.mockImplementation(async () => {
+      f.clock.now = now;
+      return { value: 'secret', observed: { status: 'verified', value: { permissions: [read], expiresAt: 25 } }, revoke };
+    });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'withheld', reason: 'expiry', revocation: 'confirmed' });
+    f.clock.now = 10;
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects clock rollback from the issuance-time reading even if it remains after claim time', async () => {
+    const f = await fixture();
+    const revoke = vi.fn(async () => 'confirmed' as const);
+    const slowLedger: DaExchangeLedger = { create: (...args) => f.ledger.create(...args), claim: async input => {
+      const claimed = await f.ledger.claim(input);
+      f.clock.now = 15;
+      return claimed;
+    } };
+    f.issue.mockImplementation(async () => {
+      f.clock.now = 12;
+      return { value: 'secret', observed: { status: 'verified', value: { permissions: [read], expiresAt: 25 } }, revoke };
+    });
+    const verifier = createDaExchangeVerifier({ ...f.config, ledger: slowLedger });
+    const p = await f.presentation();
+    expect(await verifier.exchange(p)).toEqual({ status: 'withheld', reason: 'expiry', revocation: 'confirmed' });
+    expect(f.ledger.db.prepare('SELECT claimed_at FROM exchange_claims').all()).toEqual([{ claimed_at: 10 }]);
+    f.clock.now = 10;
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'used' });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds cleanup waiting without releasing the claim or leaking the withheld value', async () => {
+    const f = await fixture();
+    const p = await f.presentation();
+    let started!: () => void;
+    const revoking = new Promise<void>(resolve => { started = resolve; });
+    const revoke = vi.fn(() => { started(); return new Promise<'confirmed'>(() => {}); });
+    f.issue.mockResolvedValue({ value: 'secret', observed: { status: 'unavailable', reason: 'secret' }, revoke });
+    vi.useFakeTimers();
+    try {
+      const result = f.verifier.exchange(p);
+      await revoking;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await result).toEqual({ status: 'withheld', reason: 'provider-result', revocation: 'unknown' });
+      expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+      expect(f.issue).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['rights', 'deadline'] as const)('compares actual %s to the plan snapshot when issue mutates the shared plan', async field => {
+    const f = await fixture();
+    const permissions = [read];
+    const plan = { permissions, expiresAt: 25, issue: f.issue };
+    const revoke = vi.fn(async () => 'confirmed' as const);
+    f.prepare.mockResolvedValue({ status: 'verified', value: plan });
+    f.issue.mockImplementation(async () => {
+      if (field === 'rights') permissions.push(write);
+      else plan.expiresAt = 26;
+      return { value: 'secret', observed: { status: 'verified', value: { permissions, expiresAt: plan.expiresAt } }, revoke };
+    });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'withheld', reason: 'provider-result', revocation: 'confirmed' });
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
   it('never retries after a Provider failure, lost response, or uncertain claim', async () => {
     const f = await fixture();
     f.issue.mockRejectedValueOnce(new Error('Provider may have issued: secret must not escape'));
-    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'outcome-unknown' });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'outcome-unknown', revocation: 'not-attempted' });
     expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
     expect(f.issue).toHaveBeenCalledTimes(1);
     const signed = await f.sign({ ...f.assertion, delegation: { ...f.assertion.delegation, id: 'd2' } });

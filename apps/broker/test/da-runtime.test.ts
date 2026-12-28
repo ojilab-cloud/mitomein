@@ -39,6 +39,7 @@ async function setup() {
     await daDb.exec(await readFile(new URL('./support/da-d1/schema.sql', import.meta.url), 'utf8'));
     await verifierDb.exec(await readFile(new URL('./support/da-d1/exchange-schema.sql', import.meta.url), 'utf8'));
     await verifierDb.exec('CREATE TABLE synthetic_issues (id INTEGER PRIMARY KEY, expires_at INTEGER NOT NULL)');
+    await verifierDb.exec('CREATE TABLE synthetic_revocations (id INTEGER PRIMARY KEY, result TEXT NOT NULL)');
     const authority = await mf.getWorker('authority');
     const verifier = await mf.getWorker('verifier');
     const post = async (worker: typeof authority, path: string, input: unknown): Promise<unknown> => {
@@ -81,6 +82,62 @@ async function setup() {
 }
 
 describe('DA vertical path inside real workerd with independent local D1 databases', () => {
+  it('checks actual synthetic Provider responses, withholds unsafe results, and never reissues a burned D1 claim', async () => {
+    const s = await setup();
+    try {
+      const cases = [
+        { providerCase: 'normal', status: 'issued' },
+        { providerCase: 'wrong-target', status: 'withheld', reason: 'provider-result', revocation: 'confirmed' },
+        { providerCase: 'extra-rights', status: 'withheld', reason: 'provider-result', revocation: 'confirmed' },
+        { providerCase: 'missing-scope', status: 'withheld', reason: 'provider-result', revocation: 'confirmed' },
+        { providerCase: 'extended-deadline', status: 'withheld', reason: 'provider-result', revocation: 'confirmed' },
+        { providerCase: 'missing-deadline', status: 'withheld', reason: 'provider-result', revocation: 'confirmed' },
+        { providerCase: 'normal', afterIssueNow: 11, status: 'withheld', reason: 'expiry', revocation: 'confirmed' },
+        { providerCase: 'normal', afterIssueNow: 1, status: 'withheld', reason: 'expiry', revocation: 'confirmed' },
+        { providerCase: 'normal', afterClaimNow: 5, afterIssueNow: 3, status: 'withheld', reason: 'expiry', revocation: 'confirmed' },
+        { providerCase: 'revocation-throws', afterIssueNow: 11, status: 'withheld', reason: 'expiry', revocation: 'unknown' },
+        { providerCase: 'no-revocation', afterIssueNow: 11, status: 'withheld', reason: 'expiry', revocation: 'not-attempted' },
+        { providerCase: 'lost-response', status: 'outcome-unknown', revocation: 'not-attempted' },
+      ];
+      for (const { providerCase, afterClaimNow, afterIssueNow, ...expected } of cases) {
+        const signed = await s.sign((await s.issued()).id);
+        const presentation = await s.present(signed, 2);
+        const result = await s.verify('/exchange', { presentation, now: 2, providerCase, afterClaimNow, afterIssueNow });
+        if (expected.status === 'issued') expect(result).toEqual({ status: 'issued', value: 'synthetic-private-value' });
+        else {
+          expect(result).toEqual(expected);
+          expect(JSON.stringify(result)).not.toContain('synthetic-private-value');
+        }
+        expect(await s.verify('/exchange', { presentation, now: 2 })).toEqual({ status: 'rejected', reason: 'used' });
+        expect(await s.verify('/exchange', { presentation: await s.present(signed, 2), now: 2 }))
+          .toEqual({ status: 'rejected', reason: 'used' });
+      }
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toHaveLength(cases.length);
+      expect((await s.verifierDb.prepare('SELECT result FROM synthetic_revocations').all()).results)
+        .toEqual([...Array.from({ length: 8 }, () => ({ result: 'confirmed' })), { result: 'unknown' }]);
+      const claims = (await s.verifierDb.prepare('SELECT * FROM da_exchange_claims').all()).results;
+      expect(claims).toHaveLength(cases.length);
+      expect(JSON.stringify(claims)).not.toContain('synthetic-private-value');
+    } finally { await s.mf.dispose(); }
+  });
+
+  it('refuses an unshortenable GitHub-like one-hour deadline before issuing or claiming', async () => {
+    const s = await setup();
+    try {
+      const signed = await s.sign((await s.issued()).id);
+      const presentation = await s.present(signed, 2);
+      for (const p of [presentation, presentation, await s.present(signed, 2)]) {
+        expect(await s.verify('/exchange', { presentation: p, now: 2, providerCase: 'github-fixed-hour' }))
+          .toEqual({ status: 'rejected', reason: 'unenforceable' });
+      }
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toEqual([]);
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_revocations').all()).results).toEqual([]);
+      expect((await s.verifierDb.prepare('SELECT * FROM da_exchange_claims').all()).results).toEqual([]);
+      // A rejected preparation did not consume the nonce or delegation.
+      expect(await s.verify('/exchange', { presentation, now: 2 })).toMatchObject({ status: 'issued' });
+    } finally { await s.mf.dispose(); }
+  });
+
   it('verifies received compact bytes, enforces bindings, and binds possession to the complete compact value', async () => {
     const s = await setup();
     try {
@@ -136,7 +193,7 @@ describe('DA vertical path inside real workerd with independent local D1 databas
       const p = await s.present(signed, 2);
       const results = await Promise.all(Array.from({ length: 8 }, () => s.verify('/exchange', { presentation: p, now: 2 })));
       expect(results.filter(r => (r as { status: string }).status === 'issued')).toEqual([
-        { status: 'issued', value: { permissions: [permission], expiresAt: 11 } },
+        { status: 'issued', value: 'synthetic-private-value' },
       ]);
       expect(results.filter(r => (r as { status: string }).status === 'rejected')).toHaveLength(7);
       expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toHaveLength(1);
@@ -176,7 +233,7 @@ describe('DA vertical path inside real workerd with independent local D1 databas
       // Signing after withdrawal still derives only the unchanged pre-withdrawal record.
       expect(inspectAssertion(await s.sign(before.id))).toEqual(inspectAssertion(signed));
       expect(await s.verify('/exchange', { presentation: await s.present(signed, 10), now: 10 }))
-        .toEqual({ status: 'issued', value: { permissions: [permission], expiresAt: 11 } });
+        .toEqual({ status: 'issued', value: 'synthetic-private-value' });
       const p = await s.present(await s.sign(atBoundary.id), 10);
       expect(await s.verify('/exchange', { presentation: p, now: 11 })).toEqual({ status: 'rejected', reason: 'expiry' });
       expect(await s.verify('/exchange', { presentation: p, now: 12 })).toEqual({ status: 'rejected', reason: 'expiry' });

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { evaluateAuthenticationFreshness, type AuthenticationFreshnessEvidence, type FreshnessLimits, type FreshnessSelection } from '../src/domain/authentication-freshness.js';
 import { advanceDaIssuanceTime, createDaIssuanceState, issueDaDelegation, type DaIssuanceChecks, type DaIssueRequest } from '../src/domain/da-issuance.js';
 import type { Evidence } from '../src/domain/policy.js';
+import { EnvironmentDaIssuer, type CurrentEnvironment, type EnvironmentEvidence, type EnvironmentIssueInput } from '../src/domain/environment-authentication.js';
+import { withdrawDaEvidence } from '../src/domain/da-issuance.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const permissions = [{ resource: 'repository:1', operation: 'write' }];
@@ -25,6 +27,110 @@ function issue(now: number, evidence: Evidence<AuthenticationFreshnessEvidence>,
     verifier: verified({ context, permissions, audience: 'broker' }), authority: verified(permissions), mandatoryApproval: verified([]) };
   return issueDaDelegation(advanceDaIssuanceTime(state, now), request, checks);
 }
+
+function environmentInput(): EnvironmentIssueInput {
+  const current: CurrentEnvironment = { human: 'owner', host: 'host', loginGeneration: 'login-1', vm: 'vm-1',
+    runGeneration: 'run-1', workload: 'workload', presenterKeyRef: 'key', login: 'active', running: true,
+    revoked: false, hostRegistered: true, vmPermissionUntil: 100, loginUntil: 100 };
+  const observed = observations();
+  const evidence: EnvironmentEvidence = { authentication: observed.authentication,
+    attestation: { ...observed.attestation, host: current.host, vm: current.vm, runGeneration: current.runGeneration,
+      workload: current.workload, presenterKeyRef: current.presenterKeyRef },
+    uv: { ...observed.uv, mode: 'reusable', human: current.human, host: current.host, loginGeneration: current.loginGeneration } };
+  return { evidence: verified(evidence), current: verified(current), policy: verified({ limits: policy, uvMode: 'reusable' }), selection: null,
+    checks: { presenter: verified({ context, presenterKeyRef: 'key', sessionUntil: 100 }),
+      verifier: verified({ context, permissions, audience: 'broker' }), authority: verified(permissions), mandatoryApproval: verified([]) } };
+}
+function confirmedEnvironment() {
+  const input = environmentInput();
+  if (input.evidence.status !== 'verified' || input.current.status !== 'verified') throw new Error('Fixture unavailable');
+  return { input, evidence: input.evidence.value, current: input.current.value };
+}
+
+describe('current environment and UV scope composed with DA issuance', () => {
+  it('reuses only UV across permitted VMs, requiring each current VM attestation, key and grant', () => {
+    const { input, evidence, current } = confirmedEnvironment();
+    const issuer = new EnvironmentDaIssuer(initial(), () => { throw new Error('Reusable UV must not consume'); });
+    expect(issuer.issue(10, request, input)).toMatchObject({ status: 'issued', delegation: { expiresAt: 30 } });
+    const secondVm = { ...current, vm: 'vm-2', runGeneration: 'run-2', presenterKeyRef: 'key-2', login: 'locked' as const };
+    const secondInput: EnvironmentIssueInput = { ...input, current: verified(secondVm),
+      evidence: verified({ ...evidence, attestation: { ...evidence.attestation, vm: secondVm.vm,
+        runGeneration: secondVm.runGeneration, presenterKeyRef: secondVm.presenterKeyRef } }),
+      checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: 'key-2', sessionUntil: 100 }) } };
+    expect(issuer.issue(10, request, secondInput)).toMatchObject({ status: 'issued', delegation: { presenterKeyRef: 'key-2' } });
+    for (const change of [{ human: 'other' }, { host: 'other' }, { loginGeneration: 'new-login' }, { vm: 'other' },
+      { runGeneration: 'restarted-or-migrated' }, { presenterKeyRef: 'other' }, { workload: 'other' },
+      { login: 'logged-out' as const }, { running: false }, { revoked: true }, { hostRegistered: false }, { vmPermissionUntil: 10 }]) {
+      expect(issuer.issue(10, request, { ...input, current: verified({ ...current, ...change }) })).toMatchObject({ status: 'rejected' });
+    }
+    expect(issuer.issue(10, request, { ...secondInput, evidence: verified(evidence) })).toMatchObject({ status: 'rejected' });
+    for (const field of ['current', 'evidence', 'policy'] as const) {
+      expect(issuer.issue(10, request, { ...input, [field]: { status: 'unavailable', reason: 'Unverified' } })).toMatchObject({ status: 'rejected' });
+    }
+    const refreshedAttestation = { ...evidence, attestation: { ...evidence.attestation, observedAt: 50 } };
+    expect(issuer.issue(50, request, { ...input, evidence: verified(refreshedAttestation) })).toMatchObject({ status: 'rejected' });
+    expect(issuer.snapshot().delegations).toHaveLength(2);
+  });
+
+  it('binds per-operation UV to all operation fields and consumes only after Policy and Approval pass', () => {
+    const { input, evidence, current } = confirmedEnvironment();
+    const operationUv: EnvironmentEvidence['uv'] = { ...evidence.attestation, ...evidence.uv,
+      mode: 'operation', id: 'uv-1', operation: request, sessionId: evidence.authentication.sessionId, audience: 'broker' };
+    const operationInput: EnvironmentIssueInput = { ...input, policy: verified({ limits: policy, uvMode: 'operation' }),
+      evidence: verified({ ...evidence, uv: operationUv }) };
+    let consumed = 0;
+    const issuer = new EnvironmentDaIssuer(initial(), () => { consumed++; return 'consumed'; });
+    expect(issuer.issue(10, request, { ...input, policy: operationInput.policy })).toMatchObject({ status: 'rejected' });
+    for (const changed of [
+      { ...request, context: { ...context, request: 'replay-as-new' } },
+      { ...request, context: { ...context, recipient: 'other' } },
+      { ...request, permissions: [{ resource: 'repository:2', operation: 'write' }] },
+      { ...request, permissions: [{ resource: 'repository:1', operation: 'read' }] },
+      { ...request, ttl: 39 }, { ...request, redelegates: true }, { ...request, approvalId: null },
+    ]) expect(issuer.issue(10, changed, operationInput)).toMatchObject({ status: 'rejected' });
+    for (const changed of [{ vm: 'vm-2' }, { runGeneration: 'run-2' }, { presenterKeyRef: 'key-2' }]) {
+      const moved: EnvironmentIssueInput = { ...operationInput, current: verified({ ...current, ...changed }),
+        evidence: verified({ ...evidence, attestation: { ...evidence.attestation, ...changed }, uv: operationUv }),
+        checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: changed.presenterKeyRef ?? 'key', sessionUntil: 100 }) } };
+      expect(issuer.issue(10, request, moved)).toMatchObject({ status: 'rejected' });
+      const legitimate = { ...moved, policy: input.policy, evidence: verified({ ...evidence,
+        attestation: { ...evidence.attestation, ...changed } }) };
+      expect(new EnvironmentDaIssuer(initial(), () => 'consumed').issue(10, request, legitimate)).toMatchObject({ status: 'issued' });
+    }
+    expect(issuer.issue(10, request, { ...operationInput, evidence: verified({ ...evidence,
+      authentication: { ...evidence.authentication, sessionId: 'new-session' }, uv: operationUv }) })).toMatchObject({ status: 'rejected' });
+    expect(issuer.issue(10, request, { ...operationInput, checks: { ...input.checks,
+      verifier: verified({ context, permissions, audience: 'other-verifier' }) } })).toMatchObject({ status: 'rejected' });
+    const withdrawn = withdrawDaEvidence(initial(), verified({ human: 'owner', reference: { kind: 'policy', id: 'policy' } }));
+    expect(new EnvironmentDaIssuer(withdrawn, () => { consumed++; return 'consumed'; }).issue(10, request, operationInput))
+      .toMatchObject({ status: 'rejected', reason: 'policy' });
+    const noApproval = { ...initial(), approvals: [] };
+    expect(new EnvironmentDaIssuer(noApproval, () => { consumed++; return 'consumed'; }).issue(10, request, operationInput))
+      .toMatchObject({ status: 'rejected', reason: 'approval' });
+    expect(consumed).toBe(0);
+    expect(issuer.issue(10, request, operationInput)).toMatchObject({ status: 'issued' });
+    expect(consumed).toBe(1);
+  });
+
+  it('serializes same-proof contenders and never issues after an unknown consumption result', async () => {
+    const { input, evidence } = confirmedEnvironment();
+    const once: EnvironmentIssueInput = { ...input, policy: verified({ limits: policy, uvMode: 'operation' }),
+      evidence: verified({ ...evidence, uv: { ...evidence.attestation, ...evidence.uv, mode: 'operation', id: 'uv-1',
+        operation: request, sessionId: evidence.authentication.sessionId, audience: 'broker' } }) };
+    const issuer = new EnvironmentDaIssuer(initial(), () => 'consumed');
+    const results = await Promise.all(Array.from({ length: 8 }, () => Promise.resolve().then(() => issuer.issue(10, request, once))));
+    expect(results.filter(r => r.status === 'issued')).toHaveLength(1);
+    expect(issuer.snapshot().delegations).toHaveLength(1);
+    for (const result of ['unknown', 'already-used', 'throw'] as const) {
+      let attempts = 0;
+      const uncertain = new EnvironmentDaIssuer(initial(), () => { attempts++; if (result === 'throw') throw new Error('Lost result'); return result; });
+      expect(uncertain.issue(10, request, once)).toMatchObject({ status: 'rejected' });
+      expect(uncertain.issue(10, request, once)).toMatchObject({ status: 'rejected' });
+      expect(attempts).toBe(1);
+      expect(uncertain.snapshot().delegations).toHaveLength(0);
+    }
+  });
+});
 
 describe('independent authentication freshness composed with DA issuance', () => {
   it('refreshes only the observed factor, preserving approval and earlier delegations', () => {

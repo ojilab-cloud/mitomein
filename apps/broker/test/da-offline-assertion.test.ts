@@ -1,31 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { advanceDaIssuanceTime, createDaIssuanceState, issueDaDelegation, withdrawDaEvidence,
-  type DaContext, type DaDelegation, type DaIssueRequest, type DaIssuanceChecks, type DaIssuanceResult,
+  type DaContext, type DaIssueRequest, type DaIssuanceChecks, type DaIssuanceResult,
   type DaPolicy } from '../src/domain/da-issuance.js';
 import type { Capability, Evidence } from '../src/domain/policy.js';
 
-// Test-only in-memory representation, not JWS or a proposed public wire contract.
-// The DA owns the sole signing key. Workloads receive assertions, never that key.
-interface Assertion {
-  readonly format: 'offline-da-experiment';
-  readonly issuer: string;
-  readonly audience: string;
-  readonly presenterKeyRef: string;
-  readonly delegation: DaDelegation;
-}
-interface SignedAssertion {
-  readonly assertion: Assertion;
-  readonly signature: ArrayBuffer;
-}
-interface ExpectedUse {
-  readonly audience: string;
-  readonly presenterKeyRef: string;
-  readonly delegatee: string;
-  readonly recipient: string;
-  readonly useMode: 'direct' | 'proxy';
-  readonly permissions: readonly Capability[];
-}
-const bytes = (value: Assertion): Uint8Array<ArrayBuffer> => new TextEncoder().encode(JSON.stringify(value));
+import { assertionBytes as bytes, verifyOffline, type Assertion, type SignedAssertion, type ExpectedUse } from '../src/domain/da-assertion.js';
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const keys = () => crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as Promise<CryptoKeyPair>;
 
@@ -35,28 +14,6 @@ async function signIssued(result: DaIssuanceResult, privateKey: CryptoKey): Prom
   const assertion: Assertion = structuredClone({ format: 'offline-da-experiment', issuer: 'instance-da',
     audience: 'local-broker', presenterKeyRef: 'session-public-key-reference', delegation: result.delegation });
   return { assertion, signature: await crypto.subtle.sign('ML-DSA-65', privateKey, bytes(assertion)) };
-}
-
-// The verifier has only an independently trusted public key, local expectations,
-// and time. It has no DA state, key discovery, withdrawal lookup, or network input.
-async function verifyOffline(signed: SignedAssertion, trusted: { readonly issuer: string; readonly publicKey: CryptoKey },
-  expected: ExpectedUse, now: number): Promise<boolean> {
-  const { assertion, signature } = structuredClone(signed);
-  const { delegation: d } = assertion;
-  if (trusted.publicKey.type !== 'public' || trusted.publicKey.algorithm.name !== 'ML-DSA-65'
-    || assertion.format !== 'offline-da-experiment' || assertion.issuer !== trusted.issuer
-    || assertion.audience !== expected.audience || assertion.presenterKeyRef !== expected.presenterKeyRef
-    || d.context.delegatee !== expected.delegatee || d.context.recipient !== expected.recipient || d.context.useMode !== expected.useMode
-    || !Number.isSafeInteger(now) || !Number.isSafeInteger(d.issuedAt) || !Number.isSafeInteger(d.expiresAt)
-    || d.issuedAt < 0 || d.issuedAt >= d.expiresAt || now < d.issuedAt || now >= d.expiresAt
-    || expected.permissions.length === 0 || d.permissions.length !== expected.permissions.length
-    || !d.permissions.every(c => expected.permissions.some(e => e.resource === c.resource && e.operation === c.operation))
-    || !expected.permissions.every(e => d.permissions.some(c => e.resource === c.resource && e.operation === c.operation))) return false;
-  try {
-    return await crypto.subtle.verify('ML-DSA-65', trusted.publicKey, signature, bytes(assertion));
-  } catch {
-    return false;
-  }
 }
 
 const read: Capability = { resource: 'repository:1', operation: 'read' };

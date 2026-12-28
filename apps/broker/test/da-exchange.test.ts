@@ -1,0 +1,232 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
+import { assertionBytes, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
+import { createDaExchangeVerifier, daExchangeProofBytes, type DaExchangeConfig, type DaExchangeLedger,
+  type DaExchangeRequest, type DaPresentation } from '../src/domain/da-exchange.js';
+import { SqliteExchangeLedger } from './support/da-exchange-ledger.js';
+
+const read = { resource: 'repository:1', operation: 'read' };
+const write = { resource: 'repository:1', operation: 'write' };
+const keys = () => crypto.subtle.generateKey('ML-DSA-65', true, ['sign', 'verify']) as Promise<CryptoKeyPair>;
+const cleanup: (() => void)[] = [];
+afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); vi.restoreAllMocks(); });
+
+async function fixture(mode: 'direct' | 'proxy' = 'direct') {
+  const directory = mkdtempSync(join(tmpdir(), 'mitomein-exchange-'));
+  const path = join(directory, 'exchange.sqlite');
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+  const ledger = new SqliteExchangeLedger(path);
+  cleanup.push(() => ledger.close());
+  const da = await keys();
+  const presenter = await keys();
+  const jwk = await crypto.subtle.exportKey('jwk', presenter.publicKey) as Record<string, unknown>;
+  const assertion: Assertion = { format: 'offline-da-experiment', issuer: 'instance-da', audience: 'verifier',
+    presenterKeyRef: await jwkThumbprint(jwk), delegation: { id: 'd1', issuedAt: 10, expiresAt: 30,
+      context: { request: 'original-request', delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload',
+        recipient: mode === 'direct' ? 'workload' : 'proxy', useMode: mode },
+      permissions: [read, write], redelegates: false, parentId: null,
+      policies: [{ policyId: 'policy', capabilities: [read, write] }], approvalId: null } };
+  const sign = async (a: Assertion = assertion): Promise<SignedAssertion> => ({ assertion: a,
+    signature: await crypto.subtle.sign('ML-DSA-65', da.privateKey, assertionBytes(a)) });
+  const signed = await sign();
+  const request: DaExchangeRequest = { audience: 'verifier', delegatee: 'workload', recipient: assertion.delegation.context.recipient,
+    useMode: mode, permissions: [read], expiresAt: 25 };
+  const clock = { now: 10 };
+  const issue = vi.fn(async () => 'synthetic-credential');
+  const prepare = vi.fn<DaExchangeConfig<string>['prepare']>(async r => ({ status: 'verified', value: {
+    permissions: r.permissions, expiresAt: r.expiresAt, issue } }));
+  const config: DaExchangeConfig<string> = { trusted: { issuer: 'instance-da', publicKey: da.publicKey }, audience: 'verifier',
+    recipient: request.recipient, useMode: mode, ceiling: [read], expiresAt: 28, nonceTtl: 5, now: () => clock.now, ledger, prepare };
+  const verifier = createDaExchangeVerifier(config);
+  const presentation = async (r = request, s = signed, nonce?: string, pair = presenter): Promise<DaPresentation> => {
+    const n = nonce ?? (await verifier.challenge()).nonce;
+    return { signed: s, nonce: n, request: r, presenterJwk: await crypto.subtle.exportKey('jwk', pair.publicKey) as Record<string, unknown>,
+      proof: await crypto.subtle.sign('ML-DSA-65', pair.privateKey, daExchangeProofBytes(s, n, r)) };
+  };
+  return { directory, path, ledger, da, presenter, jwk, signed, sign, request, clock, issue, prepare, config, verifier, presentation };
+}
+
+describe('independent DA single exchange verifier', () => {
+  it.each(['direct', 'proxy'] as const)('exchanges %s while disconnected, with narrowed permissions and deadline', async mode => {
+    const f = await fixture(mode);
+    const p = await f.presentation();
+    const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('DA disconnected'));
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'issued', value: 'synthetic-credential' });
+    expect(f.prepare).toHaveBeenCalledWith(f.request);
+    expect(f.issue).toHaveBeenCalledTimes(1);
+    expect(network).not.toHaveBeenCalled();
+    expect(f.signed.assertion.delegation.expiresAt).toBe(30);
+    expect(f.ledger.db.prepare('SELECT issuer, delegation_id FROM exchange_claims').all()).toEqual([{ issuer: 'instance-da', delegation_id: 'd1' }]);
+  });
+
+  it('allows exactly one of eight concurrent exchanges and rejects fresh proofs/nonces after reopening storage', async () => {
+    const f = await fixture();
+    const presentations = await Promise.all(Array.from({ length: 8 }, () => f.presentation()));
+    const outcomes = await Promise.all(presentations.map(p => f.verifier.exchange(p)));
+    expect(outcomes.filter(o => o.status === 'issued')).toHaveLength(1);
+    expect(outcomes.filter(o => o.status === 'rejected' && o.reason === 'used')).toHaveLength(7);
+    const reopened = new SqliteExchangeLedger(f.path);
+    cleanup.push(() => reopened.close());
+    const verifier = createDaExchangeVerifier({ ...f.config, ledger: reopened });
+    expect(await verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+    expect(await verifier.exchange(presentations[0]!)).toEqual({ status: 'rejected', reason: 'used' });
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['audience', 'delegatee', 'recipient', 'useMode'] as const)('rejects request %s substitution even with a fresh proof', async field => {
+    const f = await fixture();
+    const changed = { ...f.request, [field]: field === 'useMode' ? 'proxy' : 'other' } as DaExchangeRequest;
+    expect(await f.verifier.exchange(await f.presentation(changed))).toMatchObject({ status: 'rejected' });
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it.each(['request', 'nonce', 'assertion', 'key', 'signature'] as const)('rejects proof %s substitution without burning a valid challenge', async field => {
+    const f = await fixture();
+    const p = await f.presentation();
+    const altered: DaPresentation = field === 'request' ? { ...p, request: { ...p.request, expiresAt: 24 } }
+      : field === 'nonce' ? { ...p, nonce: (await f.verifier.challenge()).nonce }
+      : field === 'assertion' ? { ...p, signed: await f.sign({ ...p.signed.assertion, delegation: { ...p.signed.assertion.delegation, id: 'd2' } }) }
+      : field === 'key' ? { ...p, presenterJwk: await crypto.subtle.exportKey('jwk', (await keys()).publicKey) as Record<string, unknown> }
+      : { ...p, proof: new ArrayBuffer(3309) };
+    expect(await f.verifier.exchange(altered)).toMatchObject({ status: 'rejected' });
+    expect(f.issue).not.toHaveBeenCalled();
+    expect(await f.verifier.exchange(p)).toMatchObject({ status: 'issued' });
+  });
+
+  it('rejects damaged assertions, untrusted issuers/keys, private presenter material and other algorithms', async () => {
+    const f = await fixture();
+    const p = await f.presentation();
+    const ed = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
+    const cases = [
+      { ...p, signed: { ...p.signed, signature: new ArrayBuffer(3309) } },
+      { ...p, signed: { ...p.signed, assertion: { ...p.signed.assertion, issuer: 'other-da' } } },
+      { ...p, presenterJwk: { ...p.presenterJwk, priv: 'forbidden' } },
+      { ...p, presenterJwk: await crypto.subtle.exportKey('jwk', ed.publicKey) as Record<string, unknown> },
+    ];
+    for (const changed of cases) expect(await f.verifier.exchange(changed)).toMatchObject({ status: 'rejected' });
+    for (const publicKey of [(await keys()).publicKey, ed.publicKey, f.da.privateKey]) {
+      expect(await createDaExchangeVerifier({ ...f.config, trusted: { ...f.config.trusted, publicKey } }).exchange(p)).toMatchObject({ status: 'rejected' });
+    }
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { permissions: [write] },
+    { permissions: [{ resource: 'repository:2', operation: 'read' }] },
+    { permissions: [] },
+    { expiresAt: 29 },
+    { expiresAt: 31 },
+  ])('rejects exceeding either independent ceiling or deadline: %j', async change => {
+    const f = await fixture();
+    expect(await f.verifier.exchange(await f.presentation({ ...f.request, ...change }))).toMatchObject({ status: 'rejected' });
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it('rejects delegation scope overflow even when the local ceiling permits it', async () => {
+    const f = await fixture();
+    const signed = await f.sign({ ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation, permissions: [read] } });
+    const verifier = createDaExchangeVerifier({ ...f.config, ceiling: [read, write] });
+    expect(await verifier.exchange(await f.presentation({ ...f.request, permissions: [write] }, signed))).toEqual({ status: 'rejected', reason: 'scope' });
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it.each([9, 15, 25, 28, 30, NaN, Infinity])('rejects invalid or expired nonce/request/delegation time %s', async now => {
+    const f = await fixture();
+    const p = await f.presentation();
+    f.clock.now = now;
+    expect(await f.verifier.exchange(p)).toMatchObject({ status: 'rejected' });
+    expect(f.issue).not.toHaveBeenCalled();
+  });
+
+  it('requires a verifier-created nonce bound to its audience and rejects nonce reuse across delegations', async () => {
+    const f = await fixture();
+    for (const nonce of ['never-created', crypto.randomUUID()]) {
+      expect(await f.verifier.exchange(await f.presentation(f.request, f.signed, nonce))).toEqual({ status: 'rejected', reason: 'used' });
+    }
+    const wrongAudience = crypto.randomUUID();
+    await f.ledger.create(wrongAudience, 'other-verifier', 10, 15);
+    expect(await f.verifier.exchange(await f.presentation(f.request, f.signed, wrongAudience))).toEqual({ status: 'rejected', reason: 'used' });
+    const p = await f.presentation();
+    expect(await f.verifier.exchange(p)).toMatchObject({ status: 'issued' });
+    const signed = await f.sign({ ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation, id: 'd2' } });
+    expect(await f.verifier.exchange(await f.presentation(f.request, signed, p.nonce))).toEqual({ status: 'rejected', reason: 'used' });
+    expect(await f.verifier.exchange(await f.presentation(f.request, signed))).toMatchObject({ status: 'issued' });
+    expect(f.issue).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['unavailable', 'extra-rights', 'extended-deadline'] as const)('never issues an unenforceable Provider plan: %s', async failure => {
+    const f = await fixture();
+    f.prepare.mockImplementation(async r => failure === 'unavailable' ? { status: 'unavailable', reason: 'Cannot enforce deadline' }
+      : { status: 'verified', value: { permissions: failure === 'extra-rights' ? [read, write] : r.permissions,
+        expiresAt: failure === 'extended-deadline' ? 26 : r.expiresAt, issue: f.issue } });
+    const p = await f.presentation();
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'unenforceable' });
+    expect(f.issue).not.toHaveBeenCalled();
+    expect(f.ledger.db.prepare('SELECT * FROM exchange_claims').all()).toHaveLength(0);
+  });
+
+  it('rechecks time at claim and after storage latency', async () => {
+    const f = await fixture();
+    f.prepare.mockImplementationOnce(async r => { f.clock.now = 25; return { status: 'verified', value: { permissions: r.permissions, expiresAt: r.expiresAt, issue: f.issue } }; });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'expiry' });
+    expect(f.ledger.db.prepare('SELECT * FROM exchange_claims').all()).toHaveLength(0);
+    f.clock.now = 10;
+    const slowLedger: DaExchangeLedger = { create: (...args) => f.ledger.create(...args), claim: async input => {
+      const claimed = await f.ledger.claim(input); f.clock.now = 25; return claimed;
+    } };
+    expect(await createDaExchangeVerifier({ ...f.config, ledger: slowLedger }).exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'expiry' });
+    expect(f.issue).not.toHaveBeenCalled();
+    expect(f.ledger.db.prepare('SELECT * FROM exchange_claims').all()).toHaveLength(1);
+  });
+
+  it('checks nonce lifetime using the new time after Provider preparation', async () => {
+    const f = await fixture();
+    const p = await f.presentation();
+    f.prepare.mockImplementationOnce(async r => { f.clock.now = 15; return { status: 'verified', value: { permissions: r.permissions, expiresAt: r.expiresAt, issue: f.issue } }; });
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'used' });
+    expect(f.issue).not.toHaveBeenCalled();
+    expect(f.ledger.db.prepare('SELECT * FROM exchange_claims').all()).toHaveLength(0);
+    expect(await f.verifier.exchange(await f.presentation())).toMatchObject({ status: 'issued' });
+  });
+
+  it('permits retry after preparation fails, but never calls issuance before a confirmed claim', async () => {
+    const f = await fixture();
+    const p = await f.presentation();
+    f.prepare.mockRejectedValueOnce(new Error('Cannot resolve effective rights'));
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'unavailable' });
+    expect(f.issue).not.toHaveBeenCalled();
+    expect(f.ledger.db.prepare('SELECT * FROM exchange_claims').all()).toHaveLength(0);
+    expect(await f.verifier.exchange(p)).toMatchObject({ status: 'issued' });
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps snapshots across awaits and does not pass caller mutation to the adapter', async () => {
+    const f = await fixture();
+    const p = await f.presentation();
+    const promise = f.verifier.exchange(p);
+    Object.assign(p.request, { recipient: 'attacker', permissions: [write], expiresAt: 100 });
+    Object.assign(p.signed.assertion.delegation, { id: 'attacker-id', expiresAt: 100 });
+    expect(await promise).toMatchObject({ status: 'issued' });
+    expect(f.prepare).toHaveBeenCalledWith({ audience: 'verifier', delegatee: 'workload', recipient: 'workload', useMode: 'direct', permissions: [read], expiresAt: 25 });
+    expect(f.ledger.db.prepare('SELECT delegation_id FROM exchange_claims').all()).toEqual([{ delegation_id: 'd1' }]);
+  });
+
+  it('never retries after a Provider failure, lost response, or uncertain claim', async () => {
+    const f = await fixture();
+    f.issue.mockRejectedValueOnce(new Error('Provider may have issued: secret must not escape'));
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'outcome-unknown' });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+    expect(f.issue).toHaveBeenCalledTimes(1);
+    const signed = await f.sign({ ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation, id: 'd2' } });
+    const uncertain: DaExchangeLedger = { create: (...args) => f.ledger.create(...args), claim: async input => {
+      await f.ledger.claim(input); throw new Error('Claim response lost');
+    } };
+    expect(await createDaExchangeVerifier({ ...f.config, ledger: uncertain }).exchange(await f.presentation(f.request, signed))).toEqual({ status: 'unavailable' });
+    expect(await f.verifier.exchange(await f.presentation(f.request, signed))).toEqual({ status: 'rejected', reason: 'used' });
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+});

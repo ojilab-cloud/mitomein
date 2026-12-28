@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | 概要 | `/` | 承認待ち一覧の先頭5件とトークンの概要から各画面に移動する |
 | トークン | `/tokens` | 有効と要確認を区別し、対象と権限を個別に開く |
+| CLI セッション | `/cli-sessions` | 有効なセッションの完全な ID を詳細で確認し、Drawer で個別失効を確定する |
 | 承認待ち | `/requests` | 未判断の申請から詳細を開く |
 | Permission Sets | `/permission-sets` | 集合の一覧から詳細を開く |
 | 判断の履歴 | `/requests/history` | 一覧の絞り込みと詳細の ID を区別する |
@@ -42,7 +43,7 @@ Policy は版を持たず、詳細の識別には不変の Policy ID を使い�
 
 どの方式でも、未知の API は 404、ヘルスチェックは 200 の JSON、認証設定を与えていないログイン開始とコールバックは 503 の Problem Details でした。SPA 配信のみの結果は Cloudflare の説明から期待した動作と異なります。ローカルの結果を本番の挙動とはみなしません。
 
-現在はルート以外の固定6パスに、[Cloudflare の内部転送](https://developers.cloudflare.com/workers/static-assets/redirects/)で `/` の内容を返します。配布対象の [_redirects](../../apps/console/public/_redirects) に対象のパスだけを列挙すると、アドレスバーのパスと既存の Content Security Policy、未知のパスの 404 応答を維持できます。
+現在はルート以外の固定パスに、[Cloudflare の内部転送](https://developers.cloudflare.com/workers/static-assets/redirects/)で `/` の内容を返します。配布対象の [_redirects](../../apps/console/public/_redirects) に対象のパスだけを列挙すると、アドレスバーのパスと既存の Content Security Policy、未知のパスの 404 応答を維持できます。
 
 ## ブラウザでの比較
 

@@ -94,6 +94,40 @@ it("shows only Broker CLI information, validates input, clears the code and keep
   input.value = " abcd-1234 "; approve.click(); approve.click(); await settle(); approve.click();
   expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234" }); expect(input.value).toBe(""); expect(client.cliLogin).toHaveBeenCalledTimes(1); expect(onDone).toHaveBeenCalledTimes(1); expect(root.textContent).toBe("CLI ログインを承認しました。");
 });
+it.each([1, 6, 24])("offers integer hours with a fresh 6-hour default and submits %i hours", async hours => {
+  const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: 24 });
+  const { root } = mount(client, "cli"); await settle();
+  const select = root.querySelector("select")!;
+  expect(select.closest("label")?.textContent).toContain("ログインの有効期間");
+  expect(select.value).toBe("6");
+  expect([...select.options].map(option => Number(option.value))).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+  select.value = String(hours); select.dispatchEvent(new Event("change", { bubbles: true }));
+  root.querySelector("input")!.value = "ABCD-1234";
+  document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus"));
+  expect(select.value).toBe(String(hours)); expect(client.cliLogin).toHaveBeenCalledTimes(1);
+  button(root, "CLI ログインを承認").click(); await settle();
+  expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234", sessionHours: hours });
+});
+it("allows a supported shorter choice when the ceiling is below the fixed default", async () => {
+  const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: 3 });
+  const { root } = mount(client, "cli"); await settle();
+  const select = root.querySelector("select")!;
+  expect(select.value).toBe("6");
+  root.querySelector("input")!.value = "ABCD-1234";
+  button(root, "CLI ログインを承認").click(); await settle();
+  expect(client.decideCliLogin).not.toHaveBeenCalled();
+  select.value = "3";
+  button(root, "CLI ログインを承認").click(); await settle();
+  expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234", sessionHours: 3 });
+});
+it("disables hours above the Broker ceiling and denies without including a duration", async () => {
+  const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: 6 });
+  vi.mocked(client.decideCliLogin).mockResolvedValue("denied");
+  const { root } = mount(client, "cli"); await settle();
+  expect([...root.querySelector("select")!.options].filter(option => !option.disabled).map(option => option.value)).toEqual(["1", "2", "3", "4", "5", "6"]);
+  button(root, "CLI ログインを拒否").click(); await settle();
+  expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "deny" });
+});
 it("denies CLI login without a code", async () => {
   const client = api(); vi.mocked(client.decideCliLogin).mockResolvedValue("denied"); const { root, onDone } = mount(client, "cli"); await settle(); button(root, "CLI ログインを拒否").click(); await settle();
   expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "deny" }); expect(root.textContent).toBe("CLI ログインを拒否しました。"); expect(onDone).toHaveBeenCalledTimes(1);

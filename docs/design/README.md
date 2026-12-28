@@ -18,7 +18,7 @@
 
 | 文書 | 確認できること |
 | --- | --- |
-| [Workload の認証](workload.md) | Workload の識別とセッションをどう分けるか。申請元と鍵の関係をどこまで確認できるか |
+| [Workload の認証](workload.md) | 識別と鍵の保証範囲、セッションの作成・継続・再認証・失効、別セッションへの委譲の非継承 |
 | [Human の認証と承認](human.md) | OIDC の認証結果をどう扱い、Console で何を確認して承認するか |
 
 ## Console
@@ -27,6 +27,7 @@
 | --- | --- |
 | [Console の設計方針と技術選定](console.md) | Web Standards First、Internationalization by Design、Accessibility by Default、SolidJS と Lit の責務 |
 | [Console のルーティング](console-routing.md) | URL と画面の対応、配信と認証の制約、実装方式の比較と未検証事項 |
+| [Console の発行・判断履歴](console-audit.md) | 当時の Policy・集合・個別承認と発行結果の参照、本人限定の API、未保存の権限証拠の区別 |
 
 ## 暗号と実行基盤
 

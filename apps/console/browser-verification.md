@@ -1,0 +1,55 @@
+# Console のブラウザ検証記録
+
+[Console](README.md) · [MVP の完了条件](../../docs/mvp/acceptance.md)
+
+## 対象と環境
+
+2026-12-28 に、Issue #95 の主要操作を Linux x64（Ubuntu 22.04、カーネル 6.8.0-1077-azure）、Node.js 24.24.0、pnpm 11.25.0、Playwright Core 1.66.0 で検証しました。対象の Console 本体は `a7bd9a9da24a55f5b2343c16b84eeb77d50e9728` です。本検証では本体、Broker、認証設定を変更していません。
+
+既存の Chrome 検査を共通化し、同じビルド済み HTML・JavaScript・CSS・CSP に対して各エンジンを実行します。API とログイン後の復帰だけを合成し、それ以外の要求は遮断します。合成サーバーの状態と POST 件数はページ移動をまたいで保持するため、通常遷移や再読み込みによる二重送信も検出できます。
+
+| 実行環境 | 配布元 | 結果 |
+| --- | --- | --- |
+| Google Chrome 159.0.8154.58 | 既設の Google Chrome、`/opt/google/chrome/chrome` | 全シナリオ成功 |
+| Firefox 162.0、Playwright build 1586 | Playwright 公式 CDN、`firefox/1586/firefox-ubuntu-22.04.zip` | 全シナリオ成功 |
+| WebKit 27.2、Playwright build 2405 | Playwright 公式 CDN、`webkit/2405/webkit-ubuntu-22.04.zip` | 全シナリオ成功 |
+| macOS / iOS の Safari 実機 | この Linux 環境では実行不可 | 未確認 |
+
+各エンジンで全 15 シナリオが成功しました。三つとも Navigation API を備えているため、非対応時の標準遷移は API を明示的に無効化して確認しました。
+
+WebKit の User-Agent に Safari や macOS の文字列が含まれていても、実行したのは Linux 用の Playwright WebKit です。Safari 実機の結果には含めません。
+
+## 検査する操作
+
+- 概要から申請詳細を開き、判断に必要な影響と本文へのフォーカスを確認します。
+- 直リンク、再読み込み、戻る・進むを操作します。Navigation API を明示的に無効化した場合は、標準リンクが別の文書に遷移することも確認します。
+- 未ログインの申請と CLI ログインの直リンクから、ログインボタンを経て対象に復帰します。保存した対象が一度だけ消費され、再読み込みで判断を再送しないことを確認します。認証の成功と復帰先への遷移はローカルで合成します。
+- Shadow DOM 内の標準 dialog の名前、フォームのラベル、Tab / Shift+Tab、Escape、閉じるボタン、起点へのフォーカス復帰を確認します。
+- Permission Set と Policy を入力して保存し、送信された値を期待値と照合します。未保存の編集と Drawer の開閉は POST を発生させません。
+- 承認、拒否、組織連携と本人連携の解除、Policy と Permission Set の作成後に履歴を移動し、POST 件数が増えないことを確認します。
+- 400・409・503 の変更失敗、読み取り失敗と明示的な再取得、空の一覧、401 の未認証表示を確認します。表示復帰のイベントだけでは読み取りや変更を自動再送しません。
+- 1365×900、390×844、320×700 の各 viewport で主要操作を実行します。320 px では `prefers-reduced-motion: reduce` を指定し、Drawer の transition が 0 秒で、フォームが横にはみ出さないことを確認します。
+
+## #58 の追加確認（Chrome）
+
+同日に `3dd5a1e` を基点として、既存の組織解除の操作と合成 API に確認を追加しました。Console 本体と認証設定は変更せず、Chrome 159.0.8154.58 で全15シナリオが成功しました。今回の追加確認は Firefox・WebKit では再実行していません。
+
+1365×900、390×844、320×700 の各画面で、組織名・組織 ID・Installation ID を確認してから解除します。確認を閉じた場合は送信せず、503 の失敗後も自動再送しません。「再取得」で両組織の連携を読み直し、明示的に解除した binding ID だけが消え、別の組織の連携は残ることを確認しました。成功後の再読み込みでも解除状態と別の連携を維持し、変更を再送しません。
+
+ページと popup の HTTP 要求をブラウザコンテキストで捕捉し、合成 API の呼び出しも同一オリジンに限定したまま、GitHub を含む外部要求と認可用 popup が0件で、URL が `/integrations` に留まることを確認しました。結果 JSON の `organizationUnbind` と `externalRequests`、`organization-unbind-confirm-<width>.png` と `organization-unbind-failed-<width>.png` に証拠を残します。実 Broker の認可・監査、実 GitHub、実 Cookie の確認ではありません。
+
+## 再実行と証拠
+
+[README の手順](README.md#ローカルでの検証)に従って Console をビルドし、同じ `browser-shell.mjs` を各 `BROWSER` 値で実行します。ブラウザの取得先は `https://cdn.playwright.dev/` です。結果の JSON にはエンジン、バージョン、Navigation API の有無、各シナリオの結果が入り、画面画像とともに `target/console-shell-browser/<engine>/` に残ります。
+
+この VM では WebKit の不足ライブラリを Ubuntu 公式アーカイブからダウンロードし、Git 管理外の `target/browser-libs/` に `dpkg-deb -x` で展開しました。WebKit のユーザー所有の配布ディレクトリから参照させ、sudo とシステムのライブラリ・設定の変更は行っていません。主なパッケージは libavif13 0.9.3-3、libgstreamer-plugins-bad1.0-0 1.20.3-0ubuntu1.1、libx264-163 2:0.163.3060+git5db6aa6-2build1、libdav1d5 0.9.2-1ubuntu0.1、libgav1-0 0.17.0-1build1、libaom3 3.3.0-1ubuntu0.1、libyuv0 0.0~git20220104.b91df1a-2 です。
+
+WebKit の実行には `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1` を指定しました。未導入のメディア用 GStreamer プラグインによる起動前検査を省くためで、画面検査の assertion を省く設定ではありません。動画や音声の再生は今回の対象外です。通常の再実行では Playwright が要求する OS 依存を備えた環境を使います。
+
+Console の型検査、依存境界検査、全 333 テスト、ビルド、検査スクリプトの構文と差分の空白検査は成功しました。全体の `pnpm run check` は統合担当で実行します。
+
+## 未確認の範囲
+
+Safari 実機、iOS / macOS のキーボード・タッチ操作、スクリーンリーダーによる読み上げ、OS のアクセシビリティツリーは未確認です。role と名前の検査だけで WCAG 2.2 AA 適合を確認したとは扱いません。
+
+実 Broker、Google Workspace、GitHub、実 OAuth のリダイレクトと Cookie、実ユーザーの認証、実際の戻る・進むキャッシュへの格納と復元は未確認です。履歴操作はブラウザで実行しますが、`pageshow.persisted` に対する非再送の検査は合成イベントを使います。Issue #95 の Safari 実機確認は別途必要です。

@@ -38,7 +38,8 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
     loginLifetimeSeconds: integer(env.CONSOLE_LOGIN_LIFETIME_SECONDS) };
   const cliLogin = { loginLifetimeSeconds: integer(env.CLI_LOGIN_LIFETIME_SECONDS),
     cliSessionLifetimeSeconds: integer(env.CLI_SESSION_LIFETIME_SECONDS),
-    workloadSessionLifetimeSeconds: integer(env.WORKLOAD_SESSION_LIFETIME_SECONDS) };
+    workloadSessionLifetimeSeconds: integer(env.WORKLOAD_SESSION_LIFETIME_SECONDS),
+    ...(env.CLI_SESSION_MAX_HOURS === undefined ? {} : { maxSessionHours: integer(env.CLI_SESSION_MAX_HOURS) }) };
   const db = database(env.DB);
   const app = githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY });
   const githubUser = githubUserConfig({ clientId: env.GITHUB_APP_CLIENT_ID, clientSecret: env.GITHUB_APP_CLIENT_SECRET });

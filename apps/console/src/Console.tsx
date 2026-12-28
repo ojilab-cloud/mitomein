@@ -1,4 +1,6 @@
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSessionsApi } from "./sessions/api.js";
+import { SessionsPage } from "./sessions/view.js";
 import { Activity, createActivityApi, type ActivityApi } from "./Activity.js";
 import { Layout } from "./Layout.js";
 import { PolicyPage, type AuthorityApi } from "./authority/index.js";
@@ -11,6 +13,7 @@ import { initialRoute, listen, paths, remember, replacePath, type Route } from "
 export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activity?: ActivityApi }): JSX.Element {
   const activity = props.activity ?? createActivityApi();
   const github = createGithubApi();
+  const sessions = createSessionsApi();
   const [route, setRoute] = createSignal(initialRoute());
   const [session, setSession] = createSignal<"checking" | "active" | "login" | "leaving" | "failed">("checking");
   const [available, setAvailable] = createSignal(false);
@@ -73,6 +76,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
       case "home": case "tokens": return <Activity api={activity} page={target.kind} onLoggedOut={login} />;
       case "request": return <RequestPage api={props.api} id={target.id} onLoggedOut={login} onState={setList} />;
       case "cli-login": return <CliLoginPage api={props.api} id={target.id} onLoggedOut={login} onDone={() => { finished = true; }} />;
+      case "sessions": return <SessionsPage api={sessions} onLoggedOut={login} />;
       case "integrations": return <GithubPage api={github} onLoggedOut={login} navigate={url => { remember(paths.integrations); location.assign(url); }} />;
       case "policy": case "permission-sets": return <PolicyPage api={props.authority} githubApi={github} mode={target.kind} onLoggedOut={login} onDenied={denied} />;
       default: return <RequestList api={props.api} state={target.kind} onLoggedOut={login} />;

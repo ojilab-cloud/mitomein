@@ -20,6 +20,7 @@ export async function buildWorker(entry: URL): Promise<string> {
 export async function startWorkerd(entry: URL, options: {
   env: NonNullable<MiniflareOptions["workers"]>[number]["config"]["env"];
   triggers?: NonNullable<MiniflareOptions["workers"]>[number]["config"]["triggers"];
+  assets?: NonNullable<MiniflareOptions["workers"]>[number]["config"]["assets"];
   outboundService?: NonNullable<NonNullable<MiniflareOptions["workers"]>[number]["dev"]>["outboundService"];
 }): Promise<Miniflare> {
   const code = await buildWorker(entry);
@@ -29,6 +30,7 @@ export async function startWorkerd(entry: URL, options: {
       manifest: { mainModule: "broker-test.js", modules: { "broker-test.js": { type: "esm", contents: code } } },
       compatibilityDate: "2026-10-01", compatibilityFlags: ["webcrypto_modern_algorithms"],
       env: options.env,
+      ...(options.assets ? { assets: options.assets } : {}),
       ...(options.triggers ? { triggers: options.triggers } : {}),
     }, dev: { outboundService: options.outboundService ?? { type: "fetcher", handler() {
       throw new Error("Unexpected outbound request from test Worker");

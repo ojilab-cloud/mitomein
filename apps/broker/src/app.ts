@@ -11,6 +11,7 @@ import { createCliLoginHandlers } from './http/cli-login.js';
 import { createConsoleCliLoginHandlers } from './http/console-cli-logins.js';
 import { CliLoginStore } from './store/cli-login.js';
 import type { GithubAppConfig } from './config/github.js';
+import { createConsoleAuditHandlers } from './http/console-audit.js';
 import { createCredentialHandlers } from './http/credentials.js';
 import type { RequestLimits } from './config/limits.js';
 import type { ConsoleLoginConfig } from './config/oidc.js';
@@ -67,6 +68,7 @@ function match(pattern: string, path: string): Params | undefined {
 export function createBroker(dependencies: BrokerDependencies = {}) {
   const now = dependencies.now ?? (() => Math.floor(Date.now() / 1000));
   const session = dependencies.database ? createSessionHandlers({ database: dependencies.database, now }) : undefined;
+  const consoleAudit = dependencies.database && dependencies.consoleLogin ? createConsoleAuditHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
   const credentials = dependencies.database ? createCredentialHandlers({ ...dependencies, database: dependencies.database, now }) : undefined;
   const requests = dependencies.database ? createRequestHandlers({ ...dependencies, database: dependencies.database, now }) : undefined;
   const console = dependencies.database ? createConsoleLoginHandlers({ ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}),
@@ -97,7 +99,12 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
     { method: 'GET', pattern: '/v1/console/overview', auth: 'cookie', handle: request => consoleOverview?.overview(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/audit', auth: 'cookie', handle: request => consoleAudit?.history(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/tokens/:id/audit', auth: 'cookie', handle: (request, params) => consoleAudit?.detail(request, params.id!, 'issuance') ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/requests/:id/audit', auth: 'cookie', handle: (request, params) => consoleAudit?.detail(request, params.id!, 'request') ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/tokens', auth: 'cookie', handle: request => consoleOverview?.tokens(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/cli-sessions', auth: 'cookie', handle: request => consoleAdmin?.sessions(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/cli-sessions', auth: 'cookie', handle: request => consoleAdmin?.sessions(request) ?? problem(503) },
     { method: 'HEAD', pattern: '/v1/console/delegation', auth: 'cookie', handle: request => consoleAdmin?.probe(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/permissions', auth: 'cookie', handle: request => consoleAdmin?.permissions(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/permissions', auth: 'signed', handle: (request, caller) => consoleAdmin?.permissions(request, caller) ?? problem(503) },

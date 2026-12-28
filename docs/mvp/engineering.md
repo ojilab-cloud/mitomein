@@ -14,11 +14,11 @@
 | --- | --- |
 | [Broker](../../apps/broker/) | GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請作成・取得・取り消し、Grant 照会・Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503。未定義のパスは 404、メソッド違いは 405 を認証前に返す |
 | [Console](../../apps/console/README.md) | 折りたたみ式サイドバーから、本人の申請一覧・詳細・承認・拒否・判断履歴と外部連携を選ぶ。SolidJS と標準 Web API で同じオリジンの Broker に接続し、通信失敗後に再試行できる。ローカルのブラウザ検査手順はリンク先に記載する |
-| [CLI](cli.md) | 公開コマンドはヘルプ・バージョン、1 起動 1 セッションの `mitomein run`、名前付きセッションの [`mitomein login`・`run --session`・`logout`](cli-session.md)（明示的トラストアンカーの HTTPS Transport 使用）を提供する。実バイナリのローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスで確認済み。本番接続、セッション有効期間、同一 UID 共有の判断は未完了 |
+| [CLI](cli.md) | 公開コマンドはヘルプ・バージョン、1 起動 1 セッションの `mitomein run`、名前付きセッションの [`mitomein login`・`run --session`・`logout`](cli-session.md)（明示的トラストアンカーの HTTPS Transport 使用）を提供する。実バイナリのローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスで確認済み。本番入口への接続と期間選択は実装済み。配備先の有効化・実サービスの検証と、同一 UID 共有・運用上限の Human 判断は別途確認する |
 
-Broker の[保存層](../design/storage.md)には D1 用マイグレーションと原子操作があります。`pnpm exec vitest run apps/broker/test/store.test.ts` で、同じ SQL を node:sqlite 上で検査できます。本番入口は `DB` バインディングを読む実装ですが、D1 の作成・設定・マイグレーション適用は行っていません。
+Broker の[保存層](../design/storage.md)には D1 用マイグレーションと原子操作があります。`pnpm exec vitest run apps/broker/test/store.test.ts` で、同じ SQL を node:sqlite 上で検査できます。本番入口は `DB` バインディングから保存層と認証・発行経路を構成します。配布設定とマイグレーション適用手順は [本番設定](deploy.md)に従い、配備先の適用状況は実環境の記録で確認します。Console の本人確認は [#25](https://github.com/ojilab-cloud/mitomein/issues/25) に実環境の確認済み項目として記録されていますが、それだけで CLI の発行経路の検証完了とは扱いません。
 
-本番の設定と D1 を用意するまでは実際の認証情報や申請を扱いません。`mitomein run` および名前付きセッションを含むローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスと試験専用 TLS によるオフライン検査であり、認証・承認・発行・GitHub での操作に対する実環境での検証は[完了条件](acceptance.md)に沿って進めます。
+実際の認証情報や申請を扱う前に、対象環境の設定と D1 の準備を確認します。`mitomein run` および名前付きセッションを含むローカル HTTPS E2E（`test:cli:https`・`test:cli:session`）は合成サービスと試験専用 TLS によるオフライン検査であり、認証・承認・発行・GitHub での操作に対する実環境での検証は[完了条件](acceptance.md)に沿って進めます。
 
 [CLI の委譲管理](cli-presets.md)は権限・集合・Policy の照会と変更提案を扱い、Console 受理なしに権限を変更しません。CLI の実行コマンド契約、HTTPS Transport と依存審査、ローカル実行 API、Broker プロトコル、再試行と検査の範囲は [CLI の内部 API](cli.md) にまとめています。`cargo test --locked -p mitomein` は合成トークン・合成 TLS フィクスチャ・偽 Transport で実行でき、本番の通信や資格情報は不要です。
 
@@ -42,7 +42,7 @@ Broker の[保存層](../design/storage.md)には D1 用マイグレーション
 
 1. [Node.js の指定版](../../.node-version)と rustup を用意します。[package.json](../../package.json) に指定した pnpm を Corepack で有効にし、Rust は [rust-toolchain.toml](../../rust-toolchain.toml) の指定に従います。
 2. リポジトリのルートで `pnpm install --frozen-lockfile --ignore-scripts` を実行します。Cargo は [Cargo.lock](../../Cargo.lock) を使います。
-3. `pnpm run check` で下表の検査をまとめて実行します。Google Workspace、GitHub App、Cloudflare の秘密情報は不要です。
+3. `pnpm run check` で下表の検査をまとめて実行します。Google Workspace、GitHub App、Cloudflare の秘密情報は不要です。Linux の通常 Git/gh adapter 検査には Docker と非 root のホスト利用者が必要です。固定イメージを `--network none`、ホストと同じ UID/GID、全 capability の削除で起動し、ループバック以外の不在を内部でも確認します。Docker が利用できない場合はスキップせず失敗にします。
 4. `pnpm run dev` で Console をビルドし、cf CLI が表示するローカル URL を開きます。Console の変更後は再起動して静的ファイルを更新します。
 5. `cargo run --locked -- --help` で CLI を確認します。
 
@@ -63,7 +63,7 @@ Broker の[保存層](../design/storage.md)には D1 用マイグレーション
 | 依存境界 | 直接依存のバージョン固定、実行時の外部パッケージ依存、標準パッケージの依存方向、ソースディレクトリをまたぐ相対 import、CLI への暗黙 TLS ルート証明書クレート非混入を確認する |
 | 型と振る舞い | Worker とブラウザの型環境を分けて検査し、標準パッケージとアプリのテストを実行する |
 | Rust | CLI、署名 crate、`tools/github-app` のフォーマット、Clippy、テスト、ビルドを確認する |
-| CLI と workerd | `test:cli:workerd`、`test:cli:https`、`test:cli:session` で Rust のフロー・実バイナリと本物の Broker・ローカル D1 を接続し、ペアリング・名前付きセッションの再利用と掃除・取得・実行・失効報告・ログアウトと拒否・不信を合成データで確認する |
+| CLI と workerd | `test:cli:workerd`、`test:cli:https`、`test:cli:session` で Rust のフロー・実バイナリと本物の Broker・ローカル D1 を接続し、ペアリング・名前付きセッションの再利用と掃除・取得・実行・失効報告・ログアウトと拒否・不信を合成データで確認する。`test:cli:git` は[通常 adapter の非対話利用と helper](cli-github.md#ローカルの回帰検査)も検査する |
 | GitHub App 開発ツール | `test:github-app-tool` で独立した Rust バイナリの作成・インストール URL・接続確認と、秘密の非保存・端末入出力の拒否を合成 GitHub で確認する |
 | 配布物 | Vite と cf CLI の build・prebuilt dry run に加え、`test:release` で[配布 tar](release-bundle.md)の形式、環境値の非混入、再現性、危険な入力の拒否、展開後のオフライン prebuilt dry run を確認する |
 
@@ -156,6 +156,18 @@ Console の認可コードフローと Cookie によるセッション照会、�
 
 検査クライアントの dispatchFetch にも manual モードを明示しています。開発途中にこれがなく、302 を追跡した Node が `op.test` の DNS 解決を試みて ENOTFOUND になったためです。修正後の成功した実行は、OP の認可操作も Node 内の擬似サービスへ直接渡し、外部への追跡を行いません。指定の Node.js 24.24.0、実 OP、GitHub App、リモート D1/Workers、ブラウザ操作、H1/H3/H6 の管理手段、Credential の発行・失効と全体の `pnpm run check` は、この検査では未確認です。
 
+### Console からの CLI セッション個別失効
+
+`pnpm run test:console:cli-sessions` は実 Chrome、実 Rust CLI、Broker/workerd とローカル D1 を接続します。OP、GitHub、TLS だけを合成し、workerd の静的アセット配信でビルド済み Console と `_redirects`・`_headers` を読み込みます。外向き通信と本番の秘密は使いません。操作と再実行の条件は [Console の検証手順](../../apps/console/README.md#ローカルでの検証)に記載しています。
+
+2026-12-28 に、基点 `ff11785` に追加した検査を Linux x64、Node.js 24.24.0、Chrome 159.0.8154.58、Rust 1.99.0-nightly と固定版 Miniflare/workerd で実行しました。同名で期限の異なる2セッションから発行した後、Drawer のキャンセルでは変更せず、完全な ID で指定した1件だけを失効しました。その CLI は発行を拒否されて子プロセスを起動せず、他方の CLI は発行を継続できました。直リンクと再読込の 200 応答と CSP、再読込後の対象除外、Console セッションを actor とする監査記録、配信済みトークンの失効を成功扱いしない表示、秘密の非保存も確認しました。実 Google、実 GitHub、リモート D1/Workers、実端末紛失後の操作は未確認です。
+
+### CLI Session の同一性と委譲非継承
+
+コミット `09314ef152c7aea5638fbf417df7350962c63cf5` の `scripts/check-cli-session-identity.mjs` を Linux x64、Node.js 24.24.0、pnpm 11.25.0、Rust 1.99.0-nightly（12c36e253）、固定版 Miniflare/workerd で実行し、成功しました。実 CLI と Broker/workerd/D1 に試験専用 HTTPS で接続し、同じ保存名で再ログインした新セッションは旧 Session 限定 Policy では Deny、本人が全 CLI 向け Policy を作成すると発行可能になることを確認しました。
+
+合成の旧鍵のコピーを使った要求と、Console API で失効した新セッションの要求は Broker が拒否し、どちらも新たな Grant・発行・子プロセス起動がありませんでした。Policy が有効なままでもセッション失効が優先されます。構文検査、依存境界検査、既存の再利用 12 シナリオ、Broker のログイン・委譲関連 4 ファイル 81 テストも成功しました。再実行は `pnpm run test:cli:session` です。実 OP、実 GitHub の発行・トークン失効、リモート Workers/D1、端末の隔離は未確認で、公開設定や秘密にはアクセスしていません。
+
 ### CLI と workerd の統合検査記録
 
 2026-12-13 に、基点 `b2067af24954adfba9ca6a30d15272c864375cdbfb9b6b87ee7fc52033f45f95` へ追加した `pnpm run test:cli:workerd` を Linux x64、Node.js 26.12.1、pnpm 11.25.0 で実行しました。Miniflare 5.20261019.2-beta、workerd 1.20261019.1、compatibilityDate 2026-10-01、webcrypto_modern_algorithms で成功しました。Rust の driver は Cargo.lock を固定してオフラインでビルドします。同じ環境で `pnpm run check` も成功し、35 ファイル・3061 テスト、Rust のフォーマット・Clippy・テスト、CLI/workerd 検査、ビルドとデプロイの dry run を通過しました。Rust は 1.99.0-nightly（12c36e253）です。
@@ -168,4 +180,4 @@ Console の認可コードフローと Cookie によるセッション照会、�
 
 `pnpm exec vitest run apps/broker/test/signature.test.ts apps/broker/test/signature-workerd.test.ts` は、Rust の正常・改変フィクスチャ、必須対象とパラメーター、時刻、セッション失効、設定欠落、無効な署名が nonce を消費しないことを確認します。Node では同じマイグレーションと SQL を node:sqlite で実行します。workerd の検査は本物の Broker ハンドラーとローカル D1 を使い、Rust の三つの正常要求と六つの改変、無効な署名の後の並行再送八件のうち一件だけの受理を確認します。DB は検査ごとに分離し、外部サービス、実秘密、デプロイを使いません。
 
-2026-12-13 に Node.js 26.12.1、pnpm 11.25.0、上記の固定版 Miniflare と workerd で成功しました。検査 Worker と本番の配布設定に webcrypto_modern_algorithms を明示しています。本番入口の設定読取りは実装済みですが、D1 の用意と設定値の決定、Human のログインと鍵の結び付け、実環境での動作確認は残っています。
+2026-12-13 に Node.js 26.12.1、pnpm 11.25.0、上記の固定版 Miniflare と workerd で成功しました。検査 Worker と本番の配布設定に webcrypto_modern_algorithms を明示しています。この時点で未確認だったログインと鍵の結び付けは、現在は上記の CLI 統合検査で扱います。配備先の D1・設定と実環境での動作は、その環境の検証記録で別に確認します。

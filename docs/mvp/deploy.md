@@ -57,7 +57,8 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 | `OIDC_CLIENT_SECRET_STORE` | Store の `MITOMEIN_OIDC_CLIENT_SECRET`。空でないクライアント秘密 |
 | `OIDC_ALGORITHMS` | 許可する `RS256`、`Ed25519` のカンマ区切り。空白、重複、未知の方式は不可 |
 | `CONSOLE_SESSION_LIFETIME_SECONDS`、`CONSOLE_LOGIN_LIFETIME_SECONDS` | Console セッションとログイン手続きの期限。全て正数 |
-| `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き（設計判断により `600` 秒）、CLI Human Session、Workload Session の期限。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要 |
+| `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ログイン手続き（設計判断により `600` 秒）と、時間未指定の CLI Human Session・Workload Session の既定期間。全て正数で、`WORKLOAD_SESSION_LIFETIME_SECONDS <= CLI_SESSION_LIFETIME_SECONDS` が必要。既定 6 時間の運用では後二つを `21600` に保つ |
+| `CLI_SESSION_MAX_HOURS` | 任意。Console で本人が明示選択する時間の上限（1〜24 の整数）。未設定は従来の Workload Session 期間以下かつ最大 24 時間。不正値は CLI ペアリングを 503 にする。`24` を指定しても時間未指定の既定期間は変わらない |
 | `GITHUB_APP_CLIENT_ID` | 空でない GitHub App の Client ID。本人連携、組織の新規連携・再連携、対象解決と Credential 取得に必要 |
 | `GITHUB_APP_CLIENT_SECRET_STORE` | Store の `MITOMEIN_GITHUB_APP_CLIENT_SECRET`。本人連携と組織の新規連携・再連携に使う。発行された User Access Token は保存せず、その場で個別失効を試みる |
 | `GITHUB_APP_SLUG` | App の URL 上の slug。英数字とハイフンのみ。Console のインストール先 URL を作る |
@@ -67,7 +68,8 @@ Broker への CLI ペアリング経路は登録済みですが、Console ログ
 
 対象は `github_installation_bindings` の installation ID と組織 ID に一致する未解除の連携で解決します。連携の登録・解除は信頼の起点を変えるため Human が判断します。Console での新規連携と再連携は、本人連携済みの Human が GitHub OAuth で本人 ID と対象組織の admin を示し、callback 成功時だけ確定します。自分が作成した連携の解除は、現在の Console セッションと同一オリジンの JSON 操作で確定し、GitHub 再認可は不要です。[登録手順](github-app-registration.md#3-console-の本人連携と組織連携)に従い、本人の GitHub user ID を先に登録します。検出表から連携や委譲権限を推定しません。1 申請は重複のない 1〜10 リポジトリ ID です。申請時・発行時に App JWT で Installation の組織と停止・権限を再確認し、別の読み取り用トークンで本人が現在も組織の owner であることを確認します。さらに、発行応答のリポジトリ ID 集合と全所有者 ID を照合します。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認します。
 
-CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメイン、期限値、Secrets 値は記載しません。
+CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:id/session`、`GET /v1/console/cli-logins/:id`、`POST /v1/console/cli-logins/:id/decision`）は、`DB`、署名設定（`PUBLIC_ORIGIN`、`SIGNATURE_*`）、Console ログイン設定群（`OIDC_*`、`CONSOLE_*_LIFETIME_SECONDS`）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返します。手続きの期限 `CLI_LOGIN_LIFETIME_SECONDS` は設計判断に沿って `600`（10 分）を指定し、`CLI_SESSION_LIFETIME_SECONDS` と `WORKLOAD_SESSION_LIFETIME_SECONDS` の本番値は Human が決めます（1 起動 1 セッションの運用であれば一回の作業に足りる短いセッション期間で足りますが、永続セッションを採るかは別判断を要します）。また、これらを設定してペアリングを有効化すると、開始時に `CF-Connecting-IP` と `CF-IPCountry` を `cli_logins` へ保存し始めます。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定してください。なお、この文書に実際のドメインと Secrets 値は記載しません。
+CLI の時間選択には `0012_cli_login_duration.sql` の適用が必要です。既存セッションの期限は移行で変更しません。通常の `cli-pairing`・`github-issuance` ビルドは、`CLI_SESSION_MAX_HOURS` が環境にある場合だけ出力へ含めます。他のモードで CLI ペアリングを有効にしません。上限の引き上げは本人が判断し、既存二設定を上限用に書き換えないでください。
 
 反映担当は `pnpm exec cf secrets-store stores list` で承認済みアカウントの Store ID を確認します。Store がなければ、Human の承認後にダッシュボードの Secrets Store ページで作成します。配布と秘密の登録には Account Secrets Store Edit が必要です。この権限を持つ者は同じアカウントの秘密を変更し、別 Worker にバインドできるため、秘密の受領者の範囲と権限付与を Human が認めてから進めます。
 
@@ -103,7 +105,7 @@ CLI ペアリングの 4 経路（`POST /v1/cli-logins`、`POST /v1/cli-logins/:
 | 追加の環境変数 | 用途 |
 | --- | --- |
 | `SIGNATURE_CLOCK_SKEW_SECONDS`、`SIGNATURE_MAX_VALIDITY_SECONDS` | 署名の時刻許容差と最大有効期間 |
-| `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS` | CLI ペアリングとセッションの有効期間 |
+| `CLI_LOGIN_LIFETIME_SECONDS`、`CLI_SESSION_LIFETIME_SECONDS`、`WORKLOAD_SESSION_LIFETIME_SECONDS`、任意の `CLI_SESSION_MAX_HOURS` | CLI ペアリングと既定のセッション期間、明示選択の上限 |
 
 1. `pnpm run check` を成功させ、Console 用と追加の環境変数を渡して `pnpm --filter @mitomein/broker exec cf build --mode cli-pairing` を実行します。
 2. `pnpm run check:deploy --mode cli-pairing` と `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode cli-pairing` を実行します。ローカル検査は合成値だけを使い、実秘密や Secrets ファイルは渡しません。
@@ -191,7 +193,6 @@ D1 の過去時点への復元は、取り消した根拠や使用済み nonce �
 2026-12-13 に基点 `ff40850a540e980c53312975719a263d912debb9475a29939c9a052d39f75d16` 上で確認しました。環境は Linux x64、Node.js 26.12.1、pnpm 11.25.0、cf 1.0.0-beta.21 です。D1 の create・migrations list/apply・raw と prebuilt deploy のヘルプで、本文の引数・オプションを確認しました。
 
 ルートから `pnpm exec cf d1 migrations apply <合成UUID> --dir apps/broker/src/store/migrations --local --persist-to .cf/runbook-state` を実行し、0001〜0005 の全五件が成功しました。同じ引数の `migrations list` は空、再度の `migrations apply` も空で、再適用されませんでした。この状態は本番と分離した使い捨てデータです。
-
 同じ UUID とローカル指定で `pnpm exec cf d1 raw` の `--sql` に既存ハーネスの `schemaQuery` を渡し、別のローカル D1 に `test/support/migrations.ts` の `applyD1Migrations` で適用したスキーマと比較しました。CLI だけが追加する `d1_migrations` を除き、表・索引・トリガーの名前、種別、SQL の全 65 オブジェクトが一致しました。ハーネスと同じ Miniflare 5.20261019.2-beta、workerd 1.20261019.1 を使い、外向き通信を拒否しています。
 
 同じ環境で `pnpm run check` が成功し、37 ファイル・3098 テスト、Rust のフォーマット・Clippy・テスト・ビルド、CLI/workerd 検査、配布物のビルドと dry run を通過しました。さらに `pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision` が成功し、boolean オプションの無効化も確認しました。出力の `worker.config.json` に scheduled trigger が残ることも確認しています。

@@ -6,6 +6,7 @@ export interface CliLogin {
   confirmationHash: string; failedAttempts: number; lockedAt: number | null; deniedAt: number | null;
   approvedAt: number | null; consumedAt: number | null; lastPolledAt: number | null;
   humanId: string | null;
+  approvedCliLifetimeSeconds: number | null; approvedWorkloadLifetimeSeconds: number | null;
 }
 // Operational limits bound guessing and polling within each short-lived procedure.
 export const MAX_CONFIRMATION_ATTEMPTS = 5;
@@ -33,19 +34,25 @@ export class CliLoginStore {
       label, initiator_ip AS initiatorIp, initiator_country AS initiatorCountry, created_at AS createdAt,
       expires_at AS expiresAt, confirmation_hash AS confirmationHash, failed_attempts AS failedAttempts,
       locked_at AS lockedAt, denied_at AS deniedAt, approved_at AS approvedAt, consumed_at AS consumedAt,
-      last_polled_at AS lastPolledAt, human_id AS humanId FROM cli_logins WHERE id = ? AND public_key IS NOT NULL`)
+      last_polled_at AS lastPolledAt, human_id AS humanId,
+      approved_cli_lifetime_seconds AS approvedCliLifetimeSeconds,
+      approved_workload_lifetime_seconds AS approvedWorkloadLifetimeSeconds
+      FROM cli_logins WHERE id = ? AND public_key IS NOT NULL`)
       .bind(id).all<CliLogin>();
     return results[0];
   }
 
-  async approve(id: string, hash: string, human: string, session: string, now: number): Promise<boolean> {
-    const { results } = await this.db.prepare(`UPDATE cli_logins SET human_id = ?, approver_session_id = ?, approved_at = ?
+  async approve(id: string, hash: string, human: string, session: string, now: number,
+    cliLifetimeSeconds: number, workloadLifetimeSeconds: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE cli_logins SET human_id = ?, approver_session_id = ?, approved_at = ?,
+      approved_cli_lifetime_seconds = ?, approved_workload_lifetime_seconds = ?
       WHERE id = ? AND confirmation_hash = ? AND failed_attempts < ? AND ${pending} AND expires_at > ?
       AND (SELECT count(*) FROM humans) = 1
       AND EXISTS (SELECT 1 FROM humans WHERE id = ?)
       AND EXISTS (SELECT 1 FROM human_sessions s WHERE s.id = ? AND s.human_id = ? AND s.kind = 'console'
         AND s.revoked_at IS NULL AND s.expires_at > ?) RETURNING id`)
-      .bind(human, session, now, id, hash, MAX_CONFIRMATION_ATTEMPTS, now, human, session, human, now).all();
+      .bind(human, session, now, cliLifetimeSeconds, workloadLifetimeSeconds,
+        id, hash, MAX_CONFIRMATION_ATTEMPTS, now, human, session, human, now).all();
     return results.length === 1;
   }
 

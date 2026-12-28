@@ -38,7 +38,7 @@ it("removes an expired decision from the open overview without a user refresh", 
 });
 it("separates possible issuance from confirmed delivery and keeps scope in collapsed details", async () => {
   mount("tokens", async () => Response.json({ now: 100, tokens: [token, { ...token, id: "b", status: "uncertain", expiresAt: null }] }));
-  await vi.waitFor(() => expect(root.querySelectorAll("details")).toHaveLength(2));
+  await vi.waitFor(() => expect(root.querySelectorAll(".summary-list > li > details")).toHaveLength(2));
   expect(root.querySelector("details[open]")).toBeNull();
   expect(root.querySelector("summary")?.textContent).not.toContain("12345");
   expect(root.textContent).toContain("12345");

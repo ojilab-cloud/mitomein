@@ -15,7 +15,7 @@ MVP の目標は、開発端末に長命な GitHub 認証情報を置かずに�
 | [GitHub 組織連携だけの配布](deploy-github-org.md) | CLI・申請・発行を有効にせず、組織連携、Webhook、Queue 同期を配布・確認する手順 |
 | [CLI の Permission Set 操作](cli-presets.md) | 権限、Permission Set、Policy の照会、変更の提案、Console での確定 |
 | [CLI の内部 API](cli.md) | ローカル実行、Broker プロトコル、再試行とオフライン検査の範囲 |
-| [名前付きセッションと再利用](cli-session.md) | `mitomein login`・`run --session`・`logout` の仕様、保存先の保護、束縛と期限、一回完結との違い |
+| [名前付きセッションと再利用](cli-session.md) | `mitomein login`・`run --session`・`logout` の仕様、ログイン時間の選択、保存先の保護、束縛と期限、一回完結との違い |
 | [Broker の管理 API](../../apps/broker/admin-contract.md) | 不変な集合と Policy の作成、提案受理、不可逆な廃止・取り消し |
 | [Delegation Policy](../design/delegation-policy.md) | Condition × Permission Set × Rule、加算的な評価、個別承認と失効 |
 | [権限ごとの承認方針](permissions.md) | Workflow の実行と編集をどう区別するか。管理権限を委譲するときにどの影響を確認するか |
@@ -91,11 +91,11 @@ Web Push は任意です。目的と権限の自動照合、外部の実行基�
 
 | 判断 | 決める必要があること |
 | --- | --- |
-| セッションの確立 | 最初の Human に権限を与える方法、本番入口への接続、および [名前付きセッション](cli-session.md#保存領域と同一-uid-からのアクセス範囲) で同じ UID のプロセス（子を含む）が保存ファイルを読める性質の受け入れ可否 |
+| セッションの確立 | 登録済み本人と信頼する OP の配備先設定、および [名前付きセッション](cli-session.md#保存領域と同一-uid-からのアクセス範囲) で同じ UID のプロセス（子を含む）が保存ファイルを読める性質の受け入れ可否。ペアリングの本番入口への接続は実装済み |
 | 委譲と Policy | GitHub 側の保護設定の変更を把握する方法、実環境での発行と取り消しの競合確認。Policy 作成・提案受理・取り消しの契約は確定済み |
 | GitHub 連携 | 対応するコマンドと各操作に必要な最小権限、付随する権限を検証できる範囲 |
 | 署名 | 必須の署名対象、時刻の許容差、再送の判定範囲（CLI と Worker 間の ML-DSA-65 相互運用はローカル検査済み） |
-| 有効期間 | 本番の CLI Human Session と Workload Session の期限の値、および申請・Grant の期限と終了時の処理 |
+| 有効期間 | CLI の期間選択は初期値 6 時間、運用上限内で最大 24 時間として実装済み。Human は配備先の既定期間と上限を決め、申請・Grant の期限と終了時の処理を確認する。再認証による委譲の自動継続は未採用 |
 | 状態管理 | D1 と Durable Objects の分担、CLI への結果通知、引き渡し中断時の再取得と重複防止 |
 | 運用 | 鍵の交換、失効処理の担当と失敗時の扱い、監査記録の保存期間と改変対策 |
 

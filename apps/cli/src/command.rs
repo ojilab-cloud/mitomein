@@ -148,7 +148,10 @@ fn parse_delegation(
         let Some(flag) = option.to_str() else {
             return Err(UsageError);
         };
-        if !flag.starts_with('-') {
+        let positional_id = names.is_empty()
+            && matches!(verb, "show" | "delete" | "revoke" | "clone")
+            && valid_id(flag);
+        if !flag.starts_with('-') || positional_id {
             names.push(flag.to_owned());
             continue;
         }
@@ -159,7 +162,9 @@ fn parse_delegation(
             continue;
         }
         let value = args.next().ok_or(UsageError)?;
-        if value.is_empty() || value.to_str().is_some_and(|v| v.starts_with('-')) {
+        let id_value = matches!(flag, "--permission-set" | "--cli-session")
+            && value.to_str().is_some_and(valid_id);
+        if value.is_empty() || value.to_str().is_some_and(|v| v.starts_with('-')) && !id_value {
             return Err(UsageError);
         }
         match flag {

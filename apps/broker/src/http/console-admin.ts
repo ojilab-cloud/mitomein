@@ -2,7 +2,7 @@ import { validConsoleLoginConfig, type ConsoleLoginConfig } from '../config/oidc
 import { authorityOperationId, parseChange } from '../domain/authority.js';
 import { exactKeys, isObject } from '../domain/request-content.js';
 import { AuthorityStore } from '../store/authority.js';
-import type { StoreDatabase } from '../store/index.js';
+import { BrokerStore, type StoreDatabase } from '../store/index.js';
 import { ConsoleLoginStore } from '../store/login.js';
 import { ManagementError, ManagementStore } from '../store/management.js';
 import { PresetStore } from '../store/presets.js';
@@ -83,6 +83,23 @@ export function createConsoleAdminHandlers(deps: Dependencies) {
         }
         const targetId = await store.save(id, humanId, humanSessionId, change, ctx.now);
         return reply(Response.json({ id: targetId }, { status: 201 }));
+      } catch (error) { return failure(error); }
+    },
+    async sessions(request: Request): Promise<Response> {
+      try {
+        if (request.method !== 'GET' && request.method !== 'POST') return reply(problem(405));
+        const mutation = request.method === 'POST', ctx = await context(request, mutation);
+        if (ctx instanceof Response) return reply(ctx);
+        const sessions = await store.sessions(ctx.session.humanId, ctx.now);
+        if (!mutation) return reply(Response.json({ sessions }));
+        const value: unknown = await request.json().catch(() => null);
+        if (!isObject(value) || !exactKeys(value, ['sessionId']) || typeof value.sessionId !== 'string' || !value.sessionId || value.sessionId.length > 128) return reply(problem(400));
+        if (!sessions.some(session => session.id === value.sessionId)) return reply(problem(409));
+        const changed = await new BrokerStore(deps.database).revoke('workload_session', value.sessionId, ctx.now, {
+          humanId: ctx.session.humanId, humanSessionId: ctx.session.id,
+          authorityReference: `human-session:${ctx.session.id}`,
+        });
+        return reply(changed ? Response.json({ sessionId: value.sessionId, sessionRevoked: true, tokenRevocation: 'unconfirmed' }) : problem(409));
       } catch (error) { return failure(error); }
     },
     async permissions(request: Request, caller?: VerifiedCaller): Promise<Response> {

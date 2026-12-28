@@ -192,6 +192,19 @@ describe('Composed production boundary', () => {
     expect(deps.cliLogin).toEqual({ loginLifetimeSeconds: 600, cliSessionLifetimeSeconds: 450, workloadSessionLifetimeSeconds: 300 });
   });
 
+  it.each(['1', '6', '24'])('accepts explicit selection ceiling %s without changing legacy defaults', value => {
+    expect(productionDependencies({ ...configured, CLI_SESSION_MAX_HOURS: value }).cliLogin).toEqual({
+      loginLifetimeSeconds: 600, cliSessionLifetimeSeconds: 450, workloadSessionLifetimeSeconds: 300,
+      maxSessionHours: Number(value),
+    });
+  });
+
+  it.each(['0', '25', '-1', '1.5', '', ' 6', '06', '1e1', null, 24])('fails closed for malformed explicit ceiling %j', async value => {
+    const deps = productionDependencies({ ...configured, CLI_SESSION_MAX_HOURS: value });
+    expect(deps.cliLogin).toBeUndefined(); expect(deps.consoleLogin).toBeDefined();
+    for (const [method, path] of cliRoutes) expect((await createBroker(deps).fetch(request(method, path))).status).toBe(503);
+  });
+
   it('rejects each missing or malformed configuration value in its dependency group', async () => {
     const groups = {
       signature: ['PUBLIC_ORIGIN', 'SIGNATURE_CLOCK_SKEW_SECONDS', 'SIGNATURE_MAX_VALIDITY_SECONDS'],

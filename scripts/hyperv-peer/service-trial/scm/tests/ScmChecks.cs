@@ -110,7 +110,7 @@ internal static class ScmChecks
     private static TrialReport Flow(string name, string expected, Plan plan, bool exists = false)
     {
         TrialReport report;
-        using (SHA256 sha = SHA256.Create()) report = ServiceTrial.Run(new ScmHost(plan, exists), Artifact, sha.ComputeHash(Artifact));
+        using (SHA256 sha = SHA256.Create()) report = ServiceTrial.Run(new ScmHost(plan, exists), Artifact, sha.ComputeHash(Artifact), ScmHost.Program);
         if (expected != null) Expect(name, expected, Text(report));
         Expect(name + ": open handles, unexpected uses", "0 0", ScmHost.OpenHandles + " " + ScmHost.UnexpectedUses);
         Expect(name + ": at most one start, stop and deletion", true, Count("Start") <= 1 && Count("Stop") <= 1 && Count("Delete") <= 1);

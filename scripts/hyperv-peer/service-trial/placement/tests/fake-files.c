@@ -80,7 +80,7 @@ static int broken(void) {
 
 void fake_reset(const uint8_t *security, int size, const char *folder_path) {
     memset(objects, 0, sizeof objects); memset(handles, 0, sizeof handles);
-    known_folder = !strcmp(folder_path, "junction") ? "C:\\Link" : "C:\\Program Files";
+    known_folder = !strcmp(folder_path, "junction") ? "C:\\Link" : !strcmp(folder_path, "elsewhere") ? "D:\\Program Files" : "C:\\Program Files";
     calls = violations = short_io = 0; fault_at = action_at = -1;
     int root = add(-1, "Program Files", 1, 1);
     memcpy(objects[root].security, security, size); objects[root].security_size = size;
@@ -253,7 +253,7 @@ uint32_t GetFinalPathNameByHandleW(intptr_t value, uint16_t *out, uint32_t capac
         if (snprintf(path, sizeof path, "\\%s%s", objects[i].name, tail) >= (int)sizeof path) abort();
     }
     char full[300];
-    uint32_t length = snprintf(full, sizeof full, "\\\\?\\C:%s", path);
+    uint32_t length = snprintf(full, sizeof full, "\\\\?\\%c:%s", known_folder[0], path);
     if (length >= capacity) return length + 1;
     widen(full, out);
     return length;

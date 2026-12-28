@@ -22,7 +22,7 @@ internal interface ITrialHost
     // Both the profile directory and the profile list entry of the dedicated account.
     Presence FindProfile();
     LogonRightFacts ReadLogonRight();
-    // The directory that will contain the trial directory, for example Program Files.
+    // The directory that will contain the trial directory. Throws unless it is TrialPolicy.ParentPath.
     byte[] ReadParentDescriptor();
 
     // Both must fail atomically if the name is taken, and never open what is there.
@@ -35,6 +35,7 @@ internal interface ITrialHost
 // replaced under the same name while this object lives.
 internal interface ITrialDirectory : IDisposable
 {
+    // Where the file really is or will be, for comparison with the approved path.
     string ExecutablePath { get; }
     void WriteNewExecutable(byte[] content);
     PlacementFacts Read();

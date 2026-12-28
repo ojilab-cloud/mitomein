@@ -124,6 +124,8 @@ internal static class PlacementChecks
         }
         Reset(ProtectedParent, "junction");
         Check("a parent behind a link is refused", Refuses(delegate { new TrialPlacement(); }) && Clean());
+        Reset(ProtectedParent, "elsewhere");
+        Check("Program Files on another drive is refused", Refuses(delegate { new TrialPlacement(); }) && Clean());
     }
 
     // The state is wrong before Read and Delete begin.

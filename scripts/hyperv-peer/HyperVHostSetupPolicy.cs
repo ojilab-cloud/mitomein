@@ -1,0 +1,63 @@
+using System;
+using System.Security.AccessControl;
+using System.Security.Principal;
+
+// This is a candidate descriptor policy, not evidence that a provider applied it.
+// No service, token, filesystem, registry, or key is opened or changed here.
+public static class HyperVHostSetupPolicy
+{
+    public const string ServiceName = "MitomeinHyperVHostEvidence";
+    public const string ServiceAccount = @"NT SERVICE\" + ServiceName;
+    public const int ServiceOwnProcess = 0x10;
+    public const int ServiceDemandStart = 3;
+    public const int ServiceSidTypeUnrestricted = 1;
+    private const int GenericRead = unchecked((int)0x80000000);
+    private static readonly SecurityIdentifier SystemSid = new SecurityIdentifier("S-1-5-18");
+
+    private static SecurityIdentifier RequireServiceSid(string expectedServiceSid)
+    {
+        SecurityIdentifier sid = new SecurityIdentifier(expectedServiceSid);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(sid.Value, @"\AS-1-5-80(?:-[0-9]+){5}\z"))
+            throw new ArgumentException("Expected a dedicated service SID, not an account or service-group SID.");
+        return sid;
+    }
+
+    // The eventual provisioner must obtain this SID from Windows for ServiceAccount.
+    // Supplying a syntactically valid SID here does not establish that correspondence.
+    public static byte[] CreateCandidateKeyDescriptor(string expectedServiceSid)
+    {
+        SecurityIdentifier serviceSid = RequireServiceSid(expectedServiceSid);
+        RawAcl acl = new RawAcl(GenericAcl.AclRevision, 1);
+        acl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            GenericRead, serviceSid, false, null));
+        RawSecurityDescriptor descriptor = new RawSecurityDescriptor(
+            ControlFlags.DiscretionaryAclPresent | ControlFlags.DiscretionaryAclProtected
+                | ControlFlags.SelfRelative,
+            SystemSid, SystemSid, null, acl);
+        byte[] bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        return bytes;
+    }
+
+    // Deliberately accepts one exact policy, not arbitrary equivalent Windows ACLs.
+    // Generic-read suitability and pre-finalize PCP support require separate measurement.
+    public static void RequireCandidateKeyDescriptor(string expectedServiceSid, byte[] bytes)
+    {
+        SecurityIdentifier serviceSid = RequireServiceSid(expectedServiceSid);
+        if (bytes == null || bytes.Length == 0 || bytes.Length > 65536)
+            throw new ArgumentException("Expected a bounded security descriptor.");
+        RawSecurityDescriptor descriptor = new RawSecurityDescriptor(bytes, 0);
+        ControlFlags required = ControlFlags.DiscretionaryAclPresent
+            | ControlFlags.DiscretionaryAclProtected | ControlFlags.SelfRelative;
+        if (descriptor.ControlFlags != required || descriptor.BinaryLength != bytes.Length
+            || !SystemSid.Equals(descriptor.Owner) || !SystemSid.Equals(descriptor.Group)
+            || descriptor.SystemAcl != null || descriptor.DiscretionaryAcl == null
+            || descriptor.DiscretionaryAcl.Count != 1)
+            throw new ArgumentException("Expected a protected SYSTEM-owned descriptor with one explicit service ACE.");
+        CommonAce ace = descriptor.DiscretionaryAcl[0] as CommonAce;
+        if (ace == null || ace.AceFlags != AceFlags.None || ace.IsCallback
+            || ace.AceQualifier != AceQualifier.AccessAllowed || ace.AccessMask != GenericRead
+            || !serviceSid.Equals(ace.SecurityIdentifier) || ace.OpaqueLength != 0)
+            throw new ArgumentException("Only the dedicated service may receive the candidate key-use mask.");
+    }
+}

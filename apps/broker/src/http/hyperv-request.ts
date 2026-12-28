@@ -3,7 +3,9 @@ import { computeDigest } from '@mitomein/digest-fields';
 import { signatureConfig } from '../config/signature.js';
 import { daString, daTime } from '../domain/da-assertion.js';
 import type { DaIssueRequest } from '../domain/da-issuance.js';
-import type { HypervDaRequestBinding } from '../domain/hyperv-host-evidence.js';
+import { verifyHypervHostRequestEvidence, type HypervDaRequestBinding, type HypervHostEvidence } from '../domain/hyperv-host-evidence.js';
+import type { EnvironmentEvidence } from '../domain/environment-authentication.js';
+import { HypervRegistry, type CurrentHypervGuest } from '../store/hyperv-registry.js';
 import { isCapability } from '../domain/policy-content.js';
 import type { Evidence } from '../domain/policy.js';
 import { canonicalJson, exactKeys, isObject } from '../domain/request-content.js';
@@ -12,8 +14,9 @@ import { verifyProfile, verifyWithKey } from './signature.js';
 /** Internal trial only; no route is registered in the deployed Broker. */
 export const hypervRequestTrial = Object.freeze({ path: '/__trial/hyperv/request', purpose: 'mitomein-hyperv-request-trial-v1' });
 export interface HypervRequestTrust {
-  readonly workload: string;
-  readonly publicJwk: Readonly<Record<string, unknown>>;
+  readonly humanId: string;
+  readonly host: string;
+  readonly guest: string;
   /** Current verifier challenge, independently authenticated; not the HTTP nonce. */
   readonly challenge: string;
 }
@@ -33,17 +36,27 @@ function operation(value: unknown): DaIssueRequest | null {
     ttl: value.ttl, redelegates: value.redelegates, parentId: null, approvalId: value.approvalId };
 }
 
-/** Authenticate the signed raw POST, then interpret that same body. The trusted
- * caller owns guest/OS-user/key registration and challenge validity/consumption.
- * Neither this adapter nor the HTTP-signature helpers consume a nonce. */
-export async function verifyHypervRequest(request: Request, trust: Evidence<HypervRequestTrust>,
-  configuration: unknown, now: number): Promise<Evidence<HypervDaRequestBinding>> {
-  const unavailable = (): Evidence<HypervDaRequestBinding> => ({ status: 'unavailable', reason: 'Guest request not authenticated' });
+interface RegisteredObservation {
+  readonly guest: CurrentHypervGuest;
+  readonly request: HypervDaRequestBinding;
+  readonly attestation: EnvironmentEvidence['attestation'];
+  /** Configured HTTP signature acceptance deadline, including allowed skew. */
+  readonly signatureUntil: number;
+}
+
+/** The challenge authority identifies the target registrations. Their IDs must also
+ * be signed by the guest so re-enrollment with the same keys cannot retarget proof.
+ * This read neither consumes the challenge nor reserves authority until issuance. */
+export async function verifyHypervRequest(db: D1Database, request: Request, hostEvidence: HypervHostEvidence,
+  trust: Evidence<HypervRequestTrust>, configuration: unknown, now: number): Promise<Evidence<RegisteredObservation>> {
+  const unavailable = (): Evidence<RegisteredObservation> => ({ status: 'unavailable', reason: 'Guest request not authenticated' });
   try {
     const config = signatureConfig(configuration);
     if (!config || trust.status !== 'verified') return unavailable();
     const t = structuredClone(trust.value), incoming = request.clone();
-    if (!daString(t.workload) || !daString(t.challenge) || incoming.method !== 'POST'
+    if (hostEvidence.signature.length !== 64 || hostEvidence.payload.length > 2048) return unavailable();
+    const receipt = { signature: new Uint8Array(hostEvidence.signature), payload: new Uint8Array(hostEvidence.payload) };
+    if (![t.humanId, t.host, t.guest, t.challenge].every(daString) || incoming.method !== 'POST'
       || incoming.url !== config.publicOrigin + hypervRequestTrial.path || incoming.body === null) return unavailable();
     // A bounded copy also decouples later verification from the incoming stream.
     const buffer = new Uint8Array(16384), reader = incoming.body.getReader();
@@ -59,15 +72,24 @@ export async function verifyHypervRequest(request: Request, trust: Evidence<Hype
     const body = buffer.slice(0, size);
     const snapshot = new Request(incoming.url, { method: 'POST', headers: incoming.headers, body });
     const profile = verifyProfile(snapshot, config, now);
-    if (!profile.ok || !(await verifyWithKey(snapshot, profile.selected, t.publicJwk)).ok) return unavailable();
+    if (!profile.ok) return unavailable();
+    const pair = await HypervRegistry.resolvePair(db, t.humanId, t.host, t.guest);
+    if (pair.status !== 'verified') return unavailable();
+    const { guest, host } = pair.value;
+    if (guest.presenterKeyRef !== profile.selected.keyId || !(await verifyWithKey(snapshot, profile.selected, guest.publicJwk)).ok) return unavailable();
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
     const decoded: unknown = JSON.parse(text);
     // Canonical-only trial JSON rejects duplicate names without another JSON parser.
-    if (canonicalJson(decoded) !== text || !isObject(decoded) || !exactKeys(decoded, ['purpose', 'challenge', 'operation'])
-      || decoded.purpose !== hypervRequestTrial.purpose || decoded.challenge !== t.challenge) return unavailable();
+    if (canonicalJson(decoded) !== text || !isObject(decoded) || !exactKeys(decoded, ['purpose', 'host', 'guest', 'challenge', 'operation'])
+      || decoded.purpose !== hypervRequestTrial.purpose || decoded.challenge !== t.challenge
+      || decoded.host !== host.host || decoded.guest !== guest.id) return unavailable();
     const parsed = operation(decoded.operation);
-    if (!parsed || parsed.context.delegatee !== t.workload) return unavailable();
-    return { status: 'verified', value: { operation: parsed, workload: t.workload, challenge: t.challenge,
-      presenterKeyRef: profile.selected.keyId, requestDigest: base64urlEncode(await computeDigest('sha-256', body)) } };
+    if (!parsed || parsed.context.delegatee !== guest.workload || parsed.context.delegator.id !== guest.humanId) return unavailable();
+    const binding = { operation: parsed, workload: guest.workload, challenge: t.challenge,
+      presenterKeyRef: profile.selected.keyId, requestDigest: base64urlEncode(await computeDigest('sha-256', body)) };
+    const observation = await verifyHypervHostRequestEvidence(receipt, { status: 'verified', value: host },
+      { status: 'verified', value: binding });
+    if (observation.status !== 'verified' || observation.value.vm !== guest.vm) return unavailable();
+    return { status: 'verified', value: { guest, request: binding, attestation: observation.value, signatureUntil: profile.selected.retainUntil } };
   } catch { return unavailable(); }
 }

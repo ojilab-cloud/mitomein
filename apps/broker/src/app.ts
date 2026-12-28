@@ -1,3 +1,4 @@
+import { createConsoleHypervHostHandlers } from './http/console-hyperv-hosts.js';
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleAdminHandlers } from './http/console-admin.js';
 import { createConsoleOverviewHandlers } from './http/console-overview.js';
@@ -97,7 +98,13 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     humans: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
   const consoleAdmin = dependencies.database ? createConsoleAdminHandlers({ ...dependencies, database: dependencies.database,
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
+  const consoleHyperv = dependencies.database ? createConsoleHypervHostHandlers({ database: dependencies.database,
+    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/hyperv/hosts', auth: 'cookie', handle: request => consoleHyperv?.hosts(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/hosts/challenges', auth: 'cookie', handle: request => consoleHyperv?.challenge(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/hosts', auth: 'cookie', handle: request => consoleHyperv?.register(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/hosts/removals', auth: 'cookie', handle: request => consoleHyperv?.remove(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/overview', auth: 'cookie', handle: request => consoleOverview?.overview(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/audit', auth: 'cookie', handle: request => consoleAudit?.history(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/tokens/:id/audit', auth: 'cookie', handle: (request, params) => consoleAudit?.detail(request, params.id!, 'issuance') ?? problem(503) },

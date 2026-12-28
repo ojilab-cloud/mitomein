@@ -3,12 +3,15 @@ import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import type { RegisteredHypervHost } from '../domain/hyperv-host-evidence.js';
 import type { Evidence } from '../domain/policy.js';
 import type { StoreDatabase } from './index.js';
+import { HypervEnrollmentStore, type HypervConfirmation, type HypervRemovalConfirmation } from './hyperv-enrollment.js';
 
 export interface HypervHostEnrollment {
   readonly humanId: string;
   readonly publicKey: Uint8Array;
   /** Human checked the local TPM report on the physical host, not remote attestation. */
   readonly humanConfirmedHostTpmReport: true;
+  /** Authenticated by the trusted Console verifier. */
+  readonly confirmation: HypervConfirmation;
 }
 export interface HypervGuestEnrollment {
   readonly humanId: string;
@@ -20,11 +23,10 @@ export interface HypervGuestEnrollment {
   readonly workload: string;
   readonly publicJwk: Readonly<{ kty: 'AKP'; alg: 'ML-DSA-65'; pub: string }>;
 }
-export interface HypervRemoval {
-  readonly humanId: string;
-  readonly kind: 'host' | 'guest';
-  readonly id: string;
-}
+export type HypervRemoval = Readonly<{ humanId: string; id: string }> & (
+  | Readonly<{ kind: 'host'; confirmation: HypervRemovalConfirmation }>
+  | Readonly<{ kind: 'guest' }>
+);
 /** Trusted authority, not an input parser. Host success requires the registered
  * Human's explicit approval and physical TPM protection of this exact key.
  * Guest success requires that Human's registered OS user/Workload/key mapping
@@ -52,7 +54,8 @@ const unavailable = <T>(): Evidence<T> => ({ status: 'unavailable', reason: 'Cur
  * All mutations pass the configured authority; no raw persistence API or upsert
  * is exposed. Resolutions are current snapshots, not leases or authorization. */
 export class HypervRegistry {
-  constructor(private readonly db: StoreDatabase, private readonly verifier: HypervRegistrationVerifier) {}
+  constructor(private readonly db: StoreDatabase, private readonly verifier: HypervRegistrationVerifier,
+    private readonly confirmationClock?: () => number) {}
 
   static fromD1(db: D1Database, verifier: HypervRegistrationVerifier): HypervRegistry {
     // D1Database (without withSession) routes every operation to the primary.
@@ -70,10 +73,10 @@ export class HypervRegistry {
       const point = new Uint8Array(h.publicKey);
       await crypto.subtle.importKey('raw', point, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
       const id = crypto.randomUUID();
-      const result = await this.db.prepare(`INSERT INTO hyperv_hosts(id, human_id, public_key, created_at)
-        SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM humans) = 1 AND EXISTS (SELECT 1 FROM humans WHERE id = ?)
-        ON CONFLICT DO NOTHING RETURNING id`).bind(id, h.humanId, base64urlEncode(point), now, h.humanId).all<{ id: string }>();
-      return result.results[0]?.id ?? null;
+      now = this.confirmationClock?.() ?? now;
+      if (!time(now)) return null;
+      await new HypervEnrollmentStore(this.db).register(id, h.humanId, base64urlEncode(point), h.confirmation, now);
+      return id;
     } catch { return null; }
   }
 
@@ -108,12 +111,16 @@ export class HypervRegistry {
       if (evidence.status !== 'verified') return false;
       const r = evidence.value;
       if (!nonempty(r.humanId) || !nonempty(r.id)) return false;
-      const owner = r.kind === 'host' ? 'human_id = ?' : r.kind === 'guest'
-        ? 'EXISTS (SELECT 1 FROM hyperv_hosts h WHERE h.id = hyperv_guests.host_id AND h.human_id = ?)' : null;
-      if (!owner) return false;
-      const table = r.kind === 'host' ? 'hyperv_hosts' : 'hyperv_guests';
-      const result = await this.db.prepare(`UPDATE ${table} SET revoked_at = ?
-        WHERE id = ? AND revoked_at IS NULL AND created_at <= ? AND ${owner}
+      if (r.kind === 'host') {
+        now = this.confirmationClock?.() ?? now;
+        if (!time(now)) return false;
+        await new HypervEnrollmentStore(this.db).remove(r.id, r.humanId, r.confirmation, now);
+        return true;
+      }
+      if (r.kind !== 'guest') return false;
+      const result = await this.db.prepare(`UPDATE hyperv_guests SET revoked_at = ?
+        WHERE id = ? AND revoked_at IS NULL AND created_at <= ?
+          AND EXISTS (SELECT 1 FROM hyperv_hosts h WHERE h.id = hyperv_guests.host_id AND h.human_id = ?)
           AND (SELECT count(*) FROM humans) = 1 RETURNING id`).bind(now, r.id, now, r.humanId).all();
       return result.results.length === 1;
     } catch { return false; }
@@ -131,17 +138,28 @@ export class HypervRegistry {
   }
 
   async resolveGuest(humanId: string, host: string, id: string): Promise<Evidence<CurrentHypervGuest>> {
+    const pair = await HypervRegistry.resolvePair(this.db, humanId, host, id);
+    return pair.status === 'verified' ? { status: 'verified', value: pair.value.guest } : pair;
+  }
+
+  /** A single primary read, without granting the request verifier enrollment authority. */
+  static async resolvePair(db: StoreDatabase, humanId: string, host: string, id: string): Promise<Evidence<{
+    readonly host: CurrentHypervHost; readonly guest: CurrentHypervGuest;
+  }>> {
     try {
-      const result = await this.db.prepare(`SELECT g.vm_id, g.os_user, g.workload, g.public_jwk, g.thumbprint
+      const result = await db.prepare(`SELECT h.public_key, g.vm_id, g.os_user, g.workload, g.public_jwk, g.thumbprint
         FROM hyperv_guests g JOIN hyperv_hosts h ON h.id = g.host_id
         WHERE g.id = ? AND h.id = ? AND h.human_id = ? AND g.revoked_at IS NULL AND h.revoked_at IS NULL
           AND (SELECT count(*) FROM humans) = 1`).bind(id, host, humanId)
-        .all<{ vm_id: string; os_user: string; workload: string; public_jwk: string; thumbprint: string }>();
+        .all<{ public_key: string; vm_id: string; os_user: string; workload: string; public_jwk: string; thumbprint: string }>();
       const row = result.results[0];
       if (!row) return unavailable();
       const publicJwk = JSON.parse(row.public_jwk) as HypervGuestEnrollment['publicJwk'];
-      return { status: 'verified', value: Object.freeze({ id, humanId, host, vm: row.vm_id, osUser: row.os_user,
-        workload: row.workload, publicJwk: Object.freeze(publicJwk), presenterKeyRef: row.thumbprint }) };
+      return { status: 'verified', value: {
+        host: { humanId, host, publicKey: base64urlDecode(row.public_key) },
+        guest: Object.freeze({ id, humanId, host, vm: row.vm_id, osUser: row.os_user,
+          workload: row.workload, publicJwk: Object.freeze(publicJwk), presenterKeyRef: row.thumbprint }),
+      } };
     } catch { return unavailable(); }
   }
 }

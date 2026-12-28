@@ -37,7 +37,7 @@ async function targetDigest(origin: string, t: HypervGuestTarget): Promise<strin
 }
 
 /** Internal authority for an already authenticated Console session, not an HTTP
- * authenticator. No router is wired. The caller owns Cookie/CSRF authentication;
+ * authenticator. The Console handler owns Cookie/CSRF authentication;
  * current session/owner checks are repeated here and atomically at persistence. */
 export function createHypervGuestRegistrationVerifier(context: {
   readonly session: ConsoleSession;

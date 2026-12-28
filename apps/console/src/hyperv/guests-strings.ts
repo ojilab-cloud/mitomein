@@ -1,0 +1,15 @@
+export const guestStrings = {
+  title: "Hyper-V ゲスト", hosts: "ホスト登録へ", add: "ゲストを登録", loading: "登録情報を取得中…", failed: "登録情報を取得できません。", retry: "再取得",
+  empty: "ゲスト登録はありません。", active: "登録中", revoked: "解除済み", parentRevoked: "親ホスト解除済み・利用不能", details: "登録の詳細",
+  host: "親ホスト登録 ID", hostFingerprint: "親ホストの公開鍵指紋", vm: "VM ID", uid: "数値 UID", workload: "Workload", thumbprint: "別経路で確認したゲスト鍵指紋（43文字）",
+  savedThumbprint: "ゲスト鍵指紋", created: "登録日時", id: "ゲスト登録 ID", expires: "有効期限", challenge: "ゲスト CLI へ転送するチャレンジ JSON",
+  prepare: "対象を固定してチャレンジを発行", edit: "対象を変更", noHosts: "登録可能なホストがありません。", choose: "ホストを選択",
+  authority: "登録だけでは Policy、VM 利用許可、委譲権限は作成されません。",
+  mapping: "対象ゲストの実 UID と鍵指紋を別経路で確認し、その VM と親ホスト登録 ID の対応を確認してください。ホストはゲスト内の署名者 UID やプロセスを観測しません。",
+  service: "Windows 用の登録観測署名サービスは未接続です。正規サービスの署名済み観測がなければ登録できません。",
+  pop: "ゲスト鍵所持証明 JSON", observation: "ホスト観測署名 JSON", consent: "表示した親ホスト・VM・UID・Workload・別経路の全桁指紋の対応を確認し、この登録を確定します。",
+  invalid: "対象または署名パケットの形式・指紋が一致しません。", expired: "チャレンジの期限が切れました。対象を変更して再発行してください。",
+  registered: "ゲストを登録しました。", remove: "ゲスト登録の解除", confirmRemove: "解除する", removed: "ゲスト登録を解除しました。", cancel: "キャンセル",
+  removeConsent: "このゲスト登録 ID の解除を確定します。", removeImpact: "この登録は利用不能になります。再登録しても新しい ID となり、旧 ID の個別 Policy は復活しません。発行済み証明や外部資格情報の即時失効は保証しません。",
+  uncertain: "操作結果を確認できません。自動再送はしません。登録情報を再取得して結果を確認してください。",
+} as const;

@@ -4,7 +4,7 @@
 
 ## 目的と登録との境界
 
-Linux CLI の `guest-key registration-pop --store-dir` は、既存ゲスト鍵で登録専用の短命 challenge に署名します。本人が Console から別経路で受け取る値の形式をローカルで試すための機能です。Console からの challenge 発行、本人承認、登録、Windows サービスとの通信には接続していません。`init` を暗黙に呼ばず、鍵がない場合や保存領域が安全でない場合は拒否します。
+Linux CLI の `guest-key registration-pop --store-dir` は、既存ゲスト鍵で登録専用の短命 challenge に署名します。本人が Console から別経路で受け取る値の形式をローカルで試すための機能です。[本人 Console の challenge 発行と登録](hyperv-registration.md#console-本人によるゲストの登録-api)に使う7メンバーの入力を受け取れます。Windows サービスとの通信には接続していません。`init` を暗黙に呼ばず、鍵がない場合や保存領域が安全でない場合は拒否します。
 
 Broker の内部検証部品は、この署名と期待した対象の一致だけを確認します。返す `GuestRegistrationPoP` 自体は `HypervGuestEnrollment` や登録用の `Evidence` ではありません。本人の認証、challenge の発行元・単回消費、親ホスト登録の現在有効性は呼び出し側の責務です。この試作は保存状態を増やさず、同じ署名の再検証を防ぎません。
 
@@ -12,7 +12,7 @@ Broker の内部検証部品は、この署名と期待した対象の一致だ�
 
 本人は対象ゲストで実 UID と鍵の Thumbprint 全桁を確認し、その VM と Console で選ぶ登録ホスト ID の対応を別経路で確認する必要があります。CLI は UID を入力から受け付けず、実 UID と実効 UID が一致する場合だけ既存鍵で署名します。同じ UID のプロセスと root から鍵を隔離する保証はありません。
 
-署名が成功しても、ホストが VM 内の署名者 UID を観測したとは扱いません。登録契約の `verifyGuest` 成功には、本人承認に加えて指定ホスト上の VM と鍵の対応確認が必要です。登録への接続では、下記の登録専用ホスト観測を別に要求する契約とします。PoP だけで対応確認を代替しません。認証済み Console Session と明示確認を要求する[内部登録検証者と原子的保存](hyperv-registration.md#ゲスト登録の内部確認と原子的保存)は実装されていますが、公開 router・UI とホストサービスへの接続は保留しています。利用時に Windows が Hyper-V Socket から得た VM ID と稼働状態を検証する契約は維持します。
+署名が成功しても、ホストが VM 内の署名者 UID を観測したとは扱いません。登録契約の `verifyGuest` 成功には、本人承認に加えて指定ホスト上の VM と鍵の対応確認が必要です。登録への接続では、下記の登録専用ホスト観測を別に要求する契約とします。PoP だけで対応確認を代替しません。認証済み Console Session と明示確認を要求する[内部登録検証者と原子的保存](hyperv-registration.md#ゲスト登録の内部確認と原子的保存)は実装されていますが、公開 router・UI は接続済みですが、ホストサービスへの接続は保留しています。利用時に Windows が Hyper-V Socket から得た VM ID と稼働状態を検証する契約は維持します。
 
 ## 入出力と署名対象
 
@@ -66,6 +66,6 @@ popDigest は固定配列 `[用途文字列, payload, signature]` の JSON UTF-8
 
 `pnpm run test:guest-registration-pop` は Linux 上で実 CLI をビルドし、一時領域に作る合成ゲスト鍵を使って出力を実 Broker 内部部品で検証します。Node の実 Web Crypto を使用し、暗号のモックや別方式への後退はありません。正しい鍵との一致、署名対象全要素・期待対象・署名の改変、期限切れ、不正入力、鍵不在・権限不備の拒否と既存鍵の非変更を確認します。
 
-この検査は Rust と Node の相互運用に限り、workerd、実ゲスト鍵、Windows、Hyper-V 実機、本人による対応確認、Console、D1、公開 router、本番では未検証です。MVP の署名改変拒否に関する部品検証であり、本人登録や発行経路の完了条件を満たしたとは扱いません。
+この検査は Rust と Node の相互運用に限り、workerd、実ゲスト鍵、Windows、Hyper-V 実機、本人による対応確認、Console、D1、公開 router、本番は対象外です。別の `test:console:hyperv-guests` が、画面から得た JSON と実 CLI の署名、合成のホスト観測、公開 router・workerd/D1 の結合を確認します。MVP の署名改変拒否に関する部品検証であり、本人登録や発行経路の完了条件を満たしたとは扱いません。
 
 `apps/broker/test/hyperv-guest-observation.test.ts` は Node.js 24.24.0 の実 ML-DSA-65・P-256 署名と既存 registry の SQLite 上の親照会を使います。別対象・鍵・指紋・用途・origin・challenge・digest、署名改変、期限切れ、検証中の時計進行、親解除・照会失敗、入力変更を拒否または snapshot に分離し、登録・権限・Session が作成されないことを検査します。実ホストからの観測、実機、workerd、原子的な保存時再検査はこの検査の対象外です。

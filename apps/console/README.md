@@ -4,7 +4,7 @@
 
 ## 表示とナビゲーション
 
-[SolidJS のページ](src/Console.tsx)を[標準リンク](src/Layout.tsx)で移動します。概要は `/`、トークンは `/tokens`、CLI セッションは `/cli-sessions`、Hyper-V ホストは `/hyperv-hosts`、承認待ちは `/requests`、判断の履歴は `/requests/history`、外部連携は `/integrations`、ポリシーは `/policies`、独立した Permission Sets は `/permission-sets` です。各 URL を直接開けます。Navigation API がないブラウザでは通常のページ移動になります。申請と CLI ログインの確認用 URL は、引き続きフラグメントで対象を指定します。
+[SolidJS のページ](src/Console.tsx)を[標準リンク](src/Layout.tsx)で移動します。概要は `/`、トークンは `/tokens`、CLI セッションは `/cli-sessions`、Hyper-V ホストは `/hyperv-hosts`、ゲストは `/hyperv-guests`、承認待ちは `/requests`、判断の履歴は `/requests/history`、外部連携は `/integrations`、ポリシーは `/policies`、独立した Permission Sets は `/permission-sets` です。各 URL を直接開けます。Navigation API がないブラウザでは通常のページ移動になります。申請と CLI ログインの確認用 URL は、引き続きフラグメントで対象を指定します。
 
 概要には承認待ち一覧の先頭5件と、配信済みで期限内かつ失効申請のないトークンの件数を表示します。発行結果や失効が不明なものは「要確認」として別に数えます。GitHub への照会ではなく、[Broker の記録](../broker/console-read-contract.md)に基づく表示です。
 
@@ -23,6 +23,14 @@
 Console は今回のチャレンジとオリジンを照合しますが、署名・登録条件・本人の最終検証は Broker が行います。ローカル報告は、Broker による独立した物理 TPM 証明ではありません。パケット変更後は照合入力と確認を破棄し、変更前の非同期計算結果も反映しません。パケットをログ、保存領域、URL に出力しません。登録だけでは VM 利用許可や委譲権限は付与されません。
 
 解除は完全な登録 ID と指紋、配下ゲストの解決停止、不可逆性を表示し、既定で未選択の確認欄を選んで確定します。既発行の GitHub トークンは最長1時間残る可能性を表示します。操作結果が不明な場合は自動再送せず一覧を読み直し、解除済み登録も区別して表示します。[登録の信頼境界](../../docs/extensions/hyperv-registration.md)に従う画面であり、Broker の公開 router には既存の Console Cookie 認証で接続しています。本番への0013・0014の適用と配布は別途確認します。
+
+## Hyper-V ゲストの登録と解除
+
+ホスト画面のリンクからゲスト画面を開き、現在有効な親ホスト登録 ID と指紋を確認します。本人は別経路で VM とホストの対応、実 UID、ゲスト鍵の Thumbprint 全43文字を確認し、VM ID・数値 UID・Workload・指紋を入力します。「対象を固定してチャレンジを発行」後は対象を編集できません。表示した JSON は既存 CLI の登録用署名にそのまま渡せる7メンバーだけを含みます。UID と指紋は CLI 入力には含めません。
+
+ゲストの鍵所持証明と登録専用ホスト観測の署名 JSON を貼り付け、既定 off の本人確認欄を選んで確定します。対象変更は challenge・packet・確認を破棄し、新たな発行を必要とします。署名検証と現在有効な親・本人 Session・固定対象・期限の再確認、単回消費と監査は Broker が行います。Windows 用の観測署名サービスは未接続であり、Console にもその制約を表示します。合成ピンや仮の認証では登録しません。
+
+一覧には本人の登録メタデータだけを表示し、親解除済みは利用不能と表示します。解除は完全なゲスト登録 ID を確認して確定し、親解除後も子の個別解除を記録できます。再登録で旧 ID や個別 Policy は復活しません。登録・解除だけでは権限を作らず、既発行証明や外部資格情報の即時失効も保証しません。packet を URL、ログ、ブラウザ保存領域へ出力せず、変更を自動再送しません。本番の0015適用と配布は別途確認します。
 
 ## 独立したポリシー
 
@@ -65,6 +73,8 @@ CLI ペアリングの直リンクは、認証後に確認画面を直接開き�
 `pnpm exec vitest run apps/console/test` は、直リンク、認証復帰、判断、競合と失敗、連携と解除、独立したポリシーとセット、提案の承認、同じ表示名のセッションの区別、期限なし、必須個別承認、画面離脱後の応答の無効化を検査します。`pnpm exec tsc -p apps/console/tsconfig.json` と `pnpm run check:boundaries` で型と依存境界を確認します。
 
 Hyper-V の限定ブラウザ検査は、Console のビルド後に `node apps/console/test/browser-hyperv.mjs` で実行します。実 Chrome と合成 API を使い、1280 px と390 pxで登録・全桁照合・既定 off の確認欄・候補変更時の無効化・二重送信防止・解除のキャンセルと競合・再読込・保存領域へのパケット非出力を検査します。実ホスト、TPM、Broker の署名検証、公開 API は検証しません。画像は `target/console-hyperv-browser/` に残します。
+
+`pnpm run test:console:hyperv-guests` は実 Chrome、Rust CLI、Broker/workerd、ローカル D1 を接続します。合成 OP の Cookie ログインと正規ホスト登録から開始し、画面の challenge JSON を実 CLI が受理して署名し、合成ホスト観測と公開 API で登録・解除・新 ID の再登録を確認します。固定対象と別ホスト・指紋の拒否、親解除の表示、権限非作成、packet 非保存も検査します。実 Windows、TPM、ホストサービス、本番は対象外です。
 
 実ブラウザの検査は Console のビルド後に `node apps/console/test/browser-shell.mjs` で実行します。既定は Chrome で、実行ファイルは `CHROME_BIN` で指定できます。`BROWSER=firefox` または `BROWSER=webkit` で Playwright 配布の Firefox または WebKit を選べます。必要なブラウザは `pnpm exec playwright-core install firefox webkit` で取得し、任意の配置先を `PLAYWRIGHT_BROWSERS_PATH` で指定します。結果と画像は Git 管理外の `target/console-shell-browser/<engine>/` に残します。
 

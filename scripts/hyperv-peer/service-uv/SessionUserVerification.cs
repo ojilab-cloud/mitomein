@@ -1,30 +1,17 @@
 using System;
 using System.Security.Principal;
 
-// One reading of the registered host, the signed-in person and their Windows logon.
-// Values stay raw: SessionUserVerification alone decides which of them are acceptable.
+// One reading of the registered host and the Windows logon of the signed-in person.
+// SessionUserVerification alone decides whether it is acceptable.
 internal sealed class LogonObservation
 {
     public readonly string HostRegistrationId;
-    public readonly SecurityIdentifier Human;
-    public readonly int SessionId;
-    public readonly long LogonSid;          // The two subauthorities after S-1-5-5.
-    public readonly long AuthenticationId;  // TOKEN_STATISTICS.
-    public readonly long LogonTime;         // WTSINFOEX_LEVEL1_W, FILETIME.
-    public readonly int ConnectState;       // WTS_CONNECTSTATE_CLASS.
-    public readonly int SessionFlags;       // WTS_SESSIONSTATE_*.
+    public readonly WindowsLogon Logon;
 
-    public LogonObservation(string hostRegistrationId, SecurityIdentifier human, int sessionId, long logonSid,
-        long authenticationId, long logonTime, int connectState, int sessionFlags)
+    public LogonObservation(string hostRegistrationId, WindowsLogon logon)
     {
         HostRegistrationId = hostRegistrationId;
-        Human = human;
-        SessionId = sessionId;
-        LogonSid = logonSid;
-        AuthenticationId = authenticationId;
-        LogonTime = logonTime;
-        ConnectState = connectState;
-        SessionFlags = sessionFlags;
+        Logon = logon;
     }
 }
 
@@ -60,7 +47,7 @@ internal sealed class StandardUserVerification
     internal StandardUserVerification(LogonObservation logon, long verifiedAt, long expiresAt)
     {
         HostRegistrationId = logon.HostRegistrationId;
-        Human = logon.Human;
+        Human = logon.Logon.Human;
         VerifiedAt = verifiedAt;
         ExpiresAt = expiresAt;
     }
@@ -71,7 +58,6 @@ internal sealed class StandardUserVerification
 internal sealed class SessionUserVerification
 {
     private const int DefaultSeconds = 24 * 60 * 60;
-    private const int Active = 0, Locked = 0, Unlocked = 1;
     private const uint SessionLock = 7, SessionUnlock = 8; // WTS_SESSION_*
     private const long MaxUnixSeconds = 9007199254740991 - DefaultSeconds;
 
@@ -83,7 +69,7 @@ internal sealed class SessionUserVerification
 
     private sealed class Record
     {
-        public LogonObservation Logon;
+        public WindowsLogon Logon;
         public StandardUserVerification Verification;
         public TimeSpan Started;
     }
@@ -134,8 +120,8 @@ internal sealed class SessionUserVerification
     {
         LogonObservation before = ReadUsable();
         // Nobody can answer on a locked desktop.
-        if (before == null || before.SessionFlags != Unlocked) return UvRefusal.Logon;
-        lock (gate) mine.SessionId = before.SessionId;
+        if (before == null || !before.Logon.IsUnlocked) return UvRefusal.Logon;
+        lock (gate) mine.SessionId = before.Logon.SessionId;
 
         long startedAt, now;
         TimeSpan started, elapsed;
@@ -147,11 +133,11 @@ internal sealed class SessionUserVerification
         if (outcome != VerificationOutcome.Verified) return UvRefusal.NotVerified;
 
         LogonObservation after = ReadUsable();
-        if (after == null || after.SessionFlags != Unlocked) return UvRefusal.Logon;
-        if (!SameLogon(before, after)) return UvRefusal.LogonChanged;
+        if (after == null || !after.Logon.IsUnlocked) return UvRefusal.Logon;
+        if (!before.Logon.IsSameLogon(after.Logon)) return UvRefusal.LogonChanged;
 
         Record confirmed = new Record {
-            Logon = before, Started = started,
+            Logon = before.Logon, Started = started,
             Verification = new StandardUserVerification(before, startedAt, startedAt + maximumSeconds),
         };
         if (!ReadClocks(out now, out elapsed)) return UvRefusal.Clock;
@@ -218,7 +204,7 @@ internal sealed class SessionUserVerification
     {
         LogonObservation current = ReadUsable();
         if (current == null) return UvRefusal.Logon;
-        if (!SameLogon(held.Logon, current)) return UvRefusal.LogonChanged;
+        if (!held.Logon.IsSameLogon(current.Logon)) return UvRefusal.LogonChanged;
         long now;
         TimeSpan elapsed;
         return ReadClocks(out now, out elapsed) ? CheckAge(held, now, elapsed) : UvRefusal.Clock;
@@ -248,20 +234,10 @@ internal sealed class SessionUserVerification
     // Null unless every value is known and belongs to the registered host and person.
     private LogonObservation ReadUsable()
     {
-        LogonObservation logon;
-        try { logon = logons.Read(); }
+        LogonObservation read;
+        try { read = logons.Read(); }
         catch (Exception) { return null; }
-        return logon != null && string.Equals(logon.HostRegistrationId, host, StringComparison.Ordinal)
-            && human.Equals(logon.Human) && logon.SessionId > 0 && logon.LogonSid != 0 && logon.AuthenticationId != 0
-            && logon.LogonTime > 0 && logon.ConnectState == Active
-            && (logon.SessionFlags == Locked || logon.SessionFlags == Unlocked) ? logon : null;
-    }
-
-    // Host and person were already matched. No single value is documented here as unique across
-    // logons, so all of them must be equal. The lock state is deliberately not compared.
-    private static bool SameLogon(LogonObservation a, LogonObservation b)
-    {
-        return a.SessionId == b.SessionId && a.LogonSid == b.LogonSid && a.AuthenticationId == b.AuthenticationId
-            && a.LogonTime == b.LogonTime;
+        return read != null && string.Equals(read.HostRegistrationId, host, StringComparison.Ordinal)
+            && read.Logon != null && read.Logon.IsKnown && human.Equals(read.Logon.Human) ? read : null;
     }
 }

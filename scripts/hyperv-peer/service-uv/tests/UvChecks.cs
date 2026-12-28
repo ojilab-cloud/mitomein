@@ -38,7 +38,8 @@ internal static class UvChecks
         public LogonObservation Read()
         {
             if (Throws) throw new InvalidOperationException();
-            LogonObservation read = Missing ? null : new LogonObservation(Host, Person, Session, Sid, Luid, Time, State, Flags);
+            LogonObservation read = Missing ? null : new LogonObservation(Host,
+                new WindowsLogon(Person, Session, Sid, Luid, Time, State, Flags));
             DuringRead();
             return read;
         }

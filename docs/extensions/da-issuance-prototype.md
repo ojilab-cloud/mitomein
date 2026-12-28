@@ -1,6 +1,6 @@
 # DA の発行判定と検証者の内部プロトタイプ
 
-[委譲証明の拡張](delegation-policy.md) · [形式モデル](../../formal/README.md)
+[DA の設計契約](../design/delegation-authority.md) · [委譲証明の拡張](delegation-policy.md) · [形式モデル](../../formal/README.md)
 
 #60 の最初の動作単位として、[発行判定](../../apps/broker/src/domain/da-issuance.ts)と[Vitest の実証](../../apps/broker/test/da-issuance.test.ts)を用意しています。署名する前の判断だけを扱う内部プロトタイプです。本番入口、HTTP API、製品の D1、認証器、Credential 発行には接続していません。MVP の GitHub 発行経路と、一つの個別承認済み Grant からの Credential 発行回数は変更しません。
 

@@ -9,7 +9,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | 文書 | 確認できること |
 | --- | --- |
 | [GitHub Actions のジョブからの権限申請](github-actions.md) | ジョブの身元をどう確認し、Workflow の編集とは独立して実行時の権限を委譲するか |
-| [Delegation Policy の拡張](delegation-policy.md) | #60 の Delegation Assertion、外部属性の条件、複数申請の影響、再委譲の範囲 |
+| [Delegation Policy の拡張](delegation-policy.md) | [DA の設計契約](../design/delegation-authority.md)への案内、外部属性の条件、複数申請の影響、再委譲の未決事項 |
 | [DA の発行判定と検証者の内部プロトタイプ](da-issuance-prototype.md) | 本番と分離した発行・祖先撤回、非接続署名検証、提示鍵の所持証明と一回交換の実証 |
 | [実行基盤と Workload Identity の連携](workload-identity.md) | 端末鍵、Federation、Attestation の信頼起点と再認証条件、WIMSE による身元と要求鍵の束縛 |
 | [Workload Authorization Grant（WAG）](wag.md) | Workload ごとの事前登録を省き、外部の OAuth 認可サーバーとどう連携するか |
@@ -17,7 +17,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 
 ## 委譲を証明する Assertion
 
-#60 の [Delegation Assertion](delegation-policy.md#委譲の証明delegation-assertion) は、Human から Workload への委譲関係を別の検証者へ伝える将来の構想です。MVP では発行も検証も実装しません。Broker 向けのセッション認証情報や GitHub 固有トークンは、それぞれの用途に固有であり、汎用の委譲証明とは区別します。
+#60 の [Delegation Authority と委譲証明](../design/delegation-authority.md)では、Human から Workload への委譲と親から子への再委譲を DA が証明する契約を定義します。[内部プロトタイプ](da-issuance-prototype.md)はありますが、製品の発行・交換経路には未導入です。Broker 向けのセッション認証情報や GitHub 固有トークンは、それぞれの用途に固有であり、汎用の委譲証明とは区別します。
 
 ## CLI のログインに依存しない事前承認
 

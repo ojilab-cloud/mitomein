@@ -6,7 +6,7 @@ MVP では、本人が Console で確定した不変の Policy を、本人の�
 
 ## 委譲の証明（Delegation Assertion）
 
-#60 の Delegation Assertion は、Human が何を Workload に委譲したかを、別の検証者に証明する将来の構想です。権限を使うための Provider 固有トークンや、Workload の身元を示す証明と区別します。
+#60 の用語と確定済みの責務・発行・撤回・交換契約は、[Delegation Authority と委譲証明](../design/delegation-authority.md)に定義します。Human から Workload への委譲と親から子への再委譲を、DA が別の検証者に証明します。製品には未導入です。Provider 固有の Credential や Workload の身元証明とは区別します。
 
 | 対象 | 証明・保証すること | MVP の扱い |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ MVP では、本人が Console で確定した不変の Policy を、本人の�
 | Provider 固有の Credential | GitHub などが許す対象と操作 | 現在の GitHub トークンを使う。効力は Provider の仕様に従う |
 | Delegation Assertion | Human から Workload への委譲関係と範囲 | 発行・検証・受け渡しを実装しない |
 
-Assertion の形式、発行者と検証者、audience、所持証明、期限、失効確認、再提示の扱いは未確定です。Grant や監査の JSON をそのまま署名して証明とみなすこともありません。導入には Human が信頼の起点と保証範囲を決める必要があります。
+発行・署名はインスタンスの DA、検証・一回交換は Broker / Proxy が担います。検証先と委譲先自身の提示鍵は発行時に固定し、所持証明とローカル上限を検証します。署名は ML-DSA-65 を採用しますが、公開形式・バージョン、鍵の配布・更新・緊急停止、時刻ずれ等の製品仕様は未確定です。内部試験の JSON を公開契約には採用しません。
 
 将来 Assertion を採用しても、Policy の和集合、本人の現在の権限と利用先の上限、Provider 必須承認、具体的な申請への個別承認を維持します。証明の検証成功だけで、未委譲の権限や新しい受領者を追加できません。
 
@@ -37,9 +37,9 @@ Software Factory では、本人がログインしていない間にも Workload
 
 ## 実行基盤による再委譲
 
-実行基盤に再委譲を認める場合は、親 Grant にその可否と範囲を明示し、各 Workload の子 Grant と基盤の判断を関連付けます。Policy の登録や Assertion の所持だけでは再委譲を認めません。
+[DA の再委譲契約](../design/delegation-authority.md#human-から親親から子への委譲例)に従い、実行基盤も権限だけを再委譲します。子の Delegation を発行・署名するのは DA です。Policy の登録や Assertion の所持だけでは再委譲を認めません。
 
-子 Grant の対象、操作、期間は親が認めた範囲内に収め、制約を緩めません。親の失効時は配下の新規発行も止めます。再委譲の深さ、許可範囲、失効保証は Human が決めます。
+採用規則は ancestorEvidence です。自身と全祖先の採用した Policy・個別承認の撤回後は、依存する子孫の新規発行も止めます。既発行分の満了までの交換とは区別します。再委譲の運用上の深さと許可範囲、親セッションの期限前失効の伝播、利用方式変更の条件は Human の判断として留保します。
 
 ## 参照できる仕様
 

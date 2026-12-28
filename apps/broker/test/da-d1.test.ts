@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -280,7 +280,9 @@ describe('isolated local D1 DA persistence', () => {
             rowsWritten: queries.reduce((n, q) => n + q.rowsWritten, 0), elapsedMs, queries });
         }
       }
-      const path = '/tmp/mitomein-da60-d1-measurements.json';
+      const outputDirectory = join(process.cwd(), 'target', 'da60-d1');
+      await mkdir(outputDirectory, { recursive: true });
+      const path = join(outputDirectory, 'measurements.json');
       await writeFile(path, JSON.stringify({ environment: { node: process.version, pnpm: '11.25.0', miniflare: '5.20261019.2-beta', workerd: '1.20261019.1',
         platform: process.platform, arch: process.arch }, caveat: 'Local D1 experiment, not production latency or Cloudflare billing. Five sequential samples per depth; no cache, no network. Setup excluded.',
         unrelated: { policies: 256, approvals: 256, delegations: 256 }, baselineSnapshotReads: Object.fromEntries(baselineSnapshotReads), measurements }, null, 2));

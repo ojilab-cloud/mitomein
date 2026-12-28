@@ -157,6 +157,18 @@ pub fn registration_pop(path: &Path, input: &[u8], now: u64) -> Result<serde_jso
     }))
 }
 
+/// Crate-private so that only purpose-specific builders, never callers with
+/// arbitrary bytes, can sign with the guest identity.
+pub(crate) fn signing_key(path: &Path) -> Result<SessionKey, Error> {
+    if rustix::process::getuid() != rustix::process::geteuid() {
+        return Err(Error);
+    }
+    let store = RuntimeStore::open_guest(path).map_err(|_| Error)?;
+    let snapshot = store.read(NAME).map_err(|_| Error)?.ok_or(Error)?;
+    let record = GuestKeyRecord::decode(snapshot.as_bytes())?;
+    Ok(SessionKey::from_seed(*record.seed))
+}
+
 /// Read only existing identity material; never create or repair a key.
 pub fn show(path: &Path) -> Result<serde_json::Value, Error> {
     let store = RuntimeStore::open_guest(path).map_err(|_| Error)?;

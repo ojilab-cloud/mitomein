@@ -6,6 +6,7 @@ import { HypervRegistry, type HypervGuestEnrollment, type HypervHostEnrollment, 
 import type { Evidence } from '../src/domain/policy.js';
 import { readMigrations, schemaQuery, splitSql } from './support/migrations.js';
 import { HypervEnrollmentStore } from '../src/store/hyperv-enrollment.js';
+import { HypervGuestEnrollmentStore } from '../src/store/hyperv-guest-enrollment.js';
 import { ConsoleLoginStore } from '../src/store/login.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
@@ -44,7 +45,8 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
       async verifyGuest(c) { return typeof c === 'string' && guests.has(c) ? verified(guests.get(c)!) : unavailable(); },
       async verifyRemoval(c) { return typeof c === 'string' && removals.has(c) ? verified(removals.get(c)!) : unavailable(); },
     };
-    const registry = HypervRegistry.fromD1(db as unknown as D1Database, verifier);
+    let registrationNow = 1;
+    const registry = new HypervRegistry(db as unknown as D1Database, verifier, () => registrationNow);
     const sessionId = 'synthetic-console';
     await new ConsoleLoginStore(db as unknown as D1Database).createSession(
       { id: sessionId, humanId: 'owner', expiresAt: 1000 }, '0'.repeat(64));
@@ -67,7 +69,15 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
     const host = competing.find(id => id !== null)!;
     expect(await registry.resolveHost('owner', host)).toEqual(verified({ humanId: 'owner', host, publicKey }));
     expect((await registry.resolveHost('other', host)).status).toBe('unavailable');
-    guests.set('approved-guest', { humanId: 'owner', host, vm: 'vm-id', osUser: 'uid:1000', workload: 'workload', publicJwk });
+    // Synthetic authority fixture only; the enrollment test exercises real signatures.
+    const guestConfirmation = async (parent: string) => {
+      const challengeHash = crypto.randomUUID().replaceAll('-', '').repeat(2), targetDigest = '2'.repeat(64);
+      await new HypervGuestEnrollmentStore(db as unknown as D1Database).challenge(challengeHash, 'owner', sessionId, parent, targetDigest, registrationNow, registrationNow + 300);
+      return { sessionId, challengeHash, targetDigest, popDigest: '3'.repeat(64), observationDigest: '4'.repeat(64), checkedAt: registrationNow, validUntil: registrationNow + 300 };
+    };
+    registrationNow = 2;
+    const guestIdentity = { humanId: 'owner', host, vm: 'vm-id', osUser: 'uid:1000', workload: 'workload', publicJwk };
+    guests.set('approved-guest', { ...guestIdentity, confirmation: await guestConfirmation(host) });
     guests.set('wrong-guest-owner', { ...guests.get('approved-guest')!, humanId: 'other' });
     expect(await registry.registerGuest('unapproved', 2)).toBeNull();
     expect(await registry.registerGuest('wrong-guest-owner', 2)).toBeNull();
@@ -80,14 +90,15 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
       SELECT 'changed', host_id, 'other-vm', os_user, workload, public_jwk, thumbprint, created_at, NULL
       FROM hyperv_guests WHERE id = ?`).bind(guest).run()).rejects.toThrow();
     const resolved = await registry.resolveGuest('owner', host, guest!);
-    expect(resolved).toEqual(verified({ ...guests.get('approved-guest')!, id: guest, presenterKeyRef: await jwkThumbprint(publicJwk) }));
+    expect(resolved).toEqual(verified({ ...guestIdentity, id: guest, presenterKeyRef: await jwkThumbprint(publicJwk) }));
     expect((await registry.resolveGuest('other', host, guest!)).status).toBe('unavailable');
     removals.set('wrong-removal', { kind: 'host', humanId: 'other', id: host, confirmation: { sessionId } });
     removals.set('remove-host', { kind: 'host', humanId: 'owner', id: host, confirmation: { sessionId } });
     expect(await registry.remove('unapproved', 3)).toBe(false);
     expect(await registry.remove('wrong-removal', 3)).toBe(false);
+    registrationNow = 3;
     guests.set('racing-guest', { ...guests.get('approved-guest')!, workload: 'racing-workload',
-      publicJwk: { ...publicJwk, pub: base64urlEncode(new Uint8Array(1952).fill(8)) } });
+      publicJwk: { ...publicJwk, pub: base64urlEncode(new Uint8Array(1952).fill(8)) }, confirmation: await guestConfirmation(host) });
     const otherClient = HypervRegistry.fromD1(db as unknown as D1Database, verifier);
     const [removed, racing] = await Promise.all([otherClient.remove('remove-host', 3), registry.registerGuest('racing-guest', 3)]);
     expect(removed).toBe(true);
@@ -99,18 +110,23 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
     expect(await registry.registerGuest('approved-guest', 4)).toBeNull();
     expect(await registry.remove('remove-host', 4)).toBe(false);
 
+    registrationNow = 4;
     hosts.set('approved-host', { ...approved, confirmation: await confirmation() });
     const newHost = await registry.registerHost('approved-host', 4);
     expect(newHost).not.toBeNull();
     expect(newHost).not.toBe(host);
-    guests.set('new-guest', { ...guests.get('approved-guest')!, host: newHost! });
+    registrationNow = 5;
+    guests.set('new-guest', { ...guests.get('approved-guest')!, host: newHost!, confirmation: await guestConfirmation(newHost!) });
     const newGuest = await registry.registerGuest('new-guest', 5);
     expect(newGuest).not.toBeNull();
     expect(newGuest).not.toBe(guest);
     expect((await registry.resolveGuest('owner', newHost!, guest!)).status).toBe('unavailable');
-    removals.set('remove-guest', { kind: 'guest', humanId: 'owner', id: newGuest! });
+    registrationNow = 6;
+    removals.set('remove-guest', { kind: 'guest', humanId: 'owner', id: newGuest!, confirmation: { sessionId, checkedAt: 6, validUntil: 1000 } });
     expect(await registry.remove('remove-guest', 6)).toBe(true);
     expect((await registry.resolveGuest('owner', newHost!, newGuest!)).status).toBe('unavailable');
+    registrationNow = 7;
+    guests.set('new-guest', { ...guests.get('new-guest')!, confirmation: await guestConfirmation(newHost!) });
     const replacement = await registry.registerGuest('new-guest', 7);
     expect(replacement).not.toBeNull();
     expect(replacement).not.toBe(newGuest);

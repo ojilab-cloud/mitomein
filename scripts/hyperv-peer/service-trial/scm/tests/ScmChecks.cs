@@ -25,6 +25,7 @@ internal sealed class ScmHost : ITrialHost
     [DllImport("fake")] private static extern int fake_get(int what);
     [DllImport("fake")] public static extern void fake_unreadable(int on);
     [DllImport("fake")] public static extern void fake_pass(int milliseconds);
+    [DllImport("fake")] public static extern void fake_opening_race(int which);
 
     private bool folder;
     private double now;
@@ -258,6 +259,7 @@ internal static class ScmChecks
             ScmHost.fake_unreadable(0);
             service.Start();
             Expect("second start", true, Throws(service.Start));
+            Expect("SID cannot change after startup", true, Throws(service.SetUnrestrictedSid));
             Expect("change after the start", true, Throws(service.SetDemandStart));
             using (service.OpenProcess())
             {
@@ -265,6 +267,7 @@ internal static class ScmChecks
                 Expect("delete while running", true, Throws(service.Delete));
                 service.RequestStop();
                 Expect("second stop", true, Throws(service.RequestStop));
+                Expect("only one control request reached SCM", 1, Count("Stop"));
                 ScmHost.fake_pass(1000);
                 ScmHost.fake_unreadable(1);
                 Expect("delete with an unreadable configuration", true, Throws(service.Delete));
@@ -288,6 +291,16 @@ internal static class ScmChecks
                 Expect("not deleted while it remains", 0, Count("Delete"));
             }
         }
+        foreach (int race in new[] { 1, 2 })
+        using (ITrialService service = Ready(Healthy))
+        {
+            service.SetDemandStart();
+            service.Start();
+            ScmHost.fake_opening_race(race);
+            Expect("PID or liveness changed during open", null, service.OpenProcess());
+            Expect("unverified process cannot be stopped", true, Throws(service.RequestStop));
+            Expect("no stop requested", 0, Count("Stop"));
+        }
         Plan other = Healthy; other.OpenAsOther = 1;
         using (ITrialService service = Ready(other))
         {
@@ -295,9 +308,9 @@ internal static class ScmChecks
             service.Start();
             Expect("unproven process", null, service.OpenProcess());
             ScmHost.fake_pass(1000);
-            service.RequestStop();
-            ScmHost.fake_pass(1000);
-            Expect("stopped, but its process was never known", true, Throws(service.Delete));
+            Expect("no control over an unproven process", true, Throws(service.RequestStop));
+            Expect("no stop requested", 0, Count("Stop"));
+            Expect("its process was never known", true, Throws(service.Delete));
             Expect("not deleted", 0, Count("Delete"));
         }
         Expect("handles after refusals", 0, ScmHost.OpenHandles);

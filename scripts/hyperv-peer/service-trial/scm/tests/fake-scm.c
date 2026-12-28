@@ -56,6 +56,9 @@ int32_t fake_get(int32_t what) {
     return values[what];
 }
 void fake_unreadable(int32_t on) { unreadable = on; }
+/* Model a stale status or an overlapping restart without relying on a different image path. */
+static int opening_race;
+void fake_opening_race(int which) { opening_race = which; }
 void fake_pass(int32_t ms) {
     now.age += ms;
     if (now.age < 1000) return;
@@ -221,6 +224,9 @@ void *OpenProcess(int32_t access, int32_t inherit, int32_t pid) {
     if (!leave()) return NULL;
     now.process_open++;
     now.opened_pid = plan.open_as_other ? OTHER_PID : pid;
+    if (opening_race == 1) { now.pid = OTHER_PID; now.other_alive = 1; }
+    if (opening_race == 2) now.process_alive = 0;
+    opening_race = 0;
     if (plan.open_as_other) now.other_alive = 1;
     return PROCESS;
 }

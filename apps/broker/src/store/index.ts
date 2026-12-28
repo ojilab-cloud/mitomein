@@ -5,6 +5,8 @@ export interface StoreStatement {
 }
 export interface StoreDatabase {
   prepare(sql: string): StoreStatement;
+  /** D1 executes a batch atomically. Mutations requiring this fail closed without it. */
+  batch?(statements: StoreStatement[]): Promise<unknown>;
 }
 
 export interface PermissionRequest {

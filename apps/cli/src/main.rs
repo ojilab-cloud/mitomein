@@ -18,6 +18,7 @@ const HELP: &str = "Mitomein — Human-to-Workload delegation
 
 Usage: mitomein --help | --version
        mitomein shell  (print opt-in git/gh functions; set MITOMEIN_CONFIG first)
+       mitomein guest-key init|show --store-dir <absolute-private-directory>
        mitomein login --config <path> --session <name> [--session-ttl <1h..24h>]
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
        mitomein logout --config <path> --session <name>
@@ -36,7 +37,11 @@ Without --session, run pairs a memory-only session and attempts logout.
 Named sessions use only $XDG_RUNTIME_DIR/mitomein and require explicit names.
 login --session-ttl accepts integer hours (1h..24h) once, as a Console initial selection only.
 The owner can change it and must approve; deployment limits still apply. Omission keeps the existing default.
-Broker connection and timing settings must be explicit.";
+Broker connection and timing settings must be explicit.
+Guest keys are Linux user identities, separate from CLI login. No network or registration occurs.
+The explicit store directory must already exist, be owned by the effective UID, and have mode 0700.
+Only UID, public JWK, and thumbprint are printed. init never replaces a key; show never generates one.
+Same-UID processes and root are not isolated from the guest key.";
 
 fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {
     HttpsTransport::new(HttpsConfig {
@@ -77,6 +82,7 @@ fn main() -> ExitCode {
             println!("{}", standard::SHELL);
             return ExitCode::SUCCESS;
         }
+        Some("guest-key") => return guest_key_command(),
         Some("github") => {
             return standard::run().unwrap_or_else(|| {
                 eprintln!("Unsupported operation, target, or Mitomein configuration.");
@@ -245,6 +251,37 @@ fn main() -> ExitCode {
             &mut out,
         ),
         _ => unreachable!("non-session commands handled above"),
+    }
+}
+
+fn guest_key_command() -> ExitCode {
+    let args: Vec<_> = env::args_os().skip(2).collect();
+    let result = match args.as_slice() {
+        [action, option, path] if option == "--store-dir" => match action.to_str() {
+            Some("init") => mitomein::guest_key::initialize(Path::new(path)),
+            Some("show") => mitomein::guest_key::show(Path::new(path)),
+            _ => {
+                eprintln!("Unsupported invocation. See mitomein --help.");
+                return ExitCode::from(2);
+            }
+        },
+        _ => {
+            eprintln!("Unsupported invocation. See mitomein --help.");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(public) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&public).expect("public JSON")
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(2)
+        }
     }
 }
 

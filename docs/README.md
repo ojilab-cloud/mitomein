@@ -30,6 +30,7 @@ Console と CLI は、登録済みの Human が 1 人に定まらない場合に
 | [詳細設計](design/README.md) | 委譲の根拠と Delegation Policy、権限の上限と影響範囲、認証、Credential、技術選定 |
 | [MVP](mvp/README.md) | 初期リリースの範囲、GitHub で保証できること、未決定事項と完了条件 |
 | [今後の拡張](extensions/README.md) | GitHub Actions のジョブからの申請、実行基盤の属性に基づく Policy、再委譲、利用回数の制限、Proxy 連携 |
+| [調査メモ：Windows ホストと Linux ゲストの認証](research/hyper-v.md) | Hyper-V、TPM、Windows Hello の実測、失敗した方法、未確認の保証 |
 
 ## 権限行使の根拠をどうたどるか
 

@@ -58,11 +58,15 @@ Linux で `tests/check.sh` に Mono 6.8 を展開したディレクトリを渡�
 
 2026-12-29 に Linux x64 と Mono 6.8.0.105 で全項目が成功しました。CI と `pnpm run check` には組み込んでいません。
 
+## Windows 標準コンパイラでの確認
+
+Windows 11 Pro で、`676530f` のサービス本体5ファイルと [HyperVHostSetupPolicy.cs](../HyperVHostSetupPolicy.cs) の SHA-256 を照合し、一般権限で .NET Framework 付属の x64 版 csc を実行しました。C# 5、x64、警告をエラーとして扱う設定で終了値は 0、実行ファイルの生成を確認しました。生成物は実行せず、試験用のコピーとともに削除しました。サービスの登録・起動や PCP の呼び出しは行っていません。
+
 ## 未確認の範囲
 
 偽の SCM と CNG は Windows の挙動を再現しません。次の項目は、別の承認を得た実機試験で確かめる必要があります。
 
-- Windows 標準の csc によるコンパイルと、実際の SCM での開始・停止・シャットダウン
+- 実際の SCM での開始・停止・シャットダウン
 - virtual account の TokenUser、グループ、特権の実際の値と、開始処理中の SID の解決
 - 専用アカウントから PCP を開けるか、Impl Type に hardware bit が付くか、所要時間が上限に収まるか
 - 時間切れで終了したときの SCM の記録と、CNG 側の資源の解放

@@ -3,18 +3,19 @@ import { Miniflare } from 'miniflare';
 import { expect, it } from 'vitest';
 import { base64urlEncode } from '@mitomein/base64url';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
+import { createBroker } from '../src/app.js';
 import { createHypervGuestRegistrationVerifier, type HypervGuestChallenge, type HypervGuestTarget } from '../src/domain/hyperv-guest-registration.js';
 import { HypervGuestEnrollmentStore } from '../src/store/hyperv-guest-enrollment.js';
 import { HypervEnrollmentStore } from '../src/store/hyperv-enrollment.js';
 import { HypervRegistry } from '../src/store/hyperv-registry.js';
-import { ConsoleLoginStore, type ConsoleSession } from '../src/store/login.js';
+import { ConsoleLoginStore, hashCredential, type ConsoleSession } from '../src/store/login.js';
 import type { StoreDatabase } from '../src/store/index.js';
 import { readMigrations, splitSql } from './support/migrations.js';
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 const hash = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
 
-it('atomically confirms signed guest identity once and audits removal, re-registration, parent and session races in real D1', async () => {
+it('routes signed guest identity through one live Console challenge and atomically audits removal, re-registration, parent and session races in real D1', async () => {
   const mf = new Miniflare({ workers: [{ config: { name: 'guest-enrollment', compatibilityDate: '2026-10-01',
     manifest: { mainModule: 'empty.js', modules: { 'empty.js': { type: 'esm', contents: 'export default {};' } } },
     env: { DB: { type: 'd1', id: 'isolated-guest-enrollment' } },
@@ -26,9 +27,10 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
     await d1.prepare("INSERT INTO humans VALUES ('owner','https://op.test','subject')").run();
     let now = 1000;
     const session = { id: 'console', humanId: 'owner', expiresAt: 2000 };
+    const token = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
     const other = { ...session, id: 'other-console' };
     const sessions = new ConsoleLoginStore(db);
-    await sessions.createSession(session, '1'.repeat(64));
+    await sessions.createSession(session, await hashCredential(token));
     await sessions.createSession(other, '2'.repeat(64));
     const hostKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     const point = base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', hostKey.publicKey)));
@@ -48,6 +50,16 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
       return { verifier, registry: new HypervRegistry(database, verifier, commitClock) };
     }
     const owner = client();
+    const broker = createBroker({ database: db, now: () => now, consoleLogin: { issuer: 'https://op.test', clientId: 'broker',
+      clientSecret: 'synthetic', hostedDomain: 'example.test', algorithms: ['RS256'], consoleOrigin: origin,
+      sessionLifetimeSeconds: 600, loginLifetimeSeconds: 120 } });
+    async function http(path: string, body?: unknown) {
+      const response = await broker.fetch(new Request(`${origin}/v1/console/hyperv/guests${path}`, {
+        headers: { Cookie: `__Host-mitomein-session=${token}`, Origin: origin, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) }));
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      return { status: response.status, body: await response.json() as unknown };
+    }
     async function packet(t = target, actor = owner, lifetime = 60) {
       const c = await actor.verifier.challenge(t);
       expect(c).toBeDefined();
@@ -66,6 +78,8 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
       return { target: { ...t }, challenge: c.challenge, issuedAt: c.issuedAt, expiresAt: c.expiresAt,
         pop, observation: { payload: hostPayload, signature: hostSignature }, confirmed: true };
     }
+    const wire = (p: Awaited<ReturnType<typeof signed>>) => ({ ...p, observation: {
+      payload: base64urlEncode(p.observation.payload), signature: base64urlEncode(p.observation.signature) } });
     const count = async (table: string) => (await d1.prepare(`SELECT count(*) AS n FROM ${table}`).all<{ n: number }>()).results[0]!.n;
     const remove = (id: string, who = owner) => who.registry.remove({ id, confirmed: true }, now);
     const pending = async () => count('hyperv_guest_challenges');
@@ -75,7 +89,10 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
 
     expect(await owner.verifier.challenge({ ...target, uid: -1 })).toBeUndefined();
     expect(await owner.verifier.challenge({ ...target, host: crypto.randomUUID() })).toBeUndefined();
-    const good = await packet();
+    const issued = await http('/challenges', target);
+    expect(issued).toEqual({ status: 201, body: { brokerOrigin: origin, issuedAt: 1000, expiresAt: 1300,
+      challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) } });
+    const good = await signed(issued.body as HypervGuestChallenge, target, 60);
     for (const bad of [{ ...good, confirmed: false }, { ...good, target: { ...target, uid: 1001 } },
       { ...good, target: { ...target, thumbprint: 'A'.repeat(43) } },
       { ...good, observation: { ...good.observation, signature: new Uint8Array(64) } }]) {
@@ -98,9 +115,12 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
       expect(await pending()).toBe(1);
     }
     // The rejected attempts must leave the original confirmation usable, exactly once.
-    const simultaneous = await Promise.all(Array.from({ length: 4 }, () => owner.registry.registerGuest(good, now)));
-    expect(simultaneous.filter(Boolean)).toHaveLength(1);
-    const id = simultaneous.find(value => value !== null)!;
+    const simultaneous = await Promise.all(Array.from({ length: 4 }, () => http('', wire(good))));
+    expect(simultaneous.map(response => response.status).sort()).toEqual([201, 409, 409, 409]);
+    const { id } = simultaneous.find(response => response.status === 201)!.body as { id: string };
+    const listed = { id, host, vm: 'vm-id', uid: '1000', workload: 'workload', thumbprint,
+      createdAt: 1000, revokedAt: null, hostRevokedAt: null };
+    expect(await http('')).toEqual({ status: 200, body: { guests: [listed] } });
     expect(await pending()).toBe(0);
     expect((await reader.resolveGuest('owner', host, id))).toMatchObject({ status: 'verified', value: { osUser: '1000', vm: 'vm-id', presenterKeyRef: thumbprint } });
     const actions = (await d1.prepare('SELECT * FROM hyperv_guest_actions').all()).results;
@@ -111,7 +131,7 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
     await expect(d1.prepare('INSERT OR REPLACE INTO hyperv_guest_actions SELECT * FROM hyperv_guest_actions').run()).rejects.toThrow();
     await expect(d1.prepare('DELETE FROM hyperv_guest_actions').run()).rejects.toThrow();
     await expect(d1.prepare("UPDATE hyperv_guest_actions SET target_digest = 'changed'").run()).rejects.toThrow();
-    expect(await owner.registry.registerGuest(good, now)).toBeNull();
+    expect((await http('', wire(good))).status).toBe(409);
     const duplicate = await packet();
     expect(await owner.registry.registerGuest(duplicate, now)).toBeNull();
     expect(await pending()).toBe(1);
@@ -120,11 +140,12 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
     expect(await pending()).toBe(1);
     expect((await reader.resolveGuest('owner', host, id)).status).toBe('verified');
     await recoverAudit();
-    expect(await owner.registry.remove({ id, confirmed: false }, now)).toBe(false);
-    expect(await remove(id)).toBe(true);
+    expect((await http('/removals', { id, confirmed: false })).status).toBe(409);
+    expect(await http('/removals', { id, confirmed: true })).toEqual({ status: 200, body: { id, revoked: true } });
     expect(await pending()).toBe(0);
-    expect(await remove(id)).toBe(false);
-    expect(await owner.registry.registerGuest(duplicate, now)).toBeNull();
+    expect((await http('/removals', { id, confirmed: true })).status).toBe(409);
+    expect(await http('')).toEqual({ status: 200, body: { guests: [{ ...listed, revokedAt: 1000 }] } });
+    expect((await http('', wire(duplicate))).status).toBe(409);
     const replacement = await packet();
     await auditFailure();
     expect(await owner.registry.registerGuest(replacement, now)).toBeNull();

@@ -26,6 +26,7 @@ public sealed class HyperVPeerProbe : IDisposable
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly int deadlineMs;
     public Guid PeerVmId { get; private set; }
+    public string Challenge { get; private set; }
 
     [DllImport("Ws2_32.dll")] private static extern int WSAStartup(ushort version, IntPtr data);
     [DllImport("Ws2_32.dll")] private static extern int WSACleanup();
@@ -88,7 +89,9 @@ public sealed class HyperVPeerProbe : IDisposable
         if (result == 0) throw new TimeoutException("Socket deadline expired.");
     }
 
-    public void ReceiveOnce(Guid expectedVmId)
+    public void ReceiveOnce(Guid expectedVmId) { ReceiveOnce(expectedVmId, false); }
+
+    public void ReceiveOnce(Guid expectedVmId, bool signedObservation)
     {
         Ready(listener, false);
         Address remote;
@@ -104,7 +107,7 @@ public sealed class HyperVPeerProbe : IDisposable
         if (PeerVmId != expectedVmId)
             throw new InvalidOperationException("Unexpected peer VM ID: " + PeerVmId);
 
-        byte[] expected = Encoding.ASCII.GetBytes("mitomein-hyperv-peer-v1\n");
+        byte[] expected = Encoding.ASCII.GetBytes(signedObservation ? "mitomein-hyperv-signed-probe-v1\n" : "mitomein-hyperv-peer-v1\n");
         byte[] one = new byte[1];
         foreach (byte value in expected)
         {
@@ -113,15 +116,33 @@ public sealed class HyperVPeerProbe : IDisposable
             if (count < 0) Fail("recv");
             if (count != 1 || one[0] != value) throw new InvalidOperationException("Invalid synthetic request.");
         }
+        if (signedObservation)
+        {
+            byte[] challenge = new byte[64];
+            for (int index = 0; index < challenge.Length; index++)
+            {
+                Ready(peer, false);
+                int count = recv(peer, one, 1, 0);
+                if (count < 0) Fail("recv challenge");
+                byte value = one[0];
+                if (count != 1 || (!(value >= '0' && value <= '9') && !(value >= 'a' && value <= 'f')))
+                    throw new InvalidOperationException("Invalid fixed-length challenge.");
+                challenge[index] = value;
+            }
+            Challenge = Encoding.ASCII.GetString(challenge);
+        }
         Ready(peer, false);
         int end = recv(peer, one, 1, 0);
         if (end < 0) Fail("recv EOF");
         if (end != 0) throw new InvalidOperationException("Trailing request bytes.");
     }
 
-    public void Acknowledge()
+    public void Acknowledge() { Acknowledge("peer-running-observed\n"); }
+
+    public void Acknowledge(string response)
     {
-        byte[] reply = Encoding.ASCII.GetBytes("peer-running-observed\n");
+        byte[] reply = Encoding.ASCII.GetBytes(response);
+        if (reply.Length > 4096) throw new InvalidOperationException("Oversized response.");
         // One-byte sends keep the bounded nonblocking send path simple.
         foreach (byte value in reply)
         {

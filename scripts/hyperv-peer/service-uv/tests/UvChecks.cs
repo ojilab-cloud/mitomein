@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 
 // Offline checks with invented logons, clocks and answers. Never evidence about Windows.
@@ -258,6 +259,79 @@ internal static class UvChecks
         }
     }
 
+    // The same shape as the ControlHandler of ServiceHost.
+    private delegate int ControlHandler(int control, int eventType, IntPtr eventData, IntPtr context);
+    [DllImport("scm")]
+    private static extern int fake_control(ControlHandler handler, int control, int eventType, int size, int session, int missing);
+
+    private static int Notify(World w, uint type, int session = 2, int size = 8, int missing = 0, int control = 14)
+    {
+        ControlHandler handler = new SessionChangeReceiver(w.Uv).Handle;
+        int result = fake_control(handler, control, (int)type, size, session, missing);
+        GC.KeepAlive(handler);
+        return result;
+    }
+
+    // From the native callback on another thread to the verification that remains.
+    private static void CheckReceiver()
+    {
+        World w = Confirmed();
+        w.Pass(10);
+        w.Flags = 0;
+        string locked = Notify(w, Lock) + " " + w.Get();
+        w.Flags = 1;
+        Expect("notified lock and unlock keep the deadline", "0 1000-87400 0 1000-87400", locked + " " + Notify(w, Unlock) + " " + w.Get());
+        Expect("notified change of another session", "0 1000-87400", Notify(w, Logoff, 3) + " " + w.Get());
+        Expect("other controls are left to the service", "120 1000-87400", Notify(w, Logoff, control: 1) + " " + w.Get());
+        w.Pass(Day - 10);
+        Expect("unlock at the deadline", "0 Expired", Notify(w, Unlock) + " " + w.Get());
+
+        foreach (uint type in new[] { Logoff, Disconnect })
+        {
+            w = Confirmed();
+            Expect("notified event " + type, "0 Absent", Notify(w, type) + " " + w.Get());
+            // Neither a later logon nor an unlock restores it, although every reading matches.
+            Expect("nothing returns after event " + type, "0 0 Absent", Notify(w, Logon) + " " + Notify(w, Unlock) + " " + w.Get());
+        }
+
+        // Even labelled as a lock, a change that cannot be understood discards.
+        Dictionary<string, Func<World, int>> unknown = new Dictionary<string, Func<World, int>> {
+            { "no data", x => Notify(x, Lock, missing: 1) }, { "short data", x => Notify(x, Lock, size: 4) },
+            { "longer data", x => Notify(x, Lock, size: 12) }, { "no session", x => Notify(x, Lock, -1) },
+            { "event 0", x => Notify(x, 0, 3) }, { "event 12", x => Notify(x, 12, 3) },
+        };
+        foreach (KeyValuePair<string, Func<World, int>> each in unknown)
+        {
+            Func<World, int> send = each.Value;
+            World held = Confirmed(), asking = new World();
+            asking.DuringVerify = delegate { send(asking); };
+            Expect("notification with " + each.Key, "0 Absent Interrupted Absent",
+                send(held) + " " + held.Get() + " " + asking.Uv.Confirm() + " " + asking.Get());
+        }
+
+        // The session is reused by a new logon while the question is open.
+        w = new World();
+        w.DuringVerify = delegate { Notify(w, Logoff); w.Sid++; w.Luid++; w.Time++; Notify(w, Logon); };
+        Expect("logon replaced during the question", "LogonChanged Absent", w.Uv.Confirm() + " " + w.Get());
+        w.DuringVerify = delegate { };
+        Expect("the new logon needs its own question", "None 1000-87400 2", w.Uv.Confirm() + " " + w.Get() + " " + w.Asked);
+
+        // The last reading still shows the old logon when the logoff arrives.
+        w = new World();
+        int reads = 0;
+        w.DuringRead = delegate { if (++reads == 2) Notify(w, Logoff); };
+        Expect("logoff right after the last reading", "Interrupted Absent", w.Uv.Confirm() + " " + w.Get());
+        w = Confirmed();
+        w.DuringRead = delegate { Notify(w, Logoff); };
+        Expect("logoff while the held one is read", "Interrupted Absent", w.Get() + " " + w.Get());
+
+        w = Confirmed();
+        w.Luid++;
+        Expect("replaced logon with only an unlock notified", "0 LogonChanged Absent", Notify(w, Unlock) + " " + w.Get() + " " + w.Get());
+        w.Uv.Close();
+        Expect("notification after stopping", "0 Closed", Notify(w, Logon) + " " + w.Get());
+    }
+
     // A new way in, or a new implementation of a port, must change this list on purpose.
     private static void CheckSurface()
     {
@@ -266,7 +340,7 @@ internal static class UvChecks
             | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             if (!m.IsPrivate) entries.Add(m.Name + "(" + string.Join(",", Array.ConvertAll(m.GetParameters(), p => p.ParameterType.Name)) + ")");
         entries.Sort(StringComparer.Ordinal);
-        Expect("entry points", "Close() Confirm() SessionChanged(UInt32,Int32) TryGetCurrent(StandardUserVerification&)", string.Join(" ", entries));
+        Expect("entry points", "Close() Confirm() SessionChanged(UInt32,Int32) SessionUnknown() TryGetCurrent(StandardUserVerification&)", string.Join(" ", entries));
 
         List<string> exposed = new List<string>(), ports = new List<string>();
         foreach (Type t in typeof(SessionUserVerification).Assembly.GetTypes())
@@ -282,6 +356,7 @@ internal static class UvChecks
     {
         CheckConfirm();
         CheckNotifications();
+        CheckReceiver();
         CheckHeld();
         CheckTime();
         CheckSurface();

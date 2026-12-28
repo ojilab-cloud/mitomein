@@ -190,6 +190,16 @@ internal sealed class SessionUserVerification
         }
     }
 
+    // A notification that cannot be attributed to a session may be about this one.
+    public void SessionUnknown()
+    {
+        lock (gate)
+        {
+            if (attempt != null) attempt.Ended = true;
+            record = null;
+        }
+    }
+
     // The service is stopping. Permanent for this process.
     public void Close()
     {

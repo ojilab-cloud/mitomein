@@ -10,8 +10,23 @@ public static class HyperVPauseProbe
     [DllImport("Ws2_32.dll")] private static extern int WSAGetLastError();
     [DllImport("Ws2_32.dll")] private static extern UIntPtr socket(int family, int type, int protocol);
     [DllImport("Ws2_32.dll")] private static extern int setsockopt(UIntPtr handle, int level, int option, ref uint value, int size);
-    [DllImport("Ws2_32.dll")] private static extern int getsockopt(UIntPtr handle, int level, int option, out uint value, ref int size);
+    [DllImport("Ws2_32.dll")] private static extern int getsockopt(UIntPtr handle, int level, int option, ref uint value, ref int size);
     [DllImport("Ws2_32.dll")] private static extern int closesocket(UIntPtr handle);
+
+    private const int Raw = 1, ConnectedSuspend = 4;
+
+    private static bool Observe(UIntPtr handle, out string report)
+    {
+        uint value = 0xA5A5A5A5;
+        int size = sizeof(uint);
+        if (getsockopt(handle, Raw, ConnectedSuspend, ref value, ref size) != 0)
+        {
+            report = "read-error-" + WSAGetLastError();
+            return false;
+        }
+        report = "length:" + size + ",buffer:0x" + value.ToString("X8");
+        return true;
+    }
 
     public static string Check()
     {
@@ -39,14 +54,16 @@ public static class HyperVPauseProbe
                 {
                     // Windows SDK shared/hvsocket.h: a nonzero ULONG requests
                     // connection survival across VM pause. Do not enable it.
-                    const int raw = 1, connectedSuspend = 4;
-                    uint requested = 0, observed;
-                    int size = sizeof(uint);
-                    if (setsockopt(handle, raw, connectedSuspend, ref requested, size) != 0)
-                        result = "set-error-" + WSAGetLastError();
-                    else if (getsockopt(handle, raw, connectedSuspend, out observed, ref size) != 0)
-                        result = "set-ok read-error-" + WSAGetLastError();
-                    else result = "set-ok readZero=" + (size == sizeof(uint) && observed == 0);
+                    uint requested = 0;
+                    string before, after;
+                    if (!Observe(handle, out before)) result = "before=" + before;
+                    else if (setsockopt(handle, Raw, ConnectedSuspend, ref requested, sizeof(uint)) != 0)
+                        result = "before=" + before + " set-error-" + WSAGetLastError();
+                    else
+                    {
+                        Observe(handle, out after);
+                        result = "before=" + before + " set-ok after=" + after;
+                    }
                 }
                 finally { close = closesocket(handle); }
             }

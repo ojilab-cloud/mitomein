@@ -1,0 +1,159 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
+import { Miniflare } from 'miniflare';
+import { describe, expect, it } from 'vitest';
+import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
+import { daExchangeProofBytes, type DaExchangeRequest } from '../src/domain/da-exchange.js';
+import type { SignedAssertion } from '../src/domain/da-assertion.js';
+import type { DaDelegation, DaIssueRequest, DaIssuanceChecks } from '../src/domain/da-issuance.js';
+
+const verified = <T>(value: T) => ({ status: 'verified' as const, value });
+const permission = { resource: 'synthetic:1', operation: 'read' };
+const context = { request: 'synthetic-request', delegator: { kind: 'human' as const, id: 'owner' }, delegatee: 'w1', recipient: 'w1', useMode: 'direct' as const };
+const issueRequest: DaIssueRequest = { context, permissions: [permission], parentId: null, approvalId: 'approval', ttl: 10, redelegates: false };
+
+type WireSigned = { assertion: SignedAssertion['assertion']; signature: number[] };
+const signedValue = (wire: WireSigned): SignedAssertion => ({ ...wire, signature: new Uint8Array(wire.signature).buffer });
+
+async function bundle(name: string): Promise<string> {
+  const result = await build({ configFile: false, logLevel: 'warn', build: { write: false, minify: false,
+    lib: { entry: fileURLToPath(new URL(`./support/da-d1/${name}-worker.ts`, import.meta.url)), formats: ['es'], fileName: name } } });
+  const outputs = (Array.isArray(result) ? result : [result]).flatMap(b => {
+    if (!('output' in b)) throw new Error('Watch mode is forbidden');
+    return b.output;
+  }).filter(o => o.type === 'chunk');
+  if (outputs.length !== 1) throw new Error('Expected a self-contained test worker');
+  return outputs[0]!.code;
+}
+async function setup() {
+  const workers = await Promise.all(['authority', 'verifier'].map(async name => ({ config: {
+    name, compatibilityDate: '2026-10-01', compatibilityFlags: ['webcrypto_modern_algorithms'],
+    manifest: { mainModule: `${name}.js`, modules: { [`${name}.js`]: { type: 'esm' as const, contents: await bundle(name) } } },
+    env: { DB: { type: 'd1' as const, id: `isolated-${name}` } },
+  }, dev: { outboundService: { type: 'fetcher' as const, handler() { throw new Error('Outbound access forbidden'); } } } })));
+  const mf = new Miniflare({ workers, host: '127.0.0.1', port: 0 });
+  try {
+    const daDb = await mf.getD1Database('DB', 'authority');
+    const verifierDb = await mf.getD1Database('DB', 'verifier');
+    await daDb.exec(await readFile(new URL('./support/da-d1/schema.sql', import.meta.url), 'utf8'));
+    await verifierDb.exec(await readFile(new URL('./support/da-d1/exchange-schema.sql', import.meta.url), 'utf8'));
+    await verifierDb.exec('CREATE TABLE synthetic_issues (id INTEGER PRIMARY KEY, expires_at INTEGER NOT NULL)');
+    const authority = await mf.getWorker('authority');
+    const verifier = await mf.getWorker('verifier');
+    const post = async (worker: typeof authority, path: string, input: unknown): Promise<unknown> => {
+      const r = await worker.fetch(`https://synthetic.invalid${path}`, { method: 'POST', body: JSON.stringify(input), redirect: 'manual' });
+      expect(r.status).toBe(200);
+      return r.json();
+    };
+    const da = (path: string, input: unknown) => post(authority, path, input);
+    const verify = (path: string, input: unknown) => post(verifier, path, input);
+    const presenter = await crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as CryptoKeyPair;
+    const presenterJwk = await crypto.subtle.exportKey('jwk', presenter.publicKey);
+    const keyRef = await jwkThumbprint(presenterJwk as Record<string, unknown>);
+    const checks: DaIssuanceChecks = { authentication: verified({ context, actor: 'w1', sessionId: 'synthetic-session', sessionUntil: 90 }),
+      verifier: verified({ context, permissions: [permission], audience: 'synthetic-verifier' }),
+      presenter: verified({ context, presenterKeyRef: keyRef, sessionUntil: 90 }), authority: verified([permission]), mandatoryApproval: verified([]) };
+    const publicJwk = await da('/initialize', { config: { human: 'owner', now: 1, maxTtl: 10 }, confirmed: verified({ human: 'owner',
+      policies: [{ binding: context, allowsRedelegation: false, policy: { id: 'policy', delegator: 'owner', permissionSetId: 'set',
+        condition: { kind: 'cli' }, rule: 'ApprovalRequest', permissions: [permission], validFrom: 0, validUntil: 100, maxGrantDuration: 10 } }],
+      approvals: [{ id: 'approval', context, permissions: [permission], validFrom: 0, validUntil: 30, allowsRedelegation: false }],
+    }) });
+    await verify('/trust', { jwk: publicJwk });
+    const issue = (now = 1) => da('/issue', { request: issueRequest, checks, now });
+    const issued = async (now = 1) => {
+      const result = await issue(now) as { status: string; delegation: DaDelegation };
+      expect(result.status).toBe('issued');
+      return result.delegation;
+    };
+    const sign = (id: string) => da('/sign', { id }) as Promise<WireSigned>;
+    const present = async (signed: WireSigned, now: number, suppliedNonce?: string) => {
+      const { nonce } = suppliedNonce ? { nonce: suppliedNonce } : await verify('/challenge', { now }) as { nonce: string };
+      const d = signed.assertion.delegation;
+      const request: DaExchangeRequest = { audience: d.audience, delegatee: d.context.delegatee, recipient: d.context.recipient,
+        useMode: d.context.useMode, permissions: d.permissions, expiresAt: d.expiresAt };
+      const proof = await crypto.subtle.sign('ML-DSA-65', presenter.privateKey, daExchangeProofBytes(signedValue(signed), nonce, request));
+      return { signed, nonce, request, presenterJwk, proof: [...new Uint8Array(proof)] };
+    };
+    return { mf, da, verify, daDb, verifierDb, issue, issued, sign, present };
+  } catch (error) { await mf.dispose(); throw error; }
+}
+
+describe('DA vertical path inside real workerd with independent local D1 databases', () => {
+  it('commits concurrent unique immutable records, signs only IDs, and exchanges each at most once', async () => {
+    const s = await setup();
+    try {
+      const delegations = await Promise.all(Array.from({ length: 8 }, () => s.issued()));
+      expect(new Set(delegations.map(d => d.id)).size).toBe(8);
+      expect(await s.sign('not-committed')).toBeNull();
+      const first = delegations[0]!;
+      const signed = await s.sign(first.id);
+      expect(signed.assertion.delegation).toEqual(first);
+      await expect(s.daDb.prepare('UPDATE da_delegations SET body = ? WHERE id = ?').bind('{}', first.id).run()).rejects.toThrow();
+      const p = await s.present(signed, 2);
+      const results = await Promise.all(Array.from({ length: 8 }, () => s.verify('/exchange', { presentation: p, now: 2 })));
+      expect(results.filter(r => (r as { status: string }).status === 'issued')).toEqual([
+        { status: 'issued', value: { permissions: [permission], expiresAt: 11 } },
+      ]);
+      expect(results.filter(r => (r as { status: string }).status === 'rejected')).toHaveLength(7);
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toHaveLength(1);
+      const fresh = await s.present(signed, 2);
+      expect(await s.verify('/exchange', { presentation: fresh, now: 2 })).toEqual({ status: 'rejected', reason: 'used' });
+      // A failed delegation claim must NOT consume its fresh nonce.
+      const second = await s.present(await s.sign(delegations[1]!.id), 2, fresh.nonce);
+      expect(await s.verify('/exchange', { presentation: second, now: 2 })).toMatchObject({ status: 'issued' });
+      // A consumed nonce must NOT claim a different delegation.
+      const thirdSigned = await s.sign(delegations[2]!.id);
+      expect(await s.verify('/exchange', { presentation: await s.present(thirdSigned, 2, p.nonce), now: 2 }))
+        .toEqual({ status: 'rejected', reason: 'used' });
+      expect(await s.verify('/exchange', { presentation: await s.present(thirdSigned, 2), now: 2 })).toMatchObject({ status: 'issued' });
+      const fourthSigned = await s.sign(delegations[3]!.id);
+      const differentNonces = await Promise.all(Array.from({ length: 8 }, () => s.present(fourthSigned, 2)));
+      expect(new Set(differentNonces.map(p => p.nonce)).size).toBe(8);
+      const competing = await Promise.all(differentNonces.map(presentation => s.verify('/exchange', { presentation, now: 2 })));
+      expect(competing.filter(r => (r as { status: string }).status === 'issued')).toHaveLength(1);
+      expect(competing.filter(r => (r as { status: string }).status === 'rejected')).toHaveLength(7);
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toHaveLength(4);
+      expect((await s.verifierDb.prepare('SELECT * FROM da_exchange_claims').all()).results).toHaveLength(4);
+      // Database isolation is real: neither side has the other's tables.
+      await expect(s.verifierDb.prepare('SELECT * FROM da_delegations').all()).rejects.toThrow();
+      await expect(s.daDb.prepare('SELECT * FROM da_exchange_claims').all()).rejects.toThrow();
+    } finally { await s.mf.dispose(); }
+  }, 30000);
+
+  it('rejects new issuance after withdrawal while old unused assertions exchange only before expiry', async () => {
+    const s = await setup();
+    try {
+      const before = await s.issued();
+      const atBoundary = await s.issued();
+      const signed = await s.sign(before.id);
+      await s.da('/withdraw', { confirmation: verified({ human: 'owner', reference: { kind: 'approval', id: 'approval' } }) });
+      const rejected = await Promise.all(Array.from({ length: 8 }, () => s.issue(2)));
+      for (const result of rejected) expect(result).toMatchObject({ status: 'rejected' });
+      // Signing after withdrawal still derives only the unchanged pre-withdrawal record.
+      expect((await s.sign(before.id)).assertion).toEqual(signed.assertion);
+      expect(await s.verify('/exchange', { presentation: await s.present(signed, 10), now: 10 }))
+        .toEqual({ status: 'issued', value: { permissions: [permission], expiresAt: 11 } });
+      const p = await s.present(await s.sign(atBoundary.id), 10);
+      expect(await s.verify('/exchange', { presentation: p, now: 11 })).toEqual({ status: 'rejected', reason: 'expiry' });
+      expect(await s.verify('/exchange', { presentation: p, now: 12 })).toEqual({ status: 'rejected', reason: 'expiry' });
+      expect((await s.daDb.prepare('SELECT body FROM da_delegations').all()).results).toHaveLength(2);
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toEqual([{ id: 1, expires_at: 11 }]);
+    } finally { await s.mf.dispose(); }
+  }, 30000);
+
+  it('verifies nonce possession before claiming and rejects issuance at the approval deadline', async () => {
+    const s = await setup();
+    try {
+      const d = await s.issued(29);
+      expect(d.expiresAt).toBe(30);
+      expect(await s.issue(30)).toMatchObject({ status: 'rejected' });
+      const p = await s.present(await s.sign(d.id), 29);
+      const damaged = { ...p, proof: p.proof.map((byte, i) => i === 0 ? byte ^ 1 : byte) };
+      expect(await s.verify('/exchange', { presentation: damaged, now: 29 })).toEqual({ status: 'rejected', reason: 'proof' });
+      expect((await s.verifierDb.prepare('SELECT * FROM da_exchange_claims').all()).results).toEqual([]);
+      expect(await s.verify('/exchange', { presentation: p, now: 29 })).toMatchObject({ status: 'issued' });
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toEqual([{ id: 1, expires_at: 30 }]);
+    } finally { await s.mf.dispose(); }
+  }, 30000);
+});

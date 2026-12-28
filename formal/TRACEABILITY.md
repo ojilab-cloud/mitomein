@@ -64,6 +64,6 @@ A-01〜08 の内容は [ASSUMPTIONS.md](ASSUMPTIONS.md) の同じ ID から辿�
 | 要求・定義・定理・仮定を相互参照 | この文書、[INVARIANTS.md](INVARIANTS.md)、[ASSUMPTIONS.md](ASSUMPTIONS.md) |
 | INV-01〜05 と実際に成立する発行履歴 | `Proofs.lean` の公開定理と `Examples.lean` の `Reachable` 証人 |
 | 祖先撤回、期限、禁止・超過・不足を再現 | 上表の正常・拒否対照。祖先の個別承認と Policy のいずれを撤回しても拒否 |
-| Lean・依存固定、CI、未承認公理と不完全証明を拒否 | `lean-toolchain`、`lean-release.sha256`、`Dockerfile`、`Audit.lean`、`check.py`。専用ワークフロー案 `.github/workflows/formal.yml` は追加承認待ちで未導入。Docker での直接検証は導入前でも可能 |
+| Lean・依存固定、CI、未承認公理と不完全証明を拒否 | `lean-toolchain`、`lean-release.sha256`、`Dockerfile`、`Audit.lean`、`check.py`。[専用 CI](../.github/workflows/formal.yml) とローカルの Docker で同じ検査を実行 |
 
-ローカルの Docker 検証と、今後 CI が導入された場合の成功は、モデルの証明項が再検査できる証拠です。自然言語との意味対応、外部の仮定が実装で満たされること、未決事項の選択まで機械的に保証するものではありません。
+ローカルの Docker 検証と CI の成功は、モデルの証明項が再検査できる証拠です。自然言語との意味対応、外部の仮定が実装で満たされること、未決事項の選択まで機械的に保証するものではありません。

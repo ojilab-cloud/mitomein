@@ -6,7 +6,7 @@
 
 **Human が Workload に権限（Permissions）を委譲します。** 各インスタンスを利用できる Human は、あらかじめそのインスタンスに登録した本人 1 人だけです。これは MVP に限らず、すべての利用形態に適用します。
 
-- 委譲元は常にその本人です。委譲先の Workload、利用端末、セッションは複数あっても、委譲元は変わりません。
+- 委譲する権限の起点は常にその本人です。MVP の委譲元は本人であり、将来の [DA 経路](design/delegation-authority.md)では親 Workload から子への再委譲も認めます。別の Human の権限は加えません。
 - 別の人が利用するには、その人専用のインスタンスを別途デプロイします。デプロイを代行しても、代行者はそのインスタンスの利用者にも承認者にもなりません。
 - 本人が委譲ポリシーを定め、個々の申請を承認または拒否します。本人に委譲権限を付与する別の Mitomein 管理者は設けません。
 - **Mitomein を通じて委譲できる権限の上限は、その Human が現に持つすべての権限の総和です。** 総和とは、サービス・アカウント・対象・操作・適用条件の対応を保った和集合です。異なる対象で持つ権限を組み合わせて、本人が持たない権限を作ることはできません。
@@ -62,7 +62,7 @@ Broker は [Grant の作成時](design/delegation.md) に委譲の上限を確�
 
 ## 委譲を認める意思決定
 
-委譲者（Delegator）は、インスタンスに登録した本人です。本人がどの GitHub Organization やリポジトリのどの操作を Workload に認めるかを決めます。Google Workspace による本人確認は、GitHub 上の権限の根拠にはなりません。
+MVP の委譲者（Delegator）は、インスタンスに登録した本人です。本人がどの GitHub Organization やリポジトリのどの操作を Workload に認めるかを決めます。Google Workspace による本人確認は、GitHub 上の権限の根拠にはなりません。
 
 本人が Policy を確定する操作と、具体的な申請への個別承認は区別します。Policy に版、置き換え関係、独立した Policy Approval オブジェクトはありません。CLI の変更要求は 15 分間の提案として保存し、Console で本人が受理するまで有効になりません。
 
@@ -124,7 +124,7 @@ Human の Identity Provider と Credential Provider は独立して選べます�
 
 将来は、実行基盤で Workload の身元を証明する **Workload Identity Provider** を信頼する構成も検討します。発行者が安定した識別子を提供すれば、個々の Workload をあらかじめ Broker に登録せずに、同じ主体の複数のセッションを追跡できます。
 
-[実行基盤との連携と鍵の所持証明](extensions/workload-identity.md)では WIF と WIMSE を、[外部の OAuth 認可サーバーとの連携](extensions/wag.md)では WAG を扱います。#60 の Delegation Assertion による委譲証明も[将来の拡張](extensions/delegation-policy.md#委譲の証明delegation-assertion)です。いずれも MVP では実装しません。現在の GitHub トークンは Provider 固有の資格情報であり、汎用の委譲証明ではありません。
+[実行基盤との連携と鍵の所持証明](extensions/workload-identity.md)では WIF と WIMSE を、[外部の OAuth 認可サーバーとの連携](extensions/wag.md)では WAG を扱います。#60 の [DA と Delegation Assertion](design/delegation-authority.md)も製品未導入です。確定済みの契約と内部実証はありますが、いずれも MVP の経路には導入しません。現在の GitHub トークンは Provider 固有の資格情報であり、汎用の委譲証明ではありません。
 
 [GitHub Actions との連携](extensions/github-actions.md)では、実行中のジョブを独立した申請者として扱う予定です。Workflow を編集するための承認と、ジョブが実行時に外部サービスを利用するための承認は別々に判断します。
 

@@ -68,8 +68,14 @@ internal static class RuntimeChecks
         Expect("read failure still releases", "starting running open read free stopping stopped:1066:80090029", Drive(s));
         s = Healthy(); s.StopWhen = 0; s.PropertySize = 8;
         Expect("unexpected property size", "starting running open read free stopping stopped:1066:e0980012", Drive(s));
-        s = Healthy(); s.StopWhen = 0; s.PropertyValue = 2;
-        Expect("software provider is refused", "starting running open read free stopping stopped:1066:e0980013", Drive(s));
+        foreach (uint value in new uint[] { 0, 2, 3 })
+        {
+            s = Healthy(); s.PropertyValue = value; // The requested stop must not hide the refusal.
+            Expect("provider implementation " + value + " is refused",
+                "starting running open read free stopping stopped:1066:e0980013", Drive(s));
+        }
+        s = Healthy(); s.PropertyValue = 0x11;
+        Expect("hardware provider with an unrelated flag", "starting running open read free stopping stopped:0:00000000", Drive(s));
         s = Healthy(); s.StopWhen = 0; s.FreeStatus = 0x80090026;
         Expect("release failure is not success", "starting running open read free stopping stopped:1066:80090026", Drive(s));
 
@@ -188,14 +194,25 @@ internal static class RuntimeChecks
     private static void CheckIdentityPolicy()
     {
         const string everyone = "S-1-1-0", service = "S-1-5-80-1-2-3-4-5";
-        Expect("dedicated account", StopCode.None, Evaluate(service, "S-1-5-6", 29));
+        Expect("dedicated account", StopCode.None, Evaluate(service, "S-1-5-6", 30));
         foreach (string user in new[] { "S-1-5-18", "S-1-5-19", "S-1-5-20", "S-1-5-21-1-2-3-1001", "S-1-5-80-5-4-3-2-1" })
-            Expect("other user " + user, StopCode.NotDedicatedAccount, Evaluate(user, service, 29));
+            Expect("other user " + user, StopCode.NotDedicatedAccount, Evaluate(user, service, 30));
         foreach (string group in new[] { "S-1-5-32-544", "S-1-5-32-578", "S-1-5-32-551", "S-1-5-21-1-2-3-512", "S-1-5-18" })
-            Expect("forbidden group " + group, StopCode.ForbiddenGroup, Evaluate(service, group, 29));
+            Expect("forbidden group " + group, StopCode.ForbiddenGroup, Evaluate(service, group, 30));
         // Tcb, TakeOwnership, LoadDriver, Backup, Restore, Debug, and a LUID outside the known range.
         foreach (long privilege in new long[] { 7, 9, 10, 17, 18, 20, 1L << 32 | 23 })
             Expect("forbidden privilege " + privilege, StopCode.ForbiddenPrivilege, Evaluate(service, everyone, privilege));
+        // AssignPrimaryToken and Impersonate, in the states a token reports them.
+        foreach (long privilege in new long[] { 3, 29 })
+            foreach (int attributes in new[] { 0, 2 }) // disabled, enabled
+                Expect("forbidden privilege " + privilege + " with attributes " + attributes, StopCode.ForbiddenPrivilege,
+                    ServiceIdentity.Evaluate(Service, new TokenFacts(Service, new SecurityIdentifier[0],
+                        WithBuffer(16, delegate(IntPtr b)
+                        {
+                            Marshal.WriteInt32(b, 1);
+                            Marshal.WriteInt64(b, 4, privilege);
+                            Marshal.WriteInt32(b, 12, attributes);
+                        }, ServiceIdentity.ParsePrivileges))));
     }
 
     private static T WithBuffer<T>(int length, Action<IntPtr> fill, Func<IntPtr, int, T> parse)

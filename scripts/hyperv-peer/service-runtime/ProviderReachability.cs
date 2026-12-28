@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 internal static class ProviderReachability
 {
     private const string ProviderName = "Microsoft Platform Crypto Provider";
-    private const uint HardwareImplementation = 1;
+    private const uint HardwareImplementation = 1, SoftwareImplementation = 2;
     private const int Silent = 0x40;
 
     [DllImport("ncrypt.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -36,6 +36,8 @@ internal static class ProviderReachability
         uint status = NCryptGetProperty(provider, "Impl Type", out implementation, sizeof(uint), out written, Silent);
         if (status != 0) return status;
         if (written != sizeof(uint)) return StopCode.ProviderPropertyInvalid;
-        return (implementation & HardwareImplementation) != 0 ? StopCode.None : StopCode.ProviderNotHardware;
+        // The signer refuses a provider that also claims software, so listening would be pointless.
+        return (implementation & (HardwareImplementation | SoftwareImplementation)) == HardwareImplementation
+            ? StopCode.None : StopCode.ProviderNotHardware;
     }
 }

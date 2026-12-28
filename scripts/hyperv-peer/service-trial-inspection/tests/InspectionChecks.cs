@@ -129,6 +129,11 @@ internal static class InspectionChecks
         Case("manual stage", "None", a => a.Start = 3, ServiceTrialStage.DemandStart);
         Case("manual during the disabled stage", "Start", a => a.Start = 3);
         Case("disabled during the manual stage", "Start", a => { }, ServiceTrialStage.DemandStart);
+        Case("removal stage", "None", a => { a.Start = 3; a.State[3] = 0; }, ServiceTrialStage.Removal);
+        Case("removal of a service that never ran", "Status", a => a.Start = 3, ServiceTrialStage.Removal);
+        Case("removal of a disabled service", "Start", a => a.State[3] = 0, ServiceTrialStage.Removal);
+        Case("removal with another descriptor", "Access", a => { a.Start = 3; a.State[3] = 0; a.Sddl += "(A;;LC;;;AU)"; }, ServiceTrialStage.Removal);
+        Case("start after a clean run", "Status", a => { a.Start = 3; a.State[3] = 0; }, ServiceTrialStage.DemandStart);
         Case("automatic", "Start", a => a.Start = 2, ServiceTrialStage.DemandStart);
         Case("delayed", "Start", a => a.Delayed = 1);
         foreach (int type in new[] { 0x20, 0x110, 0x50, 0x10 | 0x80 }) { int value = type; Case("type " + type, "Type", a => a.Type = value); }
@@ -145,6 +150,7 @@ internal static class InspectionChecks
             string value = account;
             Case("account " + (account ?? "missing"), "Account", a => a.Account = value);
         }
+        Case("removal after an error", "Status", a => { a.Start = 3; a.State[3] = 1066; }, ServiceTrialStage.Removal);
         Case("another display name", "Name", a => a.Display = "Other");
         Case("load order group", "Dependencies", a => a.Group = "Base");
         Case("tag", "Dependencies", a => a.Tag = 1);
@@ -174,6 +180,9 @@ internal static class InspectionChecks
         {
             int[] field = each;
             Case("status " + field[0] + "=" + field[1], "Status", a => a.State[field[0]] = field[1]);
+            if (field[0] != 3)
+                Case("removal status " + field[0] + "=" + field[1], "Status",
+                    a => { a.Start = 3; a.State[3] = 0; a.State[field[0]] = field[1]; }, ServiceTrialStage.Removal);
         }
     }
 
@@ -235,7 +244,7 @@ internal static class InspectionChecks
         Borrowed closed = new Borrowed(0x5a5a);
         closed.Dispose();
         Expect("closed handle", "Handle unreadable", Inspect(closed, Program, ServiceTrialStage.Disabled));
-        Expect("unknown stage", "Expectation", Inspect(new Borrowed(0x5a5a), Program, (ServiceTrialStage)2));
+        Expect("unknown stage", "Expectation", Inspect(new Borrowed(0x5a5a), Program, (ServiceTrialStage)3));
         foreach (string path in new[] { null, "", "ServiceHost.exe", @"\\server\share\a.exe", @"\\?\C:\a\b.exe", @"C:a.exe", @"C:\a\..\b.exe", @"C:\a\.\b.exe",
             @"C:\a.\b.exe", @"C:\a \b.exe", @"C:\a\\b.exe", "C:/a/b.exe", "\"C:\\a\\b.exe\"", @"C:\a\b.exe --x", @"C:\a\b.exe:x.exe", @"C:\a\b.dll",
             @"%ProgramFiles%\a.exe", "C:\\a\\b.exe\n", @"C:\" + new string('a', 260) + ".exe" })

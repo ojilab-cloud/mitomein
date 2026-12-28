@@ -12,8 +12,6 @@ internal sealed class FakeHost : ITrialHost
     private const string AdminFull = "O:BAG:BAD:(A;;FA;;;SY)(A;;FA;;;BA)";
     public const string FileSddl = AdminFull + "(A;;0x1200a9;;;BU)(A;;0x1200a9;;;S-1-15-2-1)";
     public const string FolderSddl = AdminFull + "(A;OICIIO;GA;;;CO)(A;;0x1200a9;;;BU)(A;OICIIO;GXGR;;;BU)";
-    public const string ServiceSddl =
-        "O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
 
     // The truth. A foreign object has the fixed name but was not made by this run.
     public bool ServiceThere, ServiceForeign, FolderThere, FolderForeign, ProfileThere, ExtraFile;
@@ -25,7 +23,8 @@ internal sealed class FakeHost : ITrialHost
     public string ParentSddl = FolderSddl;
     public Presence? ServiceAnswer, FolderAnswer, ProfileAnswer;
     public Action<PlacementFacts> AlterPlacement = delegate { };
-    public Action<ServiceFacts> AlterService = delegate { };
+    // Replaces the verdict of an inspection. What leads to one is checked with the inspection itself.
+    public Func<ServiceTrialStage, ServiceTrialVerdict, ServiceTrialVerdict> AlterVerdict = delegate(ServiceTrialStage stage, ServiceTrialVerdict verdict) { return verdict; };
     public bool MakesProfile = true, IgnoresStop, ProcessLingers, StaysMarked, HangsInStart;
     public double ExitsAfter = double.MaxValue;
     public uint ExitCode, SpecificExitCode, StopExitCode;
@@ -38,7 +37,7 @@ internal sealed class FakeHost : ITrialHost
 
     private double now, changedAt;
     private byte[] file;
-    private ServiceFacts facts;
+    private bool sidSet, privilegesSet, enabled, reconfigured, everStarted;
     private TrialServiceState state = TrialServiceState.Stopped;
     private uint win32, specific;
 
@@ -86,8 +85,8 @@ internal sealed class FakeHost : ITrialHost
     // Outside actions.
     public void Restart()
     {
-        if (!ServiceThere || Marked || state != TrialServiceState.Stopped || facts.StartType != 3) return;
-        OtherProcessAlive = true;
+        if (!ServiceThere || Marked || state != TrialServiceState.Stopped || !enabled) return;
+        OtherProcessAlive = everStarted = true;
         Enter(TrialServiceState.Running);
     }
     // Our process ends and another start follows between two observations.
@@ -97,7 +96,7 @@ internal sealed class FakeHost : ITrialHost
         OwnProcessAlive = false;
         OtherProcessAlive = true;
     }
-    public void Reconfigure() { if (facts != null) facts.RecoveryActions = 1; }
+    public void Reconfigure() { reconfigured |= ServiceThere; }
 
     public Presence FindService()
     {
@@ -143,12 +142,6 @@ internal sealed class FakeHost : ITrialHost
             {
                 if (ServiceThere) return Creation.Exists;
                 ServiceThere = true;
-                facts = new ServiceFacts {
-                    Name = "MitomeinHyperVHostEvidence", DisplayName = "MitomeinHyperVHostEvidence",
-                    Account = @"NT Service\MitomeinHyperVHostEvidence", ImagePath = imagePath, Type = 0x10,
-                    StartType = 4, ErrorControl = 1, Dependencies = new string[0], RequiredPrivileges = new string[0],
-                    Descriptor = Descriptor(ServiceSddl),
-                };
                 made = new FakeService(this);
                 return Creation.Created;
             });
@@ -205,21 +198,20 @@ internal sealed class FakeHost : ITrialHost
     private sealed class FakeService : Handle, ITrialService
     {
         public FakeService(FakeHost host) : base(host) { }
-        public void SetUnrestrictedSid() { Host.Call("SetSid", delegate { Host.facts.SidType = 1; }); }
-        public void SetRequiredPrivileges(string[] privileges) { Host.Call("SetPrivileges", delegate { Host.facts.RequiredPrivileges = privileges; }); }
-        public void SetDemandStart() { Host.Call("SetDemandStart", delegate { Host.facts.StartType = 3; }); }
-        public ServiceFacts ReadConfiguration()
+        public void SetUnrestrictedSid() { Host.Call("SetSid", delegate { Host.sidSet = true; }); }
+        public void SetRequiredPrivileges(string[] privileges) { Host.Call("SetPrivileges", delegate { Host.privilegesSet = string.Join(",", privileges) == "SeChangeNotifyPrivilege"; }); }
+        public void SetDemandStart() { Host.Call("SetDemandStart", delegate { Host.enabled = true; }); }
+        public ServiceTrialVerdict Inspect(ServiceTrialStage stage)
         {
-            return Host.Call("ReadConfiguration", delegate
+            return Host.Call("Inspect" + stage, delegate
             {
-                ServiceFacts f = Host.facts;
-                ServiceFacts copy = new ServiceFacts {
-                    Name = f.Name, DisplayName = f.DisplayName, Account = f.Account, ImagePath = f.ImagePath, Type = f.Type,
-                    StartType = f.StartType, ErrorControl = f.ErrorControl, SidType = f.SidType, RecoveryActions = f.RecoveryActions,
-                    Dependencies = f.Dependencies, RequiredPrivileges = f.RequiredPrivileges, Descriptor = f.Descriptor,
-                };
-                Host.AlterService(copy);
-                return copy;
+                bool stopped = Host.state == TrialServiceState.Stopped;
+                ServiceTrialItem refused = Host.enabled != (stage != ServiceTrialStage.Disabled) ? ServiceTrialItem.Start
+                    : !Host.sidSet ? ServiceTrialItem.ServiceSid : !Host.privilegesSet ? ServiceTrialItem.Privileges
+                    : Host.reconfigured ? ServiceTrialItem.Recovery
+                    : !stopped || Host.everStarted != (stage == ServiceTrialStage.Removal) || Host.win32 != 0 || Host.specific != 0
+                        ? ServiceTrialItem.Status : ServiceTrialItem.None;
+                return Host.AlterVerdict(stage, new ServiceTrialVerdict(refused, false));
             });
         }
         public ServiceStatusFacts ReadStatus()
@@ -235,8 +227,8 @@ internal sealed class FakeHost : ITrialHost
         {
             Host.Call("Start", delegate
             {
-                Need(Host.state == TrialServiceState.Stopped && Host.facts.StartType == 3 && !Host.Marked);
-                Host.OwnProcessAlive = true;
+                Need(Host.state == TrialServiceState.Stopped && Host.enabled && !Host.Marked);
+                Host.OwnProcessAlive = Host.everStarted = true;
                 Host.ProfileThere |= Host.MakesProfile;
                 Host.Enter(TrialServiceState.StartPending);
             });

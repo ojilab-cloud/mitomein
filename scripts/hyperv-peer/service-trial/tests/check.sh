@@ -14,7 +14,7 @@ mono="$mono_root/usr/bin/mono-sgen"
 compile() {
     "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" \
-        "$@" "$trial/../HyperVHostSetupPolicy.cs" "$trial"/*.cs
+        "$@" "$trial/../HyperVHostSetupPolicy.cs" "$trial/../service-trial-inspection/ServiceTrialVerdict.cs" "$trial"/*.cs
 }
 
 compile -target:library -out:"$work/ServiceTrial.dll"

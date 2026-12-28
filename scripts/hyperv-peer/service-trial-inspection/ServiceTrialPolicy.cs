@@ -4,24 +4,12 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
 
-// Disabled: registered and restricted. DemandStart: the same service, just before its only start.
-internal enum ServiceTrialStage { Disabled, DemandStart }
-
-internal struct ServiceTrialVerdict
-{
-    public readonly ServiceTrialItem Refused; // None only when every condition was read and met.
-    public readonly bool Unreadable;
-    public ServiceTrialVerdict(ServiceTrialItem refused, bool unreadable) { Refused = refused; Unreadable = unreadable; }
-    public bool Matches { get { return Refused == ServiceTrialItem.None; } }
-}
-
 // Compares the reported configuration with one fixed policy. A match is not permission to
-// start: it says nothing about the program file, its directory, the approval or the token
+// start or delete: it says nothing about the program file, its directory, the approval or the token
 // that the process will get, and a handle does not tell which service name it was opened with.
 internal static class ServiceTrialPolicy
 {
     private const int Disabled = 4, ErrorNormal = 1, Stopped = 1, NeverStarted = 1077;
-    private const string OnlyPrivilege = "SeChangeNotifyPrivilege";
     private const string LocalSystem = "S-1-5-18", Administrators = "S-1-5-32-544", Interactive = "S-1-5-4", Service = "S-1-5-6";
 
     private const int AllAccess = 0xF01FF; // SERVICE_ALL_ACCESS.
@@ -33,12 +21,18 @@ internal static class ServiceTrialPolicy
     private static readonly Regex PlainPath = new Regex(
         @"\A[A-Z]:(?:\\[A-Za-z0-9_](?:[A-Za-z0-9 ._()-]*[A-Za-z0-9_)-])?)+\.exe\z", RegexOptions.CultureInvariant);
 
+    /// <summary>Whether Inspect can accept this program at all. Usable before anything is created.</summary>
+    public static bool IsPlainProgram(string program)
+    {
+        return program != null && program.Length < 260 && PlainPath.IsMatch(program);
+    }
+
     /// <param name="service">Borrowed handle of the service that the same process created.</param>
     /// <param name="program">Approved absolute path, without quotes. Never taken from the service.</param>
     public static ServiceTrialVerdict Inspect(SafeHandle service, string program, ServiceTrialStage stage)
     {
-        if (program == null || program.Length >= 260 || !PlainPath.IsMatch(program)
-            || (stage != ServiceTrialStage.Disabled && stage != ServiceTrialStage.DemandStart))
+        if (!IsPlainProgram(program) || (stage != ServiceTrialStage.Disabled && stage != ServiceTrialStage.DemandStart
+            && stage != ServiceTrialStage.Removal))
             return new ServiceTrialVerdict(ServiceTrialItem.Expectation, false);
         try { return new ServiceTrialVerdict(Compare(ServiceTrialSnapshot.Read(service), program, stage), false); }
         catch (ServiceTrialUnreadableException error) { return new ServiceTrialVerdict(error.Item, true); }
@@ -60,11 +54,11 @@ internal static class ServiceTrialPolicy
         if (s.Triggers != 0) return ServiceTrialItem.Trigger;
         if (s.SidType != HyperVHostSetupPolicy.ServiceSidTypeUnrestricted) return ServiceTrialItem.ServiceSid;
         // A missing or empty list would leave the default privileges of the account.
-        if (s.Privileges == null || s.Privileges.Count != 1 || !Same(s.Privileges[0], OnlyPrivilege)) return ServiceTrialItem.Privileges;
+        if (s.Privileges == null || s.Privileges.Count != 1 || !Same(s.Privileges[0], ServiceTrialExpectation.OnlyPrivilege)) return ServiceTrialItem.Privileges;
         if (s.Protection != 0) return ServiceTrialItem.Protection;
         if (!IsRestricted(s.Security)) return ServiceTrialItem.Access;
         if (s.StatusType != HyperVHostSetupPolicy.ServiceOwnProcess || s.State != Stopped || s.AcceptedControls != 0
-            || s.ExitCode != NeverStarted || s.SpecificExitCode != 0 || s.ProcessId != 0 || s.StatusFlags != 0) return ServiceTrialItem.Status;
+            || s.ExitCode != (stage == ServiceTrialStage.Removal ? 0 : NeverStarted) || s.SpecificExitCode != 0 || s.ProcessId != 0 || s.StatusFlags != 0) return ServiceTrialItem.Status;
         return ServiceTrialItem.None;
     }
 

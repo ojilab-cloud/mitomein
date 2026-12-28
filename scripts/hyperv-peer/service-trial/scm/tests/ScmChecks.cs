@@ -9,7 +9,7 @@ using System.Security.Cryptography;
 internal struct Plan
 {
     public int FaultAt, Fault, Error, Act;
-    public int OpenAsOther, ForeignImage, Lingers, ExitCode, Tag, Reset, Protect, RanBefore, OtherName;
+    public int OpenAsOther, ForeignImage, Lingers, ExitCode, Tag, Reset, Protect, RanBefore;
 }
 
 // Everything but the service is in memory. The service goes through the real adapter and the
@@ -23,6 +23,7 @@ internal sealed class ScmHost : ITrialHost
     [DllImport("fake")] private static extern void fake_reset(ref Plan plan, byte[] descriptor, int size, int exists);
     [DllImport("fake")] private static extern IntPtr fake_calls();
     [DllImport("fake")] private static extern int fake_get(int what);
+    [DllImport("fake")] public static extern void fake_unreadable(int on);
     [DllImport("fake")] public static extern void fake_pass(int milliseconds);
 
     private bool folder;
@@ -38,6 +39,7 @@ internal sealed class ScmHost : ITrialHost
     public static bool OtherProcessAlive { get { return fake_get(1) != 0; } }
     public static int OpenHandles { get { return fake_get(2); } }
     public static int UnexpectedUses { get { return fake_get(3); } }
+    public static bool RanBriefly { get { return fake_get(5) != 0; } }
     public static int GrantedAccess { get { return fake_get(4); } }
     public static string[] Calls { get { return Marshal.PtrToStringAnsi(fake_calls()).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); } }
 
@@ -59,7 +61,7 @@ internal sealed class ScmHost : ITrialHost
     public Creation CreateDirectory(out ITrialDirectory directory) { folder = true; directory = new Folder(this); return Creation.Created; }
     public Creation CreateDisabledService(string imagePath, out ITrialService service)
     {
-        return ScmTrialService.CreateDisabled(imagePath, new InspectedConfiguration(), out service);
+        return ScmTrialService.CreateDisabled(imagePath, out service);
     }
 
     private sealed class Folder : ITrialDirectory
@@ -134,11 +136,8 @@ internal static class ScmChecks
         plan = Healthy; plan.ExitCode = 1066;
         Flow("exit code", "Stop" + Kept + "None", plan);
 
-        // What the flow alone would not see.
         plan = Healthy; plan.RanBefore = 1;
         Flow("started before", "Restrict" + Kept + "None", plan);
-        plan = Healthy; plan.OtherName = 1;
-        Flow("name of another service", "Restrict" + Kept + "None", plan);
         plan = Healthy; plan.Tag = 1;
         Flow("tag", "Restrict" + Kept + "None", plan);
         plan = Healthy; plan.Reset = 60;
@@ -173,13 +172,17 @@ internal static class ScmChecks
             // Nothing can notice a restart after the last status query.
             if (ScmHost.OtherProcessAlive) Expect("restarted" + at + ": deletions", i == delete ? 1 : 0, Count("Delete"));
 
-            // A field that the policy of the flow judges, and one that ServiceFacts cannot carry.
             foreach (int act in new[] { 2, 4 })
             {
                 Flow("reconfigured " + act + at, null, new Plan { FaultAt = i, Act = act });
                 if (i < lastBeforeStart) Expect("reconfigured " + act + at + ": not started", 0, Count("Start"));
                 if (i < lastBeforeDelete) Expect("reconfigured " + act + at + ": not deleted", 0, Count("Delete"));
             }
+
+            // Stopped again, but its last run was not ours. Right before our start nothing can notice it.
+            Flow("run in between" + at, null, new Plan { FaultAt = i, Act = 5 });
+            if (ScmHost.RanBriefly && i < start) Expect("run in between" + at + ": not started", 0, Count("Start"));
+            if (ScmHost.RanBriefly && i != start && i < delete) Expect("run in between" + at + ": not deleted", 0, Count("Delete"));
 
             Flow("process replaced" + at, null, new Plan { FaultAt = i, Act = 3 });
             if (ScmHost.OtherProcessAlive)
@@ -190,47 +193,37 @@ internal static class ScmChecks
         }
     }
 
-    private static string Create(string image, Plan plan, bool exists, ITrialConfigurationReader reader)
+    private static string Create(string image, Plan plan, bool exists)
     {
         new ScmHost(plan, exists);
         ITrialService service = null;
-        try { return ScmTrialService.CreateDisabled(image, reader, out service) + (service == null ? "" : " service"); }
+        try { return ScmTrialService.CreateDisabled(image, out service) + (service == null ? "" : " service"); }
         catch (InvalidOperationException) { return "unknown"; }
         finally { if (service != null) service.Dispose(); }
     }
 
     private static void CheckCreation()
     {
-        ITrialConfigurationReader reader = new InspectedConfiguration();
-        Expect("created", "Created service", Create(Image, Healthy, false, reader));
-        Expect("exists", "Exists", Create(Image, Healthy, true, reader));
-        Expect("manager denied", "Refused", Create(Image, new Plan { FaultAt = 0, Fault = 1, Error = AccessDenied }, false, reader));
+        Expect("created", "Created service", Create(Image, Healthy, false));
+        Expect("exists", "Exists", Create(Image, Healthy, true));
+        Expect("manager denied", "Refused", Create(Image, new Plan { FaultAt = 0, Fault = 1, Error = AccessDenied }, false));
         foreach (KeyValuePair<int, string> each in new Dictionary<int, string> {
             { 1072, "Exists" }, { 1073, "Exists" }, { 1078, "Refused" }, { AccessDenied, "unknown" }, { 1057, "unknown" }, { CallFailed, "unknown" }, { 0, "unknown" } })
-            Expect("creation error " + each.Key, each.Value, Create(Image, new Plan { FaultAt = 1, Fault = 1, Error = each.Key }, false, reader));
+            Expect("creation error " + each.Key, each.Value, Create(Image, new Plan { FaultAt = 1, Fault = 1, Error = each.Key }, false));
         foreach (string image in new[] { null, "", ScmHost.Program, Image + " --x", "\"ServiceHost.exe\"", @"""\\server\share\ServiceHost.exe""",
-            @"""%ProgramFiles%\x\ServiceHost.exe""", @"""C:\%x%\ServiceHost.exe""", @"""C:\x\Other.exe""", Image + "\n" })
+            @"""%ProgramFiles%\x\ServiceHost.exe""", @"""C:\%x%\ServiceHost.exe""", @"""C:\x\Other.exe""", @"""C:\x\..\ServiceHost.exe""", "\"" + Image + "\"", Image + "\n" })
         {
-            Expect("path " + image, "Refused", Create(image, Healthy, false, reader));
+            Expect("path " + image, "Refused", Create(image, Healthy, false));
             Expect("path " + image + ": no call", 0, ScmHost.Calls.Length);
         }
-        Expect("no reader", "Refused", Create(Image, Healthy, false, null));
         Expect("handles after creations", 0, ScmHost.OpenHandles);
     }
 
-    private sealed class SwitchableReader : ITrialConfigurationReader
-    {
-        private readonly InspectedConfiguration real = new InspectedConfiguration();
-        public bool Unreadable;
-        public ServiceFacts ReadBeforeStart(SafeHandle service, string path, bool enabled) { return Unreadable ? null : real.ReadBeforeStart(service, path, enabled); }
-        public ServiceFacts ReadForRemoval(SafeHandle service) { return Unreadable ? null : real.ReadForRemoval(service); }
-    }
-
-    private static ITrialService Ready(Plan plan, ITrialConfigurationReader reader)
+    private static ITrialService Ready(Plan plan)
     {
         ITrialService service;
         new ScmHost(plan);
-        ScmTrialService.CreateDisabled(Image, reader, out service);
+        ScmTrialService.CreateDisabled(Image, out service);
         service.SetUnrestrictedSid();
         service.SetRequiredPrivileges(TrialPolicy.RequiredPrivileges());
         return service;
@@ -239,8 +232,7 @@ internal static class ScmChecks
     // The adapter refuses on its own, whatever its caller does.
     private static void CheckRefusals()
     {
-        SwitchableReader reader = new SwitchableReader();
-        using (ITrialService service = Ready(Healthy, reader))
+        using (ITrialService service = Ready(Healthy))
         {
             foreach (string[] each in new[] { null, new string[0], new[] { "SeDebugPrivilege" }, new[] { "SeChangeNotifyPrivilege", "SeDebugPrivilege" } })
             {
@@ -253,10 +245,10 @@ internal static class ScmChecks
             Expect("delete before a start", true, Throws(service.Delete));
             Expect("stop before a start", true, Throws(service.RequestStop));
             Expect("open before a start", true, Throws(delegate { service.OpenProcess(); }));
-            reader.Unreadable = true;
+            ScmHost.fake_unreadable(1);
             Expect("start with an unreadable configuration", true, Throws(service.Start));
             Expect("not started", 0, Count("Start"));
-            reader.Unreadable = false;
+            ScmHost.fake_unreadable(0);
             service.Start();
             Expect("second start", true, Throws(service.Start));
             Expect("change after the start", true, Throws(service.SetDemandStart));
@@ -267,16 +259,30 @@ internal static class ScmChecks
                 service.RequestStop();
                 Expect("second stop", true, Throws(service.RequestStop));
                 ScmHost.fake_pass(1000);
-                reader.Unreadable = true;
+                ScmHost.fake_unreadable(1);
                 Expect("delete with an unreadable configuration", true, Throws(service.Delete));
                 Expect("no deletion so far", 0, Count("Delete"));
-                reader.Unreadable = false;
+                ScmHost.fake_unreadable(0);
                 service.Delete();
                 Expect("deleted once everything is known", 1, Count("Delete"));
             }
         }
+        Plan lingering = Healthy; lingering.Lingers = 1;
+        using (ITrialService service = Ready(lingering))
+        {
+            service.SetDemandStart();
+            service.Start();
+            using (service.OpenProcess())
+            {
+                ScmHost.fake_pass(1000);
+                service.RequestStop();
+                ScmHost.fake_pass(1000);
+                Expect("stopped, but its process remains", true, service.Inspect(ServiceTrialStage.Removal).Matches && Throws(service.Delete));
+                Expect("not deleted while it remains", 0, Count("Delete"));
+            }
+        }
         Plan other = Healthy; other.OpenAsOther = 1;
-        using (ITrialService service = Ready(other, reader))
+        using (ITrialService service = Ready(other))
         {
             service.SetDemandStart();
             service.Start();
@@ -299,7 +305,7 @@ internal static class ScmChecks
             foreach (MethodInfo method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 if ((method.Attributes & MethodAttributes.PinvokeImpl) != 0) imports.Add(method.Name);
         Expect("native calls", "ChangeServiceConfig2W ChangeServiceConfigW CloseHandle CloseServiceHandle ControlService CreateServiceW DeleteService "
-            + "GetServiceKeyNameW OpenProcess OpenSCManagerW QueryFullProcessImageNameW QueryServiceConfig2W QueryServiceConfigW "
+            + "OpenProcess OpenSCManagerW QueryFullProcessImageNameW QueryServiceConfig2W QueryServiceConfigW "
             + "QueryServiceObjectSecurity QueryServiceStatusEx StartServiceW WaitForSingleObject", string.Join(" ", imports));
     }
 

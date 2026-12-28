@@ -3,7 +3,6 @@ using System;
 // Everything the trial may ask of a host. There is deliberately no member that opens or deletes
 // something by name, ends a process, deletes a profile, grants a right, changes an ACL or
 // restarts the host. Every member may throw; the flow then treats its effect as unknown.
-// Only a synthetic implementation exists.
 internal enum Presence { Unknown, Absent, Present }
 
 // Exists and Refused promise that this call created nothing.
@@ -49,7 +48,8 @@ internal interface ITrialService : IDisposable
     void SetUnrestrictedSid();
     void SetRequiredPrivileges(string[] privileges);
     void SetDemandStart();
-    ServiceFacts ReadConfiguration();
+    // Compares the whole service, including its status, with the one policy for this stage.
+    ServiceTrialVerdict Inspect(ServiceTrialStage stage);
     ServiceStatusFacts ReadStatus();
     void Start();
     // Returns null unless the opened process is the one that the service currently reports.
@@ -78,27 +78,6 @@ internal sealed class PlacementFacts
     public byte[] Content { get; set; }
     public byte[] DirectoryDescriptor { get; set; }
     public byte[] FileDescriptor { get; set; }
-}
-
-internal sealed class ServiceFacts
-{
-    public string Name { get; set; }
-    public string DisplayName { get; set; }
-    public string Account { get; set; }
-    public string ImagePath { get; set; }
-    public string LoadOrderGroup { get; set; }
-    public string RecoveryCommand { get; set; }
-    public int Type { get; set; }
-    public int StartType { get; set; }
-    public int ErrorControl { get; set; }
-    public int SidType { get; set; }
-    public int RecoveryActions { get; set; }
-    public int Triggers { get; set; }
-    public bool DelayedStart { get; set; }
-    public bool RecoveryOnError { get; set; }
-    public string[] Dependencies { get; set; }
-    public string[] RequiredPrivileges { get; set; }
-    public byte[] Descriptor { get; set; }
 }
 
 internal sealed class ServiceStatusFacts

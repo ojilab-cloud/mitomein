@@ -2,7 +2,7 @@
 
 [DA の設計契約](../design/delegation-authority.md) · [委譲証明の拡張](delegation-policy.md) · [形式モデル](../../formal/README.md)
 
-#60 の最初の動作単位として、[発行判定](../../apps/broker/src/domain/da-issuance.ts)と[Vitest の実証](../../apps/broker/test/da-issuance.test.ts)を用意しています。署名する前の判断だけを扱う内部プロトタイプです。本番入口、HTTP API、製品の D1、認証器、Credential 発行には接続していません。MVP の GitHub 発行経路と、一つの個別承認済み Grant からの Credential 発行回数は変更しません。
+#60 の内部プロトタイプとして、[発行判定](../../apps/broker/src/domain/da-issuance.ts)から不変記録の保存、署名、独立した検証者での一回交換までを扱います。[部品単位の検査](../../apps/broker/test/da-issuance.test.ts)と[workerd 上の垂直検証](../../apps/broker/test/da-runtime.test.ts)を用意しています。本番入口、HTTP API、製品の D1、認証器、Credential 発行には接続していません。MVP の GitHub 発行経路と、一つの個別承認済み Grant からの Credential 発行回数は変更しません。
 
 ## 責務と入力
 

@@ -15,8 +15,8 @@ internal sealed class RegistrationWorker
     private readonly IGuestRegistrationObservationSigner signer;
 
     /// <param name="trust">Fixed at configuration time, never taken from a request.</param>
-    /// <param name="signer">Must bound its own duration. A signer that outlives the stop
-    /// limit makes the service end its process instead of reporting STOPPED.</param>
+    /// <param name="signer">Called only inside the signing window of the service. Outliving
+    /// that window or the stop limit ends the process instead of reporting STOPPED.</param>
     public RegistrationWorker(GuestRegistrationTrust trust, int port, int connectionSeconds,
         IGuestRegistrationObservationSigner signer)
     {
@@ -29,8 +29,9 @@ internal sealed class RegistrationWorker
     }
 
     /// <summary>Serves one connection at a time until stop. A refused guest does not end it.</summary>
-    public uint Run(CancellationToken stop)
+    public uint Run(CancellationToken stop, SigningWindow signing)
     {
+        WatchedSigner watched = new WatchedSigner(signer, signing);
         HyperVRegistrationListener listener;
         try { listener = new HyperVRegistrationListener(port, connectionSeconds); }
         catch (Win32Exception) { return StopCode.RegistrationListenerUnavailable; }
@@ -41,10 +42,25 @@ internal sealed class RegistrationWorker
                 HyperVRegistrationPeer peer;
                 try { peer = listener.Accept(stop); }
                 catch (OperationCanceledException) { return StopCode.None; }
-                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, trust, ReadInventory, UnixSeconds, signer);
+                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, trust, ReadInventory, UnixSeconds, watched);
                 // Only a checked observation reaches the signer, so this is a host fault.
                 if (result.Outcome == GuestRegistrationOutcome.SignerFailed) return StopCode.RegistrationSignerFailed;
             }
+        }
+    }
+
+    private sealed class WatchedSigner : IGuestRegistrationObservationSigner
+    {
+        private readonly IGuestRegistrationObservationSigner signer;
+        private readonly SigningWindow signing;
+        public WatchedSigner(IGuestRegistrationObservationSigner signer, SigningWindow signing)
+        {
+            this.signer = signer;
+            this.signing = signing;
+        }
+        public byte[] Sign(GuestRegistrationObservation observation)
+        {
+            return signing.Run(delegate { return signer.Sign(observation); });
         }
     }
 

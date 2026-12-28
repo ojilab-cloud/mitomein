@@ -16,6 +16,7 @@ compile() {
     "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" "$@" \
         "$peer/HyperVHostKeyInspection.cs" "$peer/HyperVHostSetupPolicy.cs" "$peer/service-runtime/StopCode.cs" \
+        "$peer/service-runtime/ServiceLifecycle.cs" "$peer/service-runtime/SigningWindow.cs" \
         "$peer/service-wire/GuestRegistrationObservation.cs" "$peer/service-transport/GuestRegistrationExchange.cs" \
         "$peer/service-transport/HyperVRegistrationSocket.cs" "$peer/service-signer/PlatformHostKey.cs" \
         "$peer/service-signer/HostObservationSigner.cs" "$peer/service-enrollment/HostRegistrationPayload.cs" \
@@ -25,7 +26,7 @@ compile() {
 # The real identity check must compile with the signers; only the checks replace it.
 compile -target:library -out:"$work/Signer.dll" "$peer/service-runtime/ServiceIdentity.cs"
 compile -out:"$work/Checks.exe" "$peer/service-signer/tests/SyntheticIdentity.cs" "$peer/service-signer/tests/SyntheticHostKey.cs" \
-    "$peer/service-signer/tests/SignerChecks.cs"
+    "$peer/service-signer/tests/SyntheticLifecycle.cs" "$peer/service-signer/tests/SignerChecks.cs"
 {
     echo '<configuration>'
     for library in fake ncrypt.dll bcrypt.dll tbs.dll; do

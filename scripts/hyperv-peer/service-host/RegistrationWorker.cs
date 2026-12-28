@@ -12,26 +12,26 @@ internal sealed class RegistrationWorker
     private readonly GuestRegistrationTrust trust;
     private readonly int port;
     private readonly int connectionSeconds;
-    private readonly IGuestRegistrationObservationSigner signer;
+    private readonly Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign;
 
     /// <param name="trust">Fixed at configuration time, never taken from a request.</param>
-    /// <param name="signer">Called only inside the signing window of the service. Outliving
-    /// that window or the stop limit ends the process instead of reporting STOPPED.</param>
+    /// <param name="sign">Must do all its work inside the window it receives. Outliving that
+    /// window or the stop limit ends the process instead of reporting STOPPED.</param>
     public RegistrationWorker(GuestRegistrationTrust trust, int port, int connectionSeconds,
-        IGuestRegistrationObservationSigner signer)
+        Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign)
     {
         if (trust == null) throw new ArgumentNullException("trust");
-        if (signer == null) throw new ArgumentNullException("signer");
+        if (sign == null) throw new ArgumentNullException("sign");
         this.trust = trust;
         this.port = port;
         this.connectionSeconds = connectionSeconds;
-        this.signer = signer;
+        this.sign = sign;
     }
 
     /// <summary>Serves one connection at a time until stop. A refused guest does not end it.</summary>
-    public uint Run(CancellationToken stop, SigningWindow signing)
+    public uint Run(CancellationToken stop, ServiceLifecycle.SigningWindow window)
     {
-        WatchedSigner watched = new WatchedSigner(signer, signing);
+        WindowSigner signer = new WindowSigner(sign, window);
         HyperVRegistrationListener listener;
         try { listener = new HyperVRegistrationListener(port, connectionSeconds); }
         catch (Win32Exception) { return StopCode.RegistrationListenerUnavailable; }
@@ -42,25 +42,27 @@ internal sealed class RegistrationWorker
                 HyperVRegistrationPeer peer;
                 try { peer = listener.Accept(stop); }
                 catch (OperationCanceledException) { return StopCode.None; }
-                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, trust, ReadInventory, UnixSeconds, watched);
+                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, trust, ReadInventory, UnixSeconds, signer);
                 // Only a checked observation reaches the signer, so this is a host fault.
                 if (result.Outcome == GuestRegistrationOutcome.SignerFailed) return StopCode.RegistrationSignerFailed;
             }
         }
     }
 
-    private sealed class WatchedSigner : IGuestRegistrationObservationSigner
+    // Gives the exchange, which knows no lifecycle, a signer that is tied to this run's window.
+    private sealed class WindowSigner : IGuestRegistrationObservationSigner
     {
-        private readonly IGuestRegistrationObservationSigner signer;
-        private readonly SigningWindow signing;
-        public WatchedSigner(IGuestRegistrationObservationSigner signer, SigningWindow signing)
+        private readonly Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign;
+        private readonly ServiceLifecycle.SigningWindow window;
+        public WindowSigner(Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign,
+            ServiceLifecycle.SigningWindow window)
         {
-            this.signer = signer;
-            this.signing = signing;
+            this.sign = sign;
+            this.window = window;
         }
         public byte[] Sign(GuestRegistrationObservation observation)
         {
-            return signing.Run(delegate { return signer.Sign(observation); });
+            return sign(window, observation);
         }
     }
 

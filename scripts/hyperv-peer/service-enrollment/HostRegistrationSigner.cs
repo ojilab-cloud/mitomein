@@ -21,13 +21,14 @@ internal sealed class HostRegistrationSigner
         fingerprint = PlatformHostKey.RequireFingerprint(confirmedFingerprint);
     }
 
-    /// <summary>Returns the packet text that the Human pastes into Console, or throws. The CNG
-    /// calls cannot be cancelled, so this does not bound its own duration.</summary>
-    public string Sign(string challengeText)
+    /// <summary>Returns the packet text that the Human pastes into Console, or throws.</summary>
+    /// <param name="window">Covers the whole use of the key, from the identity check to the
+    /// release of its handles.</param>
+    public string Sign(ServiceLifecycle.SigningWindow window, string challengeText)
     {
         HostRegistrationChallenge challenge = HostRegistrationChallenge.Parse(trust, challengeText);
         HostRegistrationPayload payload;
-        byte[] signature = PlatformHostKey.Sign(fingerprint, challenge, unixSeconds, out payload);
+        byte[] signature = PlatformHostKey.Sign(window, fingerprint, challenge, unixSeconds, out payload);
         // A signature that outlived the challenge is discarded here, not left to Broker.
         challenge.RequireCurrent(unixSeconds());
         return "{\"payload\":\"" + PlatformHostKey.Encode(payload.GetPayload()) + "\",\"signature\":\""

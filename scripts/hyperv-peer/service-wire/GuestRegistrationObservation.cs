@@ -76,10 +76,22 @@ public sealed class GuestRegistrationObservation
     private static readonly Regex Base64Url = new Regex(@"\A[A-Za-z0-9_-]+\z", RegexOptions.CultureInvariant);
 
     private readonly byte[] payload;
-    private GuestRegistrationObservation(byte[] bytes) { payload = bytes; }
+    private readonly long observedAt, expiresAt;
+    private GuestRegistrationObservation(byte[] payload, long observedAt, long expiresAt)
+    {
+        this.payload = payload;
+        this.observedAt = observedAt;
+        this.expiresAt = expiresAt;
+    }
 
     /// <summary>Returns a copy so that holders cannot alter the checked bytes.</summary>
     public byte[] GetPayload() { return (byte[])payload.Clone(); }
+
+    /// <summary>Refuses once the challenge has expired or the clock has moved back.</summary>
+    public void RequireCurrent(long now)
+    {
+        Require(now >= observedAt && now < expiresAt, GuestRegistrationRefusal.Clock);
+    }
 
     /// <param name="acceptedVmId">SOCKADDR_HV.VmId from accept, never a guest claim.</param>
     /// <param name="readInventory">Fresh host inventory lookup for that VM ID.</param>
@@ -113,14 +125,15 @@ public sealed class GuestRegistrationObservation
         Require(current != null && current.Id == acceptedVmId
             && string.Equals(current.State, "Running", StringComparison.Ordinal), GuestRegistrationRefusal.Inventory);
         long checkedAt = unixSeconds();
-        Require(checkedAt >= observedAt && checkedAt < expiresAt, GuestRegistrationRefusal.Clock);
 
         string digest = Sha256("[\"" + DigestDomain + "\",\"" + popPayload + "\",\"" + popSignature + "\"]");
         // The challenge deadline is already within 300 seconds of any accepted observation.
-        return new GuestRegistrationObservation(Encoding.ASCII.GetBytes("[\"" + ObservationDomain + "\",\""
+        GuestRegistrationObservation observation = new GuestRegistrationObservation(Encoding.ASCII.GetBytes("[\"" + ObservationDomain + "\",\""
             + trust.BrokerOrigin + "\",\"" + Escape(trust.HostRegistrationId) + "\",\"" + vm + "\",\"" + challenge
             + "\",\"" + digest + "\"," + observedAt.ToString(CultureInfo.InvariantCulture) + ","
-            + expiresAt.ToString(CultureInfo.InvariantCulture) + "]"));
+            + expiresAt.ToString(CultureInfo.InvariantCulture) + "]"), observedAt, expiresAt);
+        observation.RequireCurrent(checkedAt);
+        return observation;
     }
 
     private static void Require(bool condition, GuestRegistrationRefusal refusal)

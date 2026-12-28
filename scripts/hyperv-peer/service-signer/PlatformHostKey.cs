@@ -20,6 +20,7 @@ internal sealed class HostSignerRefusedException : Exception
 // while its handle is open and every check on that handle has passed, so a protection report
 // cannot be stated without the key. It cannot create, change, delete or privately export a key.
 // Only the typed Sign methods are reachable; no method accepts a hash or other bytes to sign.
+// Both open the key inside a signing window, which only a running ServiceLifecycle hands out.
 internal sealed class PlatformHostKey
 {
     private const int Silent = 0x40, Machine = 0x20, OwnerGroupDacl = 1 | 2 | 4;
@@ -79,17 +80,17 @@ internal sealed class PlatformHostKey
         protected override bool ReleaseHandle() { return BCryptDestroyKey(handle) == 0; }
     }
 
-    public static byte[] Sign(string fingerprint, GuestRegistrationObservation observation)
+    public static byte[] Sign(ServiceLifecycle.SigningWindow window, string fingerprint, GuestRegistrationObservation observation)
     {
-        return Sign(fingerprint, delegate { return observation.GetPayload(); });
+        return Sign(window, fingerprint, delegate { return observation.GetPayload(); });
     }
 
     /// <param name="signed">The payload that carries the report of the handle that signed it.</param>
-    public static byte[] Sign(string fingerprint, HostRegistrationChallenge challenge, Func<long> unixSeconds,
-        out HostRegistrationPayload signed)
+    public static byte[] Sign(ServiceLifecycle.SigningWindow window, string fingerprint, HostRegistrationChallenge challenge,
+        Func<long> unixSeconds, out HostRegistrationPayload signed)
     {
         HostRegistrationPayload payload = null;
-        byte[] signature = Sign(fingerprint, delegate(PlatformHostKey key)
+        byte[] signature = Sign(window, fingerprint, delegate(PlatformHostKey key)
         {
             payload = HostRegistrationPayload.Create(challenge, key, unixSeconds);
             return payload.GetPayload();
@@ -105,7 +106,13 @@ internal sealed class PlatformHostKey
         return value;
     }
 
-    private static byte[] Sign(string fingerprint, Func<PlatformHostKey, byte[]> createPayload)
+    private static byte[] Sign(ServiceLifecycle.SigningWindow window, string fingerprint, Func<PlatformHostKey, byte[]> createPayload)
+    {
+        if (window == null) throw new ArgumentNullException("window");
+        return window.Run(delegate { return OpenAndSign(fingerprint, createPayload); });
+    }
+
+    private static byte[] OpenAndSign(string fingerprint, Func<PlatformHostKey, byte[]> createPayload)
     {
         SecurityIdentifier account;
         Require(ServiceIdentity.Check(out account) == StopCode.None && account != null, HostSignerRefusal.Identity);

@@ -30,7 +30,8 @@ try {
     join(here, 'GuestRegistrationObservation.cs'), join(here, 'SyntheticFixture.cs')], { env, encoding: 'utf8' });
   assert.equal(compiled.status, 0, String(compiled.error ?? compiled.stdout + compiled.stderr));
   const observe = cases => {
-    const input = cases.map(c => [c.origin, c.host, c.accepted, c.inventory, c.state, c.before, c.after, c.payload, c.signature]
+    const input = cases.map(c => [c.origin, c.host, c.accepted, c.inventory, c.state, c.before, c.after, c.payload, c.signature,
+      c.approvedVm, c.approvedChallenge, c.approvedIssuedAt, c.approvedExpiresAt]
       .map(v => Buffer.from(String(v)).toString('base64')).join(' ')).join('\n') + '\n';
     const run = spawnSync(runtime, [fixture], { env, input, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
@@ -77,7 +78,8 @@ try {
     const pop = guest('registration-pop', request);
     return { pop, hostKey, target: { ...request, humanId: 'human', uid: process.getuid(), thumbprint },
       input: { origin: brokerOrigin, host, accepted: vm, inventory: vm, state: 'Running', before: now, after: now,
-        payload: pop.payload, signature: pop.signature } };
+        payload: pop.payload, signature: pop.signature,
+        approvedVm: vm, approvedChallenge: request.challenge, approvedIssuedAt: request.issuedAt, approvedExpiresAt: request.expiresAt } };
   };
   const verify = async (f, payload, clock) => {
     const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, f.hostKey.privateKey, payload));
@@ -127,7 +129,9 @@ try {
     Configuration: [{ origin: '' }, { origin: 'http://broker.invalid' }, { origin: 'https://broker.invalid/' }, { origin: 'https://broker.invalid\n' },
       { origin: 'https://Broker.invalid' }, { origin: 'https://user@broker.invalid' }, { origin: 'https://broker.invalid:443' },
       { origin: 'https://broker.invalid:65536' }, { origin: 'https://127.1' }, { origin: 'https://broker.invalid?x' },
-      { host: '' }, { host: 'a b' }, { host: 'é' }, { host: 'x'.repeat(257) }, { host: `${input.host}\n` }],
+      { host: '' }, { host: 'a b' }, { host: 'é' }, { host: 'x'.repeat(257) }, { host: `${input.host}\n` },
+      { approvedVm: zero }, { approvedChallenge: '' }, { approvedChallenge: looseChallenge }, { approvedChallenge: `${target.challenge}\n` },
+      { approvedIssuedAt: -1 }, { approvedIssuedAt: target.expiresAt }, { approvedIssuedAt: target.expiresAt - 301 }],
     Request: [{ payload: '' }, { payload: `${input.payload}=` }, { payload: `${input.payload}\n` },
       { signature: '' }, { signature: input.signature.slice(4) }, { signature: `${input.signature}=` },
       { payload: encode(' ' + JSON.stringify(original)) }, { payload: encode(JSON.stringify(original) + '\n') },
@@ -141,6 +145,11 @@ try {
     Target: [{ origin: 'https://other.invalid' }, { host: 'other-parent' }, { accepted: otherVm }, { accepted: otherVm, inventory: otherVm },
       { accepted: zero, inventory: zero, ...changed(6, zero) }, changed(1, 'https://other.invalid'), changed(5, 'other-parent'),
       changed(6, otherVm), changed(6, `{${vm}}`), changed(6, `${vm.slice(0, 35)}X`)],
+    // A well-formed PoP from a running VM is still refused unless exactly this challenge was approved for it.
+    Approval: [{ approvedVm: otherVm }, { accepted: otherVm, inventory: otherVm, ...changed(6, otherVm) },
+      { approvedChallenge: escaped.target.challenge }, changed(2, escaped.target.challenge),
+      { approvedIssuedAt: target.issuedAt + 1 }, changed(3, target.issuedAt + 1),
+      { approvedExpiresAt: target.expiresAt - 1 }, changed(4, target.expiresAt - 1)],
     Clock: [{ before: target.issuedAt - 1 }, { before: target.expiresAt, after: target.expiresAt }, { after: now - 1 },
       { after: target.expiresAt }, { before: -1 }],
     Inventory: [{ inventory: otherVm }, { inventory: 'absent' }, ...['Off', 'Paused', 'Saved', 'running', 'Running ', ''].map(state => ({ state }))],
@@ -148,7 +157,8 @@ try {
   const cases = Object.entries(refusals).flatMap(([refusal, changes]) => changes.map(change => ({ refusal, change })));
   const lines = observe(cases.map(({ change }) => ({ ...input, ...change })));
   for (const [index, { refusal, change }] of cases.entries())
-    assert.equal(lines[index], `refused ${refusal}`, `${refusal} case ${index}: ${Object.keys(change)}`);
+    // Only a request that is approved and current may cause an inventory lookup.
+    assert.equal(lines[index], `refused ${refusal} ${Number(refusal === 'Inventory' || refusal === 'Clock' && !('before' in change))}`, `${refusal} case ${index}: ${Object.keys(change)}`);
 
   for (const table of ['hyperv_guests', 'hyperv_registration_actions', 'grants', 'issuances'])
     assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0);

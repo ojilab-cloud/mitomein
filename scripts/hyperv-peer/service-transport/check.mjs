@@ -67,7 +67,8 @@ try {
     ['Stopped', { inventory: 'stop' }], ['Stopped', { signer: 'stop' }, 1],
     ['AcceptStopped', { family: 1, stopAfter: 400 }], ['AcceptStopped', { vm: '00000000-0000-0000-0000-000000000000', stopAfter: 400 }],
   ];
-  const input = cases.map(([, change]) => Object.entries({ ...base, ...change })
+  const approved = { challenge, issuedAt: now - 10, expiresAt: now + 200 };
+  const input = cases.map(([, change]) => Object.entries({ ...base, ...approved, ...change })
     .map(([name, value]) => `${name}=${Buffer.from(Buffer.isBuffer(value) ? value : String(value)).toString('base64')}`).join(' ')).join('\n') + '\n';
   const run = spawnSync(runtime, [fixture], { env, input, encoding: 'utf8', timeout: 120_000 });
   succeed(run);

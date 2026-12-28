@@ -3,9 +3,10 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 // Unconnected prototype. This file opens no socket, key, service or VM inventory.
-public enum GuestRegistrationRefusal { Configuration, Request, Target, Clock, Inventory }
+public enum GuestRegistrationRefusal { Configuration, Request, Target, Approval, Clock, Inventory }
 
 /// <summary>Carries only the refused boundary, never packet or configuration values.</summary>
 public sealed class GuestRegistrationRefusedException : Exception
@@ -48,6 +49,49 @@ public sealed class GuestRegistrationTrust
     }
 }
 
+/// <summary>The Human's approval of one existing Broker challenge for one VM, good for at most
+/// one observation. Initial guest registration only. Must never be built from a guest request
+/// or on behalf of an arbitrary local process. Held in memory only, so a restart leaves none;
+/// Broker must still consume the challenge itself exactly once.</summary>
+public sealed class GuestRegistrationApproval
+{
+    // Canonical Base64url of 32 bytes: the last character carries two unused zero bits.
+    private static readonly Regex CanonicalChallenge = new Regex(
+        @"\A[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\z", RegexOptions.CultureInvariant);
+
+    public GuestRegistrationTrust Trust { get; private set; }
+    private readonly Guid vmId;
+    private readonly string challenge;
+    private readonly long issuedAt, expiresAt;
+    private int spent;
+
+    public GuestRegistrationApproval(GuestRegistrationTrust trust, Guid vmId, string challenge, long issuedAt, long expiresAt)
+    {
+        if (trust == null) throw new ArgumentNullException("trust");
+        if (vmId == Guid.Empty || !CanonicalChallenge.IsMatch(challenge ?? "")
+            || issuedAt < 0 || expiresAt <= issuedAt || expiresAt - issuedAt > 300)
+            throw new GuestRegistrationRefusedException(GuestRegistrationRefusal.Configuration);
+        Trust = trust;
+        this.vmId = vmId;
+        this.challenge = challenge;
+        this.issuedAt = issuedAt;
+        this.expiresAt = expiresAt;
+    }
+
+    internal bool Covers(Guid acceptedVmId, string popChallenge, long popIssuedAt, long popExpiresAt)
+    {
+        return Volatile.Read(ref spent) == 0 && acceptedVmId == vmId
+            && string.Equals(popChallenge, challenge, StringComparison.Ordinal)
+            && popIssuedAt == issuedAt && popExpiresAt == expiresAt;
+    }
+
+    /// <summary>True for one caller only. Nothing makes a spent approval usable again.</summary>
+    internal bool TrySpend() { return Interlocked.Exchange(ref spent, 1) == 0; }
+
+    /// <summary>Ends an approval that may still be unused.</summary>
+    public void Revoke() { TrySpend(); }
+}
+
 /// <summary>One VM as reported by the host's own Hyper-V inventory.</summary>
 public sealed class HyperVInventoryEntry
 {
@@ -58,7 +102,8 @@ public sealed class HyperVInventoryEntry
 
 /// <summary>The only payload a registration signer may accept. It cannot be built
 /// from caller-supplied bytes. It asserts the VM observed by the host and the digest
-/// of the received PoP; not a valid PoP signature, a guest UID, or an approval.</summary>
+/// of the received PoP; not a valid PoP signature or a guest UID. Each one has spent its
+/// own approval, so nothing can be signed without one. Sign it once.</summary>
 public sealed class GuestRegistrationObservation
 {
     private const string ObservationDomain = "mitomein-hyperv-guest-observation-v1";
@@ -93,16 +138,18 @@ public sealed class GuestRegistrationObservation
         Require(now >= observedAt && now < expiresAt, GuestRegistrationRefusal.Clock);
     }
 
+    /// <param name="approval">Spent as the last step, so a refusal before that keeps it.</param>
     /// <param name="acceptedVmId">SOCKADDR_HV.VmId from accept, never a guest claim.</param>
     /// <param name="readInventory">Fresh host inventory lookup for that VM ID.</param>
     /// <param name="unixSeconds">Host clock; read on both sides of the lookup.</param>
-    public static GuestRegistrationObservation Create(GuestRegistrationTrust trust, Guid acceptedVmId,
+    public static GuestRegistrationObservation Create(GuestRegistrationApproval approval, Guid acceptedVmId,
         string popPayload, string popSignature, Func<Guid, HyperVInventoryEntry> readInventory, Func<long> unixSeconds)
     {
-        if (trust == null) throw new ArgumentNullException("trust");
+        if (approval == null) throw new ArgumentNullException("approval");
         if (readInventory == null) throw new ArgumentNullException("readInventory");
         if (unixSeconds == null) throw new ArgumentNullException("unixSeconds");
 
+        GuestRegistrationTrust trust = approval.Trust;
         Match pop = Possession.Match(Ascii(Decode(popPayload)));
         Require(pop.Success && Decode(popSignature).Length == 3309, GuestRegistrationRefusal.Request);
         string challenge = Unescape(pop.Groups[2].Value);
@@ -117,10 +164,11 @@ public sealed class GuestRegistrationObservation
             && string.Equals(Unescape(pop.Groups[1].Value), trust.BrokerOrigin, StringComparison.Ordinal)
             && string.Equals(Unescape(pop.Groups[5].Value), trust.HostRegistrationId, StringComparison.Ordinal)
             && string.Equals(Unescape(pop.Groups[6].Value), vm, StringComparison.Ordinal), GuestRegistrationRefusal.Target);
+        Require(approval.Covers(acceptedVmId, challenge, issuedAt, expiresAt), GuestRegistrationRefusal.Approval);
 
         // Sign the time before the lookup so a slow lookup cannot overstate freshness.
         long observedAt = unixSeconds();
-        Require(observedAt >= issuedAt, GuestRegistrationRefusal.Clock);
+        Require(observedAt >= issuedAt && observedAt < expiresAt, GuestRegistrationRefusal.Clock);
         HyperVInventoryEntry current = readInventory(acceptedVmId);
         Require(current != null && current.Id == acceptedVmId
             && string.Equals(current.State, "Running", StringComparison.Ordinal), GuestRegistrationRefusal.Inventory);
@@ -133,6 +181,7 @@ public sealed class GuestRegistrationObservation
             + "\",\"" + digest + "\"," + observedAt.ToString(CultureInfo.InvariantCulture) + ","
             + expiresAt.ToString(CultureInfo.InvariantCulture) + "]"), observedAt, expiresAt);
         observation.RequireCurrent(checkedAt);
+        Require(approval.TrySpend(), GuestRegistrationRefusal.Approval);
         return observation;
     }
 

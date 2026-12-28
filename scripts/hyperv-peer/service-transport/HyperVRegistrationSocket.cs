@@ -104,6 +104,7 @@ public sealed class HyperVRegistrationPeer : IDisposable
 internal static class Winsock
 {
     internal const int StopCheckMilliseconds = 250;
+    private const int MaximumTransfer = 4096;
     private const int WouldBlock = 10035, ConnectionReset = 10054;
 
     /// <summary>Owns one socket and one WSAStartup reference; released exactly once.</summary>
@@ -139,8 +140,8 @@ internal static class Winsock
     [DllImport("Ws2_32.dll", SetLastError = true)] private static extern Handle accept(Handle s, out Address address, ref int length);
     [DllImport("Ws2_32.dll", SetLastError = true)] private static extern int ioctlsocket(Handle s, uint command, ref uint value);
     [DllImport("Ws2_32.dll", SetLastError = true)] private static extern int select(int ignored, byte[] read, byte[] write, IntPtr error, ref TimeValue timeout);
-    [DllImport("Ws2_32.dll", SetLastError = true)] private static extern unsafe int recv(Handle s, byte* bytes, int length, int flags);
-    [DllImport("Ws2_32.dll", SetLastError = true)] private static extern unsafe int send(Handle s, byte* bytes, int length, int flags);
+    [DllImport("Ws2_32.dll", SetLastError = true)] private static extern int recv(Handle s, [Out] byte[] bytes, int length, int flags);
+    [DllImport("Ws2_32.dll", SetLastError = true)] private static extern int send(Handle s, [In] byte[] bytes, int length, int flags);
 
     private static void Check(bool success)
     {
@@ -224,14 +225,21 @@ internal static class Winsock
         finally { if (held) s.DangerousRelease(); }
     }
 
-    /// <summary>Returns -1 when readiness was spurious.</summary>
-    internal static unsafe int Transfer(Handle s, byte[] buffer, int offset, int count, bool writing)
+    /// <summary>May move fewer bytes than requested. Returns -1 when readiness was spurious.</summary>
+    internal static int Transfer(Handle s, byte[] buffer, int offset, int count, bool writing)
     {
         if (offset < 0 || count < 1 || offset > buffer.Length - count) throw new ArgumentOutOfRangeException("count");
-        int moved;
-        fixed (byte* start = &buffer[offset]) moved = writing ? send(s, start, count, 0) : recv(s, start, count, 0);
-        if (moved >= 0) return moved;
-        if (Marshal.GetLastWin32Error() == WouldBlock) return -1;
+        // Winsock gets an array of exactly the stated length, so no pointer into the
+        // caller's buffer is needed. The cap bounds allocation when a guest sends slowly.
+        byte[] part = new byte[Math.Min(count, MaximumTransfer)];
+        if (writing) Array.Copy(buffer, offset, part, 0, part.Length);
+        int moved = writing ? send(s, part, part.Length, 0) : recv(s, part, part.Length, 0);
+        if (moved == -1 && Marshal.GetLastWin32Error() == WouldBlock) return -1;
+        if (moved >= 0 && moved <= part.Length)
+        {
+            if (!writing) Array.Copy(part, 0, buffer, offset, moved);
+            return moved;
+        }
         throw new RegistrationConnectionException(GuestRegistrationOutcome.Disconnected);
     }
 }

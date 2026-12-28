@@ -2,7 +2,7 @@
 
 [登録専用観測の payload](../service-wire/README.md) · [Hyper-V Socket の試作](../README.md) · [登録専用 PoP](../../../docs/extensions/hyperv-guest-registration-pop.md)
 
-#98 の Windows ホストサービスのうち、ゲストから登録専用 PoP を1件受け取り、署名済み観測を1件返す部分です。C# 5 と標準 .NET Framework だけを使います。実サービス、鍵、VM 管理情報、CLI、Broker には接続していません。
+#98 の Windows ホストサービスのうち、ゲストから登録専用 PoP を1件受け取り、署名済み観測を1件返す部分です。C# 5 と標準 .NET Framework だけを使い、`unsafe` は使いません。実サービス、鍵、VM 管理情報、CLI、Broker には接続していません。
 
 - [HyperVRegistrationSocket.cs](HyperVRegistrationSocket.cs): AF_HYPERV の待ち受け、期限、停止、解放。
 - [GuestRegistrationExchange.cs](GuestRegistrationExchange.cs): 1要求の解析、観測の生成、署名器の呼び出し、応答。
@@ -54,10 +54,10 @@
 
 検査では、上の C# と登録専用観測の実装を Mono で動かし、`Ws2_32.dll` を[メモリー上の代替](synthetic-winsock.c)へ差し替えます。ソケットは開きません。PoP は形だけを合わせた乱数、署名は[検査専用の目印](SyntheticTransport.cs)で、どちらも暗号上の証拠ではありません。
 
-2026-12-29 に Linux x64、Node.js 24.24.0 と 26.12.1、Mono 6.8.0.105 で成功しました。
+2026-12-29 に Linux x64、Node.js 24.24.0 と 26.12.1、Mono 6.8.0.105 で成功しました。C# は `-unsafe` なし、警告をエラーとする設定でコンパイルしました。
 
 - 一括、1 byte ずつ、7 byte ずつの受信で、期待どおりの応答全体を返しました。
-- 残る41件は、完全な応答を返さずに終わりました。別用途と別版の先頭行、長さ0と超過、余分な bytes、2件目の要求、途中切断、対象・時計・管理状態の不一致、署名器の失敗、低速送信、無送信、処理中の停止を含みます。
+- 残る44件は、完全な応答を返さずに終わりました。別用途と別版の先頭行、長さ0と超過、余分な bytes、2件目の要求、途中切断、要求した長さを超える送受信の返り値、対象・時計・管理状態の不一致、署名器の失敗、低速送信、無送信、処理中の停止を含みます。
 - 全件で、ソケットと Winsock の参照が残らず、管理照会は accept の VM ID だけを対象にしました。
 
 ## 未確認の範囲

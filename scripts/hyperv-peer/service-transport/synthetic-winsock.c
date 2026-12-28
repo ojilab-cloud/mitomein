@@ -5,7 +5,8 @@
 #include <unistd.h>
 
 enum { LISTENER = 10, PEER = 11, WOULD_BLOCK = 10035, RESET = 10054 };
-enum { END_EOF, END_STALL, END_RESET };
+enum { END_EOF, END_STALL, END_RESET, END_OVERLONG };
+enum { SEND_RESET = 1, SEND_OVERLONG };
 
 struct address { unsigned short family, reserved; unsigned char vm[16], service[16]; };
 
@@ -78,7 +79,7 @@ int recv(long s, unsigned char *bytes, int length, int flags) {
     int count = request_length - received;
     require(s == PEER && open_sockets & 2 && flags == 0);
     if (spurious(&spurious_recv)) return fail(WOULD_BLOCK);
-    if (!count) return end == END_RESET ? fail(RESET) : 0;
+    if (!count) return end == END_RESET ? fail(RESET) : end == END_OVERLONG ? length + 1 : 0;
     if (count > length) count = length;
     if (count > chunk) count = chunk;
     memcpy(bytes, request + received, (size_t)count);
@@ -89,7 +90,7 @@ int send(long s, const unsigned char *bytes, int length, int flags) {
     int count = length < send_chunk ? length : send_chunk;
     require(s == PEER && open_sockets & 2 && flags == 0);
     if (spurious(&spurious_send)) return fail(WOULD_BLOCK);
-    if (send_reset && sent) return fail(RESET);
+    if (send_reset && sent) return send_reset == SEND_OVERLONG ? length + 1 : fail(RESET);
     memcpy(response + sent, bytes, (size_t)count);
     sent += count;
     return count;

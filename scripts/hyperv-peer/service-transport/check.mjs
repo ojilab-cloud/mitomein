@@ -20,7 +20,7 @@ try {
   const succeed = run => assert.equal(run.status, 0, String(run.error ?? run.stdout + run.stderr));
   succeed(spawnSync('cc', ['-std=c11', '-D_DEFAULT_SOURCE', '-Wall', '-Wextra', '-Werror', '-fno-builtin', '-shared', '-fPIC',
     '-Wl,-Bsymbolic', '-o', stub, join(here, 'synthetic-winsock.c')], { encoding: 'utf8' }));
-  succeed(spawnSync(runtime, [join(libraries, 'mcs.exe'), '-langversion:5', '-unsafe', '-warn:4', '-warnaserror', '-r:System.Core.dll', `-out:${fixture}`,
+  succeed(spawnSync(runtime, [join(libraries, 'mcs.exe'), '-langversion:5', '-warn:4', '-warnaserror', '-r:System.Core.dll', `-out:${fixture}`,
     join(here, '../service-wire/GuestRegistrationObservation.cs'),
     ...['GuestRegistrationExchange.cs', 'HyperVRegistrationSocket.cs', 'SyntheticTransport.cs'].map(name => join(here, name))], { env, encoding: 'utf8' }));
   writeFileSync(`${fixture}.config`, `<configuration><dllmap dll="Ws2_32.dll" target="${stub}"/></configuration>`);
@@ -50,6 +50,8 @@ try {
     ...[0, 5, header.length + 1, header.length + 100, valid.length - 1].flatMap(length =>
       [0, 2].map(end => ['Disconnected', { request: Buffer.from(frame().subarray(0, length)), end }])),
     ['Disconnected', { end: 2 }], ['Disconnected', { sendChunk: 10, sendReset: 1 }, 1],
+    // Winsock claiming more bytes than requested must not be trusted.
+    ['Disconnected', { end: 3 }], ['Disconnected', { request: Buffer.from(frame().subarray(0, 60)), end: 3 }], ['Disconnected', { sendChunk: 10, sendReset: 2 }, 1],
     ['Refused:Request', { request: frame(payload, signature.slice(0, -1) + '=') }],
     ['Refused:Request', { request: Buffer.from(frame()).fill(0xff, header.length + 2, header.length + 3) }],
     ['Refused:Target', { vm: other }], ['Refused:Target', { host: 'other-parent' }], ['Refused:Target', { origin: 'https://other.invalid' }],

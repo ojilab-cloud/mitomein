@@ -132,7 +132,7 @@ for (const ceiling of [24, 3]) {
     const cases = ceiling === 24
       ? [{ name: 'omitted', selected: 6 }, { name: '24h', preference: '24h', selected: 24 },
         { name: 'owner-change-after-oidc', preference: '24h', selected: 24, change: 2, oidc: true }, { name: 'fresh-default', selected: 6 }]
-      : [{ name: 'bounded', preference: '24h', selected: 3, rejectAboveCeiling: true }];
+      : [{ name: 'bounded', preference: '24h', selected: 3, rejectAboveCeiling: true }, { name: 'omitted-low-ceiling', selected: 3 }];
     for (const scenario of cases) {
       if (scenario.oidc) await context.clearCookies();
       const scope = ttl.scope(scenario.name);

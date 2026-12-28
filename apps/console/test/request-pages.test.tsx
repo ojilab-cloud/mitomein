@@ -129,17 +129,20 @@ it.each([24, 3, 0])("uses a CLI preference only as a bounded editable initial se
   button(root, "CLI ログインを承認").click(); await settle();
   expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234", ...(ceiling === 0 ? {} : { sessionHours: 1 }) });
 });
-it("allows a supported shorter choice when the ceiling is below the fixed default", async () => {
-  const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: 3 });
+it.each([1, 2, 3, 4, 5])("bounds the omitted default to a %i-hour operational ceiling", async ceiling => {
+  const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: ceiling });
   const { root } = mount(client, "cli"); await settle();
   const select = root.querySelector("select")!;
-  expect(select.value).toBe("6");
+  expect(select.value).toBe(String(ceiling));
+  expect(select.selectedOptions[0]!.disabled).toBe(false);
+  expect(root.textContent).not.toContain("CLI の希望");
   root.querySelector("input")!.value = "ABCD-1234";
+  select.value = "6";
   button(root, "CLI ログインを承認").click(); await settle();
   expect(client.decideCliLogin).not.toHaveBeenCalled();
-  select.value = "3";
+  select.value = String(ceiling);
   button(root, "CLI ログインを承認").click(); await settle();
-  expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234", sessionHours: 3 });
+  expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234", sessionHours: ceiling });
 });
 it("disables hours above the Broker ceiling and denies without including a duration", async () => {
   const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: 6 });

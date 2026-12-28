@@ -184,7 +184,7 @@ export function CliLoginPage(props: { api: ConsoleApi; id: string; requestedHour
     let duration: HTMLSelectElement | undefined;
     const hoursFormat = new Intl.NumberFormat("ja", { style: "unit", unit: "hour", unitDisplay: "long" });
     const ceiling = current.value.maxSessionHours ?? 0;
-    const initialHours = props.requestedHours === undefined ? 6 : Math.min(props.requestedHours, ceiling);
+    const initialHours = Math.min(props.requestedHours ?? 6, ceiling);
     const [selectedHours, setSelectedHours] = createSignal(initialHours);
     const submit = (decision: "approve" | "deny"): void => {
       if (!alive.current(current.token)) return;

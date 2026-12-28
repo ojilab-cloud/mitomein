@@ -74,4 +74,12 @@ port は 50101、origin は `https://broker.invalid`、親ホストは `trial-ho
 
 `AF_VSOCK` はネットワーク名前空間では分離されません。このため、隔離した環境でも `--send-once` に正しい入力を渡して検査してはいけません。
 
-`--offline-only` のホスト役は検査用の JavaScript で、C# のサービスではありません。C# との形式の一致は [guest-frame の検査](../guest-frame/README.md#ローカル検査)によります。実際の AF_VSOCK と AF_HYPERV の接続、Windows での C# の動作、TPM 鍵の署名、SSH での入力、時計のずれは未確認です。`matched` になっても、試験用の固定値で一回照合できたことだけを示し、登録や許可、物理 TPM の証拠にはなりません。
+`--offline-only` のホスト役は検査用の JavaScript で、C# のサービスではありません。C# との形式の一致は [guest-frame の検査](../guest-frame/README.md#ローカル検査)によります。
+
+## 実機での一回の照合
+
+Windows 11 Pro と Hyper-V 上の Linux で、ホスト側 `1a9c344` とゲスト側 `a8ce28a` の入力を SHA-256 で照合し、試験を一回実施しました。ホストから SSH で challenge と一時公開点を渡し、ゲストは登録用の鍵を一時生成して PoP を作りました。ホストは AF_HYPERV の接続元 VM と WMI で見た稼働状態を照合し、無名の一時 PCP 鍵で観測に署名しました。
+
+ホストは `Answered`、ゲストは `matched` で、双方の終了値は 0 でした。試験用のサービス GUID を撤去して不在を確認し、両端の試験ファイルを削除しました。この試験は終了しています。再接続しません。
+
+照合したのはゲスト内の試験用登録です。製品への登録、専用 Windows サービスの権限、運用鍵、物理 TPM の出自は確認していません。時計のずれに対する実機での挙動も未確認です。

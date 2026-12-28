@@ -31,18 +31,20 @@ public sealed class GuestRegistrationTrust
 
     public GuestRegistrationTrust(string brokerOrigin, string hostRegistrationId)
     {
-        Match origin = Origin.Match(brokerOrigin ?? "");
-        if (!origin.Success || !Identifier.IsMatch(hostRegistrationId ?? ""))
+        if (!IsCanonicalOrigin(brokerOrigin) || !Identifier.IsMatch(hostRegistrationId ?? ""))
             throw new GuestRegistrationRefusedException(GuestRegistrationRefusal.Configuration);
-        if (origin.Groups[1].Success)
-        {
-            int port = int.Parse(origin.Groups[1].Value, CultureInfo.InvariantCulture);
-            // An explicit default port is not a canonical origin.
-            if (port == 443 || port > 65535)
-                throw new GuestRegistrationRefusedException(GuestRegistrationRefusal.Configuration);
-        }
         BrokerOrigin = brokerOrigin;
         HostRegistrationId = hostRegistrationId;
+    }
+
+    // Shared with host registration, which has no parent registration ID yet.
+    internal static bool IsCanonicalOrigin(string value)
+    {
+        Match origin = Origin.Match(value ?? "");
+        if (!origin.Success || !origin.Groups[1].Success) return origin.Success;
+        int port = int.Parse(origin.Groups[1].Value, CultureInfo.InvariantCulture);
+        // An explicit default port is not a canonical origin.
+        return port != 443 && port <= 65535;
     }
 }
 

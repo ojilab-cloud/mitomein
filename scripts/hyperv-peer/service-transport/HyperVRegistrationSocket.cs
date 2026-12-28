@@ -215,10 +215,11 @@ internal static class Winsock
         vmId = length == Marshal.SizeOf(typeof(Address)) && remote.Family == 34 ? remote.VmId : Guid.Empty;
         if (connection == null) return null;
         try { Nonblocking(connection); return connection; }
-        catch (Win32Exception failed)
+        catch (Exception failed)
         {
             connection.Dispose();
-            if (EndedConnection(failed.NativeErrorCode)) return null;
+            Win32Exception error = failed as Win32Exception;
+            if (error != null && EndedConnection(error.NativeErrorCode)) return null;
             throw;
         }
     }

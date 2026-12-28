@@ -69,4 +69,6 @@ Linux で `tests/check.sh` に Mono 6.8 を展開したディレクトリを渡�
 
 2026-12-29 に Linux x64 と Mono 6.8.0.105 で全項目が成功しました。CI と `pnpm run check` には組み込んでいません。
 
-Windows では、`5e82a37` の製品コード7ファイル（このフロー4、[構成照合](../service-trial-inspection/README.md)2、[HyperVHostSetupPolicy](../HyperVHostSetupPolicy.cs)）だけを、標準の Framework64 の csc で DLL にビルドしました。一般権限で終了コード 0 でした。DLL は読み込みも実行もせずに削除しました。事前照会、配置、SCM アダプター、結合部はこのビルドに含みません。SCM、プロファイル、ログオン権利、ACL の実際の挙動は未確認です。
+Windows 11 Pro build 26300 では、構成判定を一本化した `ce6d51a` の全15ファイルの SHA-256 を照合し、一般権限で標準の Framework64 の csc を使って DLL を生成しました。C# 5、x64、警告をエラーとして扱う設定で終了コードは 0 でした。DLL は読み込みも実行もせず、ソースのコピーと作業先を含めて削除しました。サービスの登録や照会はしていません。
+
+これに先立ち、`5e82a37` の7ファイル（このフロー4、[構成照合](../service-trial-inspection/README.md)2、[HyperVHostSetupPolicy](../HyperVHostSetupPolicy.cs)）だけを、標準の Framework64 の csc で DLL にビルドしました。一般権限で終了コード 0 でした。DLL は読み込みも実行もせずに削除しました。事前照会、配置、SCM アダプター、結合部はこのビルドに含みません。SCM、プロファイル、ログオン権利、ACL の実際の挙動は未確認です。

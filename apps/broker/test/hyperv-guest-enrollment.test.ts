@@ -53,7 +53,7 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
       expect(c).toBeDefined();
       return signed(c!, t, lifetime);
     }
-    async function signed(c: HypervGuestChallenge, t: HypervGuestTarget, lifetime: number) {
+    async function signed(c: HypervGuestChallenge, t: HypervGuestTarget, lifetime: number, parentKey = hostKey) {
       const payloadBytes = bytes(['mitomein-hyperv-guest-registration-v1', c.brokerOrigin, c.challenge,
         c.issuedAt, c.expiresAt, t.host, t.vm, t.uid, t.workload, pub]);
       const payload = base64urlEncode(payloadBytes);
@@ -62,7 +62,7 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
       const popDigest = hash(bytes(['mitomein-hyperv-guest-pop-digest-v1', payload, signature]));
       const hostPayload = bytes(['mitomein-hyperv-guest-observation-v1', origin, t.host, t.vm, c.challenge,
         popDigest, now, Math.min(now + lifetime, c.expiresAt)]);
-      const hostSignature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, hostKey.privateKey, hostPayload));
+      const hostSignature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, parentKey.privateKey, hostPayload));
       return { target: { ...t }, challenge: c.challenge, issuedAt: c.issuedAt, expiresAt: c.expiresAt,
         pop, observation: { payload: hostPayload, signature: hostSignature }, confirmed: true };
     }
@@ -85,6 +85,19 @@ it('atomically confirms signed guest identity once and audits removal, re-regist
     expect(await client(session, { prepare: sql => db.prepare(sql) }).registry.registerGuest(good, now)).toBeNull();
     expect(await new HypervRegistry(db, owner.verifier).registerGuest(good, now)).toBeNull();
     expect(await reader.registerGuest(good, now)).toBeNull();
+    const otherParentKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const otherParentPoint = base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', otherParentKey.publicKey)));
+    const otherParent = crypto.randomUUID();
+    await d1.prepare('INSERT INTO hyperv_hosts VALUES (?,?,?,?,NULL)').bind(otherParent, session.humanId, otherParentPoint, now).run();
+    // Both proofs are valid for the claimed target; only the challenge's fixed target can reject them.
+    for (const [claimed, parentKey] of [[{ ...target, vm: 'other-vm' }, hostKey],
+      [{ ...target, host: otherParent }, otherParentKey]] as const) {
+      const retargeted = await signed({ ...good, brokerOrigin: origin }, claimed, 60, parentKey);
+      expect(await owner.registry.registerGuest(retargeted, now)).toBeNull();
+      expect(await count('hyperv_guests')).toBe(0);
+      expect(await pending()).toBe(1);
+    }
+    // The rejected attempts must leave the original confirmation usable, exactly once.
     const simultaneous = await Promise.all(Array.from({ length: 4 }, () => owner.registry.registerGuest(good, now)));
     expect(simultaneous.filter(Boolean)).toHaveLength(1);
     const id = simultaneous.find(value => value !== null)!;

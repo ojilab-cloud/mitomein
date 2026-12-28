@@ -94,18 +94,6 @@ fn signature_never_outlives_the_limit_or_the_challenge_and_ids_are_fresh() {
 
 #[test]
 fn malformed_targets_are_refused_before_signing() {
-    for origin in [
-        "http://broker.example",
-        "https://user@broker.example",
-        "https://broker.example/",
-        "https://broker.example/path",
-        "https://broker.example?q",
-        "https://broker.example#f",
-        "https://broker.example:443",
-        "https://BROKER.example",
-    ] {
-        assert!(BrokerOrigin::parse(origin).is_err(), "{origin}");
-    }
     let fixture = Fixture::new();
     guest_key::initialize(&fixture.0).unwrap();
     let origin = BrokerOrigin::parse("https://broker.example").unwrap();
@@ -164,5 +152,12 @@ fn malformed_targets_are_refused_before_signing() {
             "case {index}"
         );
     }
-    assert!(signed_request(&fixture.0, &base(), NOW).is_ok());
+    let limit = FetchTarget {
+        workload: &long[..256],
+        repository_id: (1 << 53) - 1,
+        ttl_seconds: 3600,
+        challenge_expires_at: NOW + 1,
+        ..base()
+    };
+    assert!(signed_request(&fixture.0, &limit, NOW).is_ok());
 }

@@ -6,6 +6,8 @@ pub mod delegation;
 pub mod exec;
 pub mod flow;
 pub mod github;
+#[cfg(target_os = "linux")]
+pub mod guest_key;
 pub mod report;
 #[cfg(target_os = "linux")]
 pub mod runtime_store;

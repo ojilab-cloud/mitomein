@@ -209,6 +209,8 @@ describe('signed request orchestration with offline providers', () => {
   it.each([
     { ...body, extra: true }, { ...body, github: { ...github, extra: true } },
     { ...body, grantDurationSeconds: 51 }, { ...body, intent: 'x'.repeat(2001) },
+    { ...body, grantDurationSeconds: true }, { ...body, intent: false },
+    { ...body, github: { ...github, permissions: { contents: true } } },
   ])('rejects malformed or unknown members without persisting requests', async value => {
     const { handlers, count } = fixture();
     expect((await handlers.create(post(value), caller)).status).toBe(400);
@@ -281,7 +283,7 @@ describe('signed request orchestration with offline providers', () => {
     expect(count('permission_requests')).toBe(0);
   });
   it('uses canonical safe-integer JSON and domain-separated deterministic IDs', async () => {
-    expect(canonicalJson({ z: 1, a: ['x', null] })).toBe('{"a":["x",null],"z":1}');
+    expect(canonicalJson({ z: 1, a: ['x', null, true, false] })).toBe('{"a":["x",null,true,false],"z":1}');
     expect(() => canonicalJson(1.5)).toThrow();
     expect(() => canonicalJson('\ud800')).toThrow();
     expect(await requestId('ws', 'key')).toBe(await hash('mitomein-request-v1\0ws\0key'));

@@ -14,10 +14,10 @@ function observations(): AuthenticationFreshnessEvidence {
   return { authentication: { context, actor: 'workload', sessionId: 'session', sessionUntil: 100 },
     attestation: { kind: 'attestation', observedAt: 10, validUntil: 90 }, uv: { kind: 'uv', observedAt: 0, validUntil: 90 } };
 }
-function initial() {
+function initial(environment = false) {
   return createDaIssuanceState({ human: 'owner', maxTtl: 40, now: 10 }, verified({ human: 'owner',
     policies: [{ binding: context, allowsRedelegation: false, policy: { id: 'policy', delegator: 'owner', permissionSetId: 'set',
-      condition: { kind: 'cli' as const }, rule: 'ApprovalRequest' as const, validFrom: 0, validUntil: 100, maxGrantDuration: 40, permissions } }],
+      condition: environment ? { kind: 'hyperv' as const, target: { kind: 'all-vms' as const, host: 'host' } } : { kind: 'cli' as const }, rule: 'ApprovalRequest' as const, validFrom: 0, validUntil: 100, maxGrantDuration: 40, permissions } }],
     approvals: [{ id: 'approval', context, permissions, validFrom: 0, validUntil: 45, allowsRedelegation: false }] }));
 }
 function issue(now: number, evidence: Evidence<AuthenticationFreshnessEvidence>, selection: FreshnessSelection | null = null,
@@ -37,7 +37,7 @@ function environmentInput(): EnvironmentIssueInput {
     attestation: { ...observed.attestation, host: current.host, vm: current.vm, runGeneration: current.runGeneration,
       workload: current.workload, presenterKeyRef: current.presenterKeyRef },
     uv: { ...observed.uv, mode: 'reusable', human: current.human, host: current.host, loginGeneration: current.loginGeneration } };
-  return { evidence: verified(evidence), current: verified(current), policy: verified({ limits: policy, uvMode: 'reusable' }), selection: null,
+  return { evidence: verified(evidence), current: verified(current), policy: verified({ policyId: 'policy', limits: policy, uvMode: 'reusable' }), selection: null,
     checks: { presenter: verified({ context, presenterKeyRef: 'key', sessionUntil: 100 }),
       verifier: verified({ context, permissions, audience: 'broker' }), authority: verified(permissions), mandatoryApproval: verified([]) } };
 }
@@ -48,9 +48,65 @@ function confirmedEnvironment() {
 }
 
 describe('current environment and UV scope composed with DA issuance', () => {
+  it('matches only the selected Policy host and VM/key target, never CLI permissions or names', () => {
+    const { input, evidence, current } = confirmedEnvironment();
+    const base = initial(true);
+    const all = base.policies[0]!;
+    const specific = { ...all, policy: { ...all.policy, id: 'specific', condition: { kind: 'hyperv' as const,
+      target: { kind: 'vm' as const, host: 'host', vm: 'vm-1', presenterKeyRef: 'key' } } } };
+    const state = { ...base, policies: [all, specific, ...initial().policies.map(p => ({ ...p, policy: { ...p.policy, id: 'cli' } }))] };
+    for (const [change, expected] of [
+      [{}, ['issued', 'issued']],
+      [{ vm: 'vm-2', presenterKeyRef: 'key-2' }, ['issued', 'rejected']],
+      [{ vm: 'new-vm', presenterKeyRef: 'new-key' }, ['issued', 'rejected']],
+      [{ host: 'other-host' }, ['rejected', 'rejected']],
+      [{ vm: 'same-name-different-id' }, ['issued', 'rejected']],
+      [{ presenterKeyRef: 'replacement-key' }, ['issued', 'rejected']],
+      [{ running: false }, ['rejected', 'rejected']],
+      [{ revoked: true }, ['rejected', 'rejected']],
+      [{ hostRegistered: false }, ['rejected', 'rejected']],
+      [{ vmPermissionUntil: 10 }, ['rejected', 'rejected']],
+    ] as const) {
+      const c = { ...current, ...change };
+      for (const [index, policyId] of ['policy', 'specific'].entries()) {
+        const i: EnvironmentIssueInput = { ...input, current: verified(c),
+          policy: verified({ policyId, limits: policy, uvMode: 'reusable' }),
+          evidence: verified({ ...evidence, attestation: { ...evidence.attestation, host: c.host, vm: c.vm,
+            presenterKeyRef: c.presenterKeyRef }, uv: { ...evidence.uv, host: c.host } }),
+          checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: c.presenterKeyRef, sessionUntil: 100 }) } };
+        const result = new EnvironmentDaIssuer(state, () => 'consumed').issue(10, request, i);
+        expect(result.status, `${policyId}: ${JSON.stringify(change)}`).toBe(expected[index]);
+        if (result.status === 'issued') expect(result.delegation.policies.map(p => p.policyId)).toEqual([policyId]);
+        else expect(result.state.delegations).toHaveLength(0);
+      }
+    }
+    for (const policyId of ['cli', 'unknown']) {
+      expect(new EnvironmentDaIssuer(state, () => 'consumed').issue(10, request,
+        { ...input, policy: verified({ policyId, limits: policy, uvMode: 'reusable' }) })).toMatchObject({ status: 'rejected' });
+    }
+    expect(new EnvironmentDaIssuer(initial(), () => 'consumed').issue(10, request, input)).toMatchObject({ status: 'rejected' });
+    const selectedInput = { ...input, policy: verified({ policyId: 'specific', limits: policy, uvMode: 'reusable' as const }) };
+    for (const deniedState of [
+      withdrawDaEvidence(state, verified({ human: 'owner', reference: { kind: 'policy', id: 'specific' } })),
+      { ...state, approvals: [] },
+      { ...state, policies: state.policies.map(p => p.policy.id !== 'specific' ? p
+        : { ...p, policy: { ...p.policy, permissions: [] } }) },
+      { ...state, policies: state.policies.map(p => p.policy.id !== 'specific' ? p
+        : { ...p, binding: { ...p.binding, recipient: 'other' } }) },
+    ]) {
+      expect(new EnvironmentDaIssuer(deniedState, () => 'consumed').issue(10, request, selectedInput))
+        .toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    }
+    expect(new EnvironmentDaIssuer(state, () => 'consumed').issue(10, request,
+      { ...selectedInput, checks: { ...input.checks, authority: verified([]) } }))
+      .toMatchObject({ status: 'rejected', reason: 'scope' });
+    // A trusted CLI authentication cannot activate a VM-only Policy in the DA.
+    expect(issue(10, verified(observations()), null, base)).toMatchObject({ status: 'rejected', reason: 'policy' });
+  });
+
   it('reuses only UV across permitted VMs, requiring each current VM attestation, key and grant', () => {
     const { input, evidence, current } = confirmedEnvironment();
-    const issuer = new EnvironmentDaIssuer(initial(), () => { throw new Error('Reusable UV must not consume'); });
+    const issuer = new EnvironmentDaIssuer(initial(true), () => { throw new Error('Reusable UV must not consume'); });
     expect(issuer.issue(10, request, input)).toMatchObject({ status: 'issued', delegation: { expiresAt: 30 } });
     const secondVm = { ...current, vm: 'vm-2', runGeneration: 'run-2', presenterKeyRef: 'key-2', login: 'locked' as const };
     const secondInput: EnvironmentIssueInput = { ...input, current: verified(secondVm),
@@ -76,10 +132,10 @@ describe('current environment and UV scope composed with DA issuance', () => {
     const { input, evidence, current } = confirmedEnvironment();
     const operationUv: EnvironmentEvidence['uv'] = { ...evidence.attestation, ...evidence.uv,
       mode: 'operation', id: 'uv-1', operation: request, sessionId: evidence.authentication.sessionId, audience: 'broker' };
-    const operationInput: EnvironmentIssueInput = { ...input, policy: verified({ limits: policy, uvMode: 'operation' }),
+    const operationInput: EnvironmentIssueInput = { ...input, policy: verified({ policyId: 'policy', limits: policy, uvMode: 'operation' }),
       evidence: verified({ ...evidence, uv: operationUv }) };
     let consumed = 0;
-    const issuer = new EnvironmentDaIssuer(initial(), () => { consumed++; return 'consumed'; });
+    const issuer = new EnvironmentDaIssuer(initial(true), () => { consumed++; return 'consumed'; });
     expect(issuer.issue(10, request, { ...input, policy: operationInput.policy })).toMatchObject({ status: 'rejected' });
     for (const changed of [
       { ...request, context: { ...context, request: 'replay-as-new' } },
@@ -95,16 +151,16 @@ describe('current environment and UV scope composed with DA issuance', () => {
       expect(issuer.issue(10, request, moved)).toMatchObject({ status: 'rejected' });
       const legitimate = { ...moved, policy: input.policy, evidence: verified({ ...evidence,
         attestation: { ...evidence.attestation, ...changed } }) };
-      expect(new EnvironmentDaIssuer(initial(), () => 'consumed').issue(10, request, legitimate)).toMatchObject({ status: 'issued' });
+      expect(new EnvironmentDaIssuer(initial(true), () => 'consumed').issue(10, request, legitimate)).toMatchObject({ status: 'issued' });
     }
     expect(issuer.issue(10, request, { ...operationInput, evidence: verified({ ...evidence,
       authentication: { ...evidence.authentication, sessionId: 'new-session' }, uv: operationUv }) })).toMatchObject({ status: 'rejected' });
     expect(issuer.issue(10, request, { ...operationInput, checks: { ...input.checks,
       verifier: verified({ context, permissions, audience: 'other-verifier' }) } })).toMatchObject({ status: 'rejected' });
-    const withdrawn = withdrawDaEvidence(initial(), verified({ human: 'owner', reference: { kind: 'policy', id: 'policy' } }));
+    const withdrawn = withdrawDaEvidence(initial(true), verified({ human: 'owner', reference: { kind: 'policy', id: 'policy' } }));
     expect(new EnvironmentDaIssuer(withdrawn, () => { consumed++; return 'consumed'; }).issue(10, request, operationInput))
       .toMatchObject({ status: 'rejected', reason: 'policy' });
-    const noApproval = { ...initial(), approvals: [] };
+    const noApproval = { ...initial(true), approvals: [] };
     expect(new EnvironmentDaIssuer(noApproval, () => { consumed++; return 'consumed'; }).issue(10, request, operationInput))
       .toMatchObject({ status: 'rejected', reason: 'approval' });
     expect(consumed).toBe(0);
@@ -114,16 +170,16 @@ describe('current environment and UV scope composed with DA issuance', () => {
 
   it('serializes same-proof contenders and never issues after an unknown consumption result', async () => {
     const { input, evidence } = confirmedEnvironment();
-    const once: EnvironmentIssueInput = { ...input, policy: verified({ limits: policy, uvMode: 'operation' }),
+    const once: EnvironmentIssueInput = { ...input, policy: verified({ policyId: 'policy', limits: policy, uvMode: 'operation' }),
       evidence: verified({ ...evidence, uv: { ...evidence.attestation, ...evidence.uv, mode: 'operation', id: 'uv-1',
         operation: request, sessionId: evidence.authentication.sessionId, audience: 'broker' } }) };
-    const issuer = new EnvironmentDaIssuer(initial(), () => 'consumed');
+    const issuer = new EnvironmentDaIssuer(initial(true), () => 'consumed');
     const results = await Promise.all(Array.from({ length: 8 }, () => Promise.resolve().then(() => issuer.issue(10, request, once))));
     expect(results.filter(r => r.status === 'issued')).toHaveLength(1);
     expect(issuer.snapshot().delegations).toHaveLength(1);
     for (const result of ['unknown', 'already-used', 'throw'] as const) {
       let attempts = 0;
-      const uncertain = new EnvironmentDaIssuer(initial(), () => { attempts++; if (result === 'throw') throw new Error('Lost result'); return result; });
+      const uncertain = new EnvironmentDaIssuer(initial(true), () => { attempts++; if (result === 'throw') throw new Error('Lost result'); return result; });
       expect(uncertain.issue(10, request, once)).toMatchObject({ status: 'rejected' });
       expect(uncertain.issue(10, request, once)).toMatchObject({ status: 'rejected' });
       expect(attempts).toBe(1);

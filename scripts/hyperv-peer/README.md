@@ -24,7 +24,7 @@ listenVmId のゼロ GUID は全 partition から受信するための待ち受�
 | 操作 | 権限・前提 |
 | --- | --- |
 | Linux の構文・help 検査と一回の送信 | 通常ユーザー。Python 3 と AF_VSOCK/hv_sock が必要。sudo や権限変更で失敗を回避しない |
-| C# のコンパイルだけ | ホストの 64 bit Windows PowerShell 5.1 の Add-Type。通常ユーザー。SDK や追加パッケージは不要。実機のコンパイル可否は未検証 |
+| C# のコンパイルだけ | ホストの 64 bit Windows PowerShell 5.1 の Add-Type。通常ユーザー。SDK や追加パッケージは不要。Windows 11 Pro でコンパイル確認済み |
 | Get-VM の読み取りとホストの一時実行 | 既存の Hyper-V 管理権限が必要。既に権限を持つ本人が実行する。今回のためにグループへの追加や ACL の変更はしない |
 | サービスキーの手動作成・削除 | 本人による管理者操作。試作専用の未使用 GUID のキー一つに限定する |
 
@@ -67,7 +67,7 @@ Running は問い合わせ時の観測であり、要求・応答との原子的
 
 このモードは、accept と Get-VM の照合結果を一度だけ署名し、Linux から既存の [verifyHypervHostEvidence](../../apps/broker/src/domain/hyperv-host-evidence.ts) を実行するための手動実証です。新しい検証器や製品の認証経路は作りません。MVP 完了条件の署名改変検出に関する部品実証であり、ログイン・Attestation・Policy・Credential の完了条件を満たしません。
 
-実機での通信には別途許可が必要です。2026-12-28 の別途の実測では Windows PowerShell 5.1 x64 の通常権限で無名一時 CNG 鍵の生成・署名に成功していますが、Get-VM は権限不足、試作用サービスは未登録でした。現在の前提のままこのモードの通信を実施せず、設定変更・UAC・権限追加で回避しません。
+実機での通信には毎回、本人の許可が必要です。Windows PowerShell 5.1 x64 の通常権限で無名一時 CNG 鍵の生成・署名には成功しましたが、同じ権限では Get-VM を実行できませんでした。試作用サービスは常設しません。
 
 ### コンパイルだけの安全な確認
 
@@ -93,4 +93,12 @@ Linux は Node.js 24 と Python 3 を使います。`node scripts/hyperv-peer/gu
 
 ## この変更で実行できる検査
 
-Linux では `node scripts/hyperv-peer/guest-signed.mjs --help` と `python3 scripts/hyperv-peer/guest.py --help` と `python3 -m py_compile scripts/hyperv-peer/guest.py` を通信なしで実行できます。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できます。不正な port/timeout も接続前に拒否します。Windows の C# コンパイル、AF_HYPERV、accept の VM ID、Get-VM 照合、実際の権限、両端通信は、この Linux 作業環境では未検証です。Windows の実行結果が得られるまで #98 の実機確認済みとは扱いません。
+Linux では `node scripts/hyperv-peer/guest-signed.mjs --help` と `python3 scripts/hyperv-peer/guest.py --help` と `python3 -m py_compile scripts/hyperv-peer/guest.py` を通信なしで実行できます。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できます。不正な port/timeout も接続前に拒否します。これらの検査だけでは Windows 側の動作や通信の成立は確認できません。
+
+## 署名付き実通信の結果
+
+2026-12-28、コミット `39eac8aa0ea4ccc4a720bd69c903b355daa291ee` で、Windows 11 Pro build 26300 と Linux VM の間で一度だけ実行しました。本人が UAC を承認し、対象 VM だけが稼働していることを確認して試作用サービスを一時登録しました。試験後に登録は削除済みです。
+
+ホストは `peer-running-observed` を返し、指定 ID、Winsock の accept が返した VM ID、Get-VM の ID、ゲストが検証した署名内の ID が一致しました。観測時の状態は Running でした。ゲストは別経路で受け取った公開鍵指紋と署名を確認し、改変した本文と別チャレンジを拒否して終了コード 0 を返しました。
+
+ホスト側は同じ PowerShell プロセス内でスクリプトを呼び出したため、成功時の `$LASTEXITCODE` が空でした。これを 0 と比較した外側のラッパーは終了コード 1 を返しました。両端の JSON で通信と署名照合は確認しましたが、ホスト単体の終了コードは未取得です。次回の終了コード確認には独立した PowerShell プロセスを使います。

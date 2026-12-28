@@ -1,4 +1,5 @@
 import { createConsoleHypervHostHandlers } from './http/console-hyperv-hosts.js';
+import { createConsoleHypervGuestHandlers } from './http/console-hyperv-guests.js';
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleAdminHandlers } from './http/console-admin.js';
 import { createConsoleOverviewHandlers } from './http/console-overview.js';
@@ -100,7 +101,13 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const consoleHyperv = dependencies.database ? createConsoleHypervHostHandlers({ database: dependencies.database,
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
+  const consoleHypervGuests = dependencies.database ? createConsoleHypervGuestHandlers({ database: dependencies.database,
+    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.guests(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/guests/challenges', auth: 'cookie', handle: request => consoleHypervGuests?.challenge(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.register(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/guests/removals', auth: 'cookie', handle: request => consoleHypervGuests?.remove(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/hyperv/hosts', auth: 'cookie', handle: request => consoleHyperv?.hosts(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/hosts/challenges', auth: 'cookie', handle: request => consoleHyperv?.challenge(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/hosts', auth: 'cookie', handle: request => consoleHyperv?.register(request) ?? problem(503) },

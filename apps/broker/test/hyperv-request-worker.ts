@@ -26,7 +26,7 @@ export default {
     const context = request.value.operation.context;
     const current: CurrentEnvironment = { human: 'owner', host: 'host', loginGeneration: 'login-1', vm: 'vm-1',
       runGeneration: 'run-1', workload: 'workload', presenterKeyRef: await jwkThumbprint(publicJwk), login: 'active',
-      running: true, revoked: false, hostRegistered: true, vmPermissionUntil: 100, loginUntil: 100 };
+      running: true, revoked: false, hostRegistered: true, guestRegistrationId: 'guest-1', vmPermissionUntil: 100, loginUntil: 100 };
     const state = createDaIssuanceState({ human: 'owner', maxTtl: 40, now: 10 }, verified({ human: 'owner', approvals: [],
       policies: [{ binding: { delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload', recipient: 'local', useMode: 'direct' },
         allowsRedelegation: false, policy: { id: 'policy', delegator: 'owner', permissionSetId: 'set',

@@ -10,7 +10,7 @@ export interface DaBinding {
 export interface DaContext extends DaBinding { readonly request: string }
 export type HypervTarget = { readonly host: string } & (
   | { readonly kind: 'all-vms' }
-  | { readonly kind: 'vm'; readonly vm: string; readonly presenterKeyRef: string }
+  | { readonly kind: 'vm'; readonly vm: string; readonly presenterKeyRef: string; readonly guestRegistrationId: string }
 );
 export interface DaPolicy {
   readonly policy: Omit<DelegationPolicy, 'condition'> & {
@@ -86,7 +86,7 @@ const policyLive = (s: DaIssuanceState, p: DaPolicy): boolean => !withdrawn(s, '
   && p.policy.validFrom <= s.now && (p.policy.validUntil === null || s.now < p.policy.validUntil);
 const nonempty = (s: string): boolean => typeof s === 'string' && s.length > 0;
 const validHypervTarget = (t: HypervTarget): boolean => nonempty(t.host)
-  && (t.kind === 'all-vms' || (t.kind === 'vm' && nonempty(t.vm) && nonempty(t.presenterKeyRef)));
+  && (t.kind === 'all-vms' || (t.kind === 'vm' && nonempty(t.vm) && nonempty(t.presenterKeyRef) && nonempty(t.guestRegistrationId)));
 const approvalLive = (s: DaIssuanceState, a: DaApproval): boolean => !withdrawn(s, 'approval', a.id) && a.validFrom <= s.now && s.now < a.validUntil;
 
 /** Internal, offline pre-signing prototype. The confirmed snapshot is an A-03

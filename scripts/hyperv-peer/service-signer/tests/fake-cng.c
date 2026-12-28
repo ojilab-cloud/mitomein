@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 enum { PROVIDER = 0x1230, KEY = 0x1240, ALGORITHM = 0x1250, PUBLIC = 0x1260, FAILED = -1 };
 enum { OPEN_PROVIDER = 1, OPEN_KEY, EXPORT, SIGN, TBS, OPEN_ALGORITHM, IMPORT, VERIFY };
@@ -16,6 +17,8 @@ typedef struct { char name[32]; uint8_t value[2048]; int length, status; } prope
 
 static property_t properties[8];
 static int property_count, failing, signature_fault, export_length, tpm_version, open_handles, bad_calls, signatures;
+static int opened;
+static volatile int blocked; /* Released from another thread than the signing one. */
 static uint8_t blob[72], imported[72];
 static EC_KEY *registered, *other;
 
@@ -48,7 +51,7 @@ void fake_reset(void) {
         POINT_CONVERSION_UNCOMPRESSED, point, sizeof point, 0);
     memcpy(blob, "ECS1\x20\0\0\0", 8);
     memcpy(blob + 8, point + 1, 64);
-    property_count = failing = signature_fault = open_handles = bad_calls = signatures = 0;
+    property_count = failing = signature_fault = open_handles = opened = bad_calls = signatures = blocked = 0;
     export_length = 72;
     tpm_version = 2;
 }
@@ -65,6 +68,8 @@ void fake_fail(int call) { failing = call; }
 void fake_signature(int fault) { signature_fault = fault; }
 void fake_blob(int offset, uint8_t value, int length) { blob[offset] = value; export_length = length; }
 void fake_tpm(int version) { tpm_version = version; }
+void fake_block(int block) { blocked = block; }
+int fake_opened(void) { return opened; }
 int fake_open_handles(void) { return open_handles; }
 int fake_bad_calls(void) { return bad_calls; }
 int fake_signatures(void) { return signatures; }
@@ -74,6 +79,7 @@ static int open_handle(int call, void **out, intptr_t handle) {
     if (failing == call) return FAILED;
     *out = (void *)handle;
     open_handles++;
+    opened++;
     return 0;
 }
 int NCryptOpenStorageProvider(void **out, const uint16_t *name, int flags) {
@@ -106,6 +112,7 @@ int NCryptExportKey(void *key, void *wrap, const uint16_t *type, void *parameter
 int NCryptSignHash(void *key, void *padding, const uint8_t *hash, int hash_size, uint8_t *out, int size, int *written, int flags) {
     require(key == (void *)KEY && !padding && hash_size == 32 && size == 64 && flags == 0x40);
     signatures++;
+    while (blocked) usleep(1000);
     ECDSA_SIG *signature = ECDSA_do_sign(hash, 32, signature_fault == WRONG_KEY ? other : registered);
     const BIGNUM *r, *s;
     ECDSA_SIG_get0(signature, &r, &s);

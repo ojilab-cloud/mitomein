@@ -36,10 +36,14 @@ try {
   const frame = (p = payload, s = signature, length = p.length, h = header) => Buffer.concat([Buffer.from(h), size(length), Buffer.from(p), Buffer.from(s)]);
   const valid = frame();
   const base = { vm, family: 34, request: valid, chunk: 65536, end: 0, delay: 0, sendChunk: 65536, sendReset: 0, port: 50123, seconds: 30,
-    origin, host, now, inventory: 'running', signer: 'marker', stopAfter: 0 };
+    origin, host, now, inventory: 'running', signer: 'marker', later: now, stopAfter: 0,
+    failStage: 0, failCode: 0, failCount: 0 };
+  const acceptFails = 1, peerSetupFails = 2, listenerWaitFails = 3;
 
   // [expected outcome, changed inputs, expected signer calls (default 0)]
-  const answered = [{}, { chunk: 1, sendChunk: 1 }, { chunk: 7, sendChunk: 100 }].map(change => ['Answered', change, 1]);
+  const answered = [{}, { chunk: 1, sendChunk: 1 }, { chunk: 7, sendChunk: 100 }, { signer: 'late', later: now + 199 },
+    // Only that connection is lost; the next one is served.
+    ...[acceptFails, peerSetupFails].flatMap(failStage => [10053, 10054].map(failCode => ({ failStage, failCode, failCount: 1 })))].map(change => ['Answered', change, 1]);
   const cases = [...answered,
     ...[frame(payload, signature, payload.length, header.replace('v1', 'v2')), Buffer.concat([Buffer.from('mitomein-hyperv-signed-probe-v1\n'), valid]),
       frame('', signature), frame('A'.repeat(16385)), Buffer.concat([valid, Buffer.from('\n')]), Buffer.concat([valid, valid]),
@@ -56,14 +60,22 @@ try {
     ['Refused:Request', { request: Buffer.from(frame()).fill(0xff, header.length + 2, header.length + 3) }],
     ['Refused:Target', { vm: other }], ['Refused:Target', { host: 'other-parent' }], ['Refused:Target', { origin: 'https://other.invalid' }],
     ['Refused:Clock', { now: now + 200 }],
+    // The deadline passes, or the clock moves back, while the signer runs.
+    ...[now + 200, now - 1].map(later => ['Refused:Clock', { signer: 'late', later }, 1]),
     ...['paused', 'null', 'throw'].map(inventory => ['Refused:Inventory', { inventory }]),
     ...['short', 'null', 'throw'].map(signer => ['SignerFailed', { signer }, 1]),
     // Every read makes progress, yet the total budget still ends the connection.
     ['TimedOut', { chunk: 1, delay: 20, seconds: 1 }], ['TimedOut', { request: valid.subarray(0, 60), end: 1, seconds: 1 }],
     ['TimedOut', { end: 1, seconds: 1 }], ['TimedOut', { signer: 'slow', seconds: 1 }, 1],
-    ['Stopped', { request: valid.subarray(0, 60), end: 1, seconds: 120, stopAfter: 100 }],
+    ['Stopped', { request: valid.subarray(0, 60), end: 1, seconds: 120, stopAfter: 600 }],
     ['Stopped', { inventory: 'stop' }], ['Stopped', { signer: 'stop' }, 1],
     ['AcceptStopped', { family: 1, stopAfter: 400 }], ['AcceptStopped', { vm: '00000000-0000-0000-0000-000000000000', stopAfter: 400 }],
+    // Listener, resource, network and unknown failures are never retried.
+    ...[10022, 10024, 10038, 10050, 10055, 10060, 12345].map(failCode => [`ListenerFailed:${failCode}`, { failStage: acceptFails, failCode, failCount: 1 }]),
+    ['ListenerFailed:10050', { failStage: peerSetupFails, failCode: 10050, failCount: 1 }],
+    // On the listener itself even a connection code does not identify one connection.
+    ['ListenerFailed:10053', { failStage: listenerWaitFails, failCode: 10053, failCount: 1 }],
+    ...[10053, 10054].map(failCode => ['AcceptStopped', { failStage: acceptFails, failCode, failCount: 1e6, stopAfter: 900 }]),
   ];
   const input = cases.map(([, change]) => Object.entries({ ...base, ...change })
     .map(([name, value]) => `${name}=${Buffer.from(Buffer.isBuffer(value) ? value : String(value)).toString('base64')}`).join(' ')).join('\n') + '\n';
@@ -78,13 +90,16 @@ try {
     observation, createHash('sha512').update(observation).digest()]);
   for (const [index, [expected, change, signerCalls = 0]] of cases.entries()) {
     const label = `case ${index}: ${expected} ${Object.keys(change)}`;
-    const [outcome, lookups, looked, signed, open, startups, badCalls, elapsed, service, sent] = lines[index].split(' ');
+    const [outcome, lookups, looked, signed, open, startups, badCalls, elapsed, service, acceptCalls, sent] = lines[index].split(' ');
     assert.equal(outcome, expected, label);
     assert.equal(Number(signed), signerCalls, `${label}: signer calls`);
     assert.deepEqual([open, startups, badCalls], ['0', '0', '0'], `${label}: sockets, Winsock references and call contract`);
     assert.equal(service, '0000c3cb-facb-11e6-bd58-64006a7986d3', label);
     if (lookups !== '0') assert.equal(looked, vm, `${label}: inventory is asked only about the accepted VM`);
     assert(Number(elapsed) < 2500, `${label}: took ${elapsed} ms`);
+    // One spurious readiness, then at most one attempt per 250 ms pause.
+    assert(Number(acceptCalls) <= 5, `${label}: ${acceptCalls} accept calls`);
+    if (expected.startsWith('ListenerFailed')) assert.equal(acceptCalls, change.failStage === listenerWaitFails ? '0' : '2', `${label}: no retry`);
     const bytes = Buffer.from(sent.slice(1), 'base64');
     assert.deepEqual(bytes, expected === 'Answered' ? response : change.sendReset ? response.subarray(0, 10) : Buffer.alloc(0), `${label}: response`);
   }

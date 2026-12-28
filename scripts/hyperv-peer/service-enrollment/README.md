@@ -36,7 +36,7 @@
 
 ## ローカル検査
 
-鍵の条件、時刻、公開 API の一覧は、[共通の合成 CNG 検査](../service-signer/README.md#合成検査)で確認します。Broker との照合は、依存関係を導入したリポジトリのルートで `node scripts/hyperv-peer/service-enrollment/tests/check.mjs --mono-root <Mono の展開先>` を実行します。Linux、展開済みの Mono 6.8、C コンパイラ、OpenSSL の開発用ファイルが必要です。外部とは通信せず、ローカル D1 が loopback だけで待ち受けます。どちらも `pnpm run check` には含めていません。
+鍵の条件、時刻、公開 API の一覧は、[共通の合成 CNG 検査](../service-signer/README.md#合成検査)で確認します。Broker との照合は、依存関係を導入したリポジトリのルートで `node scripts/hyperv-peer/service-enrollment/tests/check.mjs --mono-root <Mono の展開先>` を実行します。Linux、展開済みの Mono 6.8、C コンパイラ、OpenSSL の開発用ファイルが必要です。外部とは通信せず、ローカル D1 が loopback だけで待ち受けます。Miniflare が既定で行う接続情報の取得と保存も無効にしています。どちらも `pnpm run check` には含めていません。
 
 この検査は、偽の CNG の上で実際の署名器を動かし、返った packet をそのまま Console の packet 読み取り、Broker の router、登録検証、全 migration を適用したローカル D1 に渡します。鍵は RFC 6979 に載る公開済みの例示鍵です。
 

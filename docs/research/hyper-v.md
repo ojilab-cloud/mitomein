@@ -27,6 +27,14 @@ Windows 11 Pro の Hyper-V 上で、Linux ゲストの鍵を使った申請と�
 - **実機**：未接続ソケットで `HVSOCKET_CONNECTED_SUSPEND` を 1、0 の順に設定した。初期化済みの出力バッファは順に 1、0 になったが、`getsockopt` の返却長はどちらも 0 だった。最初の「ゼロを読めなかった」という判定は値だけでなく長さも検査していた。
 - **未確認**：[Windows SDK](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/hvsocket.h) は非ゼロ指定で VM の一時停止を越えて接続を維持すると説明する。返却長が 0 の観測だけで設定の保持や実際の切断を保証できない。VM の停止・復元・移行は試していない。
 
+## WMI の読み取り権限と Hyper-V の管理権限
+
+- **仕様**：WMI の [Enable Account](https://learn.microsoft.com/en-us/windows/win32/wmisdk/access-to-wmi-namespaces) は名前空間内のインスタンスの読み取りを許す。名前空間への接続後に[プロバイダーが独自に認可する](https://learn.microsoft.com/en-us/windows/win32/wmisdk/maintaining-wmi-security)ため、接続に成功しても対象 VM が見えるとは限らない。
+- **仕様**：[Msvm_ComputerSystem](https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem) の提供元は VMMS で、UAC による制限を受ける場合がある。取得結果が 0 件なら、対象が存在しない場合と呼び出し元から見えない場合を区別できない。どちらも稼働中とは判定しない。
+- **未確認**：Windows 11 Pro でこのクラスを読むのに必要な最小権限は、調べた公式資料からは特定できなかった。`Get-VM`、HCS、WMI の直接照会は別々に扱う。対話ユーザーでの結果だけでは、専用仮想アカウントの可否も分からない。
+- **権限の範囲**：照会条件で VM ID を一件に絞っても、呼び出し主体がほかの VM を読めないことは保証できない。Windows Server の[グループの説明](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups)では Hyper-V Administrators は Hyper-V の全機能を利用できる。読み取り専用のグループではない。
+- **未採用の案**：管理権限が必要なら、署名鍵にアクセスできない照会専用サービスに管理操作を分離する案がある。ただしそのサービスの侵害で VM を操作される危険は残る。署名側が照会元を認証し、照会結果を今回の接続と対応付ける必要もある。
+
 ## TPM 保護鍵、署名形式、サービスの権限
 
 - **実機**：Microsoft Platform Crypto Provider（PCP）で ECDSA P-256 の無名一時鍵を作り、署名と検証に成功した。プロバイダーの一覧表示に失敗した場合も、CNG の API から直接利用できた。

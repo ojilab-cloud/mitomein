@@ -36,10 +36,10 @@ try {
   const frame = (p = payload, s = signature, length = p.length, h = header) => Buffer.concat([Buffer.from(h), size(length), Buffer.from(p), Buffer.from(s)]);
   const valid = frame();
   const base = { vm, family: 34, request: valid, chunk: 65536, end: 0, delay: 0, sendChunk: 65536, sendReset: 0, port: 50123, seconds: 30,
-    origin, host, now, inventory: 'running', signer: 'marker', stopAfter: 0 };
+    origin, host, now, inventory: 'running', signer: 'marker', later: now, stopAfter: 0 };
 
   // [expected outcome, changed inputs, expected signer calls (default 0)]
-  const answered = [{}, { chunk: 1, sendChunk: 1 }, { chunk: 7, sendChunk: 100 }].map(change => ['Answered', change, 1]);
+  const answered = [{}, { chunk: 1, sendChunk: 1 }, { chunk: 7, sendChunk: 100 }, { signer: 'late', later: now + 199 }].map(change => ['Answered', change, 1]);
   const cases = [...answered,
     ...[frame(payload, signature, payload.length, header.replace('v1', 'v2')), Buffer.concat([Buffer.from('mitomein-hyperv-signed-probe-v1\n'), valid]),
       frame('', signature), frame('A'.repeat(16385)), Buffer.concat([valid, Buffer.from('\n')]), Buffer.concat([valid, valid]),
@@ -56,6 +56,8 @@ try {
     ['Refused:Request', { request: Buffer.from(frame()).fill(0xff, header.length + 2, header.length + 3) }],
     ['Refused:Target', { vm: other }], ['Refused:Target', { host: 'other-parent' }], ['Refused:Target', { origin: 'https://other.invalid' }],
     ['Refused:Clock', { now: now + 200 }],
+    // The deadline passes, or the clock moves back, while the signer runs.
+    ...[now + 200, now - 1].map(later => ['Refused:Clock', { signer: 'late', later }, 1]),
     ...['paused', 'null', 'throw'].map(inventory => ['Refused:Inventory', { inventory }]),
     ...['short', 'null', 'throw'].map(signer => ['SignerFailed', { signer }, 1]),
     // Every read makes progress, yet the total budget still ends the connection.

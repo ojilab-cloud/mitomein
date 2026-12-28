@@ -30,9 +30,11 @@ try {
   run('cc', ['-shared', '-fPIC', '-Wall', '-Wextra', '-Werror', '-o', cng, join(peer, 'service-signer/tests/fake-cng.c'), '-lcrypto']);
   run(runtime, [join(libraries, 'mcs.exe'), '-langversion:5', '-platform:x64', '-warn:4', '-warnaserror', `-out:${fixture}`,
     ...['HyperVHostKeyInspection.cs', 'HyperVHostSetupPolicy.cs', 'service-runtime/StopCode.cs',
+      'service-runtime/ServiceLifecycle.cs', 'service-runtime/SigningWindow.cs',
       'service-wire/GuestRegistrationObservation.cs', 'service-signer/PlatformHostKey.cs',
       'service-enrollment/HostRegistrationPayload.cs', 'service-enrollment/HostRegistrationSigner.cs',
       'service-signer/tests/SyntheticIdentity.cs', 'service-signer/tests/SyntheticHostKey.cs',
+      'service-signer/tests/SyntheticLifecycle.cs',
       'service-enrollment/tests/SyntheticEnrollment.cs'].map(file => join(peer, file))], { env });
   writeFileSync(`${fixture}.config`, `<configuration>${['fake', 'ncrypt.dll', 'bcrypt.dll', 'tbs.dll']
     .map(dll => `<dllmap dll="${dll}" target="${cng}"/>`).join('')}</configuration>`);

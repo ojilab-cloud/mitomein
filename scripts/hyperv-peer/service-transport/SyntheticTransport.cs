@@ -82,6 +82,7 @@ public static class SyntheticTransport
                         case "short": return new byte[63];
                         case "null": return null;
                         case "stop": stop.Cancel(); return Marker(payload);
+                        case "late": now = long.Parse(text("later"), CultureInfo.InvariantCulture); return Marker(payload);
                         case "slow": Thread.Sleep(1100); return Marker(payload);
                         default: throw new InvalidOperationException();
                     }

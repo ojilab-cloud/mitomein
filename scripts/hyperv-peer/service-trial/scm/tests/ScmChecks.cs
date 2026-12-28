@@ -37,6 +37,7 @@ internal sealed class ScmHost : ITrialHost
 
     public static bool ServiceThere { get { return fake_get(0) != 0; } }
     public static bool OtherProcessAlive { get { return fake_get(1) != 0; } }
+    public static bool OwnProcessAlive { get { return fake_get(6) != 0; } }
     public static int OpenHandles { get { return fake_get(2); } }
     public static int UnexpectedUses { get { return fake_get(3); } }
     public static bool RanBriefly { get { return fake_get(5) != 0; } }
@@ -115,12 +116,16 @@ internal static class ScmChecks
         Expect(name + ": open handles, unexpected uses", "0 0", ScmHost.OpenHandles + " " + ScmHost.UnexpectedUses);
         Expect(name + ": at most one start, stop and deletion", true, Count("Start") <= 1 && Count("Stop") <= 1 && Count("Delete") <= 1);
         Expect(name + ": residue is not hidden", false, ScmHost.ServiceThere && report.Items[0].Residue == Residue.None);
+        bool running = ScmHost.OtherProcessAlive || ScmHost.OwnProcessAlive;
+        Expect(name + ": a running process is not hidden", false, running && report.Items[2].Residue == Residue.None);
+        foreach (ItemReport item in report.Items)
+            Expect(name + ": " + item.Item + " is not to be cleaned while something runs", false, running && item.Action == ManualAction.Cleanup);
         return report;
     }
 
     private static void CheckFlow()
     {
-        const string Kept = " failed Present:Cleanup ";
+        const string Kept = " failed Present:Cleanup ", InUse = " failed Present:Investigate Present";
         Flow("healthy", "Completed passed None:None None", Healthy);
         Expect("least access", 0x30037, ScmHost.GrantedAccess);
         Expect("deleted", false, ScmHost.ServiceThere);
@@ -128,11 +133,13 @@ internal static class ScmChecks
         Expect("same name is not touched", 0, ScmHost.Calls.Length);
 
         Plan plan = Healthy; plan.OpenAsOther = 1;
-        Flow("reused process number", "Start" + Kept + "Unknown", plan);
+        Flow("reused process number", "Start" + InUse, plan);
+        Expect("which is left alone", 0, Count("Stop"));
         plan = Healthy; plan.ForeignImage = 1;
-        Flow("another program", "Start" + Kept + "Unknown", plan);
+        Flow("another program", "Start" + InUse, plan);
+        Expect("which is left alone too", 0, Count("Stop"));
         plan = Healthy; plan.Lingers = 1;
-        Flow("process outlives STOPPED", "Stop" + Kept + "Present", plan);
+        Flow("process outlives STOPPED", "Stop" + InUse, plan);
         plan = Healthy; plan.ExitCode = 1066;
         Flow("exit code", "Stop" + Kept + "None", plan);
 
@@ -165,7 +172,7 @@ internal static class ScmChecks
                 Expect("fault " + fault + at + ": deletions", i >= delete ? 1 : 0, Count("Delete"));
                 if (i < start) Expect("fault " + fault + at + ": not started", 0, Count("Start"));
                 if (i == create)
-                    Expect("unknown creation " + fault, "Register failed " + (fault == 1 ? "None:None None" : "Present:Investigate None"), Text(report));
+                    Expect("unknown creation " + fault, "Register failed " + (fault == 1 ? "None:None None" : "Present:Investigate Unknown"), Text(report));
             }
 
             Flow("restarted" + at, null, new Plan { FaultAt = i, Act = 1 });

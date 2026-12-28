@@ -61,7 +61,7 @@ payload と signature はパディングなしの正規 Base64url です。finge
 
 登録操作の不変な監査表には actor と Console セッション、対象登録 ID、種類、時刻、署名した payload の digest、challenge hash、確認根拠の version だけを残します。解除では署名 payload と challenge を使わず、両 hash は null です。署名全文、生 challenge、報告全文、指紋、OS 情報は保存しません。登録行と同じく期限を定めず保持し、監査から許可を推定しません。
 
-登録と actor 監査は D1 の原子的 batch、解除と actor 監査は単一 INSERT の trigger で確定します。監査または audit_events の書き込み失敗では変更を残しません。確定時にも本人セッションと challenge を検査し、同じ challenge の並行使用、解除後の再送、REPLACE による監査の消去を拒否します。既存登録と同じ鍵でも新しい challenge と再確認で新規登録 ID を作るため、旧 ID は復活しません。
+登録と actor 監査は D1 の原子的 batch、解除と actor 監査は単一 INSERT の trigger で確定します。監査または audit_events の書き込み失敗では変更を残しません。確定時にも本人セッションと challenge を検査し、同じ challenge の並行使用、解除後の再送、REPLACE による監査の消去を拒否します。解除は本人の未確定 challenge もすべて取り消すため、解除前に重複として拒否した packet や別タブの古い確認を使って再登録できません。別タブで続ける場合も新しい challenge を取得します。既存登録と同じ鍵でも新しい challenge と再確認で新規登録 ID を作るため、旧 ID は復活しません。
 
 ## D1 が保持する事実
 

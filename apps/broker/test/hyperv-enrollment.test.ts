@@ -5,6 +5,7 @@ import { createConsoleHypervHostHandlers } from '../src/http/console-hyperv-host
 import { HYPERV_PROTECTION_REPORT, HYPERV_REGISTRATION_DOMAIN, hypervDigest } from '../src/domain/hyperv-registration.js';
 import { ConsoleLoginStore, hashCredential } from '../src/store/login.js';
 import type { ConsoleLoginConfig } from '../src/config/oidc.js';
+import type { StoreDatabase } from '../src/store/index.js';
 import { readMigrations, splitSql } from './support/migrations.js';
 
 it('binds physical confirmation and possession to one live Console challenge and atomically audits registration/removal', async () => {
@@ -80,6 +81,8 @@ it('binds physical confirmation and possession to one live Console challenge and
     now++;
     expect((await handlers.remove(request({ id, confirmed: true }))).status).toBe(200);
     expect((await handlers.register(request(good))).status).toBe(409);
+    // A packet rejected as a duplicate before removal cannot recreate the key afterward.
+    expect((await handlers.register(request(duplicate))).status).toBe(409);
     expect((await handlers.remove(request({ id, confirmed: true }))).status).toBe(409);
     const next = await packet(await challenge());
     await d1.prepare(`CREATE TRIGGER reject_hyperv_audit BEFORE INSERT ON audit_events
@@ -89,14 +92,28 @@ it('binds physical confirmation and possession to one live Console challenge and
     await d1.prepare('DROP TRIGGER reject_hyperv_audit').run();
     const replacement = await handlers.register(request(next));
     expect(replacement.status).toBe(201);
-    expect((await replacement.json() as { id: string }).id).not.toBe(id);
+    const replacementId = (await replacement.json() as { id: string }).id;
+    expect(replacementId).not.toBe(id);
+    expect((await handlers.remove(request({ id: replacementId, confirmed: true }))).status).toBe(200);
     const stale = await packet(await challenge());
+    let clockReads = 0;
+    const delayed = createConsoleHypervHostHandlers({ database: db, config, now: () => now + (clockReads++ === 0 ? 0 : 300) });
+    expect((await delayed.register(request(stale))).status).toBe(409);
     now += 300;
     expect((await handlers.register(request(stale))).status).toBe(409);
     const revokedSession = await packet(await challenge());
-    await d1.prepare("UPDATE human_sessions SET revoked_at = ? WHERE id = 'console'").bind(now).run();
+    const adapter: StoreDatabase = db;
+    const racing = createConsoleHypervHostHandlers({ config, now: () => now, database: {
+      prepare: sql => adapter.prepare(sql),
+      async batch(statements) {
+        await d1.prepare("UPDATE human_sessions SET revoked_at = ? WHERE id = 'console'").bind(now).run();
+        return adapter.batch!(statements);
+      },
+    } });
+    expect((await racing.register(request(revokedSession))).status).toBe(409);
+    expect((await d1.prepare('SELECT count(*) AS n FROM hyperv_hosts').all()).results).toEqual([{ n: 2 }]);
     expect((await handlers.register(request(revokedSession))).status).toBe(401);
     expect((await list()).status).toBe(401);
     expect((await d1.prepare('SELECT count(*) AS n FROM delegation_policies').all()).results).toEqual([{ n: 0 }]);
   } finally { await mf.dispose(); }
-});
+}, 30000);

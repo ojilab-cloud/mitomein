@@ -52,7 +52,10 @@ CREATE TRIGGER hyperv_registration_action_insert BEFORE INSERT ON hyperv_registr
 END;
 CREATE TRIGGER hyperv_registration_action_apply AFTER INSERT ON hyperv_registration_actions BEGIN
   UPDATE hyperv_hosts SET revoked_at = NEW.occurred_at WHERE id = NEW.host_id AND NEW.kind = 'remove';
-  DELETE FROM hyperv_registration_challenges WHERE challenge_hash = NEW.challenge_hash;
+  -- Removal also cancels outstanding confirmations, including a packet whose
+  -- earlier registration failed because this key was already registered.
+  DELETE FROM hyperv_registration_challenges WHERE challenge_hash = NEW.challenge_hash
+    OR (NEW.kind = 'remove' AND human_id = NEW.human_id);
   INSERT INTO audit_events(entity_id, event, occurred_at)
     VALUES(NEW.id, 'hyperv_host_' || NEW.kind, NEW.occurred_at);
 END;

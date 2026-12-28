@@ -17,6 +17,9 @@ internal static class PlacementChecks
     [DllImport("fake")] private static extern void fake_reset(byte[] security, int size, string folder);
     [DllImport("fake")] private static extern void fake_plan(int fault, int at, int action);
     [DllImport("fake")] private static extern void fake_short_io();
+    [DllImport("fake")] private static extern void fake_deny_relative();
+    [DllImport("fake")] private static extern void fake_redirect_parent();
+    [DllImport("fake")] private static extern int fake_reader_seen();
     [DllImport("fake")] private static extern void fake_add_existing(int kind);
     [DllImport("fake")] private static extern int fake_act(int action);
     [DllImport("fake")] private static extern int fake_calls();
@@ -80,6 +83,7 @@ internal static class PlacementChecks
             TrialPolicy.RequirePlacement(directory.Read(), Content);
             Check("the fixed path is reported and present", placement.FindDirectory() == Presence.Present
                 && directory.ExecutablePath == @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe");
+            Check("a reader cannot observe a partial executable", fake_reader_seen() == 0);
             Check("a reader and the image loader can open the file",
                 Opens(1, ReadData, ShareRead) && Opens(1, Execute | ReadData, ShareReadDelete) && Opens(0, ReadData, ShareRead));
             Check("nobody can open the file for writing, or either for deletion",
@@ -115,6 +119,23 @@ internal static class PlacementChecks
 
     private static void Parent()
     {
+        Reset();
+        using (TrialPlacement placement = new TrialPlacement())
+        {
+            ITrialDirectory directory;
+            fake_deny_relative();
+            Check("access denied proves neither absence nor collision", placement.FindDirectory() == Presence.Unknown
+                && placement.CreateDirectory(out directory) == Creation.Unknown && directory == null && fake_left() == 0);
+        }
+        Reset();
+        using (TrialPlacement placement = new TrialPlacement())
+        {
+            ITrialDirectory directory;
+            fake_redirect_parent();
+            Check("a parent that became a reparse point cannot authorize placement",
+                Refuses(delegate { placement.FindDirectory(); }) && Refuses(delegate { placement.ReadParentDescriptor(); })
+                && placement.CreateDirectory(out directory) == Creation.Refused && fake_left() == 0);
+        }
         Reset(WritableParent);
         using (TrialPlacement placement = new TrialPlacement())
         {
@@ -132,7 +153,8 @@ internal static class PlacementChecks
     private static void Altered()
     {
         string[] names = { "an extra file", "", "", "a changed file ACL", "a changed directory ACL", "a hard link",
-            "a file reparse point", "a directory reparse point", "", "", "a changed parent ACL" };
+            "a file reparse point", "a directory reparse point", "", "", "a changed parent ACL", "",
+            "an appended byte", "an inheriting file ACL", "a different file owner", "an unavailable file ID" };
         for (int action = 1; action <= names.Length; action++)
         {
             if (names[action - 1] == "") continue;

@@ -1,5 +1,6 @@
 //! Explicit Linux user guest identity. No login, transport, or registration.
 use crate::runtime_store::RuntimeStore;
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use mitomein_httpsig::SessionKey;
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -77,6 +78,83 @@ pub fn initialize(path: &Path) -> Result<serde_json::Value, Error> {
     lock.create(&record.encode()).map_err(|_| Error)?;
     // Report the persisted identity rather than merely the generated candidate.
     show(path)
+}
+
+/// Sign only a bounded, registration-specific challenge using an existing key.
+/// Success proves key possession, not Human approval or a host-observed VM/UID.
+pub fn registration_pop(path: &Path, input: &[u8], now: u64) -> Result<serde_json::Value, Error> {
+    use crate::broker::BrokerOrigin;
+    use mitomein_httpsig::SigningMode;
+    use serde_json::{Value, json};
+    if input.len() > 4096 || rustix::process::getuid() != rustix::process::geteuid() {
+        return Err(Error);
+    }
+    let value: Value = serde_json::from_slice(input).map_err(|_| Error)?;
+    let object = value.as_object().ok_or(Error)?;
+    let fields = [
+        "brokerOrigin",
+        "challenge",
+        "issuedAt",
+        "expiresAt",
+        "host",
+        "vm",
+        "workload",
+    ];
+    if object.len() != fields.len() || !fields.iter().all(|field| object.contains_key(*field)) {
+        return Err(Error);
+    }
+    let text = |field: &str| object[field].as_str().ok_or(Error);
+    let origin = BrokerOrigin::parse(text("brokerOrigin")?).map_err(|_| Error)?;
+    let challenge = text("challenge")?;
+    let decoded = BASE64_URL_SAFE_NO_PAD
+        .decode(challenge)
+        .map_err(|_| Error)?;
+    if decoded.len() != 32 || BASE64_URL_SAFE_NO_PAD.encode(decoded) != challenge {
+        return Err(Error);
+    }
+    let issued = object["issuedAt"].as_u64().ok_or(Error)?;
+    let expires = object["expiresAt"].as_u64().ok_or(Error)?;
+    if issued > now
+        || expires <= now
+        || expires <= issued
+        || expires - issued > 300
+        || expires > 9_007_199_254_740_991
+    {
+        return Err(Error);
+    }
+    let host = text("host")?;
+    let vm = text("vm")?;
+    let workload = text("workload")?;
+    for id in [host, vm, workload] {
+        if id.is_empty() || id.len() > 256 || !id.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+            return Err(Error);
+        }
+    }
+    let store = RuntimeStore::open_guest(path).map_err(|_| Error)?;
+    let snapshot = store.read(NAME).map_err(|_| Error)?.ok_or(Error)?;
+    let record = GuestKeyRecord::decode(snapshot.as_bytes())?;
+    let key = SessionKey::from_seed(*record.seed);
+    // Fixed-position scalars avoid object-key interpretation differences across runtimes.
+    let payload = serde_json::to_vec(&json!([
+        "mitomein-hyperv-guest-registration-v1",
+        origin.as_str(),
+        challenge,
+        issued,
+        expires,
+        host,
+        vm,
+        record.uid,
+        workload,
+        BASE64_URL_SAFE_NO_PAD.encode(key.public_key())
+    ]))
+    .map_err(|_| Error)?;
+    let signature = key.sign(&payload, SigningMode::Hedged).map_err(|_| Error)?;
+    Ok(json!({
+        "payload": BASE64_URL_SAFE_NO_PAD.encode(payload),
+        "signature": BASE64_URL_SAFE_NO_PAD.encode(signature),
+        "uid": record.uid,
+        "thumbprint": key.key_id()
+    }))
 }
 
 /// Read only existing identity material; never create or repair a key.

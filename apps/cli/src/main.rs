@@ -18,7 +18,7 @@ const HELP: &str = "Mitomein — Human-to-Workload delegation
 
 Usage: mitomein --help | --version
        mitomein shell  (print opt-in git/gh functions; set MITOMEIN_CONFIG first)
-       mitomein guest-key init|show --store-dir <absolute-private-directory>
+       mitomein guest-key init|show|registration-pop --store-dir <absolute-private-directory>
        mitomein login --config <path> --session <name> [--session-ttl <1h..24h>]
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
        mitomein logout --config <path> --session <name>
@@ -40,7 +40,10 @@ The owner can change it and must approve; deployment limits still apply. Omissio
 Broker connection and timing settings must be explicit.
 Guest keys are Linux user identities, separate from CLI login. No network or registration occurs.
 The explicit store directory must already exist, be owned by the effective UID, and have mode 0700.
-Only UID, public JWK, and thumbprint are printed. init never replaces a key; show never generates one.
+init/show print only UID, public JWK, and thumbprint. init never replaces a key; show never generates one.
+registration-pop reads a bounded registration challenge JSON from stdin and prints its signed packet.
+It uses only the existing guest key, never registers it, and does not prove the VM/UID mapping.
+Personally confirm the guest UID, full key thumbprint, and VM/registered-host mapping separately.
 Same-UID processes and root are not isolated from the guest key.";
 
 fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {
@@ -260,6 +263,24 @@ fn guest_key_command() -> ExitCode {
         [action, option, path] if option == "--store-dir" => match action.to_str() {
             Some("init") => mitomein::guest_key::initialize(Path::new(path)),
             Some("show") => mitomein::guest_key::show(Path::new(path)),
+            Some("registration-pop") => {
+                use std::io::Read;
+                let mut input = Vec::new();
+                if std::io::stdin()
+                    .lock()
+                    .take(4097)
+                    .read_to_end(&mut input)
+                    .is_err()
+                {
+                    Err(mitomein::guest_key::Error)
+                } else {
+                    mitomein::guest_key::registration_pop(
+                        Path::new(path),
+                        &input,
+                        SystemClock.now(),
+                    )
+                }
+            }
             _ => {
                 eprintln!("Unsupported invocation. See mitomein --help.");
                 return ExitCode::from(2);

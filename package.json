@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/console/tsconfig.json && tsc -p apps/broker/tsconfig.json && pnpm --filter './packages/*' run typecheck",
     "test": "vitest run",
     "test:httpsig:workerd": "node scripts/check-httpsig-workerd.mjs",
+    "test:guest-registration-pop": "node scripts/check-guest-registration-pop.mjs",
     "test:cli:workerd": "node scripts/check-cli-workerd.mjs",
     "test:cli:https": "node scripts/check-cli-https.mjs && node scripts/check-cli-delegation.mjs",
     "test:cli:session": "node scripts/check-cli-session.mjs && node scripts/check-cli-session-identity.mjs",

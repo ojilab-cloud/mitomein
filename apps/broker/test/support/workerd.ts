@@ -35,6 +35,6 @@ export async function startWorkerd(entry: URL, options: {
     }, dev: { outboundService: options.outboundService ?? { type: "fetcher", handler() {
       throw new Error("Unexpected outbound request from test Worker");
     } } } }],
-    host: "127.0.0.1", port: 0,
+    host: "127.0.0.1", port: 0, cf: false,
   });
 }

@@ -15,7 +15,7 @@ MVP では、本人が Console で確定した不変の Policy を、本人の�
 | Provider 固有の Credential | GitHub などが許す対象と操作 | 現在の GitHub トークンを使う。効力は Provider の仕様に従う |
 | Delegation Assertion | Human から Workload への委譲関係と範囲 | 発行・検証・受け渡しを実装しない |
 
-発行・署名はインスタンスの DA、検証・一回交換は Broker / Proxy が担います。検証先と委譲先自身の提示鍵は発行時に固定し、所持証明とローカル上限を検証します。署名は ML-DSA-65 を採用しますが、公開形式・バージョン、鍵の配布・更新・緊急停止、時刻ずれ等の製品仕様は未確定です。内部試験の JSON を公開契約には採用しません。
+発行・署名はインスタンスの DA、検証・一回交換は Broker / Proxy が担います。検証先と委譲先自身の提示鍵は発行時に固定し、所持証明とローカル上限を検証します。[委譲証明 v1](../design/delegation-authority.md#signed-delegation-assertion-v1) は ML-DSA-65 の JWS Compact とし、同じ設計文書で鍵の更新・停止、時刻と再要求の規則を定めます。
 
 将来 Assertion を採用しても、Policy の和集合、本人の現在の権限と利用先の上限、Provider 必須承認、具体的な申請への個別承認を維持します。証明の検証成功だけで、未委譲の権限や新しい受領者を追加できません。
 

@@ -67,7 +67,7 @@ async function sample() {
 
 describe('DA signing from committed records and disconnected verification', () => {
   it.each([
-    'format', 'version', 'issuer', 'delegation', 'delegation.id', 'delegation.audience', 'delegation.presenterKeyRef',
+    'version', 'issuer', 'delegation', 'delegation.id', 'delegation.audience', 'delegation.presenterKeyRef',
     'delegation.context', 'delegation.context.request', 'delegation.context.delegator', 'delegation.context.delegator.kind',
     'delegation.context.delegator.id', 'delegation.context.delegatee', 'delegation.context.recipient', 'delegation.context.useMode',
     'delegation.permissions', 'delegation.permissions.0.resource', 'delegation.permissions.0.operation',
@@ -84,7 +84,7 @@ describe('DA signing from committed records and disconnected verification', () =
 
   it('rejects unsupported type/version, extra members and ambiguous signed payloads', async () => {
     const { assertion, pair, trusted } = await sample();
-    for (const change of [{ format: 'JWT' }, { version: 2 }, { version: '1' }, { extra: 'unknown' }]) {
+    for (const change of [{ version: 2 }, { version: '1' }, { extra: 'unknown' }]) {
       expect(await verifyOffline(await signAssertion({ ...assertion, ...change }, pair.privateKey), trusted, expected, 3)).toBe(false);
     }
     const text = JSON.stringify(assertion);

@@ -8,6 +8,7 @@ uv=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 unshare -Urn cc -shared -fPIC -Wall -Wextra -Werror -o "$work/libfake.so" "$uv/tests/fake-logon.c"
+unshare -Urn cc -shared -fPIC -pthread -Wall -Wextra -Werror -o "$work/libscm.so" "$uv/tests/fake-scm.c"
 export MONO_PATH="$mono_root/usr/lib/mono/4.5"
 export MONO_CFG_DIR="$mono_root/etc" LD_LIBRARY_PATH="$mono_root/usr/lib"
 mono="$mono_root/usr/bin/mono-sgen"
@@ -17,7 +18,8 @@ compile() {
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" "$@" "$uv/WindowsLogon.cs"
 }
 
-compile -out:"$work/UvChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/SessionUserVerification.cs" "$uv/tests/UvChecks.cs"
+compile -out:"$work/UvChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/SessionUserVerification.cs" \
+    "$uv/SessionChangeReceiver.cs" "$uv/tests/UvChecks.cs"
 compile -out:"$work/OwnLogonChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/OwnLogon.cs" "$uv/tests/OwnLogonChecks.cs"
 compile -out:"$work/OwnLogonProbe.exe" "$uv/OwnLogon.cs" "$uv/OwnLogonProbe.cs"
 {
@@ -27,6 +29,7 @@ compile -out:"$work/OwnLogonProbe.exe" "$uv/OwnLogon.cs" "$uv/OwnLogonProbe.cs"
     done
     echo '</configuration>'
 } > "$work/OwnLogonChecks.exe.config"
+echo "<configuration><dllmap dll=\"scm\" target=\"$work/libscm.so\"/></configuration>" > "$work/UvChecks.exe.config"
 timeout 60 unshare -Urn "$mono" "$work/UvChecks.exe"
 timeout 60 unshare -Urn "$mono" "$work/OwnLogonChecks.exe"
 # Outside Windows the probe must say so instead of simulating a result.

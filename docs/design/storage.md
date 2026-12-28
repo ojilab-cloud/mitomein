@@ -26,6 +26,14 @@ Console の直接操作と提案受理は、対象の作成・取り消し・廃
 
 CLI の署名付き POST は提案だけを保存します。受理時は提案の期限、未受理状態、提案元の有効な Workload Session、本人との対応、現在の入力制約と参照先を再確認します。一つの提案を同時に受理しても成功は一回です。古い画面や応答喪失から自動的に再送しません。
 
+## Hyper-V ホストの登録確認
+
+[ホスト登録](../extensions/hyperv-registration.md)の Console 用未登録 handler は、既存の本人セッションで短命 challenge を発行し、登録専用署名と指紋照合・物理ホスト確認への同意を検証します。challenge 表は hash と本人セッション、発行時刻と期限だけを保持し、新しい登録待ちセッションは作りません。次の challenge 発行で期限切れを最大100件削除し、期限検査は削除の実行に依存しません。
+
+0014 の不変な登録操作監査は actor、対象登録 ID、種類、時刻、署名した payload の digest、challenge hash、確認根拠の version を保持します。署名全文、生 challenge、報告全文、OS 識別子や DACL は保存しません。解除では payload と challenge の hash は null です。登録行と同じく期限を定めず保持し、現在の許可の根拠にはしません。
+
+登録と監査は D1 の原子的 batch、解除と監査は単一 INSERT の trigger で確定し、現在有効な本人セッションを確定時にも検査します。challenge の単回消費と hash の一意性により、競合やホスト解除後の再送で登録を復活させません。監査失敗時は登録・解除だけを残さず、REPLACE による過去記録の差し替えも拒否します。公開 router と既存 entrypoint は未接続です。
+
 ## Decision と具体的な根拠
 
 Decision は状態、結果、理由、評価時刻、申請との対応を保存します。Policy 参照は Policy ID と、その Policy が支えた具体的な Resource と Operation の集合を持つ不変スナップショットです。Policy 全体を申請に使ったとみなす参照ではありません。

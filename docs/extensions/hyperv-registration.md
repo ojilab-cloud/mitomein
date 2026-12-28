@@ -12,9 +12,58 @@
 
 [内部 registry](../../apps/broker/src/store/hyperv-registry.ts)は、信頼する登録検証者を明示的に受け取ります。ホスト登録では、本人が物理ホスト上で対象鍵の TPM 保護に関する Windows の報告を確認し、Console の公開鍵指紋と全桁を照合して承認します。Broker は登録用の署名で鍵の所持を確認します。本人の確認とホストの報告を根拠とし、Broker が物理 TPM による鍵保護を独立に証明したとは扱いません。申請者が送ったフラグを本人確認の代わりに使いません。ゲスト登録の検証成功は、同じ本人の承認と、指定したホスト登録 ID 上の VM・OS 利用者・Workload・提示鍵の対応確認を意味します。解除の検証成功は、その本人による対象登録 ID の解除判断を意味します。
 
+ホストの登録・解除には、検証者が認証した Console の確認情報を型でも必須とし、監査と challenge の消費・取り消しを伴う保存経路だけを使います。ゲストの登録・解除とは区別し、ホスト行を直接変更する別経路は設けません。
+
 保存処理は、未検証の候補を登録情報として受け入れません。候補と検証結果を複製し、検証成功した結果だけから保存値を作ります。失敗、例外、不正な形、未登録・別人の所有関係、重複は保存せず、登録 ID を返しません。ホスト鍵は Web Crypto で P-256 公開点として取り込めることも確認します。ゲスト鍵は ML-DSA-65 の公開 JWK に限定し、標準パッケージで形式を確認して Thumbprint を計算した後、Web Crypto で検証用公開鍵として取り込めることも確認します。公開メンバーだけを保存し、秘密鍵や任意の追加メンバーは保存しません。
 
-本人承認や TPM 確認の実装を、この保存処理で代替しません。製品用の登録検証者、HTTP 入口、Console 操作、Windows との通信は追加していません。未検証の入力をそのまま検証成功に変換する実装を製品で注入することは、この契約に反します。
+本人承認や TPM 確認の実装を、この保存処理で代替しません。[Console 用の未登録 handler factory](../../apps/broker/src/http/console-hyperv-hosts.ts)は、既存の本人セッションと CSRF 検査、登録専用の署名、全桁指紋と物理ホストの確認同意を検証し、同じ registry の登録・解除経路へ渡します。公開 router、製品 entrypoint、Console 画面、Windows との通信には接続していません。内部試験用の検証者を製品で注入し、未確認の入力を検証成功に変換することは、この契約に反します。
+
+## Console 本人による登録と解除（公開入口には未接続）
+
+本人の既存 Console セッションで challenge を取得し、専用サービスの署名付き packet と全桁指紋、物理ホスト上で保護報告を確認した明示同意を提示します。登録時点にも同じ有効セッション、CSRF、challenge の対応と期限を確認します。未確認の boolean だけで鍵を登録せず、署名の成功を TPM の独立証明として扱いません。
+
+HTTP パスは接続時の候補であり、現時点では公開されません。全応答は no-store、no-referrer です。Cookie は既存の本人専用 Console セッションを使い、POST には同一 origin の Origin と application/json を要求します。クエリーは拒否します。
+
+| method とパス候補 | 入力と出力 |
+| --- | --- |
+| POST /v1/console/hyperv/hosts/challenges | 空オブジェクト。challenge、brokerOrigin、issuedAt、expiresAt を返す |
+| POST /v1/console/hyperv/hosts | payload、signature、fingerprint、confirmedPhysicalTpm。成功時201と登録 id |
+| GET /v1/console/hyperv/hosts | 本人の hosts。一件ごとに id、fingerprint、createdAt、revokedAt。解除済みも含む |
+| POST /v1/console/hyperv/hosts/removals | 明示した id と confirmed。成功時200と id、revoked |
+
+payload と signature はパディングなしの正規 Base64url です。fingerprint は65バイトの raw P-256 公開点の SHA-256 を小文字64桁 hex で表します。本人が物理ホストで得た指紋と全桁を照合し、confirmedPhysicalTpm を true にして確定します。解除では confirmed を true にして明示した登録 ID だけを対象とし、同じ本人の現在有効なセッションを必要とします。未ログインは401、CSRF 等の拒否は403、不正・未確認・競合の登録または解除は409、設定や認証依存の利用不可は503です。変更の自動再送は行いません。
+
+登録の署名対象は UTF-8 JSON の固定長配列です。受領 bytes 自体を P-256 ECDSA/SHA-256、64バイトの P1363 署名で検証します。オブジェクトを含めず、同じキーの重複による解釈差を避けます。証言用の用途とは分離します。
+
+| 位置 | 型と値 |
+| --- | --- |
+| 0 | 文字列 mitomein-hyperv-host-registration-v1 |
+| 1 | 設定した Broker origin と完全一致する文字列 |
+| 2 | Console の32バイト乱数 challenge の Base64url 文字列 |
+| 3 | issuedAt。非負整数の Unix 秒 |
+| 4 | expiresAt。整数の Unix 秒。発行から300秒と Console セッション期限の早い方 |
+| 5 | raw P-256 非圧縮公開点の Base64url 文字列 |
+| 6 | 次の固定順のローカル Windows 保護報告配列 |
+
+| 報告の位置 | 型と受理する値 |
+| --- | --- |
+| 0 | 文字列 windows-pcp-tpm2-v1 |
+| 1 | 文字列 Microsoft Platform Crypto Provider |
+| 2 | boolean true。provider の hardware 属性を確認 |
+| 3 | 整数2。ローカルの TPM 2.0 を確認 |
+| 4 | boolean true。PCP TPM2 name の取得成功を確認 |
+| 5 | boolean true。machine 鍵を確認 |
+| 6 | 整数0。export policy を確認 |
+| 7 | 整数2。sign-only の key usage を確認 |
+| 8 | boolean true。専用サービス用の鍵アクセス制限を確認 |
+
+専用サービスは、自身のサービス権限で固定 provider と専用 machine 鍵を調べ、上記の全条件を確認した場合だけ登録署名を作成します。公開報告に SID、DACL、OS 識別子、PCP name 本体を含めません。この報告は信頼する Windows とサービスのローカル申告であり、本人の物理確認は別の明示同意です。第三者の TPM 証明、起動 PCR、TPM 真正性を Broker が独立に確認したとは主張しません。
+
+[0014](../../apps/broker/src/store/migrations/0014_hyperv_enrollment.sql)の短命 challenge 表は、hash、本人、Console セッション、発行時刻、期限だけを保持します。登録候補や新しいログインセッションは保存しません。登録確定で challenge 行を削除し、次の challenge 発行で期限切れを最大100件削除します。利用が止まった場合は期限切れ行が残りますが、期限検査は削除に依存しません。既存 scheduled 入口は変更していません。
+
+登録操作の不変な監査表には actor と Console セッション、対象登録 ID、種類、時刻、署名した payload の digest、challenge hash、確認根拠の version だけを残します。解除では署名 payload と challenge を使わず、両 hash は null です。署名全文、生 challenge、報告全文、指紋、OS 情報は保存しません。登録行と同じく期限を定めず保持し、監査から許可を推定しません。
+
+登録と actor 監査は D1 の原子的 batch、解除と actor 監査は単一 INSERT の trigger で確定します。監査または audit_events の書き込み失敗では変更を残しません。確定時にも本人セッションと challenge を検査し、同じ challenge の並行使用、解除後の再送、REPLACE による監査の消去を拒否します。解除は本人の未確定 challenge もすべて取り消すため、解除前に重複として拒否した packet や別タブの古い確認を使って再登録できません。別タブで続ける場合も新しい challenge を取得します。既存登録と同じ鍵でも新しい challenge と再確認で新規登録 ID を作るため、旧 ID は復活しません。
 
 ## D1 が保持する事実
 
@@ -45,4 +94,4 @@
 
 0013 は新規テーブル・索引・トリガーの追加だけです。0001〜0012、既存の view とデータ、製品の保存形式、DB binding、デプロイ設定、公開入口は変更しません。旧 Worker は追加前と同じテーブルを使えます。新しい内部登録機能を利用する環境では先に 0013 の適用が必要ですが、migration の適用だけで機能は有効になりません。本番への適用と製品への接続は別途承認が必要です。
 
-[ローカル D1 の検査](../../apps/broker/test/hyperv-registry.test.ts)は既存 schema と合成データの保持、未承認・別人の拒否、同時登録の一意性、親解除と子保存の競合、解除後の解決停止、再登録後の旧 ID 非復活と子の再登録、権限の非作成を対象にします。[既存の発行判定検査](../../apps/broker/test/authentication-freshness.test.ts)では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認します。実 Windows、TPM の真正性、本人による OS 利用者と鍵の対応登録、実ホストの証言、リモート D1、本番の発行確定との競合は未検証です。
+[ローカル D1 の検査](../../apps/broker/test/hyperv-registry.test.ts)は既存 schema と合成データの保持、未承認・別人の拒否、同時登録の一意性、親解除と子保存の競合、解除後の解決停止、再登録後の旧 ID 非復活と子の再登録、権限の非作成を対象にします。[既存の発行判定検査](../../apps/broker/test/authentication-freshness.test.ts)では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認します。[登録確認のローカル D1 検査](../../apps/broker/test/hyperv-enrollment.test.ts)は、未ログインと CSRF、別セッション、未同意・指紋不一致・署名改変・別用途・別 origin・保護報告不足、並行登録、重複、REPLACE、監査失敗ロールバック、解除後の旧 packet 拒否と新 ID の再登録、期限切れ・セッション撤回、秘密非保存を確認します。実 Windows、TPM の真正性、本人による物理確認や OS 利用者と鍵の対応登録、実ホストの証言、リモート D1、本番の発行確定との競合は未検証です。

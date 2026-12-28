@@ -13,10 +13,21 @@
 | プロセス | SERVICE_WIN32_OWN_PROCESS。ほかのサービスと共有しない |
 | 起動 | 手動。配備だけでは起動しない |
 | service SID | SERVICE_SID_TYPE_UNRESTRICTED。対応する専用 SID がトークンに有効であることを別途確認する |
+| 必要特権 | SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO で明示する。SeImpersonate と SeAssignPrimaryToken を含めない |
 
 UNRESTRICTED は service SID を通常のトークンに追加する設定であり、管理者や LocalSystem への昇格ではありません。RESTRICTED 型の追加制限を設定しないという意味です。設定の変更そのものには管理権限が必要で、値の確認だけでは実際の実行トークンを証明できません。専用 SID は Windows に固定アカウント名を解決させて取得し、入力された任意 SID を採用しません。
 
 LocalSystem を常用せず、Administrators や Hyper-V Administrators などのグループにも追加しません。今回の範囲に Hyper-V 管理情報の読み取りや外向き通信は含めません。必要になる権限は、その機能を追加するときに個別に確認します。
+
+### 必要特権の制限
+
+必要特権を設定しないと、SCM はアカウントの既定の特権をプロセスのトークンに残します。[サービスの主体確認](service-runtime/README.md#実行主体の確認)は SeImpersonate と SeAssignPrimaryToken を無効な状態でも拒否するため、配備では次を満たす必要があります。
+
+- 必要特権の一覧を明示して設定し、主体確認の許可リストにある特権だけを載せます。特権を増やす目的では使いません。
+- 設定後に構成を読み返し、未設定や許可リスト外の特権があれば配備を完了としません。
+- 実際のトークンは起動時の主体確認で別に検査します。構成の値だけでは、トークンから特権が除かれた証拠にしません。
+
+これは配備時の要件の記録です。設定する処理は実装しておらず、実機でも確認していません。載せる特権の一覧は、配備の承認で本人が決めます。
 
 ## 実鍵なしの検査
 
@@ -48,7 +59,7 @@ SYSTEM owner は OS を信頼する境界です。owner の暗黙の権限や管
 
 前提が解決した後も、配備と生成は一括して実行しません。実行対象のコミットと成果物ハッシュ、Windows build、PowerShell 版と bit 数、変更対象の完全なパス、実行主体、失敗時の残存物を示し、本人が各段階を明示承認します。
 
-1. **配備の承認**では、固定名サービスの新規登録、専用 virtual account、own process、手動起動、service SID 設定、配布先と SCM の ACL を対象にします。同名サービスや既存配置先を見つけたら上書きせず中止します。通常ユーザーに配置物の変更、サービスの構成変更・起動・制御を許可しません。SCM の回復操作は設定せず、異常終了後の自動再起動を無効のままにします。応答しない TPM に対して終了と再起動を繰り返さず、再開を本人の操作に限るためです。回復操作がないことを含めて実際の構成と ACL を読み返して照合し、サービスは未起動のまま止めます。
+1. **配備の承認**では、固定名サービスの新規登録、専用 virtual account、own process、手動起動、service SID 設定、[必要特権の制限](#必要特権の制限)、配布先と SCM の ACL を対象にします。同名サービスや既存配置先を見つけたら上書きせず中止します。通常ユーザーに配置物の変更、サービスの構成変更・起動・制御を許可しません。SCM の回復操作は設定せず、異常終了後の自動再起動を無効のままにします。応答しない TPM に対して終了と再起動を繰り返さず、再開を本人の操作に限るためです。回復操作がないことを含めて実際の構成と ACL を読み返して照合し、サービスは未起動のまま止めます。
 2. **生成の承認**では、固定名 Mitomein.HyperV.HostEvidence.v1 の machine key を Microsoft Platform Crypto Provider に新規作成することだけを対象にします。P-256、Export Policy=0、Key Usage=2 と保護済み owner/DACL を永続化前に指定します。既存鍵は再利用・上書き・削除しません。存在確認との競合は overwrite 無指定の作成 API による NTE_EXISTS で拒否します。
 3. **サービス主体での再確認の承認**では、専用 SID の有効なトークンで固定鍵を開き、生成時と再オープン後の公開鍵・必須属性・owner/DACL を照合します。ハードウェア属性、TPM 2.0、PCP Name、machine scope、export=0、usage=2、利用者制限が不明なら止めます。物理 TPM の保護は信頼する Windows ホスト上で本人が別途確認し、これらの属性だけから物理 TPM と vTPM を区別しません。
 4. **登録の承認**では、別経路での公開鍵指紋照合と、新鮮な登録チャレンジに対する専用の所持証明を対象にします。署名処理は後続であり、この段階の検査から呼び出せません。PCR や第三者 TPM 証明を初期条件に追加しません。
@@ -64,6 +75,7 @@ SYSTEM owner は OS を信頼する境界です。owner の暗黙の権限や管
 ## 参照する Windows の契約
 
 - [SERVICE_SID_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_sid_info) は UNRESTRICTED と RESTRICTED のトークンへの追加条件を定めます。
+- [SERVICE_REQUIRED_PRIVILEGES_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_required_privileges_infow) は、サービスに残す特権の指定と、未設定時の扱いを定めます。
 - [Key Storage Property Identifiers](https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers) は Security Descr と Security Descr Support を定めます。前者は永続鍵の属性であり、PCP での finalize 前の適用成功は実測していません。
 - [NCryptSetProperty](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty) は owner/DACL の指定フラグを定めます。
 - [NCryptCreatePersistedKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey) は machine scope と、overwrite 無指定時の NTE_EXISTS を定めます。

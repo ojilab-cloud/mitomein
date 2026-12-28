@@ -28,15 +28,15 @@ internal static class ServiceIdentity
 
     // LUIDs from the SE_*_PRIVILEGE constants in wdm.h. This is the documented NetworkService
     // set plus the usual user rights; the set of a real virtual account is not yet measured.
+    // SeAssignPrimaryToken (3) and SeImpersonate (29) are left out although that set has them:
+    // a process that parses guest input could use them to run as another account.
     // A disabled privilege is still checked because its holder can enable it.
     private static readonly ReadOnlyCollection<long> AllowedPrivileges = Array.AsReadOnly(new long[] {
-        3,  // SeAssignPrimaryToken
         5,  // SeIncreaseQuota
         19, // SeShutdown
         21, // SeAudit
         23, // SeChangeNotify
         25, // SeUndock
-        29, // SeImpersonate
         30, // SeCreateGlobal
         33, // SeIncreaseWorkingSet
         34, // SeTimeZone

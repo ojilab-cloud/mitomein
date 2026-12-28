@@ -13,7 +13,7 @@ assert.match(readFileSync('/proc/self/status', 'utf8'), /^CapEff:\s+0+$/m, 'must
 assert.deepEqual(readFileSync('/proc/net/dev', 'utf8').split('\n').filter(line => line.includes(':'))
   .map(line => line.split(':')[0].trim()), ['lo'], 'external interfaces must not exist');
 
-const { createGuestTrial, parse, root } = await import('./lib/guest-trial.mjs');
+const { createGuestTrial, now, parse, root } = await import('./lib/guest-trial.mjs');
 const { createFakeGithub, fixtureTls, git, listen } = await import('./lib/fake-github.mjs');
 
 // Synthetic issuance -> pipe -> real git fetch -> revocation, against a loopback fake
@@ -90,7 +90,11 @@ try {
   };
   const otherName = await listen(certificate('other.invalid'), async (_, response) => { strayRequests++; response.end(); });
   closers.unshift(otherName.close);
-  const sameCa = await listen(certificate('localhost'), async (_, response) => { response.writeHead(404).end(); });
+  const verifiedRequests = [];
+  const sameCa = await listen(certificate('localhost'), async (request, response) => {
+    verifiedRequests.push(request.method);
+    response.writeHead(404).end();
+  });
   closers.unshift(sameCa.close);
 
   // Caller settings that would redirect git, add credentials, or disable TLS checks.
@@ -115,7 +119,8 @@ try {
       lines.push(line);
       if (lines.length > 1) return;
       answered = trial.send(trial.received(parse(line, 'driver')), issued.challenge)
-        .then(result => driver.stdin.end(reply === undefined ? `${JSON.stringify(result)}\n` : reply))
+        .then(result => driver.stdin.end(typeof reply === 'function' ? reply(result)
+          : reply === undefined ? `${JSON.stringify(result)}\n` : reply))
         .catch(error => { driver.kill('SIGKILL'); throw error; });
       answered.catch(() => {}); // Reported below, after the driver has exited.
     });
@@ -148,7 +153,7 @@ try {
     const checkout = join(result.workDir, 'checkout');
     assert.equal(git(checkout, ['rev-parse', 'refs/remotes/origin/main']), github.commit);
     assert.equal(git(checkout, ['cat-file', 'blob', `${github.commit}:fixture.txt`]), 'synthetic fixture');
-    assert.equal(result.possiblyValidUntil === undefined, revocation === 'confirmed');
+    assert.equal(result.possiblyValidUntil, revocation === 'confirmed' ? undefined : now + 3600);
     // An unrelated child spawned beside the running git cannot inherit the credential pipe.
     assert.equal(result.siblingDuring, true);
   }
@@ -181,8 +186,10 @@ try {
   // Same CA, right name: the refusal above was the name, not the CA. Its 404 is a real answer.
   assert.equal((await run({ options: { github: sameCa.origin, ca: otherCa } })).revocation, 'failed');
 
+  assert.deepEqual(verifiedRequests, ['GET', 'DELETE'], 'the trusted peer must receive both requests');
+
   // Real git asks the helper about one target; only the exact one is answered.
-  for (const [question, status] of [['exact', 0], ['other-repository', 128], ['path-suffix', 128], ['other-port', 128],
+  for (const [question, status] of [['exact', 0], ['twice', 128], ['other-repository', 128], ['path-suffix', 128], ['other-port', 128],
     ['other-host', 128], ['plain-http', 128]]) {
     const result = await run({ options: { question } });
     assert.deepEqual(outcome(result), { issuance: 'delivered', git: status, revocation: 'confirmed', minted: 1 }, question);
@@ -194,9 +201,14 @@ try {
   assert.deepEqual(outcome(notStarted), { issuance: 'delivered', git: 'not-run', revocation: 'confirmed', minted: 1 });
   assert.deepEqual(notStarted.requests, ['revoke']);
   // A value that would add credential protocol lines reaches neither git nor the network.
-  const malformed = await run({ reply: '{"status":"delivered","token":"synthetic\\nhost=other.invalid","expiresAt":1800000000}\n' });
+  const malformed = await run({ reply: '{"status":"delivered","token":"synthetic\\nhost=other.invalid","expiresAt":1800003600}\n' });
   assert.deepEqual(outcome(malformed), { issuance: 'delivered', git: 'not-run', revocation: 'failed', minted: 1 });
   assert.deepEqual(malformed.requests, []);
+
+  // Keep the actual delivered token but lose its expiry. No fetch; still revoke once.
+  const incomplete = await run({ reply: result => `${JSON.stringify({ ...result, expiresAt: undefined })}\n` });
+  assert.deepEqual(outcome(incomplete), { issuance: 'delivered', git: 'not-run', revocation: 'confirmed', minted: 1 });
+  assert.deepEqual(incomplete.requests, ['revoke']);
 
   // Without a delivered token git never starts. A lost answer may still be an issuance.
   for (const [reply, issuance] of [['', 'unknown'], ['{"status":"rejected"}\n', 'rejected']]) {

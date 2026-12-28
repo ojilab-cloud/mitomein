@@ -69,7 +69,7 @@ mod linux {
     /// Fixed synthetic questions for the helper; the harness only picks one by name.
     fn question(name: &str, authority: &str) -> Option<String> {
         let (protocol, host, path) = match name {
-            "exact" => ("https", authority, REPOSITORY),
+            "exact" | "twice" => ("https", authority, REPOSITORY),
             "other-repository" => ("https", authority, "example/other.git"),
             "path-suffix" => ("https", authority, "example/repo.git/x"),
             "other-port" => ("https", "localhost:1", REPOSITORY),
@@ -118,8 +118,8 @@ mod linux {
         }
     }
 
-    /// The issuance state, with a credential and its expiry only when delivered.
-    fn acquire(claims: &Value) -> (&'static str, Option<(Credential, u64)>) {
+    /// A received token needs revocation even when its expiry is unusable.
+    fn acquire(claims: &Value) -> (&'static str, Option<(Credential, Option<u64>)>) {
         let Some(signed) = support::signed(claims) else {
             return ("not-requested", None);
         };
@@ -145,8 +145,11 @@ mod linux {
             .as_str()
             .filter(|_| result["status"] == "delivered")
             .and_then(|token| Credential::new(token).ok());
-        match credential.zip(result["expiresAt"].as_u64()) {
-            Some(delivered) => ("delivered", Some(delivered)),
+        let expiry = result["expiresAt"]
+            .as_u64()
+            .filter(|end| claims["now"].as_u64().is_some_and(|now| *end > now));
+        match credential {
+            Some(token) => ("delivered", Some((token, expiry))),
             None => ("unknown", None),
         }
     }
@@ -224,9 +227,11 @@ mod linux {
                 .wait()
                 .map_or(json!("wait-failed"), |status| json!(status.code()));
         }
-        // A surviving descendant may still hold the pipe; leave it nothing to read.
+        // A descendant may hold a writer open. Never wait for EOF before revocation.
         let mut unread = Zeroizing::new([0; MAX_LINE]);
-        let _ = rest.read(unread.as_mut_slice());
+        if rustix::fs::fcntl_setfl(&rest, rustix::fs::OFlags::NONBLOCK).is_ok() {
+            let _ = rest.read(unread.as_mut_slice());
+        }
         ran
     }
 
@@ -301,11 +306,18 @@ mod linux {
             };
             let file = work.join("question");
             fs::write(&file, question).expect("synthetic question");
-            command
-                .arg(&file)
-                .arg("git")
-                .args(&args)
-                .args(["credential", "fill"]);
+            command.arg(&file);
+            if name == "twice" {
+                // Require success first, then ask again with the very same descriptor.
+                command.args([
+                    "/bin/sh",
+                    "-c",
+                    r#"file=$1; shift; "$@" || exit 1; exec "$@" <"$file""#,
+                    "sh",
+                ]);
+                command.arg(&file);
+            }
+            command.arg("git").args(&args).args(["credential", "fill"]);
         } else {
             command.args(["/dev/null", "git"]).args(&args).args([
                 "fetch",
@@ -321,11 +333,15 @@ mod linux {
         // Three separate facts: none may be inferred from another.
         let mut report = json!({ "issuance": issuance, "git": null, "revocation": null });
         if let Some((credential, expires_at)) = delivered {
-            let ran = run(command, &credential);
+            if expires_at.is_some() {
+                let ran = run(command, &credential);
+                report["git"] = ran.git;
+                report["siblingBefore"] = json!(ran.sibling_before);
+                report["siblingDuring"] = json!(ran.sibling_during);
+            } else {
+                report["git"] = json!("not-run");
+            }
             let revocation = revoker.revoke(&credential);
-            report["git"] = ran.git;
-            report["siblingBefore"] = json!(ran.sibling_before);
-            report["siblingDuring"] = json!(ran.sibling_during);
             report["revocation"] = json!(match revocation {
                 Revocation::Confirmed => "confirmed",
                 Revocation::Failed => "failed",

@@ -23,7 +23,7 @@ export interface ExpectedUse {
 }
 export const daString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const members = (value: unknown, names: readonly string[]): boolean => value !== null && typeof value === 'object'
-  && !Array.isArray(value) && Object.keys(value).sort().join() === [...names].sort().join();
+  && !Array.isArray(value) && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 export const daCapabilities = (value: readonly Capability[]): boolean => Array.isArray(value)
   && value.every(c => members(c, ['resource', 'operation']) && daString(c.resource) && daString(c.operation));
 
@@ -43,10 +43,6 @@ export function validDaAssertion(a: Assertion): boolean {
     && (d.approvalId === null || daString(d.approvalId)) && Array.isArray(d.policies)
     && d.policies.every(p => members(p, ['policyId', 'capabilities']) && daString(p.policyId) && daCapabilities(p.capabilities));
 }
-export const assertionBytes = (value: Assertion): Uint8Array<ArrayBuffer> => {
-  if (!validDaAssertion(value)) throw new Error('Invalid DA assertion');
-  return new Uint8Array(new TextEncoder().encode(JSON.stringify(value)));
-};
 export const withinDaScope = (a: readonly Capability[], b: readonly Capability[]): boolean =>
   a.every(x => b.some(y => x.resource === y.resource && x.operation === y.operation));
 export const daTime = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
@@ -67,7 +63,7 @@ export function createDaAssertionSigner(config: {
     const delegation = structuredClone(record);
     if (delegation.id !== delegationId) throw new Error('Delegation ID mismatch');
     const assertion: Assertion = { format: 'offline-da-experiment', version: 1, issuer, delegation };
-    assertionBytes(assertion);
+    if (!validDaAssertion(assertion)) throw new Error('Invalid DA assertion');
     return signJwt({ alg: 'ML-DSA-65', kid: DA_KEY_ID, privateKey }, DA_ASSERTION_TYP, assertion);
   };
 }
@@ -84,17 +80,13 @@ export async function readDaAssertion(signed: SignedAssertion, trusted: { readon
   } catch { return null; }
 }
 
-/** Checks the authenticated payload against independently configured use bindings. */
-export async function verifyOffline(signed: SignedAssertion, trusted: { readonly issuer: string; readonly publicKey: CryptoKey },
-  expected: ExpectedUse, now: number): Promise<boolean> {
+/** Use-binding checks only; callers must first authenticate with readDaAssertion. */
+export function matchesDaUse(assertion: Assertion, expected: ExpectedUse, now: number): boolean {
   try {
-    const assertion = await readDaAssertion(signed, trusted);
-    if (assertion === null
-      || !daString(trusted.issuer) || !daString(expected.audience) || !daString(expected.presenterKeyRef)
+    if (!daString(expected.audience) || !daString(expected.presenterKeyRef)
       || !daString(expected.delegatee) || !daString(expected.recipient) || !daCapabilities(expected.permissions)) return false;
     const { delegation: d } = assertion;
-    if (assertion.format !== 'offline-da-experiment' || assertion.issuer !== trusted.issuer
-      || d.audience !== expected.audience || d.presenterKeyRef !== expected.presenterKeyRef
+    if (d.audience !== expected.audience || d.presenterKeyRef !== expected.presenterKeyRef
       || d.context.delegatee !== expected.delegatee || d.context.recipient !== expected.recipient || d.context.useMode !== expected.useMode
       || !daTime(now) || !daTime(d.issuedAt) || !daTime(d.expiresAt)
       || d.issuedAt >= d.expiresAt || now < d.issuedAt || now >= d.expiresAt
@@ -102,4 +94,11 @@ export async function verifyOffline(signed: SignedAssertion, trusted: { readonly
       || !withinDaScope(d.permissions, expected.permissions) || !withinDaScope(expected.permissions, d.permissions)) return false;
     return true;
   } catch { return false; }
+}
+
+/** Authenticate the compact bytes once, then check independently configured bindings. */
+export async function verifyOffline(signed: SignedAssertion, trusted: { readonly issuer: string; readonly publicKey: CryptoKey },
+  expected: ExpectedUse, now: number): Promise<boolean> {
+  const assertion = await readDaAssertion(signed, trusted);
+  return assertion !== null && matchesDaUse(assertion, expected, now);
 }

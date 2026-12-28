@@ -1,6 +1,6 @@
 import { verifyMlDsa65 } from '@mitomein/http-message-signatures';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import { daCapabilities, daString, daTime, readDaAssertion, verifyOffline, withinDaScope, type SignedAssertion } from './da-assertion.js';
+import { daCapabilities, daString, daTime, readDaAssertion, matchesDaUse, withinDaScope, type SignedAssertion } from './da-assertion.js';
 import type { Capability, Evidence } from './policy.js';
 
 export interface DaExchangeRequest {
@@ -102,7 +102,7 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
         const jwk = p.presenterJwk;
         if (jwk['kty'] !== 'AKP' || jwk['alg'] !== 'ML-DSA-65' || typeof jwk['pub'] !== 'string' || 'priv' in jwk) return reject('proof');
         const ref = await jwkThumbprint(jwk);
-        if (!await verifyOffline(signed, config.trusted, { ...r, presenterKeyRef: ref, permissions: d.permissions }, now)) return reject('binding');
+        if (!matchesDaUse(assertion, { ...r, presenterKeyRef: ref, permissions: d.permissions }, now)) return reject('binding');
         const publicJwk = { kty: 'AKP', alg: 'ML-DSA-65', pub: jwk['pub'] };
         const key = await crypto.subtle.importKey('jwk', publicJwk, 'ML-DSA-65', false, ['verify']);
         if (!await verifyMlDsa65(key, new Uint8Array(p.proof), daExchangeProofBytes(signed, p.nonce, r))) return reject('proof');

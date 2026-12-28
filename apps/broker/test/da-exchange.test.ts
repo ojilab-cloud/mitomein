@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inspectAssertion, signAssertion } from './support/da-wire.js';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import { assertionBytes, createDaAssertionSigner, verifyOffline, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
+import { validDaAssertion, createDaAssertionSigner, verifyOffline, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
 import { createDaExchangeVerifier, daExchangeProofBytes, type DaExchangeConfig, type DaExchangeLedger,
   type DaExchangeRequest, type DaPresentation } from '../src/domain/da-exchange.js';
 import { createDaIssuanceState, issueDaDelegation, type DaContext, type DaIssuanceChecks } from '../src/domain/da-issuance.js';
@@ -241,7 +241,7 @@ describe('independent DA single exchange verifier', () => {
       target[parts.at(-1)!] = value;
       // Boxed values cannot cross JSON as objects: the signing boundary rejects
       // them, while ordinary malformed JSON values are rejected by the verifier.
-      expect(() => assertionBytes(assertion)).toThrow();
+      expect(validDaAssertion(assertion)).toBe(false);
       if (value instanceof String || value instanceof Number) continue;
       const signed = await signAssertion(assertion, f.da.privateKey);
       const nonce = (await f.verifier.challenge()).nonce;

@@ -18,6 +18,7 @@
     "test:cli:https": "node scripts/check-cli-https.mjs && node scripts/check-cli-delegation.mjs",
     "test:cli:session": "node scripts/check-cli-session.mjs && node scripts/check-cli-session-identity.mjs",
     "test:console:cli-sessions": "node scripts/check-console-cli-sessions.mjs",
+    "test:console:hyperv-guests": "node scripts/check-console-hyperv-guests.mjs",
     "test:cli:git": "node scripts/check-cli-git.mjs && node scripts/check-cli-standard.mjs",
     "test:github-app-tool": "node scripts/check-github-app-tool.mjs",
     "check:cli": "cargo fmt --all -- --check && cargo clippy --workspace --locked --all-targets -- -D warnings && cargo test --workspace --locked && cargo build --workspace --locked",

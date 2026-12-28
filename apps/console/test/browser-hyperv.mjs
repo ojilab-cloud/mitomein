@@ -38,7 +38,7 @@ try {
         if (url.pathname.endsWith('/removals')) {
           assert.deepEqual(body, { id, confirmed: true });
           if (removalStatus === 409) return json({}, 409);
-          hosts = hosts.map(host => ({ ...host, revokedAt: Math.floor(Date.now() / 1000) })); return json({ id, revoked: true }, 201);
+          hosts = hosts.map(host => ({ ...host, revokedAt: Math.floor(Date.now() / 1000) })); return json({ id, revoked: true }, 200);
         }
         assert.deepEqual(body, { ...packet, fingerprint, confirmedPhysicalTpm: true });
         hosts = [{ id, fingerprint, createdAt: challenge.issuedAt, revokedAt: null }]; return json({ id }, 201);

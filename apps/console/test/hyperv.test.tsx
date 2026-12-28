@@ -70,6 +70,6 @@ it("requires explicit removal consent for the full ID and handles conflicts with
 });
 it("rejects malformed lists and mismatched removal responses and returns to login on 401", async () => {
   await expect(createHostsApi(async () => Response.json({ hosts: [host, host] })).read()).rejects.toThrow();
-  await expect(createHostsApi(async () => Response.json({ id: "different", revoked: true }, { status: 201 })).remove(host.id)).rejects.toThrow();
+  await expect(createHostsApi(async () => Response.json({ id: "different", revoked: true }, { status: 200 })).remove(host.id)).rejects.toThrow();
   const login = mount(async () => new Response(null, { status: 401 })); await vi.waitFor(() => expect(login).toHaveBeenCalledOnce());
 });

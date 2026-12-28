@@ -12,11 +12,11 @@ const object = (value: unknown): value is Record<string, unknown> => typeof valu
 const time = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const id = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9-]{36}$/.test(value);
 export function createHostsApi(transport: typeof fetch = fetch): HostsApi {
-  async function request(path: string, body?: unknown): Promise<Record<string, unknown>> {
+  async function request(path: string, body?: unknown, status = body === undefined ? 200 : 201): Promise<Record<string, unknown>> {
     const response = await transport(`/v1/console/hyperv/hosts${path}`, { method: body === undefined ? "GET" : "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
       headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     if (!response.ok) throw new ApiError(response.status);
-    if (response.status !== (body === undefined ? 200 : 201) || response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") throw Error("Invalid host response");
+    if (response.status !== status || response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") throw Error("Invalid host response");
     const value: unknown = await response.json();
     if (!object(value)) throw Error("Invalid host response");
     return value;
@@ -40,7 +40,7 @@ export function createHostsApi(transport: typeof fetch = fetch): HostsApi {
       return { challenge: value.challenge, brokerOrigin: value.brokerOrigin, issuedAt: value.issuedAt, expiresAt: value.expiresAt };
     },
     async register(packet, fingerprint) { if (!id((await request("", { ...packet, fingerprint, confirmedPhysicalTpm: true })).id)) throw Error("Invalid registration"); },
-    async remove(hostId) { const value = await request("/removals", { id: hostId, confirmed: true }); if (value.id !== hostId || value.revoked !== true) throw Error("Invalid removal"); },
+    async remove(hostId) { const value = await request("/removals", { id: hostId, confirmed: true }, 200); if (value.id !== hostId || value.revoked !== true) throw Error("Invalid removal"); },
   };
 }
 

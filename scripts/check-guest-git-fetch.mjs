@@ -67,8 +67,8 @@ try {
   const onRequest = () => {
     if (!driver) return; // The harness itself is asking whether a token still works.
     const seen = processes(driver.pid);
-    // The descriptor name proves that the git children themselves were visible.
-    if (seen.some(text => text.includes('MITOMEIN_CREDENTIAL_FD=') && text.includes('remote-https'))) scans++;
+    // The remote helper's own argv proves that the git children were visible.
+    if (seen.some(text => text.includes('remote-https'))) scans++;
     assert(!exposed(seen), 'token in argv or environment');
   };
   const github = await createFakeGithub({ directory: join(directory, 'github'), tls: fixtureTls, tokens, onRequest });
@@ -99,7 +99,7 @@ try {
     GIT_SSL_NO_VERIFY: '1', HTTPS_PROXY: stray.origin, https_proxy: stray.origin, GIT_DIR: '/nonexistent' };
   let runs = 0;
   /** One driver process. `reply` may replace the issuer's answer after the request is sent. */
-  async function run({ mode = {}, input = {}, reply } = {}) {
+  async function run({ mode = {}, claims = {}, options = {}, reply } = {}) {
     Object.assign(github.state, { mode, requests: [] });
     const before = trial.minted.length, workDir = join(directory, `run-${++runs}`);
     const issued = await trial.issueChallenge();
@@ -109,7 +109,8 @@ try {
     let stderr = '', answered;
     driver.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     driver.stdin.on('error', () => {});
-    driver.stdin.write(`${JSON.stringify(trial.claims(issued, { github: github.origin, ca: testCa, workDir, ...input }))}\n`);
+    driver.stdin.write(`${JSON.stringify({ claims: trial.claims(issued, claims),
+      trial: { github: github.origin, ca: testCa, workDir, ...options } })}\n`);
     createInterface({ input: driver.stdout }).on('line', line => {
       lines.push(line);
       if (lines.length > 1) return;
@@ -125,7 +126,11 @@ try {
     if (code === 2) return { refused: true, output: lines.length, minted: trial.minted.length - before };
     assert.equal(code, 0, 'driver failed');
     assert(!exposed(files(directory)), 'token in a file');
-    return { ...parse(lines[1], 'driver'), minted: trial.minted.length - before, requests: github.state.requests, workDir };
+    const report = parse(lines[1], 'driver');
+    // False would mean inheritable; a value refused before the pipe exists has no probe.
+    if (report.revocation && reply === undefined) assert.equal(report.siblingBefore, true);
+    assert.notEqual(report.siblingDuring, false);
+    return { ...report, minted: trial.minted.length - before, requests: github.state.requests, workDir };
   }
   const accepted = token => new Promise((resolve, reject) => httpsRequest(
     `${github.origin}/example/repo.git/info/refs?service=git-upload-pack`,
@@ -143,7 +148,9 @@ try {
     const checkout = join(result.workDir, 'checkout');
     assert.equal(git(checkout, ['rev-parse', 'refs/remotes/origin/main']), github.commit);
     assert.equal(git(checkout, ['cat-file', 'blob', `${github.commit}:fixture.txt`]), 'synthetic fixture');
-    assert.equal(result.possiblyValidUntil === null, revocation === 'confirmed');
+    assert.equal(result.possiblyValidUntil === undefined, revocation === 'confirmed');
+    // An unrelated child spawned beside the running git cannot inherit the credential pipe.
+    assert.equal(result.siblingDuring, true);
   }
   driver = undefined;
   github.state.mode = {};
@@ -165,25 +172,31 @@ try {
 
   // TLS: neither git nor revocation may send anything to an unverified peer.
   const otherCa = join(directory, 'ca.pem');
-  for (const [name, input] of [['untrusted CA', { ca: join(root, 'fixtures/tls/unrelated-ca.pem') }],
+  for (const [name, options] of [['untrusted CA', { ca: join(root, 'fixtures/tls/unrelated-ca.pem') }],
     ['wrong host name', { github: otherName.origin, ca: otherCa }]]) {
-    const result = await run({ input });
+    const result = await run({ options });
     assert.deepEqual(outcome(result), { issuance: 'delivered', git: 128, revocation: 'failed', minted: 1 }, name);
     assert.deepEqual(result.requests, [], name);
   }
   // Same CA, right name: the refusal above was the name, not the CA. Its 404 is a real answer.
-  assert.equal((await run({ input: { github: sameCa.origin, ca: otherCa } })).revocation, 'failed');
+  assert.equal((await run({ options: { github: sameCa.origin, ca: otherCa } })).revocation, 'failed');
 
   // Real git asks the helper about one target; only the exact one is answered.
-  const { host } = new URL(github.origin);
-  const question = (changes = {}) => Object.entries({ protocol: 'https', host, path: 'example/repo.git', ...changes })
-    .map(([key, value]) => `${key}=${value}\n`).join('') + '\n';
-  for (const [name, changes, status] of [['exact', {}, 0], ['other repository', { path: 'example/other.git' }, 128],
-    ['path suffix', { path: 'example/repo.git/x' }, 128], ['other port', { host: new URL(stray.origin).host }, 128],
-    ['other host', { host: 'github.com' }, 128], ['plain HTTP', { protocol: 'http' }, 128]]) {
-    const result = await run({ input: { credentialQuestion: question(changes) } });
-    assert.deepEqual(outcome(result), { issuance: 'delivered', git: status, revocation: 'confirmed', minted: 1 }, name);
+  for (const [question, status] of [['exact', 0], ['other-repository', 128], ['path-suffix', 128], ['other-port', 128],
+    ['other-host', 128], ['plain-http', 128]]) {
+    const result = await run({ options: { question } });
+    assert.deepEqual(outcome(result), { issuance: 'delivered', git: status, revocation: 'confirmed', minted: 1 }, question);
+    assert.deepEqual(result.requests, ['revoke'], question);
   }
+
+  // Delivered but git could not start: still one revocation.
+  const notStarted = await run({ options: { missingShell: true } });
+  assert.deepEqual(outcome(notStarted), { issuance: 'delivered', git: 'not-run', revocation: 'confirmed', minted: 1 });
+  assert.deepEqual(notStarted.requests, ['revoke']);
+  // A value that would add credential protocol lines reaches neither git nor the network.
+  const malformed = await run({ reply: '{"status":"delivered","token":"synthetic\\nhost=other.invalid","expiresAt":1800000000}\n' });
+  assert.deepEqual(outcome(malformed), { issuance: 'delivered', git: 'not-run', revocation: 'failed', minted: 1 });
+  assert.deepEqual(malformed.requests, []);
 
   // Without a delivered token git never starts. A lost answer may still be an issuance.
   for (const [reply, issuance] of [['', 'unknown'], ['{"status":"rejected"}\n', 'rejected']]) {
@@ -192,9 +205,10 @@ try {
     assert.deepEqual(result.requests, []);
   }
   // Other destinations are refused before a request is signed or a token issued.
-  for (const input of [{ repositoryId: 32 }, ...['https://github.com', 'https://localhost.example:443', 'https://127.0.0.1:443',
-    'https://localhost', 'https://x@localhost:443', 'http://localhost:443'].map(origin => ({ github: origin }))]) {
-    assert.deepEqual(await run({ input }), { refused: true, output: 0, minted: 0 });
+  for (const input of [{ claims: { repositoryId: 32 } }, ...['https://github.com', 'https://localhost.example:443',
+    'https://127.0.0.1:443', 'https://localhost', 'https://x@localhost:443', 'http://localhost:443']
+    .map(origin => ({ options: { github: origin } }))]) {
+    assert.deepEqual(await run(input), { refused: true, output: 0, minted: 0 });
   }
 
   assert.equal(strayRequests, 0, 'another destination was contacted');

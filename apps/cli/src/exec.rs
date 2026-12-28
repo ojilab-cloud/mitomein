@@ -90,66 +90,8 @@ pub fn execute(
 }
 
 pub(crate) fn execute_command(
-    command: Command,
-    credentials: &mut impl Credentials,
-) -> Result<Execution, AcquireError> {
-    run(command, credentials, |command, credential| {
-        command.env("GH_TOKEN", credential.expose());
-        Ok(())
-    })
-}
-
-/// Names the descriptor, not the credential, in the child environment.
-#[cfg(target_os = "linux")]
-pub const CREDENTIAL_FD: &str = "MITOMEIN_CREDENTIAL_FD";
-
-/// Same lifecycle as [`execute`], but the credential is one line in an inherited
-/// anonymous pipe: absent from argv, environment and files, and readable once.
-/// Spawn no other process concurrently: it could inherit the same descriptor.
-#[cfg(target_os = "linux")]
-pub fn execute_with_pipe(
-    command: Command,
-    credentials: &mut impl Credentials,
-) -> Result<Execution, AcquireError> {
-    run(command, credentials, CredentialPipe::attach)
-}
-
-#[cfg(target_os = "linux")]
-struct CredentialPipe(std::io::PipeReader);
-#[cfg(target_os = "linux")]
-impl CredentialPipe {
-    /// PIPE_BUF: always fits in an empty pipe, so writing before spawn cannot block.
-    const MAX: usize = 4096;
-
-    fn attach(command: &mut Command, credential: &Credential) -> std::io::Result<Self> {
-        use std::{io::Write, os::fd::AsRawFd};
-        let value = credential.expose().as_encoded_bytes();
-        // The value becomes one line of a line-based protocol.
-        if value.len() >= Self::MAX || !value.iter().all(|b| (0x21..=0x7e).contains(b)) {
-            return Err(ErrorKind::InvalidInput.into());
-        }
-        let (reader, mut writer) = std::io::pipe()?;
-        writer.write_all(value)?;
-        writer.write_all(b"\n")?;
-        rustix::io::fcntl_setfd(&reader, rustix::io::FdFlags::empty())?;
-        command.env(CREDENTIAL_FD, reader.as_raw_fd().to_string());
-        Ok(Self(reader))
-    }
-}
-#[cfg(target_os = "linux")]
-impl Drop for CredentialPipe {
-    /// A surviving descendant may still hold the pipe; leave it nothing to read.
-    fn drop(&mut self) {
-        use std::io::Read;
-        let mut unread = zeroize::Zeroizing::new([0; Self::MAX]);
-        let _ = self.0.read(unread.as_mut_slice());
-    }
-}
-
-fn run<Delivery>(
     mut command: Command,
     credentials: &mut impl Credentials,
-    deliver: impl FnOnce(&mut Command, &Credential) -> std::io::Result<Delivery>,
 ) -> Result<Execution, AcquireError> {
     for name in [
         "GH_TOKEN",
@@ -163,12 +105,8 @@ fn run<Delivery>(
         credential,
         expires_at,
     } = credentials.acquire()?;
-    let delivery = deliver(&mut command, &credential);
-    let spawned = match &delivery {
-        Ok(_) => command.spawn().map_err(|error| error.kind()),
-        Err(error) => Err(error.kind()),
-    };
-    let process = match spawned {
+    command.env("GH_TOKEN", credential.expose());
+    let process = match command.spawn() {
         Ok(mut child) => loop {
             match child.wait() {
                 Ok(status) => break ProcessResult::Exited(status),
@@ -181,11 +119,10 @@ fn run<Delivery>(
                 }
             }
         },
-        Err(kind) => ProcessResult::SpawnFailed(kind),
+        Err(error) => ProcessResult::SpawnFailed(error.kind()),
     };
     // Drop Command's environment copy before calling the revocation adapter.
     drop(command);
-    drop(delivery);
     let revocation = credentials.revoke(&credential);
     Ok(Execution {
         process,

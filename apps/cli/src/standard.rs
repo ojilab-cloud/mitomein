@@ -1,9 +1,9 @@
 //! Opt-in shell integration. The CLI selects a request, never a grant.
+use crate::git::{isolated, settings};
 use mitomein::{
     broker::transport::SystemEntropy,
     command::SessionName,
     config::{ProviderRevocation, RunConfig, request_body},
-    git::{isolated, settings},
 };
 use serde_json::{Value, json};
 use std::{

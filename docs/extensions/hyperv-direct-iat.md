@@ -53,7 +53,9 @@ claim と delivery は、環境判定が返した短命な認証・委譲の満�
 
 [試験専用の example](../../apps/cli/examples/guest-git-driver.rs)は、上記の申請、合成発行、実 `git fetch`、受領者による失効を一回ずつ順に行います。CLI Session と Grant は使いません。製品コマンドはなく、送信先は `https://localhost` の指定ポートと固定した repository 一つだけです。loopback を指定する処理は example の中にだけ置きます。
 
-製品側で共用するのは、[Git の隔離設定](../../apps/cli/src/git.rs)と、[取得・実行・失効の順序](../../apps/cli/src/exec.rs)です。標準 adapter は従来どおり IAT を環境変数で渡します。この試作では匿名パイプに一行だけ書き、環境変数にはファイル記述子の番号だけを入れます。git の終了後にパイプの残りを破棄し、失効を一回要求します。
+製品と共用するのは、CLI 内部の [Git の隔離設定](../../apps/cli/src/git.rs)と、既存の GitHub 失効部品です。IAT の受け渡しと、発行・実行・失効の順序は example が独自に持ちます。このため、この試作は製品の[実行と失効の処理](../../apps/cli/src/exec.rs)を実証しません。製品化では受け渡し方法を改めて設計します。
+
+IAT は匿名パイプに一行だけ書き、子の標準入力として渡します。固定したシェルが子の中でこれを fd 9 へ移し、標準入力を差し替えてから git を起動します。シェルの文字列にはデータを埋め込みません。親が持つパイプの記述子は常に継承不可なので、並行して起動した別の子には渡りません。git の終了後にパイプの残りを破棄し、失効を一回要求します。git を起動できなかった場合も失効を要求します。
 
 credential helper は、scheme、ホストとポート、repository の path がすべて一致する問い合わせにだけ応答します。それ以外と二回目の問い合わせでは git を停止させます。既存の repository は受け付けず、新しい作業領域だけを使います。既存のローカル設定にある URL の書き換え、追加 header、proxy、helper の影響を避けるためです。
 
@@ -80,7 +82,7 @@ credential helper は、scheme、ホストとポート、repository の path が
 
 2026-12-29 に、基点 `92cb819` に追加した部品を Linux x64、Node.js 24.24.0、Rust 1.99.0-nightly、固定版 Miniflare/workerd、ループバックだけの network namespace で検査し、成功しました。VM からの送信、Windows ホスト、実 GitHub は未確認です。
 
-`pnpm run test:guest-git-fetch` は、合成発行から実 git fetch と失効までを結合します。偽 GitHub は試験専用 CA の TLS と実 `git http-backend` で構成します。[隔離用スクリプト](../../scripts/loopback-only.sh)で、非 root、実効 capability なし、ループバックだけの環境を作り、条件が異なれば検査を中止します。取得した commit の一致、別 repository、redirect、認証拒否、信頼しない CA、ホスト名の不一致、失効結果の区別、発行応答の喪失を確認します。IAT が git と子孫の引数・環境、ファイル、出力、D1 にないことも調べます。引数・環境は、偽 GitHub が git の要求を処理する間だけ調べ、短命な credential helper は対象に含みません。Linux の user namespace と OpenSSL が必要で、`pnpm run check` には含めていません。
+`pnpm run test:guest-git-fetch` は、合成発行から実 git fetch と失効までを結合します。偽 GitHub は試験専用 CA の TLS と実 `git http-backend` で構成します。[隔離用スクリプト](../../scripts/loopback-only.sh)で、非 root、実効 capability なし、ループバックだけの環境を作り、条件が異なれば検査を中止します。取得した commit の一致、別 repository、redirect、認証拒否、信頼しない CA、ホスト名の不一致、失効結果の区別、発行応答の喪失、git を起動できない場合の失効を確認します。実行中の git と並行して起動した別の子に、IAT のパイプが渡らないことも確認します。IAT が git と子孫の引数・環境、ファイル、出力、D1 にないことも調べます。引数・環境は、偽 GitHub が git の要求を処理する間だけ調べ、短命な credential helper は対象に含みません。Linux の user namespace と OpenSSL が必要で、`pnpm run check` には含めていません。
 
 2026-12-29 に、基点 `7417370` に追加した部品を Linux x64、Git 2.34.1、Node.js 24.24.0、Rust 1.94.0 で検査し、成功しました。Broker への申請は workerd に直接渡しており、HTTPS では送っていません。
 

@@ -59,49 +59,6 @@ fn revokes_once_after_success_and_nonzero_exit() {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn pipe_delivers_one_line_once_without_the_environment() {
-    use mitomein::exec::execute_with_pipe;
-    let mut command = Command::new("/bin/sh");
-    command.args([
-        "-c",
-        "fd=/proc/self/fd/$MITOMEIN_CREDENTIAL_FD; read -r a <$fd; read -r b <$fd && exit 1; \
-         test \"$a\" = synthetic-workload-secret && test -z \"${GH_TOKEN+x}\" && \
-         ! tr '\\0' '\\n' </proc/$$/environ | grep -q synthetic-workload-secret",
-    ]);
-    let mut adapter = Adapter::new(Revocation::Confirmed);
-    let result = execute_with_pipe(command, &mut adapter).unwrap();
-    assert!(matches!(result.process, ProcessResult::Exited(s) if s.success()));
-    assert_eq!((adapter.acquired, adapter.revoked), (1, 1));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn pipe_revokes_a_credential_it_cannot_deliver_as_one_line() {
-    use mitomein::exec::execute_with_pipe;
-    struct Malformed(usize);
-    impl Credentials for Malformed {
-        fn acquire(&mut self) -> Result<Acquired, AcquireError> {
-            Ok(Acquired {
-                credential: Credential::new("synthetic\nurl=https://other.invalid")?,
-                expires_at: 1_800_000_000,
-            })
-        }
-        fn revoke(&mut self, _: &Credential) -> Revocation {
-            self.0 += 1;
-            Revocation::Unknown
-        }
-    }
-    let mut adapter = Malformed(0);
-    let result = execute_with_pipe(Command::new("/bin/true"), &mut adapter).unwrap();
-    assert_eq!(
-        result.process,
-        ProcessResult::SpawnFailed(std::io::ErrorKind::InvalidInput)
-    );
-    assert_eq!((adapter.0, result.revocation), (1, Revocation::Unknown));
-}
-
 #[test]
 fn revokes_once_after_signal_exit() {
     use std::os::unix::process::ExitStatusExt;

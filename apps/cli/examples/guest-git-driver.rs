@@ -1,7 +1,11 @@
 //! Test-only #98 trial for scripts/check-guest-git-fetch.mjs: sign one request,
 //! receive its synthetic issuance over the harness pipe, run one real git child
-//! against a loopback fake GitHub, then ask that fake to revoke. Everything that
-//! names a loopback destination lives here, so no product code can be redirected.
+//! against a loopback fake GitHub, then ask that fake to revoke. The credential
+//! hand-off, its order, and every loopback destination live only here; this is not
+//! evidence about the product's own execution and revocation sequence.
+#[cfg(target_os = "linux")]
+#[path = "../src/git.rs"]
+mod git;
 #[cfg(target_os = "linux")]
 mod support;
 
@@ -15,26 +19,25 @@ fn main() {}
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::support;
+    use super::{
+        git::{isolated, settings},
+        support,
+    };
     use mitomein::{
         broker::{
             BrokerOrigin,
             https::{HttpsConfig, HttpsTransport, TrustAnchors},
             transport::{HttpRequest, HttpResponse, Transport, TransportError},
         },
-        exec::{
-            AcquireError, Acquired, CREDENTIAL_FD, Credential, Credentials, ProcessResult,
-            Revocation, execute_with_pipe,
-        },
+        exec::{Credential, Revocation},
         flow::ProviderRevoker,
-        git::{isolated, settings},
         github::GithubRevoker,
     };
     use serde_json::{Value, json};
     use std::{
         fs::{self, DirBuilder},
-        io::{IsTerminal, Write},
-        os::unix::fs::DirBuilderExt,
+        io::{self, ErrorKind, IsTerminal, PipeReader, Read, Write},
+        os::{fd::AsRawFd, unix::fs::DirBuilderExt},
         path::Path,
         process::{Command, ExitCode, Stdio},
     };
@@ -44,6 +47,11 @@ mod linux {
     const REPOSITORY_ID: u64 = 31;
     const REPOSITORY: &str = "example/repo.git";
     const REVOCATION: &str = "https://api.github.com/installation/token";
+    /// Runs in the git child only: the pipe arrives as stdin, so the parent never owns
+    /// an inheritable descriptor. $1 becomes stdin; the rest is executed as given.
+    const TO_FD_9: &str = r#"exec 9<&0 <"$1" && shift && exec "$@""#;
+    /// PIPE_BUF: always fits in an empty pipe, so writing before spawn cannot block.
+    const MAX_LINE: usize = 4096;
 
     /// `localhost:<port>`; no other name can be resolved or contacted.
     fn authority(origin: &str) -> Option<&str> {
@@ -54,27 +62,41 @@ mod linux {
 
     fn helper(authority: &str) -> String {
         format!(
-            r#"credential.helper=!f() {{ [ "$1" = get ] || exit 0; while IFS= read -r field; do case "$field" in protocol=https) p=1;; host={authority}) h=1;; path={REPOSITORY}) r=1;; esac; done; if [ "$p$h$r" = 111 ] && IFS= read -r t <"/proc/self/fd/${CREDENTIAL_FD}"; then printf 'username=x-access-token\npassword=%s\n' "$t"; else echo quit=true; fi; }}; f"#
+            r#"credential.helper=!f() {{ [ "$1" = get ] || exit 0; while IFS= read -r field; do case "$field" in protocol=https) p=1;; host={authority}) h=1;; path={REPOSITORY}) r=1;; esac; done; if [ "$p$h$r" = 111 ] && IFS= read -r t <&9; then printf 'username=x-access-token\npassword=%s\n' "$t"; else echo quit=true; fi; }}; f"#
         )
     }
 
-    fn git(helper: &str, ca: &str, empty: &Path) -> Command {
-        let mut command = isolated("git");
+    /// Fixed synthetic questions for the helper; the harness only picks one by name.
+    fn question(name: &str, authority: &str) -> Option<String> {
+        let (protocol, host, path) = match name {
+            "exact" => ("https", authority, REPOSITORY),
+            "other-repository" => ("https", authority, "example/other.git"),
+            "path-suffix" => ("https", authority, "example/repo.git/x"),
+            "other-port" => ("https", "localhost:1", REPOSITORY),
+            "other-host" => ("https", "github.com", REPOSITORY),
+            "plain-http" => ("http", authority, REPOSITORY),
+            _ => return None,
+        };
+        Some(format!("protocol={protocol}\nhost={host}\npath={path}\n\n"))
+    }
+
+    fn git_args(helper: &str, ca: &str, empty: &str) -> Vec<String> {
+        let mut args = Vec::new();
         for setting in settings(helper) {
-            command.args(["-c", setting]);
+            args.extend(["-c".to_owned(), setting.to_owned()]);
         }
         // Trust only the test CA, not the certificates curl finds by default.
         for (key, value) in [
             ("http.sslVerify", "true"),
             ("http.sslCAInfo", ca),
-            ("http.sslCAPath", empty.to_str().expect("UTF-8 path")),
+            ("http.sslCAPath", empty),
             // A detached maintenance process would outlive the revocation.
             ("maintenance.auto", "false"),
             ("gc.auto", "0"),
         ] {
-            command.args(["-c", &format!("{key}={value}")]);
+            args.extend(["-c".to_owned(), format!("{key}={value}")]);
         }
-        command
+        args
     }
 
     /// Carries the product's fixed revocation request to the fake GitHub.
@@ -84,7 +106,9 @@ mod linux {
     }
     impl Transport for LoopbackApi {
         fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
-            assert!(request.url == REVOCATION, "unexpected Provider request");
+            if request.url != REVOCATION {
+                return Err(TransportError::NotSent);
+            }
             self.inner.send(&HttpRequest {
                 method: request.method,
                 url: format!("{}/installation/token", self.origin),
@@ -94,71 +118,149 @@ mod linux {
         }
     }
 
-    struct Trial<'a> {
-        input: &'a Value,
-        revoker: GithubRevoker<LoopbackApi>,
-        issuance: &'static str,
+    /// The issuance state, with a credential and its expiry only when delivered.
+    fn acquire(claims: &Value) -> (&'static str, Option<(Credential, u64)>) {
+        let Some(signed) = support::signed(claims) else {
+            return ("not-requested", None);
+        };
+        // Once written, the request may have been issued even if no answer returns.
+        let mut stdout = io::stdout();
+        if writeln!(stdout, "{signed}")
+            .and_then(|()| stdout.flush())
+            .is_err()
+        {
+            return ("unknown", None);
+        }
+        let mut line = Zeroizing::new(String::new());
+        if io::stdin().read_line(&mut line).is_err() {
+            return ("unknown", None);
+        }
+        let Ok(result) = serde_json::from_str::<Value>(&line) else {
+            return ("unknown", None);
+        };
+        if result["status"] == "rejected" {
+            return ("rejected", None);
+        }
+        let credential = result["token"]
+            .as_str()
+            .filter(|_| result["status"] == "delivered")
+            .and_then(|token| Credential::new(token).ok());
+        match credential.zip(result["expiresAt"].as_u64()) {
+            Some(delivered) => ("delivered", Some(delivered)),
+            None => ("unknown", None),
+        }
     }
-    impl Credentials for Trial<'_> {
-        fn acquire(&mut self) -> Result<Acquired, AcquireError> {
-            let signed = support::signed(self.input).ok_or(AcquireError)?;
-            // Once written, the request may have been issued even if no answer returns.
-            self.issuance = "unknown";
-            let mut stdout = std::io::stdout();
-            writeln!(stdout, "{signed}")
-                .and_then(|()| stdout.flush())
-                .map_err(|_| AcquireError)?;
-            let mut line = Zeroizing::new(String::new());
-            std::io::stdin()
-                .read_line(&mut line)
-                .map_err(|_| AcquireError)?;
-            let result: Value = serde_json::from_str(&line).map_err(|_| AcquireError)?;
-            match result["status"].as_str() {
-                Some("delivered") => {}
-                Some("rejected") => {
-                    self.issuance = "rejected";
-                    return Err(AcquireError);
-                }
-                _ => return Err(AcquireError),
+
+    /// One line in an anonymous pipe whose descriptors all stay close-on-exec here.
+    fn credential_pipe(credential: &Credential) -> io::Result<PipeReader> {
+        let value = credential.expose().as_encoded_bytes();
+        // The value becomes one line of git's line-based credential protocol.
+        if value.len() >= MAX_LINE || !value.iter().all(|b| (0x21..=0x7e).contains(b)) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let (reader, mut writer) = io::pipe()?;
+        writer.write_all(value)?;
+        writer.write_all(b"\n")?;
+        Ok(reader)
+    }
+
+    /// Whether an unrelated child spawned now would be denied the credential pipe.
+    fn sibling_is_denied(pipe: &PipeReader) -> io::Result<bool> {
+        const O_CLOEXEC: u32 = 0o2_000_000;
+        let link = format!("/proc/self/fd/{}", pipe.as_raw_fd());
+        let name = fs::read_link(link)?;
+        let name = name.to_string_lossy();
+        // Every descriptor of this pipe, not only the one passed in.
+        for entry in fs::read_dir("/proc/self/fd")? {
+            let entry = entry?;
+            if !fs::read_link(entry.path()).is_ok_and(|link| link.to_string_lossy() == name) {
+                continue;
             }
-            let acquired = Acquired {
-                credential: Credential::new(result["token"].as_str().ok_or(AcquireError)?)?,
-                expires_at: result["expiresAt"].as_u64().ok_or(AcquireError)?,
-            };
-            self.issuance = "delivered";
-            Ok(acquired)
+            let info = Path::new("/proc/self/fdinfo").join(entry.file_name());
+            let info = fs::read_to_string(info)?;
+            let flags = info.lines().find_map(|line| line.strip_prefix("flags:"));
+            let flags = flags.and_then(|flags| u32::from_str_radix(flags.trim(), 8).ok());
+            if flags.is_none_or(|flags| flags & O_CLOEXEC == 0) {
+                return Ok(false);
+            }
         }
-        fn revoke(&mut self, credential: &Credential) -> Revocation {
-            self.revoker.revoke(credential)
+        let sibling = Command::new("/bin/sh")
+            .args(["-c", "exec ls -l /proc/self/fd"])
+            .stdin(Stdio::null())
+            .output()?;
+        let listing = String::from_utf8_lossy(&sibling.stdout);
+        // Its own output pipe proves that the listing shows inherited pipes.
+        Ok(sibling.status.success() && listing.contains("pipe:[") && !listing.contains(&*name))
+    }
+
+    struct Ran {
+        /// Exit code, or why there is none.
+        git: Value,
+        sibling_before: bool,
+        /// None when git had already exited, so nothing was shown.
+        sibling_during: Option<bool>,
+    }
+    /// Every outcome returns, so the caller always reaches revocation.
+    fn run(mut command: Command, credential: &Credential) -> Ran {
+        let mut ran = Ran {
+            git: json!("not-run"),
+            sibling_before: false,
+            sibling_during: None,
+        };
+        let pipe = credential_pipe(credential).and_then(|pipe| Ok((pipe.try_clone()?, pipe)));
+        let Ok((mut rest, pipe)) = pipe else {
+            return ran;
+        };
+        command.stdin(pipe);
+        ran.sibling_before = sibling_is_denied(&rest).unwrap_or(false);
+        let child = command.spawn();
+        drop(command);
+        if let Ok(mut child) = child {
+            let during = sibling_is_denied(&rest).unwrap_or(false);
+            if matches!(child.try_wait(), Ok(None)) {
+                ran.sibling_during = Some(during);
+            }
+            ran.git = child
+                .wait()
+                .map_or(json!("wait-failed"), |status| json!(status.code()));
         }
+        // A surviving descendant may still hold the pipe; leave it nothing to read.
+        let mut unread = Zeroizing::new([0; MAX_LINE]);
+        let _ = rest.read(unread.as_mut_slice());
+        ran
     }
 
     pub fn main() -> ExitCode {
         assert!(
-            !std::io::stdout().is_terminal(),
+            !io::stdout().is_terminal(),
             "output is only for the harness pipe"
         );
         let mut line = String::new();
-        std::io::stdin()
-            .read_line(&mut line)
-            .expect("harness input");
+        io::stdin().read_line(&mut line).expect("harness input");
         let input: Value = serde_json::from_str(&line).expect("harness JSON");
-        let text = |name: &str| input[name].as_str().expect("harness text");
-        let Some(authority) = authority(text("github")) else {
+        // What is signed and how the trial behaves are separate inputs.
+        let (claims, trial) = (&input["claims"], &input["trial"]);
+        let text = |name: &str| trial[name].as_str().expect("harness text");
+        let github = text("github");
+        let Some(authority) = authority(github) else {
             return ExitCode::from(2);
         };
-        if input["repositoryId"] != REPOSITORY_ID {
+        if claims["repositoryId"] != REPOSITORY_ID {
             return ExitCode::from(2);
         }
         let ca = text("ca");
         let transport = HttpsTransport::new(HttpsConfig {
-            origin: BrokerOrigin::parse(text("github")).expect("loopback origin"),
+            origin: BrokerOrigin::parse(github).expect("loopback origin"),
             trust_anchors: TrustAnchors::from_pem(&fs::read(ca).expect("test CA"))
                 .expect("test CA"),
             connect_timeout_seconds: 5,
             request_timeout_seconds: 5,
         })
         .expect("loopback transport");
+        let mut revoker = GithubRevoker::new(LoopbackApi {
+            inner: transport,
+            origin: github.to_owned(),
+        });
 
         // Only a directory created here is used: an existing repository's own
         // configuration could rewrite the URL or add headers, proxies and helpers.
@@ -171,8 +273,9 @@ mod linux {
                 return ExitCode::from(2);
             }
         }
-        let helper = helper(authority);
-        let init = git(&helper, ca, &empty)
+        let args = git_args(&helper(authority), ca, empty.to_str().expect("UTF-8 path"));
+        let init = isolated("git")
+            .args(&args)
             .args(["init", "--quiet", "--template=", "--initial-branch=main"])
             .current_dir(&checkout)
             .stdin(Stdio::null())
@@ -182,55 +285,57 @@ mod linux {
             return ExitCode::from(2);
         }
 
-        let mut command = git(&helper, ca, &empty);
-        command.current_dir(&checkout).stdout(Stdio::null());
-        if let Some(question) = input["credentialQuestion"].as_str() {
-            // Ask real git which targets the helper answers, by exit status only.
-            let (reader, mut writer) = std::io::pipe().expect("question pipe");
-            writer
-                .write_all(question.as_bytes())
-                .expect("question fits in the pipe");
-            command.args(["credential", "fill"]).stdin(reader);
-        } else {
-            command
-                .args([
-                    "fetch",
-                    "--no-tags",
-                    "--no-recurse-submodules",
-                    "--no-auto-maintenance",
-                    &format!("https://{authority}/{REPOSITORY}"),
-                    "+refs/heads/*:refs/remotes/origin/*",
-                ])
-                .stdin(Stdio::null());
-        }
-        let mut trial = Trial {
-            input: &input,
-            revoker: GithubRevoker::new(LoopbackApi {
-                inner: transport,
-                origin: text("github").to_owned(),
-            }),
-            issuance: "not-requested",
+        let shell = match trial["missingShell"].as_bool() {
+            Some(true) => "/nonexistent/sh",
+            _ => "/bin/sh",
         };
-        let execution = execute_with_pipe(command, &mut trial).ok();
+        let mut command = isolated(shell);
+        command
+            .current_dir(&checkout)
+            .stdout(Stdio::null())
+            .args(["-c", TO_FD_9, "sh"]);
+        if let Some(name) = trial["question"].as_str() {
+            // Ask real git which targets the helper answers, by exit status only.
+            let Some(question) = question(name, authority) else {
+                return ExitCode::from(2);
+            };
+            let file = work.join("question");
+            fs::write(&file, question).expect("synthetic question");
+            command
+                .arg(&file)
+                .arg("git")
+                .args(&args)
+                .args(["credential", "fill"]);
+        } else {
+            command.args(["/dev/null", "git"]).args(&args).args([
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-auto-maintenance",
+                &format!("https://{authority}/{REPOSITORY}"),
+                "+refs/heads/*:refs/remotes/origin/*",
+            ]);
+        }
+
+        let (issuance, delivered) = acquire(claims);
         // Three separate facts: none may be inferred from another.
-        println!(
-            "{}",
-            json!({
-                "issuance": trial.issuance,
-                "git": execution.as_ref().map(|e| match &e.process {
-                    ProcessResult::Exited(status) => json!(status.code()),
-                    _ => json!("not-run"),
-                }),
-                "revocation": execution.as_ref().map(|e| match e.revocation {
-                    Revocation::Confirmed => "confirmed",
-                    Revocation::Failed => "failed",
-                    Revocation::Unknown => "unknown",
-                }),
-                "possiblyValidUntil": execution.as_ref()
-                    .filter(|e| e.revocation != Revocation::Confirmed)
-                    .map(|e| e.credential_expires_at),
-            })
-        );
+        let mut report = json!({ "issuance": issuance, "git": null, "revocation": null });
+        if let Some((credential, expires_at)) = delivered {
+            let ran = run(command, &credential);
+            let revocation = revoker.revoke(&credential);
+            report["git"] = ran.git;
+            report["siblingBefore"] = json!(ran.sibling_before);
+            report["siblingDuring"] = json!(ran.sibling_during);
+            report["revocation"] = json!(match revocation {
+                Revocation::Confirmed => "confirmed",
+                Revocation::Failed => "failed",
+                Revocation::Unknown => "unknown",
+            });
+            if revocation != Revocation::Confirmed {
+                report["possiblyValidUntil"] = json!(expires_at);
+            }
+        }
+        println!("{report}");
         ExitCode::SUCCESS
     }
 }

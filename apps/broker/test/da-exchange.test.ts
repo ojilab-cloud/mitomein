@@ -395,6 +395,29 @@ describe('independent DA single exchange verifier', () => {
     expect(f.issue).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects clock rollback from the issuance-time reading even if it remains after claim time', async () => {
+    const f = await fixture();
+    const revoke = vi.fn(async () => 'confirmed' as const);
+    const slowLedger: DaExchangeLedger = { create: (...args) => f.ledger.create(...args), claim: async input => {
+      const claimed = await f.ledger.claim(input);
+      f.clock.now = 15;
+      return claimed;
+    } };
+    f.issue.mockImplementation(async () => {
+      f.clock.now = 12;
+      return { value: 'secret', observed: { status: 'verified', value: { permissions: [read], expiresAt: 25 } }, revoke };
+    });
+    const verifier = createDaExchangeVerifier({ ...f.config, ledger: slowLedger });
+    const p = await f.presentation();
+    expect(await verifier.exchange(p)).toEqual({ status: 'withheld', reason: 'expiry', revocation: 'confirmed' });
+    expect(f.ledger.db.prepare('SELECT claimed_at FROM exchange_claims').all()).toEqual([{ claimed_at: 10 }]);
+    f.clock.now = 10;
+    expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'used' });
+    expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(f.issue).toHaveBeenCalledTimes(1);
+  });
+
   it('bounds cleanup waiting without releasing the claim or leaking the withheld value', async () => {
     const f = await fixture();
     const p = await f.presentation();

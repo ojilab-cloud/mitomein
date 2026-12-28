@@ -130,7 +130,8 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
         if (!await config.ledger.claim({ nonce: p.nonce, audience: config.audience, issuer: config.trusted.issuer, delegationId: d.id, now: claimTime })) return reject('used');
         // Claims are permanent, even if the Provider throws or the response is lost.
         // Recheck after storage latency; an expired claim is burned, not retried.
-        if (!live(config.now(), claimTime, Math.min(end, effective.expiresAt))) return reject('expiry');
+        const issueTime = config.now();
+        if (!live(issueTime, claimTime, Math.min(end, effective.expiresAt))) return reject('expiry');
         let result: DaProviderResult<T>;
         try { result = await issue(); }
         catch { return { status: 'outcome-unknown', revocation: 'not-attempted' }; }
@@ -145,7 +146,7 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
               && withinDaScope(actual.permissions, effective.permissions) && withinDaScope(effective.permissions, actual.permissions)
               && daTime(actual.expiresAt) && actual.expiresAt === effective.expiresAt) {
               reason = 'expiry';
-              if (live(config.now(), claimTime, Math.min(end, actual.expiresAt))) return { status: 'issued', value: result.value };
+              if (live(config.now(), issueTime, Math.min(end, actual.expiresAt))) return { status: 'issued', value: result.value };
             }
           }
         } catch { /* Malformed observations and clock failures never expose the value. */ }

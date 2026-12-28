@@ -9,7 +9,7 @@ export default {
   async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
     const input = await request.json() as {
       issuer: string; keys: { kid: string; jwk: JsonWebKey }[]; now: number;
-      providerCase?: string; afterIssueNow?: number; presentation: Omit<DaPresentation, 'proof' | 'signed'> & {
+      providerCase?: string; afterClaimNow?: number; afterIssueNow?: number; presentation: Omit<DaPresentation, 'proof' | 'signed'> & {
         proof: number[]; signed: string;
       };
     };
@@ -20,10 +20,18 @@ export default {
     }
     if (!trusted) throw new Error('Missing independently configured trust');
     let now = input.now;
+    const ledger = new DaD1ExchangeLedger(env.DB);
     const verifier = createDaExchangeVerifier<string>({
       trusted, audience: 'synthetic-verifier', recipient: 'w1', useMode: 'direct',
       ceiling: [{ resource: 'synthetic:1', operation: 'read' }], expiresAt: 100, nonceTtl: 20,
-      now: () => now, ledger: new DaD1ExchangeLedger(env.DB),
+      now: () => now, ledger: {
+        create: (...args) => ledger.create(...args),
+        claim: async claim => {
+          const claimed = await ledger.claim(claim);
+          now = input.afterClaimNow ?? now;
+          return claimed;
+        },
+      },
       prepare: async r => {
         // A fixed one-hour Provider deadline cannot be shortened by inspecting or
         // revoking its response later. Refuse before calling the synthetic Provider.

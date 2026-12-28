@@ -94,14 +94,15 @@ describe('DA vertical path inside real workerd with independent local D1 databas
         { providerCase: 'missing-deadline', status: 'withheld', reason: 'provider-result', revocation: 'confirmed' },
         { providerCase: 'normal', afterIssueNow: 11, status: 'withheld', reason: 'expiry', revocation: 'confirmed' },
         { providerCase: 'normal', afterIssueNow: 1, status: 'withheld', reason: 'expiry', revocation: 'confirmed' },
+        { providerCase: 'normal', afterClaimNow: 5, afterIssueNow: 3, status: 'withheld', reason: 'expiry', revocation: 'confirmed' },
         { providerCase: 'revocation-throws', afterIssueNow: 11, status: 'withheld', reason: 'expiry', revocation: 'unknown' },
         { providerCase: 'no-revocation', afterIssueNow: 11, status: 'withheld', reason: 'expiry', revocation: 'not-attempted' },
         { providerCase: 'lost-response', status: 'outcome-unknown', revocation: 'not-attempted' },
       ];
-      for (const { providerCase, afterIssueNow, ...expected } of cases) {
+      for (const { providerCase, afterClaimNow, afterIssueNow, ...expected } of cases) {
         const signed = await s.sign((await s.issued()).id);
         const presentation = await s.present(signed, 2);
-        const result = await s.verify('/exchange', { presentation, now: 2, providerCase, afterIssueNow });
+        const result = await s.verify('/exchange', { presentation, now: 2, providerCase, afterClaimNow, afterIssueNow });
         if (expected.status === 'issued') expect(result).toEqual({ status: 'issued', value: 'synthetic-private-value' });
         else {
           expect(result).toEqual(expected);
@@ -113,7 +114,7 @@ describe('DA vertical path inside real workerd with independent local D1 databas
       }
       expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toHaveLength(cases.length);
       expect((await s.verifierDb.prepare('SELECT result FROM synthetic_revocations').all()).results)
-        .toEqual([...Array.from({ length: 7 }, () => ({ result: 'confirmed' })), { result: 'unknown' }]);
+        .toEqual([...Array.from({ length: 8 }, () => ({ result: 'confirmed' })), { result: 'unknown' }]);
       const claims = (await s.verifierDb.prepare('SELECT * FROM da_exchange_claims').all()).results;
       expect(claims).toHaveLength(cases.length);
       expect(JSON.stringify(claims)).not.toContain('synthetic-private-value');

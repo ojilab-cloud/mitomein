@@ -4,16 +4,15 @@ import { advanceDaIssuanceTime, createDaIssuanceState, issueDaDelegation, withdr
   type DaPolicy } from '../src/domain/da-issuance.js';
 import type { Capability, Evidence } from '../src/domain/policy.js';
 
-import { assertionBytes as bytes, verifyOffline, type Assertion, type SignedAssertion, type ExpectedUse } from '../src/domain/da-assertion.js';
+import { createDaAssertionSigner, verifyOffline, type Assertion, type SignedAssertion, type ExpectedUse } from '../src/domain/da-assertion.js';
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const keys = () => crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as Promise<CryptoKeyPair>;
 
 async function signIssued(result: DaIssuanceResult, privateKey: CryptoKey): Promise<SignedAssertion | null> {
   if (result.status !== 'issued') return null;
-  if (privateKey.type !== 'private' || privateKey.algorithm.name !== 'ML-DSA-65') throw new Error('Unsupported DA signing key');
-  const assertion: Assertion = structuredClone({ format: 'offline-da-experiment', issuer: 'instance-da',
-    audience: 'local-broker', presenterKeyRef: 'session-public-key-reference', delegation: result.delegation });
-  return { assertion, signature: await crypto.subtle.sign('ML-DSA-65', privateKey, bytes(assertion)) };
+  const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey,
+    readDelegation: async id => result.state.delegations.find(d => d.id === id) ?? null });
+  return sign(result.delegation.id);
 }
 
 const read: Capability = { resource: 'repository:1', operation: 'read' };
@@ -37,7 +36,10 @@ function request(depth: number, parentId: string | null = null): DaIssueRequest 
 }
 function checks(req: DaIssueRequest): DaIssuanceChecks {
   return { authentication: verified({ context: req.context, actor: req.parentId === null ? req.context.delegatee : req.context.delegator.id,
-    sessionId: 'session', sessionUntil: 90 }), authority: verified([read, write]), mandatoryApproval: verified([]) };
+    sessionId: 'session', sessionUntil: 90 }),
+    verifier: verified({ context: req.context, permissions: req.permissions, audience: 'local-broker' }),
+    presenter: verified({ context: req.context, presenterKeyRef: 'session-public-key-reference', sessionUntil: 90 }),
+    authority: verified([read, write]), mandatoryApproval: verified([]) };
 }
 function issued(result: DaIssuanceResult): Extract<DaIssuanceResult, { status: 'issued' }> {
   if (result.status !== 'issued') throw new Error('Expected an actual issued record');
@@ -61,7 +63,43 @@ async function sample() {
   return { ...history, pair, signed, trusted: { issuer: 'instance-da', publicKey: pair.publicKey } };
 }
 
-describe('test-only DA signing and disconnected verification', () => {
+describe('DA signing from committed records and disconnected verification', () => {
+  it('can only sign stored bindings for an ID, even after issuance inputs and returned copies change', async () => {
+    const req = request(0);
+    const input = checks(req);
+    const result = issued(issueDaDelegation(fixture().state, req, input));
+    const pair = await keys();
+    const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey,
+      readDelegation: async id => result.state.delegations.find(d => d.id === id) ?? null });
+    const first = await sign(result.delegation.id);
+    if (!first) throw new Error('Expected stored assertion');
+    if (input.verifier.status !== 'verified' || input.presenter.status !== 'verified') throw new Error('Expected verified fixture');
+    Object.assign(input.verifier.value, { audience: 'another-verifier' });
+    Object.assign(input.presenter.value, { presenterKeyRef: 'another-key' });
+    Object.assign(result.delegation, { audience: 'another-verifier', presenterKeyRef: 'another-key' });
+    // @ts-expect-error Signing accepts only an ID, not alternate binding values.
+    const again = await sign(first.assertion.delegation.id, { audience: 'another-verifier', presenterKeyRef: 'another-key' });
+    expect(again?.assertion).toEqual(first.assertion);
+    const trusted = { issuer: 'instance-da', publicKey: pair.publicKey };
+    const use = { ...expected, delegatee: 'w1' };
+    expect(await verifyOffline(again!, trusted, use, 1)).toBe(true);
+    expect(await verifyOffline(again!, trusted, { ...use, audience: 'another-verifier' }, 1)).toBe(false);
+    expect(await verifyOffline(again!, trusted, { ...use, presenterKeyRef: 'another-key' }, 1)).toBe(false);
+    expect(await sign('not-committed')).toBeNull();
+    await expect(sign(new String(first.assertion.delegation.id) as unknown as string)).rejects.toThrow('Invalid delegation ID');
+    // @ts-expect-error A record body is not an identifier from committed storage.
+    await expect(sign(result.delegation)).rejects.toThrow('Invalid delegation ID');
+  });
+
+  it('rejects a failed or mismatched committed-record lookup rather than signing caller content', async () => {
+    const { pair, third } = await sample();
+    const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey,
+      readDelegation: async () => third.delegation });
+    await expect(sign('another-id')).rejects.toThrow('Delegation ID mismatch');
+    const unavailable = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey,
+      readDelegation: async () => { throw new Error('Store unavailable'); } });
+    await expect(unavailable(third.delegation.id)).rejects.toThrow('Store unavailable');
+  });
   it('signs the actual immutable issued record and verifies without connecting to the DA', async () => {
     const { signed, trusted, third } = await sample();
     const network = vi.spyOn(globalThis, 'fetch').mockImplementation(() => { throw new Error('Network forbidden'); });
@@ -95,8 +133,8 @@ describe('test-only DA signing and disconnected verification', () => {
 
   const mutations: readonly (readonly [string, (a: Assertion) => Assertion])[] = [
     ['issuer', a => ({ ...a, issuer: 'other-da' })],
-    ['audience', a => ({ ...a, audience: 'other-broker' })],
-    ['presenter reference', a => ({ ...a, presenterKeyRef: 'other-key' })],
+    ['audience', a => ({ ...a, delegation: { ...a.delegation, audience: 'other-broker' } })],
+    ['presenter reference', a => ({ ...a, delegation: { ...a.delegation, presenterKeyRef: 'other-key' } })],
     ['ID', a => ({ ...a, delegation: { ...a.delegation, id: 'other-id' } })],
     ['issued time', a => ({ ...a, delegation: { ...a.delegation, issuedAt: 2 } })],
     ['expiry', a => ({ ...a, delegation: { ...a.delegation, expiresAt: 21 } })],
@@ -113,7 +151,7 @@ describe('test-only DA signing and disconnected verification', () => {
   it.each(mutations)('rejects changed signed %s even when the verifier expects that changed binding', async (_name, change) => {
     const { signed, trusted } = await sample();
     const assertion = change(signed.assertion);
-    const changedExpectation: ExpectedUse = { audience: assertion.audience, presenterKeyRef: assertion.presenterKeyRef,
+    const changedExpectation: ExpectedUse = { audience: assertion.delegation.audience, presenterKeyRef: assertion.delegation.presenterKeyRef,
       delegatee: assertion.delegation.context.delegatee, recipient: assertion.delegation.context.recipient,
       useMode: assertion.delegation.context.useMode, permissions: assertion.delegation.permissions };
     expect(await verifyOffline({ ...signed, assertion }, { ...trusted, issuer: assertion.issuer }, changedExpectation, 3)).toBe(false);

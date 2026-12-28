@@ -33,6 +33,8 @@ function request(context = root, parentId: string | null = null): DaIssueRequest
 function checks(req: DaIssueRequest): DaIssuanceChecks {
   return { authentication: verified({ context: req.context,
     actor: req.parentId === null ? req.context.delegatee : req.context.delegator.id, sessionId: 'session', sessionUntil: 90 }),
+  verifier: verified({ context: req.context, permissions: req.permissions, audience: 'local-broker' }),
+  presenter: verified({ context: req.context, presenterKeyRef: `key-${req.context.delegatee}`, sessionUntil: 90 }),
   authority: verified([read, write]), mandatoryApproval: verified([]) };
 }
 function issue(state: DaIssuanceState, req = request(), input = checks(req)): Extract<DaIssuanceResult, { status: 'issued' }> {
@@ -53,6 +55,65 @@ function chain() {
 }
 
 describe('offline DA pre-signing issuance', () => {
+  it('fixes verifier and delegatee key from trusted checks, not extra request properties', () => {
+    const req = request();
+    const input = checks(req);
+    const result = issue(initial(), Object.assign(req, { audience: 'requester-verifier', presenterKeyRef: 'requester-key' }), input);
+    expect(result.delegation).toMatchObject({ audience: 'local-broker', presenterKeyRef: 'key-w1' });
+    if (input.verifier.status !== 'verified' || input.presenter.status !== 'verified') throw new Error('Expected verified fixture');
+    Object.assign(input.verifier.value, { audience: 'changed-after-issuance' });
+    Object.assign(input.presenter.value, { presenterKeyRef: 'changed-after-issuance' });
+    Object.assign(result.delegation, { audience: 'changed-returned-copy', presenterKeyRef: 'changed-returned-copy' });
+    expect(result.state.delegations[0]).toMatchObject({ audience: 'local-broker', presenterKeyRef: 'key-w1' });
+  });
+
+  it.each(['verifier', 'presenter'] as const)('rejects unavailable %s even with an authenticated parent request', field => {
+    const parent = issue(initial());
+    const req = request(child, parent.delegation.id);
+    const result = issueDaDelegation(parent.state, req, { ...checks(req), [field]: { status: 'unavailable', reason: 'Not verified' } });
+    expect(result).toMatchObject({ status: 'rejected', reason: 'unavailable', state: parent.state });
+  });
+
+  it.each(['verifier', 'presenter'] as const)('binds %s evidence to the same request and delegatee', field => {
+    const parent = issue(initial());
+    const req = request(child, parent.delegation.id);
+    for (const context of [{ ...child, request: 'another-request' }, { ...child, delegatee: 'w1' }, { ...child, recipient: 'another-recipient' }]) {
+      const input = checks(req);
+      const evidence = input[field];
+      if (evidence.status !== 'verified') throw new Error('Expected verified fixture');
+      const result = issueDaDelegation(parent.state, req, { ...input, [field]: verified({ ...evidence.value, context }) });
+      expect(result).toMatchObject({ status: 'rejected', reason: 'authentication' });
+    }
+  });
+
+  it('rejects target evidence for different permissions, without relying on scope or policy rejection', () => {
+    const req = request();
+    for (const permissions of [[read], [read, write, other]]) {
+      expect(issueDaDelegation(initial(), req, { ...checks(req), verifier: verified({ context: req.context, permissions, audience: 'local-broker' }) }))
+        .toMatchObject({ status: 'rejected', reason: 'authentication' });
+    }
+  });
+
+  it.each(['audience', 'presenterKeyRef'] as const)('rejects empty and non-primitive trusted %s', field => {
+    const req = request();
+    for (const value of ['', {}, [], 42, true, null, new String('local-broker'), new Number(42)]) {
+      const input = checks(req);
+      const evidence = field === 'audience' ? input.verifier : input.presenter;
+      if (evidence.status !== 'verified') throw new Error('Expected verified fixture');
+      Object.assign(evidence.value, { [field]: value });
+      expect(issueDaDelegation(initial(), req, input)).toMatchObject({ status: 'rejected', reason: 'authentication' });
+    }
+  });
+
+  it('uses the child key session deadline independently of the parent requester session', () => {
+    const parent = issue(initial());
+    const req = request(child, parent.delegation.id);
+    const input = { ...checks(req), presenter: verified({ context: child, presenterKeyRef: 'child-key', sessionUntil: 5 }) };
+    expect(issue(parent.state, req, input).delegation).toMatchObject({ presenterKeyRef: 'child-key', expiresAt: 5 });
+    for (const sessionUntil of [1, NaN, Infinity, 2.5]) {
+      expect(issueDaDelegation(parent.state, req, { ...input, presenter: verified({ context: child, presenterKeyRef: 'child-key', sessionUntil }) })).toMatchObject({ status: 'rejected', reason: 'authentication' });
+    }
+  });
   it('issues two independent IDs from one immutable approval without extending the first record', () => {
     const start = initial();
     const before = structuredClone(start);

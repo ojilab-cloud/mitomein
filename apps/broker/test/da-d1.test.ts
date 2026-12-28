@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
+import { createDaAssertionSigner, verifyOffline } from '../src/domain/da-assertion.js';
 import { LocalDaStore, type LocalD1, type QueryMeasurement } from './support/da-d1/store.js';
 import type { DaApproval, DaContext, DaDelegation, DaEvidenceReference, DaIssueRequest, DaIssuanceChecks, DaPolicy } from '../src/domain/da-issuance.js';
 import type { Evidence } from '../src/domain/policy.js';
@@ -17,7 +18,10 @@ const policy = (i: number): DaPolicy => ({ binding: context(i), allowsRedelegati
 const approval = (i: number): DaApproval => ({ id: `approval-${i}`, context: context(i), permissions: [read], validFrom: 0, validUntil: 900, allowsRedelegation: true });
 const request = (i: number, parentId: string | null = null): DaIssueRequest => ({ context: context(i), permissions: [read], parentId, approvalId: `approval-${i}`, ttl: 50, redelegates: true });
 const checks = (r: DaIssueRequest): DaIssuanceChecks => ({ authentication: verified({ context: r.context,
-  actor: r.parentId === null ? r.context.delegatee : r.context.delegator.id, sessionId: 'session', sessionUntil: 800 }), authority: verified([read]), mandatoryApproval: verified([]) });
+  actor: r.parentId === null ? r.context.delegatee : r.context.delegator.id, sessionId: 'session', sessionUntil: 800 }),
+  verifier: verified({ context: r.context, permissions: r.permissions, audience: 'local-broker' }),
+  presenter: verified({ context: r.context, presenterKeyRef: `key-${r.context.delegatee}`, sessionUntil: 800 }),
+  authority: verified([read]), mandatoryApproval: verified([]) });
 const confirmation = (reference: DaEvidenceReference) => verified({ human: 'owner', reference });
 
 function runtime(persistence?: string): Miniflare {
@@ -78,6 +82,43 @@ function afterSnapshot(db: LocalD1, action: () => Promise<void>): LocalD1 {
 }
 
 describe('isolated local D1 DA persistence', () => {
+  it('signs only committed verifier/key bindings across a local D1 restart', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mitomein-da-binding-'));
+    let mf: Miniflare | undefined;
+    try {
+      const setupResult = await setup(1, directory);
+      mf = setupResult.mf;
+      const root = await issued(setupResult.store, request(0));
+      const req = request(1, root.id);
+      const input = checks(req);
+      const result = await setupResult.store.issue(req, input, 2);
+      if (result.status !== 'issued') throw new Error('Expected child issuance');
+      const committed = structuredClone(result.delegation);
+      expect(committed).toMatchObject({ audience: 'local-broker', presenterKeyRef: 'key-w2' });
+      if (input.verifier.status !== 'verified' || input.presenter.status !== 'verified') throw new Error('Expected verified fixture');
+      Object.assign(input.verifier.value, { audience: 'another-verifier' });
+      Object.assign(input.presenter.value, { presenterKeyRef: 'another-key' });
+      Object.assign(result.delegation, { audience: 'another-verifier', presenterKeyRef: 'another-key' });
+      await mf.dispose();
+      mf = runtime(directory);
+      const db = await mf.getD1Database('DB');
+      const store = new LocalDaStore(db);
+      const pair = await crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as CryptoKeyPair;
+      const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey, readDelegation: id => store.readDelegation(id) });
+      const signed = await sign(committed.id);
+      if (!signed) throw new Error('Expected committed assertion');
+      expect(signed.assertion.delegation).toEqual(committed);
+      const expected = { audience: 'local-broker', presenterKeyRef: 'key-w2', delegatee: 'w2', recipient: 'local', useMode: 'direct' as const, permissions: [read] };
+      const trusted = { issuer: 'instance-da', publicKey: pair.publicKey };
+      expect(await verifyOffline(signed, trusted, expected, 2)).toBe(true);
+      expect(await verifyOffline(signed, trusted, { ...expected, audience: 'another-verifier' }, 2)).toBe(false);
+      expect(await verifyOffline(signed, trusted, { ...expected, presenterKeyRef: 'another-key' }, 2)).toBe(false);
+      expect(await sign('not-committed')).toBeNull();
+      await expect(db.prepare('UPDATE da_delegations SET body = ? WHERE id = ?').bind(JSON.stringify({ ...committed, audience: 'another-verifier' }), committed.id).run()).rejects.toThrow();
+      expect((await sign(committed.id))?.assertion).toEqual(signed.assertion);
+      expect(await store.readDelegation(committed.id)).toEqual(committed);
+    } finally { await mf?.dispose(); await rm(directory, { recursive: true, force: true }); }
+  });
   it('persists repeated issuance from one approval, unique concurrent IDs, attenuation and immutable facts', async () => {
     const { mf, db, store } = await setup();
     try {
@@ -178,7 +219,8 @@ describe('isolated local D1 DA persistence', () => {
       expect(await store.issue({ ...r, parentId: 'missing' }, checks(r), 2)).toMatchObject({ status: 'rejected' });
       expect(await store.issue(r, { ...checks(r), authority: { status: 'unavailable', reason: 'offline' } }, 2)).toMatchObject({ status: 'rejected', reason: 'unavailable' });
       expect(await store.issue(r, checks(r), 51)).toMatchObject({ status: 'rejected', reason: 'parent' });
-      expect(await store.issue({ ...r, permissions: [read, { ...read, operation: 'write' }] }, checks(r), 2)).toMatchObject({ status: 'rejected', reason: 'scope' });
+      const excess = { ...r, permissions: [read, { ...read, operation: 'write' }] };
+      expect(await store.issue(excess, checks(excess), 2)).toMatchObject({ status: 'rejected', reason: 'scope' });
       expect(await store.issue(request(0), checks(request(0)), 900)).toMatchObject({ status: 'rejected' });
       expect(await records(db)).toEqual([root]);
     } finally { await mf.dispose(); }

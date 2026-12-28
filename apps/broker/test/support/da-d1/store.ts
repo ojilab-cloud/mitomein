@@ -83,6 +83,11 @@ export class LocalDaStore {
     return committed.meta.changes === 1 ? { status: 'issued', delegation } : { status: 'rejected', reason: 'withdrawn-at-commit' };
   }
 
+  async readDelegation(id: string): Promise<DaDelegation | null> {
+    const row = await this.db.prepare('SELECT body FROM da_delegations WHERE id = ?').bind(id).first<{ body: string }>();
+    return row ? JSON.parse(row.body) as DaDelegation : null;
+  }
+
   async withdraw(inputConfirmation: Evidence<{ readonly human: string; readonly reference: DaEvidenceReference }>): Promise<void> {
     const confirmation = structuredClone(inputConfirmation);
     const row = await this.db.prepare('SELECT body FROM da_config WHERE singleton = 1').first<{ body: string }>();

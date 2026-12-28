@@ -46,13 +46,10 @@ pub fn signed_request(
     target: &FetchTarget<'_>,
     now: u64,
 ) -> Result<HttpRequest, Error> {
-    let challenge = BASE64_URL_SAFE_NO_PAD
-        .decode(target.challenge)
-        .map_err(|_| Error)?;
-    if challenge.len() != 32
+    if !guest_key::is_challenge(target.challenge)
         || ![target.human, target.host, target.guest, target.workload]
-            .iter()
-            .all(|id| (1..=256).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic()))
+            .into_iter()
+            .all(guest_key::is_identifier)
         || !(1..=SAFE_INTEGER).contains(&target.repository_id)
         || !(1..=MAX_TTL_SECONDS).contains(&target.ttl_seconds)
         || target.challenge_expires_at <= now

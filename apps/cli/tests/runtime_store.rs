@@ -48,6 +48,16 @@ fn child(action: &str, path: &Path) -> Command {
 }
 
 #[test]
+fn create_only_preserves_existing_record() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let lock = store.try_lock("identity").unwrap();
+    lock.create(b"original").unwrap();
+    assert!(lock.create(b"replacement").is_err());
+    assert_eq!(lock.read().unwrap().unwrap().as_bytes(), b"original");
+}
+
+#[test]
 fn subprocess_helper() {
     let Ok(action) = std::env::var("RUNTIME_STORE_TEST_MODE") else {
         return;

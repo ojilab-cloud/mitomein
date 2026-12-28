@@ -61,7 +61,8 @@ internal static class SignerChecks
         nonce[0] = challenge;
         string pop = Encode(Encoding.ASCII.GetBytes("[\"mitomein-hyperv-guest-registration-v1\",\"https://broker.invalid\",\""
             + Encode(nonce) + "\",100,400,\"synthetic-parent\",\"" + vm + "\",1000,\"workload\",\"" + Encode(new byte[1952]) + "\"]"));
-        return GuestRegistrationObservation.Create(new GuestRegistrationTrust("https://broker.invalid", "synthetic-parent"), vm,
+        return GuestRegistrationObservation.Create(new GuestRegistrationApproval(
+            new GuestRegistrationTrust("https://broker.invalid", "synthetic-parent"), vm, Encode(nonce), 100, 400), vm,
             pop, Encode(new byte[3309]), delegate(Guid id) { return new HyperVInventoryEntry(id, "Running"); }, delegate { return 200; });
     }
 

@@ -226,7 +226,10 @@ def check_interoperability(mono, temporary, broker_call):
             assert request, "the guest sent no request"
             fields = {"vm": accepted, "family": 34, "request": request, "chunk": 7, "end": 0, "delay": 0, "sendChunk": 100,
                       "sendReset": 0, "port": PORT, "seconds": 30, "origin": origin, "host": parent, "now": now,
-                      "inventory": "running", "signer": "external", "stopAfter": 0}
+                      "inventory": "running", "signer": "external", "later": now, "stopAfter": 0,
+                      "failStage": 0, "failCode": 0, "failCount": 0,
+                      # The approval comes from this check's own inputs, never from the request or the accepted VM.
+                      "approvedVm": vm, "challenge": challenge, "issuedAt": claim["issuedAt"], "expiresAt": claim["expiresAt"]}
             line = " ".join(f"{name}={base64.b64encode(value if isinstance(value, bytes) else str(value).encode()).decode()}"
                             for name, value in fields.items())
             with subprocess.Popen([runtime, fixture], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
@@ -240,11 +243,13 @@ def check_interoperability(mono, temporary, broker_call):
                     process.stdin.flush()
                     reply = process.stdout.readline().split()
             assert process.returncode == 0 and reply[0] == outcome, reply[0]
+            if outcome != "Answered":
+                assert (reply[1], reply[3]) == ("0", "0"), "refused before any lookup or signature"
             peer.sendall(base64.b64decode(reply[-1][1:]))
         return serve
 
-    def pipeline(serve):
-        pop = succeed(*cli("registration-pop"), env=cli_env, input=json.dumps(claim).encode())
+    def pipeline(serve, **changed):
+        pop = succeed(*cli("registration-pop"), env=cli_env, input=json.dumps({**claim, **changed}).encode())
         return json.loads(pop), run_guest(io.BytesIO(pop), serve, timeout=60)
 
     pop, result = pipeline(host("Answered", vm))
@@ -258,8 +263,14 @@ def check_interoperability(mono, temporary, broker_call):
         "kind": "guest-registration-observation-match", "humanId": "human", "host": parent, "vm": vm, "uid": os.getuid(),
         "workload": claim["workload"], "thumbprint": thumbprint, "observedAt": now, "validUntil": now + 240}
 
-    refuse("host accepted another VM", pipeline(host("Refused:Target", str(uuid.uuid4())))[1],
-           "the host closed without a complete response; it gives no reason")
+    closed = "the host closed without a complete response; it gives no reason"
+    refuse("host accepted another VM", pipeline(host("Refused:Target", str(uuid.uuid4())))[1], closed)
+    # Genuine PoPs from the right guest and VM, but not for the one approved challenge.
+    for label, changed in {"unapproved challenge": {"challenge": b64(os.urandom(32))},
+                           "unapproved issue time": {"issuedAt": now - 9}, "unapproved deadline": {"expiresAt": now + 239}}.items():
+        refuse(label, pipeline(host("Refused:Approval", vm), **changed)[1], closed)
+    other = str(uuid.uuid4())
+    refuse("unapproved VM", pipeline(host("Refused:Approval", other), vm=other)[1], closed)
     # A CLI that cannot sign prints nothing, and nothing may be sent in its place.
     failed = subprocess.run(cli("registration-pop"), env=cli_env, input=b"{}", capture_output=True)
     assert failed.returncode != 0
@@ -278,7 +289,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mitomein-guest-frame-") as directory, broker() as call:
         matcher = check_interoperability(args.mono_root.resolve(), Path(directory), call)
     print(f"Guest frame: {count} synthetic frame cases; real CLI -> guest -> real C# -> guest matched by Broker ({matcher}) "
-          "and refused once. Local sockets and a synthetic P-256 key only; nothing registered.")
+          "and 5 other requests refused before lookup. Local sockets and a synthetic P-256 key only; nothing registered.")
 
 
 if __name__ == "__main__":

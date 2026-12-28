@@ -56,6 +56,8 @@ internal static class JoinChecks
     private const string Clean = "starting running open read free stopping stopped:0:00000000";
     private static readonly Guid Vm = Guid.NewGuid();
     private static readonly string Challenge = Encode(new byte[32]);
+    private static readonly long IssuedAt =
+        (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks / TimeSpan.TicksPerSecond - 10;
     private static int failures;
 
     private static void Expect(string name, object expected, object actual)
@@ -76,11 +78,16 @@ internal static class JoinChecks
         return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
+    // Injected by these checks only; no product path supplies one yet.
+    private static GuestRegistrationApproval Approve()
+    {
+        return new GuestRegistrationApproval(new GuestRegistrationTrust(Origin, Host), Vm, Challenge, IssuedAt, IssuedAt + 300);
+    }
+
     private static byte[] Request()
     {
-        long now = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks / TimeSpan.TicksPerSecond;
         string payload = Encode(Encoding.ASCII.GetBytes("[\"mitomein-hyperv-guest-registration-v1\",\"" + Origin + "\",\""
-            + Challenge + "\"," + (now - 10) + "," + (now + 200) + ",\"" + Host + "\",\"" + Vm + "\",1000,\"workload\",\""
+            + Challenge + "\"," + IssuedAt + "," + (IssuedAt + 300) + ",\"" + Host + "\",\"" + Vm + "\",1000,\"workload\",\""
             + Encode(new byte[1952]) + "\"]"));
         List<byte> request = new List<byte>(Encoding.ASCII.GetBytes("mitomein-hyperv-guest-registration-request-v1\n"));
         request.Add((byte)(payload.Length >> 8));
@@ -113,16 +120,16 @@ internal static class JoinChecks
     // unless the arrangement changes them. drive must lead to a stop.
     private static string Serve(MarkerSigner signer, Action arrange, Action drive, Guid accepted, int family = 34,
         uint identity = StopCode.None, uint providerValue = 1, uint rejectState = 0, int stopMilliseconds = 5000,
-        int signingMilliseconds = 5000)
+        int signingMilliseconds = 5000, GuestRegistrationApproval approval = null, int resetOnSend = 0)
     {
         Scenario scenario = new Scenario { PropertyValue = providerValue, PropertySize = 4, RejectState = rejectState };
         byte[] request = Request();
         fake_reset(ref scenario);
-        synthetic_reset(accepted.ToByteArray(), family, request, request.Length, 65536, 0, 0, 65536, 0);
+        synthetic_reset(accepted.ToByteArray(), family, request, request.Length, 65536, 0, 0, resetOnSend == 0 ? 65536 : 10, resetOnSend);
         Fake.Reset();
         ShowRunningVm();
         arrange();
-        RegistrationWorker worker = new RegistrationWorker(new GuestRegistrationTrust(Origin, Host), 50123, 30, signer.Sign);
+        RegistrationWorker worker = new RegistrationWorker(approval ?? Approve(), 50123, 30, signer.Sign);
         Thread service = new Thread(delegate()
         {
             ServiceHost.Dispatch(delegate { return identity; }, worker.Run, fake_abandon,
@@ -201,6 +208,78 @@ internal static class JoinChecks
         Expect("PoP for another VM: no response, signature or lookup", "0 0 0 0", Effects(signer));
     }
 
+    // A further service run holding the same approval: sent bytes, signatures, lookups, leftovers.
+    private static string Retry(GuestRegistrationApproval approval)
+    {
+        MarkerSigner signer = new MarkerSigner();
+        Expect("  a further run with that approval only refuses", Clean, Serve(signer, Nothing,
+            delegate { Until(delegate { return Closed(1); }); fake_stop(); }, Vm, approval: approval));
+        return Effects(signer);
+    }
+
+    private static void CheckApproval()
+    {
+        const string nothing = "0 0 0 0";
+        MarkerSigner signer = new MarkerSigner();
+        GuestRegistrationApproval approval = Approve();
+        int lost = 0;
+        Expect("lost response: the service keeps serving", Clean, Serve(signer, Nothing, delegate
+        {
+            Until(delegate { return Closed(1); });
+            lost = Sent().Length;
+            synthetic_reconnect();
+            Until(delegate { return Closed(2); });
+            fake_stop();
+        }, Vm, approval: approval, resetOnSend: 1));
+        Expect("lost response: it was cut short", 10, lost);
+        Expect("lost response: the same request is not looked up or signed again", "0 1 1 0", Effects(signer));
+        Expect("lost response: still spent", nothing, Retry(approval));
+
+        approval = Approve();
+        Serve(new MarkerSigner { Before = delegate { throw new InvalidOperationException(); } }, Nothing, Nothing, Vm, approval: approval);
+        Expect("failed signer: spent", nothing, Retry(approval));
+
+        approval = Approve();
+        Serve(new MarkerSigner(), Nothing, delegate { Until(delegate { return Closed(1); }); fake_stop(); }, Vm, family: 1, approval: approval);
+        Expect("stop before any use: revoked", nothing, Retry(approval));
+
+        CheckConcurrentUse();
+    }
+
+    // All callers pass the first check while the approval is unused; one may obtain an observation.
+    private static void CheckConcurrentUse()
+    {
+        const int callers = 8;
+        string request = Encoding.ASCII.GetString(Request());
+        int start = request.IndexOf('\n') + 3, signature = request.Length - 4412;
+        GuestRegistrationApproval approval = Approve();
+        int observed = 0, refused = 0;
+        using (Barrier lookup = new Barrier(callers))
+        {
+            Thread[] threads = new Thread[callers];
+            for (int i = 0; i < callers; i++)
+            {
+                threads[i] = new Thread(delegate()
+                {
+                    try
+                    {
+                        GuestRegistrationObservation.Create(approval, Vm, request.Substring(start, signature - start), request.Substring(signature),
+                            delegate(Guid id) { lookup.SignalAndWait(5000); return new HyperVInventoryEntry(id, "Running"); },
+                            delegate { return IssuedAt; });
+                        Interlocked.Increment(ref observed);
+                    }
+                    catch (GuestRegistrationRefusedException failed)
+                    {
+                        if (failed.Refusal == GuestRegistrationRefusal.Approval) Interlocked.Increment(ref refused);
+                    }
+                });
+                threads[i].Start();
+            }
+            foreach (Thread thread in threads) thread.Join();
+        }
+        Expect("concurrent use: one observation, the rest refused", "1 7", observed + " " + refused);
+    }
+
     private static void CheckStop()
     {
         MarkerSigner signer = new MarkerSigner();
@@ -260,16 +339,18 @@ internal static class JoinChecks
 
         signer = new MarkerSigner();
         bool answered = false;
-        Expect("waiting longer than the signing limit is allowed", Clean, Serve(signer, Nothing, delegate
+        Expect("waiting longer than the signing limit is allowed", Clean, Serve(signer, Fake.Rows.Clear, delegate
         {
-            Until(delegate { return Closed(1); });
+            Until(delegate { return synthetic_accepts() == 1; });
             Thread.Sleep(900);
+            ShowRunningVm();
             synthetic_reconnect();
             Until(delegate { return Closed(2); });
             answered = AnsweredFor(Vm);
+            Thread.Sleep(900);
             fake_stop();
         }, Vm, signingMilliseconds: 300));
-        Expect("waiting longer than the signing limit: the next guest is answered", "True 2", answered + " " + signer.Calls);
+        Expect("waiting longer than the signing limit: the next guest is answered", "True 1", answered + " " + signer.Calls);
     }
 
     private static void CheckFailures()
@@ -314,6 +395,7 @@ internal static class JoinChecks
         // WindowSigner only forwards to the function it is given.
         Expect("no signer besides the one in this check", "WindowSigner", string.Join(" ", signers));
         CheckExchange();
+        CheckApproval();
         CheckStop();
         CheckSigningLimit();
         CheckFailures();

@@ -4,32 +4,40 @@ using System.Threading;
 
 // Joins accept, the inventory lookup, the observation and the response. It runs as the work
 // of ServiceLifecycle, after the identity and provider checks. No product code constructs it
-// and no signer implementation exists: both need a key and settings approved by the Human.
+// and nothing supplies an approval: both need a path authenticated to the Human.
 internal sealed class RegistrationWorker
 {
     private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-    private readonly GuestRegistrationTrust trust;
+    private readonly GuestRegistrationApproval approval;
     private readonly int port;
     private readonly int connectionSeconds;
     private readonly Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign;
 
-    /// <param name="trust">Fixed at configuration time, never taken from a request.</param>
+    /// <param name="approval">The only registration this worker can sign, at most once. Never
+    /// taken from a guest or an arbitrary local process.</param>
     /// <param name="sign">Must do all its work inside the window it receives. Outliving that
     /// window or the stop limit ends the process instead of reporting STOPPED.</param>
-    public RegistrationWorker(GuestRegistrationTrust trust, int port, int connectionSeconds,
+    public RegistrationWorker(GuestRegistrationApproval approval, int port, int connectionSeconds,
         Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign)
     {
-        if (trust == null) throw new ArgumentNullException("trust");
+        if (approval == null) throw new ArgumentNullException("approval");
         if (sign == null) throw new ArgumentNullException("sign");
-        this.trust = trust;
+        this.approval = approval;
         this.port = port;
         this.connectionSeconds = connectionSeconds;
         this.sign = sign;
     }
 
-    /// <summary>Serves one connection at a time until stop. A refused guest does not end it.</summary>
+    /// <summary>Serves one connection at a time until stop. A refused guest does not end it.
+    /// The approval does not outlive the run.</summary>
     public uint Run(CancellationToken stop, ServiceLifecycle.SigningWindow window)
+    {
+        try { return Serve(stop, window); }
+        finally { approval.Revoke(); }
+    }
+
+    private uint Serve(CancellationToken stop, ServiceLifecycle.SigningWindow window)
     {
         WindowSigner signer = new WindowSigner(sign, window);
         HyperVRegistrationListener listener;
@@ -42,7 +50,7 @@ internal sealed class RegistrationWorker
                 HyperVRegistrationPeer peer;
                 try { peer = listener.Accept(stop); }
                 catch (OperationCanceledException) { return StopCode.None; }
-                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, trust, ReadInventory, UnixSeconds, signer);
+                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, approval, ReadInventory, UnixSeconds, signer);
                 // Only a checked observation reaches the signer, so this is a host fault.
                 if (result.Outcome == GuestRegistrationOutcome.SignerFailed) return StopCode.RegistrationSignerFailed;
             }

@@ -98,7 +98,9 @@ public static class SyntheticTransport
                     {
                         HyperVRegistrationPeer peer = listener.Accept(stop.Token);
                         GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer,
-                            new GuestRegistrationTrust(text("origin"), text("host")), inventory, () => now, signer);
+                            new GuestRegistrationApproval(new GuestRegistrationTrust(text("origin"), text("host")), Guid.Parse(text("approvedVm")), text("challenge"),
+                                long.Parse(text("issuedAt"), CultureInfo.InvariantCulture), long.Parse(text("expiresAt"), CultureInfo.InvariantCulture)),
+                            inventory, () => now, signer);
                         outcome = result.Outcome + (result.Refusal.HasValue ? ":" + result.Refusal.Value : "");
                         // The connection must already be closed while the listener stays open.
                         if (synthetic_open() != 1) outcome += ":leaked-peer";

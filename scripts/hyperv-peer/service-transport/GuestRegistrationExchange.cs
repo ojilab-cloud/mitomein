@@ -31,17 +31,18 @@ public static class GuestRegistrationExchange
     private const int MaximumPopPayload = 16384, PopSignature = 4412, MaximumObservation = 4096, ObservationSignature = 64;
 
     /// <summary>Handles the single request of one connection and always closes it.
+    /// Once the approval is spent, a failed signature or a lost response does not restore it.
     /// A refusal sends no response bytes. Answered means written to the socket, not
     /// received by the guest.</summary>
     /// <param name="readInventory">Fresh host lookup by accepted VM ID. A throw or null is
     /// an unknown state and refuses. It must bound its own duration.</param>
-    public static GuestRegistrationResult Answer(HyperVRegistrationPeer peer, GuestRegistrationTrust trust,
+    public static GuestRegistrationResult Answer(HyperVRegistrationPeer peer, GuestRegistrationApproval approval,
         Func<Guid, HyperVInventoryEntry> readInventory, Func<long> unixSeconds, IGuestRegistrationObservationSigner signer)
     {
         if (peer == null) throw new ArgumentNullException("peer");
         using (peer)
         {
-            if (trust == null) throw new ArgumentNullException("trust");
+            if (approval == null) throw new ArgumentNullException("approval");
             if (readInventory == null) throw new ArgumentNullException("readInventory");
             if (unixSeconds == null) throw new ArgumentNullException("unixSeconds");
             if (signer == null) throw new ArgumentNullException("signer");
@@ -56,7 +57,7 @@ public static class GuestRegistrationExchange
 
                 peer.RequireLive();
                 GuestRegistrationObservation observation = GuestRegistrationObservation.Create(
-                    trust, peer.VmId, popPayload, popSignature, id => Known(readInventory, id), unixSeconds);
+                    approval, peer.VmId, popPayload, popSignature, id => Known(readInventory, id), unixSeconds);
                 peer.RequireLive();
                 byte[] signature = Sign(signer, observation);
                 // Not a signer failure: a guest may choose a challenge that is about to expire.

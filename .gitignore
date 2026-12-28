@@ -4,6 +4,7 @@ target/
 .cf/
 .cloudflare/
 .vite/
+**/.wrangler/cache/cf.json
 coverage/
 .env
 .env.*

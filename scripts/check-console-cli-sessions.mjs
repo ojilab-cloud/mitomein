@@ -105,3 +105,98 @@ try {
   await browser?.close();
   await h.close();
 }
+
+// Reuse the same real CLI/Chrome/D1 harness for per-pairing duration preferences.
+const ttlResults = [];
+for (const ceiling of [24, 3]) {
+  const ttl = await createCliHttpsHarness({ assets: resolve('apps/console/dist'), executable: h.executable, cliSessionMaxHours: ceiling });
+  let chrome;
+  try {
+    chrome = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
+    const context = await chrome.newContext({ ignoreHTTPSErrors: true });
+    await context.addCookies(ttl.browserCookies());
+    const page = await context.newPage();
+    const errors = [];
+    const seeds = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', async route => {
+      const url = route.request().url();
+      if (new URL(url).origin === 'https://op.test') {
+        const response = await ttl.authorize(url);
+        await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+      } else {
+        assert.equal(new URL(url).origin, ttl.origin, 'browser attempted external communication');
+        await route.continue();
+      }
+    });
+    const cases = ceiling === 24
+      ? [{ name: 'omitted', selected: 6 }, { name: '24h', preference: '24h', selected: 24 },
+        { name: 'owner-change-after-oidc', preference: '24h', selected: 24, change: 2, oidc: true }, { name: 'fresh-default', selected: 6 }]
+      : [{ name: 'bounded', preference: '24h', selected: 3, rejectAboveCeiling: true }];
+    for (const scenario of cases) {
+      if (scenario.oidc) await context.clearCookies();
+      const scope = ttl.scope(scenario.name);
+      const before = ttl.requests.filter(r => r.path.endsWith('/decision')).length;
+      const login = await ttl.command(scope, { command: 'login', session: 'work', sessionTtl: scenario.preference,
+        onPairing: async pairing => {
+          const locator = new URLSearchParams(new URL(pairing.url).hash.slice(1));
+          const id = locator.get('cli-login');
+          assert.equal(locator.get('session-ttl'), scenario.preference ?? null);
+          await page.goto(pairing.url);
+          if (scenario.oidc) {
+            await page.getByRole('link', { name: 'ログイン', exact: true }).click();
+          }
+          const select = page.getByLabel('ログインの有効期間');
+          await select.waitFor();
+          assert.equal(await select.inputValue(), String(scenario.selected));
+          assert.equal(ttl.requests.filter(r => r.path.endsWith('/decision')).length, before, 'CLI preference must not approve anything');
+          if (scenario.preference) {
+            assert.ok((await page.locator('main').textContent()).includes('CLI の希望：24 時間（初期選択のみ）'));
+            assert.ok((await page.locator('main').textContent()).includes(`承認する有効期間：${scenario.selected} 時間`));
+          } else assert.equal(await page.getByText('CLI の希望', { exact: false }).count(), 0);
+          if (scenario.rejectAboveCeiling) {
+            assert.equal(await select.locator('option[value="24"]').isDisabled(), true);
+            assert.ok((await page.locator('main').textContent()).includes('運用上限の 3 時間までに制限'));
+            const rejected = await ttl.browser(`/v1/console/cli-logins/${id}/decision`, { decision: 'approve', confirmationCode: pairing.code, sessionHours: 24 });
+            assert.equal(rejected.status, 400, 'Broker must revalidate the operational ceiling at final approval');
+            assert.equal(await ttl.count('workload_sessions'), 0);
+          }
+          if (scenario.change) {
+            await select.selectOption(String(scenario.change));
+            assert.ok((await page.locator('main').textContent()).includes(`承認する有効期間：${scenario.change} 時間`));
+          }
+          await page.screenshot({ path: resolve(`target/console-cli-sessions/ttl-${scenario.name}.png`), fullPage: true });
+          await page.getByLabel('CLI 確認コード', { exact: true }).fill(pairing.code);
+          await page.getByRole('button', { name: 'CLI ログインを承認', exact: true }).click();
+          await page.getByRole('status').filter({ hasText: 'CLI ログインを承認しました。' }).waitFor();
+        } });
+      assert.equal(login.code, 0, login.stderr);
+      const bytes = readFileSync(join(scope.home, 'mitomein', 'work'));
+      const key = bytes.subarray(45, 88).toString();
+      seeds.push(bytes.subarray(5, 37).toString('base64url'));
+      const row = await ttl.db.prepare(`SELECT l.consumed_at AS started_at, w.expires_at, h.expires_at AS human_expires_at
+        FROM workload_sessions w JOIN human_sessions h ON h.id = w.human_session_id
+        JOIN cli_logins l ON l.workload_session_id = w.id WHERE w.key_thumbprint = ?`).bind(key).first();
+      const approvedHours = scenario.change ?? scenario.selected;
+      assert.equal(row.expires_at - row.started_at, approvedHours * 3600);
+      assert.equal(row.human_expires_at, row.expires_at);
+      assert.equal(Number(bytes.readBigUInt64BE(37)), row.expires_at);
+      const decisions = ttl.requests.filter(r => r.path.endsWith('/decision'));
+      assert.equal(JSON.parse(decisions.at(-1).body).sessionHours, approvedHours);
+      const logout = await ttl.command(scope, { command: 'logout', session: 'work' });
+      assert.equal(logout.code, 0, logout.stderr);
+      ttlResults.push({ name: scenario.name, ceiling, approvedHours, lifetimeSeconds: row.expires_at - row.started_at });
+    }
+    assert.deepEqual(errors, []);
+    assert.equal(ttl.providerCalls, 0, 'pairing alone must not issue external credentials');
+    await ttl.assertSafe(seeds);
+  } finally {
+    await chrome?.close();
+    await ttl.close();
+  }
+}
+writeFileSync(resolve('target/console-cli-sessions/ttl-results.json'), JSON.stringify({
+  commit: spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), node: process.version,
+  result: 'passed', externalServices: false, cases: ttlResults,
+}, null, 2));
+console.log('CLI session TTL passed: omitted and fresh defaults, 24h, owner change after OIDC, bounded initial selection and Broker rejection above a 3h ceiling.');

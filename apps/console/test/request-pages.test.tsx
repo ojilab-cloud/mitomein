@@ -13,11 +13,11 @@ function api(): ConsoleApi {
 const disposals: (() => void)[] = [];
 afterEach(() => { for (const dispose of disposals.splice(0)) dispose(); document.body.replaceChildren(); });
 async function settle(): Promise<void> { for (let i = 0; i < 30; i++) await Promise.resolve(); }
-function mount(client = api(), page: "request" | "cli" | "pending" | "resolved" = "request") {
+function mount(client = api(), page: "request" | "cli" | "pending" | "resolved" = "request", requestedHours?: number) {
   const root = document.createElement("div"); document.body.append(root);
   const onLoggedOut = vi.fn(); const onDone = vi.fn(); const onState = vi.fn();
   const dispose = render(() => page === "request" ? <RequestPage api={client} id="request-1" onLoggedOut={onLoggedOut} onState={onState} />
-    : page === "cli" ? <CliLoginPage api={client} id="login-id" onLoggedOut={onLoggedOut} onDone={onDone} />
+    : page === "cli" ? <CliLoginPage api={client} id="login-id" requestedHours={requestedHours} onLoggedOut={onLoggedOut} onDone={onDone} />
       : <RequestList api={client} state={page} onLoggedOut={onLoggedOut} />, root);
   disposals.push(dispose);
   return { root, client, dispose, onLoggedOut, onDone, onState };
@@ -107,6 +107,27 @@ it.each([1, 6, 24])("offers integer hours with a fresh 6-hour default and submit
   expect(select.value).toBe(String(hours)); expect(client.cliLogin).toHaveBeenCalledTimes(1);
   button(root, "CLI ログインを承認").click(); await settle();
   expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234", sessionHours: hours });
+});
+it.each([24, 3, 0])("uses a CLI preference only as a bounded editable initial selection (ceiling %i)", async ceiling => {
+  const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: ceiling });
+  const { root } = mount(client, "cli", 24); await settle();
+  expect(root.textContent).toContain("CLI の希望：24 時間（初期選択のみ）");
+  expect(client.decideCliLogin).not.toHaveBeenCalled();
+  if (ceiling === 0) {
+    expect(root.querySelector("select")).toBeNull();
+    expect(root.textContent).toContain("この配備先では時間指定を利用できません");
+    expect(root.textContent).toContain("3600 秒");
+  } else {
+    const select = root.querySelector("select")!;
+    expect(select.value).toBe(String(ceiling));
+    expect(root.textContent).toContain(`承認する有効期間：${ceiling} 時間`);
+    if (ceiling < 24) expect(root.textContent).toContain("運用上限の 3 時間までに制限");
+    select.value = "1"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(root.textContent).toContain("承認する有効期間：1 時間");
+  }
+  root.querySelector("input")!.value = "ABCD-1234";
+  button(root, "CLI ログインを承認").click(); await settle();
+  expect(client.decideCliLogin).toHaveBeenCalledExactlyOnceWith("login-id", { decision: "approve", confirmationCode: "ABCD-1234", ...(ceiling === 0 ? {} : { sessionHours: 1 }) });
 });
 it("allows a supported shorter choice when the ceiling is below the fixed default", async () => {
   const client = api(); vi.mocked(client.cliLogin).mockResolvedValue({ ...cliDetail(), maxSessionHours: 3 });

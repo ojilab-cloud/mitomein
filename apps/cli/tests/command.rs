@@ -369,6 +369,97 @@ impl Sleep for NoSleep {
 }
 
 #[test]
+fn login_ttl_is_an_optional_single_integer_hour_preference() {
+    for hours in 1..=24 {
+        let ttl = format!("{hours}h");
+        let got = parse(&[
+            "login",
+            "--config",
+            "c",
+            "--session",
+            "dev",
+            "--session-ttl",
+            &ttl,
+        ])
+        .unwrap();
+        assert!(
+            matches!(got, Command::Login { session_ttl: Some(value), .. } if value.hours() == hours)
+        );
+    }
+    for value in [
+        "", "0h", "25h", "1.5h", "24", "24H", "01h", "+1h", "-1h", "1 h", "3600s", "1d", "１h",
+        "24h\n",
+    ] {
+        assert!(
+            parse(&[
+                "login",
+                "--config",
+                "c",
+                "--session",
+                "dev",
+                "--session-ttl",
+                value
+            ])
+            .is_err(),
+            "{value:?}"
+        );
+    }
+    for args in [
+        vec![
+            "login",
+            "--config",
+            "c",
+            "--session",
+            "dev",
+            "--session-ttl",
+        ],
+        vec![
+            "login",
+            "--config",
+            "c",
+            "--session",
+            "dev",
+            "--session-ttl",
+            "24h",
+            "--session-ttl",
+            "1h",
+        ],
+        vec![
+            "logout",
+            "--config",
+            "c",
+            "--session",
+            "dev",
+            "--session-ttl",
+            "24h",
+        ],
+        vec![
+            "run",
+            "--config",
+            "c",
+            "--request",
+            "r",
+            "--session-ttl",
+            "24h",
+            "--",
+            "sh",
+        ],
+        vec![
+            "permissions",
+            "list",
+            "--config",
+            "c",
+            "--session",
+            "dev",
+            "--session-ttl",
+            "24h",
+        ],
+    ] {
+        assert!(parse(&args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
 fn named_session_commands_are_explicit_and_strict() {
     use command::SessionName;
     let name = SessionName::parse("dev-1").unwrap();
@@ -378,6 +469,7 @@ fn named_session_commands_are_explicit_and_strict() {
             Command::Login {
                 config: "c".into(),
                 session: name.clone(),
+                session_ttl: None,
             }
         } else {
             Command::Logout {

@@ -7,7 +7,7 @@ import type { AuthorityApi, AuthorityState } from "../src/authority/index.js";
 import { fixture } from "./fixtures.js";
 
 const id = "A".repeat(43);
-const cli = { label: "ssh-host", initiatorIp: null, initiatorCountry: null, createdAt: 100, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 };
+const cli = { label: "ssh-host", initiatorIp: null, initiatorCountry: null, createdAt: 100, expiresAt: 4102444800, sessionLifetimeSeconds: 3600, maxSessionHours: 24 };
 const key = "mitomein.console.return-fragment";
 const root = document.createElement("div");
 let dispose = () => {};
@@ -39,7 +39,19 @@ it.each(["request", "cli-login"])("consumes %s once, never before authentication
   expect(sessionStorage.length).toBe(0);
   expect((await start("/")).activity.home).toHaveBeenCalledOnce();
 });
-it.each(["#request=bad", `#cli-login=${id}&extra`, "#request=%2F..", "#other=value"])("does not open malformed %s", async hash => {
+it("preserves the CLI initial selection through login once and does not carry it to another login", async () => {
+  const fragment = `#cli-login=${id}&session-ttl=24h`;
+  const before = await start(`/${fragment}`, false);
+  expect(before.cliLogin).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(key)).toBe(fragment);
+  await start("/");
+  expect(root.querySelector("select")?.value).toBe("24");
+  expect(sessionStorage.length).toBe(0);
+  await start(`/#cli-login=${"B".repeat(43)}`);
+  expect(root.querySelector("select")?.value).toBe("6");
+  expect(root.textContent).not.toContain("CLI の希望");
+});
+it.each(["#request=bad", `#cli-login=${id}&extra`, "#request=%2F..", "#other=value", ...["0h", "25h", "01h", "1.5h", "24", "24h&session-ttl=1h", "24h&extra=1", "%32%34h"].map(value => `#cli-login=${id}&session-ttl=${value}`), `#request=${id}&session-ttl=24h`])("does not open malformed %s", async hash => {
   const api = await start(`/${hash}`);
   expect(api.activity.home).toHaveBeenCalledOnce(); expect(api.detail).not.toHaveBeenCalled(); expect(api.cliLogin).not.toHaveBeenCalled();
 });

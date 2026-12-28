@@ -133,7 +133,7 @@ function CliEvidence(props: { detail: CliLoginDetail }): JSX.Element {
   ]} /></>;
 }
 
-export function CliLoginPage(props: { api: ConsoleApi; id: string; onLoggedOut: () => void; onDone: () => void }): JSX.Element {
+export function CliLoginPage(props: { api: ConsoleApi; id: string; requestedHours?: number | undefined; onLoggedOut: () => void; onDone: () => void }): JSX.Element {
   const alive = lifetime();
   const [view, setView] = createSignal<View<CliLoginDetail>>({ kind: "loading", message: "CLI ログインを再取得中…" });
   function failure(error: unknown, token: number): void {
@@ -183,6 +183,9 @@ export function CliLoginPage(props: { api: ConsoleApi; id: string; onLoggedOut: 
     let code!: HTMLInputElement;
     let duration: HTMLSelectElement | undefined;
     const hoursFormat = new Intl.NumberFormat("ja", { style: "unit", unit: "hour", unitDisplay: "long" });
+    const ceiling = current.value.maxSessionHours ?? 0;
+    const initialHours = props.requestedHours === undefined ? 6 : Math.min(props.requestedHours, ceiling);
+    const [selectedHours, setSelectedHours] = createSignal(initialHours);
     const submit = (decision: "approve" | "deny"): void => {
       if (!alive.current(current.token)) return;
       let payload: CliLoginDecision = { decision: "deny" };
@@ -202,11 +205,15 @@ export function CliLoginPage(props: { api: ConsoleApi; id: string; onLoggedOut: 
     };
     return <><Show when={current.notice}><Status>{current.notice}</Status></Show><article><CliEvidence detail={current.value} />
       <Show when={current.value.expiresAt > Math.floor(Date.now() / 1000)} fallback={<p>ログイン手続きの期限切れ</p>}>
-        <Show when={(current.value.maxSessionHours ?? 0) > 0}>
-          <label>ログインの有効期間<select ref={duration}>
+        <Show when={props.requestedHours !== undefined}>
+          <p>CLI の希望：{hoursFormat.format(props.requestedHours!)}（初期選択のみ）。{ceiling === 0 ? "この配備先では時間指定を利用できません。" : props.requestedHours! > ceiling ? `運用上限の ${hoursFormat.format(ceiling)}までに制限しています。` : ""}</p>
+        </Show>
+        <Show when={ceiling > 0}>
+          <label>ログインの有効期間<select ref={duration} on:change={event => setSelectedHours(Number(event.currentTarget.value))}>
             {Array.from({ length: 24 }, (_, i) => i + 1).map(hours =>
-              <option value={hours} selected={hours === 6} disabled={hours > current.value.maxSessionHours!}>{hoursFormat.format(hours)}</option>)}
+              <option value={hours} selected={hours === initialHours} disabled={hours > ceiling}>{hoursFormat.format(hours)}</option>)}
           </select></label>
+          <Show when={props.requestedHours !== undefined}><p>承認する有効期間：{hoursFormat.format(selectedHours())}</p></Show>
         </Show>
         <label>CLI 確認コード<input ref={code} type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} /></label>
         <Status>{validation()}</Status><div class="actions"><button type="button" on:click={() => submit("approve")}>CLI ログインを承認</button><button type="button" class="secondary" on:click={() => submit("deny")}>CLI ログインを拒否</button></div>

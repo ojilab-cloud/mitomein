@@ -131,17 +131,28 @@ export class HypervRegistry {
   }
 
   async resolveGuest(humanId: string, host: string, id: string): Promise<Evidence<CurrentHypervGuest>> {
+    const pair = await HypervRegistry.resolvePair(this.db, humanId, host, id);
+    return pair.status === 'verified' ? { status: 'verified', value: pair.value.guest } : pair;
+  }
+
+  /** A single primary read, without granting the request verifier enrollment authority. */
+  static async resolvePair(db: StoreDatabase, humanId: string, host: string, id: string): Promise<Evidence<{
+    readonly host: CurrentHypervHost; readonly guest: CurrentHypervGuest;
+  }>> {
     try {
-      const result = await this.db.prepare(`SELECT g.vm_id, g.os_user, g.workload, g.public_jwk, g.thumbprint
+      const result = await db.prepare(`SELECT h.public_key, g.vm_id, g.os_user, g.workload, g.public_jwk, g.thumbprint
         FROM hyperv_guests g JOIN hyperv_hosts h ON h.id = g.host_id
         WHERE g.id = ? AND h.id = ? AND h.human_id = ? AND g.revoked_at IS NULL AND h.revoked_at IS NULL
           AND (SELECT count(*) FROM humans) = 1`).bind(id, host, humanId)
-        .all<{ vm_id: string; os_user: string; workload: string; public_jwk: string; thumbprint: string }>();
+        .all<{ public_key: string; vm_id: string; os_user: string; workload: string; public_jwk: string; thumbprint: string }>();
       const row = result.results[0];
       if (!row) return unavailable();
       const publicJwk = JSON.parse(row.public_jwk) as HypervGuestEnrollment['publicJwk'];
-      return { status: 'verified', value: Object.freeze({ id, humanId, host, vm: row.vm_id, osUser: row.os_user,
-        workload: row.workload, publicJwk: Object.freeze(publicJwk), presenterKeyRef: row.thumbprint }) };
+      return { status: 'verified', value: {
+        host: { humanId, host, publicKey: base64urlDecode(row.public_key) },
+        guest: Object.freeze({ id, humanId, host, vm: row.vm_id, osUser: row.os_user,
+          workload: row.workload, publicJwk: Object.freeze(publicJwk), presenterKeyRef: row.thumbprint }),
+      } };
     } catch { return unavailable(); }
   }
 }

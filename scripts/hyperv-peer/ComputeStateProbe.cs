@@ -27,15 +27,27 @@ public static class ComputeStateProbe
         public string RuntimeId { get; set; }
     }
 
-    public static string Check(Guid target)
+    // A separate, manually approved observation. No elevation or retry in code.
+    public static int Main(string[] args)
     {
-        if (target == Guid.Empty || IntPtr.Size != 8 || Environment.OSVersion.Platform != PlatformID.Win32NT)
-            return "unsupported";
+        Guid target;
+        if (args.Length != 2 || args[0] != "--read-once" || !Guid.TryParseExact(args[1], "D", out target)
+            || target == Guid.Empty || IntPtr.Size != 8 || Environment.OSVersion.Platform != PlatformID.Win32NT) return 2;
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
         {
-            if (identity.IsSystem || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                return "standard-user-required";
+            if (identity.IsSystem || !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 2;
         }
+        try
+        {
+            string summary = Check(target);
+            Console.WriteLine(summary);
+            return summary.StartsWith("matched=True vm=True running=True ", StringComparison.Ordinal) ? 0 : 1;
+        }
+        catch (Exception error) { Console.WriteLine("error=0x{0:X8}", error.HResult); return 3; }
+    }
+
+    private static string Check(Guid target)
+    {
         IntPtr operation = HcsCreateOperation(IntPtr.Zero, IntPtr.Zero);
         if (operation == IntPtr.Zero) return "operation-unavailable";
         try
@@ -50,7 +62,9 @@ public static class ComputeStateProbe
                 if (status != 0) return "result=0x" + status.ToString("X8");
                 if (result == IntPtr.Zero) return "no-document";
                 Row[] rows = new JavaScriptSerializer().Deserialize<Row[]>(Marshal.PtrToStringUni(result));
-                if (rows == null || rows.Length != 1) return "no-single-match";
+                if (rows == null) return "unexpected-document";
+                if (rows.Length == 0) return "no-match";
+                if (rows.Length != 1) return "unexpected-multiple";
                 Guid id, runtime;
                 if (!Guid.TryParse(rows[0].Id, out id) || id != target) return "id-mismatch";
                 bool hasRuntime = Guid.TryParse(rows[0].RuntimeId, out runtime) && runtime != Guid.Empty;

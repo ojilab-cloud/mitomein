@@ -127,18 +127,16 @@ export class EnvironmentDaIssuer {
     this.#consume = consume;
   }
   snapshot(): DaIssuanceState { return structuredClone(this.#state); }
-  issue(now: number, request: DaIssueRequest, input: EnvironmentIssueInput): DaIssuanceResult {
+  issue(now: number, input: EnvironmentIssueInput): DaIssuanceResult {
     const rejected = (): DaIssuanceResult => ({ status: 'rejected', state: this.snapshot(), reason: 'unavailable' });
     if (this.#issuing || !time(now) || now < this.#state.now) return rejected();
     this.#issuing = true;
     try {
       // Snapshot before invoking any external port, which cannot replace the operation.
       const i = structuredClone(input);
-      // The method's request must agree, but only the authenticated packet supplies
-      // the operation forwarded to DA. No independent request can replace it.
-      if (i.request.status !== 'verified' || !sameOperation(request, i.request.value.operation)) return rejected();
-      const r = i.request.value.operation;
       this.#state = advanceDaIssuanceTime(this.#state, now);
+      if (i.request.status !== 'verified') return rejected();
+      const r = i.request.value.operation;
       const authentication = evaluateEnvironmentAuthentication(this.#state.now, r, i, this.#state.policies);
       const candidate = issueDaDelegation(this.#state, r, { ...i.checks, authentication });
       if (candidate.status !== 'issued') return structuredClone(candidate);

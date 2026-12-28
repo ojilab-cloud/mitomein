@@ -12,8 +12,8 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | [Delegation Policy の拡張](delegation-policy.md) | [DA の設計契約](../design/delegation-authority.md)への案内、外部属性の条件、複数申請の影響、再委譲の未決事項 |
 | [DA の発行判定と検証者の内部プロトタイプ](da-issuance-prototype.md) | 本番と分離した発行・祖先撤回、非接続署名検証、提示鍵の所持証明、一回交換と Provider 発行結果照合・保留・失効の合成実証 |
 | [Attestation と UV の独立した鮮度判定](authentication-freshness.md) | 承認済みの既定期間・VM 間 UV 再利用・失効方針、現在状態と単一 Policy の Hyper-V 対象照合、都度 UV の一回消費の内部実証、観測ごとに独立した証明と実ホスト接続の境界 |
-| [Hyper-V の登録情報と現在の鍵解決](hyperv-registration.md) | TPM 保護鍵の本人確認と登録専用署名、Console の本人確認画面と Cookie 認証 API、短命 challenge と原子的な actor 監査、D1 の登録・解除・現在鍵解決と権限付与の分離 |
-| [ゲスト登録専用の鍵所持証明](hyperv-guest-registration-pop.md) | 既存 Linux ゲスト鍵による用途固定の ML-DSA-65 署名、Broker 内部検証との相互運用、本人承認・VM 対応確認と登録からの分離 |
+| [Hyper-V の登録情報と現在の鍵解決](hyperv-registration.md) | ホストとゲストの本人確認画面・Cookie API、用途別の短命 challenge と原子的な actor 監査、登録・解除・現在鍵解決と権限付与の分離 |
+| [ゲスト登録専用の鍵所持証明](hyperv-guest-registration-pop.md) | 既存ゲスト鍵の ML-DSA-65 署名、現在の親登録鍵による登録専用 VM 観測との照合、本人 Console・公開 API・原子的保存への接続と、未実装の Windows サービスとの境界 |
 | [登録 VM への直接 IAT 発行の内部試作](hyperv-direct-iat.md) | 単一登録 ID・単一 repo read の本人確定許可、署名とホスト証言・UV、D1 の一回発行と解除競合、固定1時間の限定例外、製品移行の前提 |
 | [Hyper-V Socket の接続元 VM を確認するローカル試作](../../scripts/hyperv-peer/README.md) | 本人が一時実行する Windows/Linux 両端、通信層の VM ID と Running の照合、手動登録の権限と復旧、署名付き実通信の結果と限界 |
 | [Windows ホスト鍵の登録準備](../../scripts/hyperv-peer/HOST-KEY.md) | 試験鍵と分離した machine key の公開鍵・属性観測、service SID の前提、所持証明・TPM 鍵証明・登録の区別 |

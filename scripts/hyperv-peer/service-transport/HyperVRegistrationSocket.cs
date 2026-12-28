@@ -31,6 +31,8 @@ public sealed class HyperVRegistrationListener : IDisposable
 
     /// <summary>Waits for a connection with a concrete peer VM ID. Others are closed unread.</summary>
     /// <exception cref="OperationCanceledException">The service is stopping.</exception>
+    /// <exception cref="Win32Exception">The listener failed, or the failure cannot be tied to
+    /// one connection. The caller must stop instead of accepting again.</exception>
     public HyperVRegistrationPeer Accept(CancellationToken stop)
     {
         while (true)
@@ -39,7 +41,12 @@ public sealed class HyperVRegistrationListener : IDisposable
             if (!Winsock.Ready(listener, false, Winsock.StopCheckMilliseconds)) continue;
             Guid vmId;
             Winsock.Handle connection = Winsock.Accept(listener, out vmId);
-            if (connection == null) continue;
+            if (connection == null)
+            {
+                // select may stay ready after a failed accept, so an immediate retry could spin.
+                stop.WaitHandle.WaitOne(Winsock.StopCheckMilliseconds);
+                continue;
+            }
             if (vmId != Guid.Empty) return new HyperVRegistrationPeer(connection, vmId, connectionMilliseconds, stop);
             connection.Dispose();
         }
@@ -105,7 +112,7 @@ internal static class Winsock
 {
     internal const int StopCheckMilliseconds = 250;
     private const int MaximumTransfer = 4096;
-    private const int WouldBlock = 10035, ConnectionReset = 10054;
+    private const int WouldBlock = 10035, ConnectionAborted = 10053, ConnectionReset = 10054;
 
     /// <summary>Owns one socket and one WSAStartup reference; released exactly once.</summary>
     internal sealed class Handle : SafeHandle
@@ -147,6 +154,10 @@ internal static class Winsock
     {
         if (!success) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
+
+    // accept documents only the reset. The abort is included because it describes an established
+    // connection, which a listener is not. Every other code may concern the listener or the host.
+    private static bool EndedConnection(int error) { return error == ConnectionAborted || error == ConnectionReset; }
 
     private static Handle Open(Func<Handle> open)
     {
@@ -198,13 +209,19 @@ internal static class Winsock
             Handle accepted = accept(listener, out remote, ref length);
             if (!accepted.IsInvalid) return accepted;
             int error = Marshal.GetLastWin32Error();
-            if (error == WouldBlock || error == ConnectionReset) return null;
+            if (error == WouldBlock || EndedConnection(error)) return null;
             throw new Win32Exception(error);
         });
         vmId = length == Marshal.SizeOf(typeof(Address)) && remote.Family == 34 ? remote.VmId : Guid.Empty;
         if (connection == null) return null;
         try { Nonblocking(connection); return connection; }
-        catch { connection.Dispose(); throw; }
+        catch (Exception failed)
+        {
+            connection.Dispose();
+            Win32Exception error = failed as Win32Exception;
+            if (error != null && EndedConnection(error.NativeErrorCode)) return null;
+            throw;
+        }
     }
 
     internal static bool Ready(Handle s, bool writing, int milliseconds)

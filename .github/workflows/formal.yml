@@ -1,0 +1,31 @@
+name: Formal delegation proofs
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  delegation-proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build pinned Lean toolchain and clean source snapshot
+        run: docker build --pull --no-cache --progress=plain -t mitomein-formal:lean4 formal
+      - name: Check proofs, behavioral witnesses, axiom dependencies and verifier rejection tests
+        run: >-
+          docker run --rm --network=none --read-only
+          --tmpfs /tmp:rw,nosuid,nodev
+          --cap-drop=ALL --security-opt=no-new-privileges
+          mitomein-formal:lean4

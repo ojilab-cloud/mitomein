@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
@@ -15,6 +16,8 @@ public static class SyntheticTransport
     [DllImport("Ws2_32.dll")]
     private static extern void synthetic_reset(byte[] vm, int family, byte[] request, int length,
         int receiveChunk, int end, int delay, int sendChunk, int resetOnSend);
+    [DllImport("Ws2_32.dll")] private static extern void synthetic_fail(int stage, int code, int count);
+    [DllImport("Ws2_32.dll")] private static extern int synthetic_accept_calls();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_startups();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_open();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_bad_calls();
@@ -49,6 +52,7 @@ public static class SyntheticTransport
             Func<string, int> number = name => int.Parse(text(name), CultureInfo.InvariantCulture);
             synthetic_reset(Guid.Parse(text("vm")).ToByteArray(), number("family"), fields["request"], fields["request"].Length,
                 number("chunk"), number("end"), number("delay"), number("sendChunk"), number("sendReset"));
+            synthetic_fail(number("failStage"), number("failCode"), number("failCount"));
 
             int lookups = 0;
             Guid looked = Guid.Empty;
@@ -96,12 +100,13 @@ public static class SyntheticTransport
                         peer.Dispose();
                     }
                     catch (OperationCanceledException) { outcome = "AcceptStopped"; }
+                    catch (Win32Exception failed) { outcome = "ListenerFailed:" + failed.NativeErrorCode; }
                 }
                 byte[] sent = new byte[65536], service = new byte[16];
                 int length = synthetic_sent(sent);
                 synthetic_service(service);
                 Console.WriteLine(string.Join(" ", outcome, lookups, looked, signer.Calls, synthetic_open(), synthetic_startups(),
-                    synthetic_bad_calls(), elapsed.ElapsedMilliseconds, new Guid(service), "=" + Convert.ToBase64String(sent, 0, length)));
+                    synthetic_bad_calls(), elapsed.ElapsedMilliseconds, new Guid(service), synthetic_accept_calls(), "=" + Convert.ToBase64String(sent, 0, length)));
             }
         }
         return 0;

@@ -29,6 +29,7 @@ internal static class JoinChecks
         int receiveChunk, int end, int delay, int sendChunk, int resetOnSend);
     [DllImport("Ws2_32.dll")] private static extern void synthetic_reconnect();
     [DllImport("Ws2_32.dll")] private static extern void synthetic_refuse_bind();
+    [DllImport("Ws2_32.dll")] private static extern void synthetic_fail(int stage, int code, int count);
     [DllImport("Ws2_32.dll")] private static extern int synthetic_listens();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_accepts();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_startups();
@@ -279,6 +280,17 @@ internal static class JoinChecks
         Expect("unavailable listener ends the service", "starting running open read free stopping stopped:1066:e0980031",
             Serve(signer, synthetic_refuse_bind, Nothing));
         Expect("unavailable listener: no effect", "0 0 0 0", Effects(signer));
+
+        bool answered = false;
+        Expect("aborted pending connection: the service keeps serving", Clean, Serve(signer,
+            delegate { synthetic_fail(1, 10053, 1); },
+            delegate { Until(delegate { return Closed(1); }); answered = AnsweredFor(Vm); fake_stop(); }));
+        Expect("aborted pending connection: the next one is answered", true, answered);
+
+        signer = new MarkerSigner();
+        Expect("failed listener ends the service", "starting running open read free stopping stopped:1066:e0980021",
+            Serve(signer, delegate { synthetic_fail(1, 10024, 1); }, Nothing));
+        Expect("failed listener: no effect", "0 0 0 0", Effects(signer));
 
         // Nothing may listen before the dedicated account, RUNNING and the provider are confirmed.
         Expect("rejected identity", "starting stopped:1066:e0980002",

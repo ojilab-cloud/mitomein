@@ -37,6 +37,7 @@ const runtime = new Miniflare({
   // No public listening socket, persisted state, bindings, or remote services.
   host: "127.0.0.1",
   port: 0,
+  cf: false,
 });
 try {
   const response = await runtime.dispatchFetch("https://local-interop.invalid/", {

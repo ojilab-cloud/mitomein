@@ -64,7 +64,8 @@ try {
     const fingerprint = drawer.getByLabel('別経路で確認したゲスト鍵指紋（43文字）', { exact: true });
     assert.equal(await fingerprint.inputValue(), '', 'fingerprint must be independently entered');
     await fingerprint.fill(target.thumbprint);
-    await drawer.getByRole('button', { name: '対象を固定してチャレンジを発行', exact: true }).click();
+    const prepare = drawer.getByRole('button', { name: '対象を固定してチャレンジを発行', exact: true });
+    await prepare.focus(); await prepare.press('Enter');
     const challengeField = drawer.getByLabel('ゲスト CLI へ転送するチャレンジ JSON', { exact: true });
     await challengeField.waitFor();
     const challenge = JSON.parse(await challengeField.inputValue());
@@ -94,6 +95,8 @@ try {
   await rejected({ ...candidate, target: { ...target, thumbprint: b64(Buffer.alloc(32, 5)) } });
   await rejected({ ...candidate, target: { ...target, host: crypto.randomUUID() } });
   await rejected({ ...candidate, target: { ...target, vm: 'different-vm' } });
+  await rejected({ ...candidate, target: { ...target, uid: target.uid + 1 } });
+  await rejected({ ...candidate, target: { ...target, workload: 'different-workload' } });
   await rejected({ ...candidate, observation: good.wrongHost });
   const fields = [['ゲスト鍵所持証明 JSON', good.pop], ['ホスト観測署名 JSON', good.observation]];
   for (const [label, value] of fields) await drawer.getByLabel(label, { exact: true }).fill(JSON.stringify(value));
@@ -126,7 +129,9 @@ try {
   assert.equal((await h.browser(guestPath, candidate)).status, 409);
   const fresh = await begin();
   for (const [label, value] of [['ゲスト鍵所持証明 JSON', fresh.pop], ['ホスト観測署名 JSON', fresh.observation]]) await drawer.getByLabel(label, { exact: true }).fill(JSON.stringify(value));
-  await drawer.getByRole('checkbox').check(); await drawer.getByRole('button', { name: 'ゲストを登録', exact: true }).click();
+  await drawer.getByRole('checkbox').focus(); await drawer.getByRole('checkbox').press('Space');
+  const finalSubmit = drawer.getByRole('button', { name: 'ゲストを登録', exact: true });
+  await finalSubmit.focus(); await finalSubmit.press('Enter');
   await page.getByText('ゲストを登録しました。', { exact: true }).waitFor();
   list = (await h.browser(guestPath)).json().guests; assert.equal(list.length, 2);
   const secondId = list.find(g => g.revokedAt === null).id; assert.notEqual(secondId, firstId);
@@ -137,11 +142,10 @@ try {
   assert.ok((await unavailableGuest.textContent()).includes('親ホスト解除済み・利用不能'));
   assert.deepEqual(await Promise.all(authorityTables.map(name => h.count(name))), before, 'registration must not create authority or sessions');
   const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, url: location.href }));
-  for (const packet of [hostPacket, draft.pop, draft.observation, good.pop, good.observation, fresh.pop, fresh.observation]) {
-    for (const field of ['payload', 'signature']) assert.equal(storage.includes(packet[field]), false);
-  }
-  const secrets = [c.challenge, hostPacket.payload, hostPacket.signature, draft.challenge.challenge, draft.pop.payload, draft.pop.signature,
-    good.challenge.challenge, good.pop.payload, good.pop.signature, good.observation.payload, good.observation.signature, fresh.challenge.challenge, fresh.pop.payload, fresh.pop.signature];
+  const packets = [hostPacket, draft.pop, draft.observation, draft.wrongHost, good.pop, good.observation, good.wrongHost, fresh.pop, fresh.observation, fresh.wrongHost];
+  const secrets = [c.challenge, draft.challenge.challenge, good.challenge.challenge, fresh.challenge.challenge,
+    ...packets.flatMap(packet => [packet.payload, packet.signature]), ...h.browserCookies().map(cookie => cookie.value).filter(value => value.length > 0)];
+  for (const secret of secrets) assert.equal(storage.includes(secret), false);
   await h.assertSafe(secrets);
   assert.deepEqual(errors, []);
   await page.setViewportSize({ width: 390, height: 844 });

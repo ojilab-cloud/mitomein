@@ -25,7 +25,7 @@ it('keeps guest HTTP enrollment behind the sole-owner Cookie boundary and bounde
     for (const path of ['', '/challenges', '/removals']) {
       const wrongMethod = await broker.fetch(request(path, 'DELETE'));
       expect(wrongMethod.status).toBe(405);
-      const noCookie = request(path); noCookie.headers.delete('Cookie');
+      const noCookie = request(path); noCookie.headers.delete('Cookie'); noCookie.headers.set('Authorization', 'Bearer synthetic');
       expect((await broker.fetch(noCookie)).status).toBe(401);
       for (const [header, value] of [['Origin', 'https://other.test'], ['Origin', ''], ['Content-Type', 'text/plain']]) {
         const denied = request(path); denied.headers.set(header!, value!);

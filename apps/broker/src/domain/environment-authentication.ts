@@ -27,7 +27,8 @@ export interface EnvironmentEvidence {
   readonly attestation: AuthenticationFreshnessEvidence['attestation'] & VmScope & { readonly host: string };
   readonly uv: AuthenticationFreshnessEvidence['uv'] & LoginScope & (
     | { readonly mode: 'reusable' }
-    | { readonly mode: 'operation'; readonly id: string; readonly operation: DaIssueRequest }
+    | (VmScope & { readonly mode: 'operation'; readonly id: string; readonly operation: DaIssueRequest;
+      readonly sessionId: string; readonly audience: string })
   );
 }
 export interface EnvironmentPolicy {
@@ -60,10 +61,10 @@ const sameOperation = (a: DaIssueRequest, b: DaIssueRequest): boolean => {
 
 /** Internal root-VM prototype. Inputs come from trusted verifiers and current
  * authorities, never decoded requester claims. This does not verify a TPM/UV. */
-export function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest, input: EnvironmentIssueInput): DaIssuanceChecks['authentication'] {
+function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest, input: EnvironmentIssueInput): DaIssuanceChecks['authentication'] {
   const unavailable = (): DaIssuanceChecks['authentication'] => ({ status: 'unavailable', reason: 'Environment authentication not established' });
   if (input.evidence.status !== 'verified' || input.current.status !== 'verified' || input.policy.status !== 'verified'
-    || input.checks.presenter.status !== 'verified') return unavailable();
+    || input.checks.presenter.status !== 'verified' || input.checks.verifier.status !== 'verified') return unavailable();
   const e = input.evidence.value, c = input.current.value, p = input.policy.value;
   if (![c.human, c.host, c.loginGeneration, c.vm, c.runGeneration, c.workload, c.presenterKeyRef].every(nonempty)
     || !c.hostRegistered || c.revoked || !c.running || (c.login !== 'active' && c.login !== 'locked')
@@ -75,7 +76,9 @@ export function evaluateEnvironmentAuthentication(now: number, request: DaIssueR
     || !validSelection(p.limits) || (p.uvMode !== 'reusable' && p.uvMode !== 'operation')
     || (e.uv.mode !== 'reusable' && e.uv.mode !== 'operation')
     || (p.uvMode === 'operation' && e.uv.mode !== 'operation')
-    || (e.uv.mode === 'operation' && (!nonempty(e.uv.id) || !sameOperation(e.uv.operation, request)))) return unavailable();
+    || (e.uv.mode === 'operation' && (!nonempty(e.uv.id) || !sameOperation(e.uv.operation, request)
+      || !sameVm(e.uv, c) || !nonempty(e.uv.sessionId) || e.uv.sessionId !== e.authentication.sessionId
+      || !nonempty(e.uv.audience) || e.uv.audience !== input.checks.verifier.value.audience))) return unavailable();
   const limits = {
     attestationMaxAge: Math.min(defaultEnvironmentFreshness.attestationMaxAge, p.limits.attestationMaxAge ?? Infinity),
     uvMaxAge: Math.min(defaultEnvironmentFreshness.uvMaxAge, p.limits.uvMaxAge ?? Infinity),

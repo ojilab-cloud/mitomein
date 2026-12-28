@@ -73,9 +73,11 @@ describe('current environment and UV scope composed with DA issuance', () => {
   });
 
   it('binds per-operation UV to all operation fields and consumes only after Policy and Approval pass', () => {
-    const { input, evidence } = confirmedEnvironment();
+    const { input, evidence, current } = confirmedEnvironment();
+    const operationUv: EnvironmentEvidence['uv'] = { ...evidence.attestation, ...evidence.uv,
+      mode: 'operation', id: 'uv-1', operation: request, sessionId: evidence.authentication.sessionId, audience: 'broker' };
     const operationInput: EnvironmentIssueInput = { ...input, policy: verified({ limits: policy, uvMode: 'operation' }),
-      evidence: verified({ ...evidence, uv: { ...evidence.uv, mode: 'operation', id: 'uv-1', operation: request } }) };
+      evidence: verified({ ...evidence, uv: operationUv }) };
     let consumed = 0;
     const issuer = new EnvironmentDaIssuer(initial(), () => { consumed++; return 'consumed'; });
     expect(issuer.issue(10, request, { ...input, policy: operationInput.policy })).toMatchObject({ status: 'rejected' });
@@ -86,6 +88,19 @@ describe('current environment and UV scope composed with DA issuance', () => {
       { ...request, permissions: [{ resource: 'repository:1', operation: 'read' }] },
       { ...request, ttl: 39 }, { ...request, redelegates: true }, { ...request, approvalId: null },
     ]) expect(issuer.issue(10, changed, operationInput)).toMatchObject({ status: 'rejected' });
+    for (const changed of [{ vm: 'vm-2' }, { runGeneration: 'run-2' }, { presenterKeyRef: 'key-2' }]) {
+      const moved: EnvironmentIssueInput = { ...operationInput, current: verified({ ...current, ...changed }),
+        evidence: verified({ ...evidence, attestation: { ...evidence.attestation, ...changed }, uv: operationUv }),
+        checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: changed.presenterKeyRef ?? 'key', sessionUntil: 100 }) } };
+      expect(issuer.issue(10, request, moved)).toMatchObject({ status: 'rejected' });
+      const legitimate = { ...moved, policy: input.policy, evidence: verified({ ...evidence,
+        attestation: { ...evidence.attestation, ...changed } }) };
+      expect(new EnvironmentDaIssuer(initial(), () => 'consumed').issue(10, request, legitimate)).toMatchObject({ status: 'issued' });
+    }
+    expect(issuer.issue(10, request, { ...operationInput, evidence: verified({ ...evidence,
+      authentication: { ...evidence.authentication, sessionId: 'new-session' }, uv: operationUv }) })).toMatchObject({ status: 'rejected' });
+    expect(issuer.issue(10, request, { ...operationInput, checks: { ...input.checks,
+      verifier: verified({ context, permissions, audience: 'other-verifier' }) } })).toMatchObject({ status: 'rejected' });
     const withdrawn = withdrawDaEvidence(initial(), verified({ human: 'owner', reference: { kind: 'policy', id: 'policy' } }));
     expect(new EnvironmentDaIssuer(withdrawn, () => { consumed++; return 'consumed'; }).issue(10, request, operationInput))
       .toMatchObject({ status: 'rejected', reason: 'policy' });
@@ -100,7 +115,8 @@ describe('current environment and UV scope composed with DA issuance', () => {
   it('serializes same-proof contenders and never issues after an unknown consumption result', async () => {
     const { input, evidence } = confirmedEnvironment();
     const once: EnvironmentIssueInput = { ...input, policy: verified({ limits: policy, uvMode: 'operation' }),
-      evidence: verified({ ...evidence, uv: { ...evidence.uv, mode: 'operation', id: 'uv-1', operation: request } }) };
+      evidence: verified({ ...evidence, uv: { ...evidence.attestation, ...evidence.uv, mode: 'operation', id: 'uv-1',
+        operation: request, sessionId: evidence.authentication.sessionId, audience: 'broker' } }) };
     const issuer = new EnvironmentDaIssuer(initial(), () => 'consumed');
     const results = await Promise.all(Array.from({ length: 8 }, () => Promise.resolve().then(() => issuer.issue(10, request, once))));
     expect(results.filter(r => r.status === 'issued')).toHaveLength(1);

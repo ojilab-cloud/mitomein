@@ -438,6 +438,17 @@ theorem inv05_policy_after_revocation {policy : Policy}
               (revocations_preserved_steps path _ revoked) allowed
           · exact ih c old absent dep
 
+/-- The instance DA checks both kinds of evidence, even across multiple hops. -/
+theorem inv05_ancestor_evidence (path : Steps e .ancestorEvidence s t)
+    (hc : c ∈ t.records) (fresh : c ∉ s.records) :
+    (∀ a, DependsOn c a → EvidenceRef.approval a.id ∉ s.revoked) ∧
+    (∀ p, DependsOnPolicy c p → EvidenceRef.policy p.id ∉ s.revoked) := by
+  constructor
+  · intro a dep revoked
+    exact inv05_no_issue_after_revocation (approval := a) (by decide) path revoked c hc fresh dep
+  · intro p dep revoked
+    exact inv05_policy_after_revocation (policy := p) path revoked c hc fresh dep
+
 theorem fresh_record_id (h : Reachable e m s) (allowed : IssueAllowed e m s c) :
     ∀ old ∈ s.records, old.body.id ≠ c.body.id := by
   intro old ho eq

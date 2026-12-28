@@ -12,7 +12,7 @@
 | INV-02 | 委譲可能範囲、適用 Policy、必要な個別承認、親の範囲を確認する | `Atom`、`Within`、`scopeOK`、`approvalOK`、`Edge` | `inv02_no_amplification`、`inv02_source_policy`、`inv02_origin_bound` | A-01〜05、07 |
 | INV-03 | 満了は発行時刻＋短い TTL と、承認・セッション・親などの最小期限。既存の延長をしない | `expiry`、`timeOK`、`ttlOK`、`identityOK`、`Step.advance` | `inv03_interval`、`inv03_exact_expiry`、`inv03_ttl_bound`、`records_preserved_steps` | A-01、05、06、08 |
 | INV-04 | Policy と必要な個別承認を発行の都度再評価。同じ申請・対象・操作・受領者・方式に束縛する | `HumanAction`、`policyMatches`、`policyLive`、`approvalLive`、`approvalOK`、`evidenceOK` | `inv04_approval` の `Provenance`。発行状態の番号・時刻、実際の履歴、先行する具体的な Human 確定操作を含む | A-01〜05 |
-| INV-05 | 承認撤回後の新規発行を禁止。撤回前の発行事実と期限は維持 | `Interpretation`、`requiredApprovals`、`requiredPolicies`、`Step.revoke` | `approval_dependencies_complete`、`inv05_no_issue_after_revocation`、`inv05_policy_after_revocation`、保存定理群 | A-03、05、06。祖先範囲は解釈の選択に依存 |
+| INV-05 | 自身と全祖先の個別承認・Policy の撤回後、それに依存する新規発行を禁止。撤回前の発行事実と期限は維持 | `Interpretation`、`requiredApprovals`、`requiredPolicies`、`Step.revoke` | `inv05_ancestor_evidence`、`inv05_no_issue_after_revocation`、`inv05_policy_after_revocation`、保存定理群 | A-03、05、06。採用規則は `ancestorEvidence` |
 
 A-01〜08 の内容は [ASSUMPTIONS.md](ASSUMPTIONS.md) の同じ ID から辿れます。発行時のローカル認証・権限入力が真正であることと、その入力から履歴全体に不変条件が導けることを区別します。
 
@@ -63,7 +63,7 @@ A-01〜08 の内容は [ASSUMPTIONS.md](ASSUMPTIONS.md) の同じ ID から辿�
 | 対象仕様、用語、読み順、クリーン実行 | [README.md](README.md)、固定版 Docker ビルドと秘密不要の隔離実行 |
 | 要求・定義・定理・仮定を相互参照 | この文書、[INVARIANTS.md](INVARIANTS.md)、[ASSUMPTIONS.md](ASSUMPTIONS.md) |
 | INV-01〜05 と実際に成立する発行履歴 | `Proofs.lean` の公開定理と `Examples.lean` の `Reachable` 証人 |
-| 祖先撤回、期限、禁止・超過・不足を再現 | 上表の正常・拒否対照。祖先範囲の採否は Human に残す |
+| 祖先撤回、期限、禁止・超過・不足を再現 | 上表の正常・拒否対照。祖先の個別承認と Policy のいずれを撤回しても拒否 |
 | Lean・依存固定、CI、未承認公理と不完全証明を拒否 | `lean-toolchain`、`lean-release.sha256`、`Dockerfile`、`Audit.lean`、`check.py`。専用ワークフロー案 `.github/workflows/formal.yml` は追加承認待ちで未導入。Docker での直接検証は導入前でも可能 |
 
 ローカルの Docker 検証と、今後 CI が導入された場合の成功は、モデルの証明項が再検査できる証拠です。自然言語との意味対応、外部の仮定が実装で満たされること、未決事項の選択まで機械的に保証するものではありません。

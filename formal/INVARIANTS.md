@@ -2,7 +2,7 @@
 
 [対象と再検証](README.md) · [仮定](ASSUMPTIONS.md) · [要求対応](TRACEABILITY.md)
 
-空状態から `Reachable` が定める任意の有限履歴を対象とします。`Step.issue` は一段の包含・親の既発行性・当該発行の根拠を検査します。INV-02・03 の全祖先包含を発行条件には置きません。一方、INV-05 は選んだ解釈に応じて根拠を再確認する規則です。この規則について、構造的な祖先依存の完全性と、任意の後続履歴で新規発行を防ぐことを証明します。
+空状態から `Reachable` が定める任意の有限履歴を対象とします。`Step.issue` は一段の包含・親の既発行性・当該発行の根拠を検査します。INV-02・03 の全祖先包含を発行条件には置きません。INV-05 には、自身と全祖先の個別承認と Policy を確認する `ancestorEvidence` を採用します。この規則について、構造的な祖先依存の完全性と、任意の後続履歴で新規発行を防ぐことを証明します。
 
 ## INV-01：Human の判断までの実際の発行来歴
 
@@ -47,7 +47,7 @@
 
 `inv05_no_issue_after_revocation` は `ancestorApprovals` または `ancestorEvidence` における任意の有限遷移列 `s →* t` を対象にします。`s` で承認が撤回済みなら、`t` の記録のうち `s` に存在しなかった新しい記録は、その承認に `DependsOn` ではありません。既発行分の存在を禁止する命題ではありません。
 
-祖先 Policy も止める比較案 `ancestorEvidence` では、`policy_dependencies_complete` と `inv05_policy_after_revocation` が同じ形の保証を Policy について与えます。`localOnly` は祖先を再確認しない比較用の弱い解釈であり、構造的 INV-05 の前提を満たしません。
+`policy_dependencies_complete` と `inv05_policy_after_revocation` は Policy について同じ保証を与えます。採用規則の定理 `inv05_ancestor_evidence` は両方をまとめます。`s` から `t` の間に加わった任意の記録について、自身と全祖先が依存する個別承認も Policy も `s` では撤回されていません。
 
 ## 不変性と一意性
 

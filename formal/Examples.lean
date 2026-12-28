@@ -125,7 +125,7 @@ theorem local_counterexample_reachable :
   .next (revoked_prefix_reachable _) (.issue local_interpretation_admits_counterexample)
 
 theorem ancestor_interpretation_refuses_counterexample :
-    ¬ IssueAllowed env .ancestorApprovals afterRevokeTime3 counterChild := by decide
+    ¬ IssueAllowed env .ancestorEvidence afterRevokeTime3 counterChild := by decide
 
 theorem revoked_parent_unchanged :
     root ∈ afterRevokeTime3.records ∧ root.body.expiresAt = 6 ∧
@@ -283,7 +283,7 @@ theorem grandparent_revocation_reachable (m : Interpretation) : Reachable env m 
   exact .next h9 (.advance (by decide))
 
 theorem grandparent_revocation_refused :
-    ¬ IssueAllowed env .ancestorApprovals grandAfterRevoke grandAfterRevokeCandidate ∧
+    ¬ IssueAllowed env .ancestorEvidence grandAfterRevoke grandAfterRevokeCandidate ∧
       IssueAllowed env .localOnly grandAfterRevoke grandAfterRevokeCandidate := by decide
 
 /-- Equal timestamps do not erase the total order of commit serials. -/
@@ -292,19 +292,19 @@ def revokedSameTime : State := {
 def sameTimeChild : Chain := .child { childBody with id := 8 } root
 
 theorem same_time_revoke_before_issue :
-    Reachable env .ancestorApprovals revokedSameTime ∧
-      ¬ IssueAllowed env .ancestorApprovals revokedSameTime sameTimeChild := by
-  have h7 : Reachable env .ancestorApprovals beforeChild :=
+    Reachable env .ancestorEvidence revokedSameTime ∧
+      ¬ IssueAllowed env .ancestorEvidence revokedSameTime sameTimeChild := by
+  have h7 : Reachable env .ancestorEvidence beforeChild :=
     .next (root_reachable _) (.advance (by decide))
   exact ⟨.next h7 (.revoke (by decide)), by decide⟩
 
 theorem same_time_issue_before_revoke :
-    Reachable env .ancestorApprovals
+    Reachable env .ancestorEvidence
       ({ afterChild with serial := 9, revoked := [.approval rootApproval.id] } : State) ∧
       child.body.issuedAt = beforeChild.now ∧ child.body.expiresAt = 6 := by
-  have h7 : Reachable env .ancestorApprovals beforeChild :=
+  have h7 : Reachable env .ancestorEvidence beforeChild :=
     .next (root_reachable _) (.advance (by decide))
-  have h8 : Reachable env .ancestorApprovals afterChild := .next h7 (.issue (child_allowed _))
+  have h8 : Reachable env .ancestorEvidence afterChild := .next h7 (.issue (child_allowed _))
   exact ⟨.next h8 (.revoke (by decide)), rfl, rfl⟩
 
 /-- This separate synthetic Human explicitly confirms every full action supplied to it. -/
@@ -340,7 +340,7 @@ theorem middle_ancestor_revocation (m : Interpretation) : Reachable openEnv m mi
   exact .next h9 (.advance (by decide))
 
 theorem middle_ancestor_revocation_refused :
-    ¬ IssueAllowed openEnv .ancestorApprovals midS10 midGrand ∧
+    ¬ IssueAllowed openEnv .ancestorEvidence midS10 midGrand ∧
       IssueAllowed openEnv .localOnly midS10 midGrand := by decide
 
 def policyS1 : State := { serial := 1, policies := [prePolicy] }

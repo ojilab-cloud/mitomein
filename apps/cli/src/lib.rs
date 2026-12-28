@@ -5,6 +5,7 @@ pub mod config;
 pub mod delegation;
 pub mod exec;
 pub mod flow;
+pub mod git;
 pub mod github;
 #[cfg(target_os = "linux")]
 pub mod guest_fetch;

@@ -3,6 +3,7 @@ use mitomein::{
     broker::transport::SystemEntropy,
     command::SessionName,
     config::{ProviderRevocation, RunConfig, request_body},
+    git::{isolated, settings},
 };
 use serde_json::{Value, json};
 use std::{
@@ -26,32 +27,6 @@ struct Plan {
     permissions: Value,
     command: Command,
     intent: String,
-}
-
-fn isolated(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.env_clear()
-        // A read-only directory without user dotfiles, hosts.yml or gh aliases.
-        .env("HOME", "/proc/self")
-        .env("GH_CONFIG_DIR", "/proc/self")
-        .env("GH_HOST", "github.com")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GH_NO_UPDATE_NOTIFIER", "1");
-    for key in [
-        "PATH",
-        "TERM",
-        "LANG",
-        "LC_ALL",
-        "GH_PROMPT_DISABLED",
-        "NO_COLOR",
-    ] {
-        if let Some(value) = env::var_os(key) {
-            cmd.env(key, value);
-        }
-    }
-    cmd
 }
 
 fn origin(push: bool) -> Option<String> {
@@ -116,20 +91,7 @@ fn git(args: &[&str]) -> Option<Plan> {
     let helper = format!(
         r#"credential.helper=!f() {{ [ "$1" = get ] || exit 0; while IFS= read -r field; do case "$field" in protocol=https) p=1;; host=github.com) h=1;; path={repository}|path={repository}.git) r=1;; esac; done; if [ "$p$h$r" = 111 ]; then printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN"; else echo quit=true; fi; }}; f"#
     );
-    for setting in [
-        "credential.helper=",
-        &helper,
-        "credential.useHttpPath=true",
-        "http.extraHeader=",
-        "http.followRedirects=false",
-        "core.askPass=",
-        "submodule.recurse=false",
-        "fetch.recurseSubmodules=false",
-        "push.recurseSubmodules=no",
-        "core.hooksPath=/dev/null",
-        "protocol.allow=never",
-        "protocol.https.allow=always",
-    ] {
+    for setting in settings(&helper) {
         cmd.args(["-c", setting]);
     }
     cmd.args(args);

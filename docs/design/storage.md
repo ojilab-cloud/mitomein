@@ -34,6 +34,19 @@ CLI の署名付き POST は提案だけを保存します。受理時は提案�
 
 登録と監査は D1 の原子的 batch、解除と監査は単一 INSERT の trigger で確定し、現在有効な本人セッションを確定時にも検査します。challenge の単回消費と hash の一意性により、競合やホスト解除後の再送で登録を復活させません。監査失敗時は登録・解除だけを残さず、REPLACE による過去記録の差し替えも拒否します。公開 router は既存の Console Cookie 認証で登録・解除の handler に接続します。本番への0013・0014の適用と配布は、ローカル検査と区別して確認します。
 
+## Hyper-V ゲストの登録確認
+
+[0015](../../apps/broker/src/store/migrations/0015_hyperv_guest_enrollment.sql) は、ホスト用と分離したゲスト用の challenge 表と、不変な登録操作監査を追加します。[内部検証者](../extensions/hyperv-registration.md#ゲスト登録の内部確認と原子的保存)が本人の確認と署名を検証し、保存層は検証済みの結果だけを受け取ります。
+
+| 状態 | 保持する内容 | 期間 |
+| --- | --- | --- |
+| hyperv_guest_challenges | challenge の hash、本人、Console セッション、親ホスト登録 ID、固定対象の digest、発行時刻、期限 | 有効期間は最大300秒かつセッション期限以内。登録で消費し、同じ本人のゲストまたはホストの解除で未確定分をすべて取り消す。期限切れの行は次の発行時に最大100件削除する |
+| hyperv_guest_actions | 操作した本人と Console セッション、対象登録 ID、種類、確定・確認時刻、確認の期限、確認根拠の version。登録では challenge の hash と、対象・PoP・ホスト観測の digest も持つ | 登録行と同じく期限を定めず保持する。更新・削除はできず、現在の許可の根拠にはしない |
+
+登録行と監査は D1 の原子的 batch、解除と監査は単一 INSERT の trigger で確定します。確定時の SQL は、本人のセッション、親の未解除、challenge との対応と期限を再検査します。対象については challenge と監査の digest が一致することだけを確認し、登録行の内容と digest の対応は内部検証者が保証します。
+
+0015 の適用後は、ホスト解除の確定時にも本人の未確定のゲスト challenge を取り消します。いずれの操作も、監査に失敗すれば登録・解除・取消しを残しません。
+
 ## Decision と具体的な根拠
 
 Decision は状態、結果、理由、評価時刻、申請との対応を保存します。Policy 参照は Policy ID と、その Policy が支えた具体的な Resource と Operation の集合を持つ不変スナップショットです。Policy 全体を申請に使ったとみなす参照ではありません。

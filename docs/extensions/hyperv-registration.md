@@ -61,7 +61,7 @@ payload と signature はパディングなしの正規 Base64url です。finge
 
 専用サービスは、自身のサービス権限で固定 provider と専用 machine 鍵を調べ、上記の全条件を確認した場合だけ登録署名を作成します。公開報告に SID、DACL、OS 識別子、PCP name 本体を含めません。この報告は信頼する Windows とサービスのローカル申告であり、本人の物理確認は別の明示同意です。第三者の TPM 証明、起動 PCR、TPM 真正性を Broker が独立に確認したとは主張しません。
 
-ホスト側で署名対象を作る部分は、[未接続の試作](../../scripts/hyperv-peer/service-enrollment/README.md)としてローカルの Broker と照合しました。実鍵の読み取りと署名は未実装です。
+ホスト側の登録専用の署名は、[未接続の試作](../../scripts/hyperv-peer/service-enrollment/README.md)として、合成 CNG とローカルの Broker で照合しました。実行入口はなく、実鍵と Windows では確認していません。
 
 [0014](../../apps/broker/src/store/migrations/0014_hyperv_enrollment.sql)の短命 challenge 表は、hash、本人、Console セッション、発行時刻、期限だけを保持します。登録候補や新しいログインセッションは保存しません。登録確定で challenge 行を削除し、次の challenge 発行で期限切れを最大100件削除します。利用が止まった場合は期限切れ行が残りますが、期限検査は削除に依存しません。既存 scheduled 入口は変更していません。
 

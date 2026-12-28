@@ -6,6 +6,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 
 // Drives the real CNG declarations against fake-cng.c with a published example key.
 // No result here is evidence about Windows, a TPM or the host key.
@@ -14,8 +15,6 @@ internal static class SignerChecks
     private enum Call { OpenProvider = 1, OpenKey, Export, Sign, Tbs, OpenAlgorithm, Import, Verify }
     private enum Fault { WrongKey = 1, Damaged, Short }
 
-    [DllImport("fake")] private static extern void fake_reset();
-    [DllImport("fake")] private static extern void fake_property(string name, byte[] value, int length, int status);
     [DllImport("fake")] private static extern void fake_fail(int call);
     [DllImport("fake")] private static extern void fake_signature(int fault);
     [DllImport("fake")] private static extern void fake_blob(int offset, byte value, int length);
@@ -30,7 +29,6 @@ internal static class SignerChecks
         + "60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6"
         + "7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299");
     private static readonly string Registered = HyperVHostKeyInspection.FingerprintFromBlob(Blob);
-    private static readonly SecurityIdentifier Service = new SecurityIdentifier("S-1-5-80-1-2-3-4-5");
     private static int failures;
 
     private static void Expect(string name, object expected, object actual)
@@ -64,15 +62,8 @@ internal static class SignerChecks
             pop, Encode(new byte[3309]), delegate(Guid id) { return new HyperVInventoryEntry(id, "Running"); }, delegate { return 200; });
     }
 
-    private static void Property(string name, byte[] value, int status = 0) { fake_property(name, value, value.Length, status); }
-    private static void Property(string name, uint value) { Property(name, BitConverter.GetBytes(value)); }
-
-    private static byte[] Name(byte algorithm, int length)
-    {
-        byte[] name = new byte[length];
-        name[1] = algorithm;
-        return name;
-    }
+    private static void Property(string name, byte[] value, int status = 0) { SyntheticHostKey.Property(name, value, value.Length, status); }
+    private static void Property(string name, uint value) { SyntheticHostKey.Property(name, value); }
 
     private static byte[] Descriptor(string owner, string group, string dacl)
     {
@@ -82,47 +73,94 @@ internal static class SignerChecks
         return bytes;
     }
 
-    private static void Healthy()
+    private delegate byte[] Signer(string fingerprint, out byte[] payload);
+
+    private static byte[] SignGuest(string fingerprint, out byte[] payload)
     {
-        fake_reset();
-        ServiceIdentity.Result = StopCode.None;
-        ServiceIdentity.Account = Service;
-        Property("Impl Type", 0x11);
-        Property("Key Type", 0x20);
-        Property("Export Policy", 0);
-        Property("Key Usage", 2);
-        Property("Security Descr", HyperVHostSetupPolicy.CreateCandidateKeyDescriptor(Service.Value));
-        Property("PCP_TPM2BNAME", Name(0x0b, 34));
+        GuestRegistrationObservation observation = Observe(1);
+        payload = observation.GetPayload();
+        return new HostObservationSigner(fingerprint).Sign(observation);
+    }
+
+    private static byte[] SignHost(string fingerprint, out byte[] payload)
+    {
+        return SignHost(fingerprint, out payload, 200, 200);
+    }
+
+    private static byte[] SignHost(string fingerprint, out byte[] payload, params long[] clock)
+    {
+        payload = null;
+        string text = new HostRegistrationSigner(new HostRegistrationTrust("https://console.invalid"), fingerprint,
+            new Queue<long>(clock).Dequeue).Sign("{\"challenge\":\"" + Encode(new byte[32])
+                + "\",\"brokerOrigin\":\"https://console.invalid\",\"issuedAt\":100,\"expiresAt\":400}");
+        Match packet = Regex.Match(text, "\\A\\{\"payload\":\"([A-Za-z0-9_-]+)\",\"signature\":\"([A-Za-z0-9_-]{86})\"\\}\\z");
+        payload = Decode(packet.Groups[1].Value);
+        return Decode(packet.Groups[2].Value);
+    }
+
+    private static byte[] Decode(string value)
+    {
+        return Convert.FromBase64String(value.Replace("-", "+").Replace("_", "/") + new string('=', (4 - value.Length % 4) % 4));
     }
 
     // Outcome, native signature calls, then handles left open and unexpected native arguments.
-    private static string Run(string fingerprint, Action arrange)
+    private static string Run(Signer signer, string fingerprint, Action arrange)
     {
-        Healthy();
+        SyntheticHostKey.Healthy();
         arrange();
         string outcome;
         try
         {
-            GuestRegistrationObservation observation = Observe(1);
-            byte[] signature = new HostObservationSigner(fingerprint).Sign(observation);
+            byte[] payload, signature = signer(fingerprint, out payload);
             using (SHA256 sha = SHA256.Create())
-                outcome = signature.Length == 64 && fake_verify(Blob, sha.ComputeHash(observation.GetPayload()), signature) == 1
-                    ? "signed" : "invalid";
+                outcome = signature.Length == 64 && fake_verify(Blob, sha.ComputeHash(payload), signature) == 1 ? "signed" : "invalid";
         }
         catch (HostSignerRefusedException refused) { outcome = refused.Refusal.ToString(); }
+        catch (HostRegistrationRefusedException refused) { outcome = refused.Refusal.ToString(); }
         return outcome + " " + fake_signatures() + " " + (fake_open_handles() + fake_bad_calls());
+    }
+
+    // Both signers must refuse at the same boundary.
+    private static void Both(string name, string expected, string fingerprint, Action arrange)
+    {
+        Expect(name + " (guest)", expected, Run(SignGuest, fingerprint, arrange));
+        Expect(name + " (host)", expected, Run(SignHost, fingerprint, arrange));
     }
 
     private static void Refused(string name, HostSignerRefusal refusal, Action arrange, int signatures = 0)
     {
-        Expect(name, refusal + " " + signatures + " 0", Run(Registered, arrange));
+        Both(name, refusal + " " + signatures + " 0", Registered, arrange);
+    }
+
+    private static void CheckHostRegistration()
+    {
+        byte[] payload;
+        SyntheticHostKey.Healthy();
+        SignHost(Registered, out payload);
+        Expect("host payload carries the point and report of the signing key", "[\"mitomein-hyperv-host-registration-v1\","
+            + "\"https://console.invalid\",\"" + Encode(new byte[32]) + "\",100,400,\"" + Encode(HyperVHostKeyInspection.PublicPointFromBlob(Blob))
+            + "\",[\"windows-pcp-tpm2-v1\",\"Microsoft Platform Crypto Provider\",true,2,true,true,0,2,true]]",
+            Encoding.ASCII.GetString(payload));
+
+        foreach (long[] clock in new[] { new long[] { 100, 399 }, new long[] { 399, 399 } })
+            Expect("host clock " + string.Join(",", clock), "signed 1 0", Run(At(clock), Registered, delegate { }));
+        foreach (long[] clock in new[] { new long[] { 99, 200 }, new long[] { 400, 400 } })
+            Expect("host clock " + string.Join(",", clock), "Clock 0 0", Run(At(clock), Registered, delegate { }));
+        // The deadline passed, or the clock moved before the challenge, while the TPM was signing.
+        foreach (long[] clock in new[] { new long[] { 399, 400 }, new long[] { 200, 99 } })
+            Expect("late host signature " + string.Join(",", clock), "Clock 1 0", Run(At(clock), Registered, delegate { }));
+    }
+
+    private static Signer At(long[] clock)
+    {
+        return delegate(string fingerprint, out byte[] payload) { return SignHost(fingerprint, out payload, clock); };
     }
 
     private static void CheckSigning()
     {
-        Expect("registered key signs the observation", "signed 1 0", Run(Registered, delegate { }));
+        Both("registered key signs", "signed 1 0", Registered, delegate { });
 
-        Healthy();
+        SyntheticHostKey.Healthy();
         HostObservationSigner signer = new HostObservationSigner(Registered);
         byte[] signature = signer.Sign(Observe(1));
         using (SHA256 sha = SHA256.Create())
@@ -149,7 +187,7 @@ internal static class SignerChecks
             Refused(name + " unreadable", HostSignerRefusal.Property, delegate { Property(name, new byte[4], -1); });
             foreach (int length in new[] { -1, 0, 1025 })
                 Refused(name + " length " + length, HostSignerRefusal.Property,
-                    delegate { fake_property(name, new byte[2048], length, 0); });
+                    delegate { SyntheticHostKey.Property(name, new byte[2048], length, 0); });
         }
         Refused("Key Usage of 5 bytes", HostSignerRefusal.Property, delegate { Property("Key Usage", new byte[] { 2, 0, 0, 0, 0 }); });
         Refused("current-user key", HostSignerRefusal.Property, delegate { Property("Key Type", 0); });
@@ -176,8 +214,8 @@ internal static class SignerChecks
 
     private static void CheckTpmAndPublicKey()
     {
-        Refused("TPM name of 33 bytes", HostSignerRefusal.Tpm, delegate { Property("PCP_TPM2BNAME", Name(0x0b, 33)); });
-        Refused("TPM name with another digest", HostSignerRefusal.Tpm, delegate { Property("PCP_TPM2BNAME", Name(0x0c, 34)); });
+        Refused("TPM name of 33 bytes", HostSignerRefusal.Tpm, delegate { Property("PCP_TPM2BNAME", SyntheticHostKey.Name(0x0b, 33)); });
+        Refused("TPM name with another digest", HostSignerRefusal.Tpm, delegate { Property("PCP_TPM2BNAME", SyntheticHostKey.Name(0x0c, 34)); });
         Refused("TPM information unavailable", HostSignerRefusal.Tpm, delegate { fake_fail((int)Call.Tbs); });
         foreach (int version in new[] { 0, 1, 3 })
             Refused("TPM version " + version, HostSignerRefusal.Tpm, delegate { fake_tpm(version); });
@@ -186,9 +224,9 @@ internal static class SignerChecks
         Refused("short public blob", HostSignerRefusal.PublicKey, delegate { fake_blob(0, 0x45, 71); });
         Refused("other curve or private blob", HostSignerRefusal.PublicKey, delegate { fake_blob(3, 0x32, 72); });
         Refused("unregistered public key", HostSignerRefusal.PublicKey, delegate { fake_blob(71, 0, 72); });
-        Expect("another registered fingerprint", "PublicKey 0 0", Run(new string('0', 64), delegate { }));
+        Both("another registered fingerprint", "PublicKey 0 0", new string('0', 64), delegate { });
         foreach (string value in new[] { null, "", Registered.Substring(1), Registered + "\n", Registered.ToUpperInvariant() })
-            Expect("invalid fingerprint setting", "Configuration 0 0", Run(value, delegate { }));
+            Both("invalid fingerprint setting", "Configuration 0 0", value, delegate { });
     }
 
     private static void CheckSignature()
@@ -200,14 +238,30 @@ internal static class SignerChecks
             Refused("self-verification failure " + call, HostSignerRefusal.Signature, delegate { fake_fail((int)call); }, 1);
     }
 
-    // Inspects the compiled type: a new entry point or a key-changing import must fail here.
+    // Inspects the compiled types: a new entry point or a key-changing import must fail here.
     private static void CheckSurface()
+    {
+        Surface(typeof(HostObservationSigner), ".ctor(String) Sign(GuestRegistrationObservation)", "");
+        Surface(typeof(HostRegistrationSigner), ".ctor(HostRegistrationTrust,String,Func`1) Sign(String)", "");
+        Surface(typeof(PlatformHostKey), "Encode(Byte[]) RequireFingerprint(String) Sign(String,GuestRegistrationObservation) "
+            + "Sign(String,HostRegistrationChallenge,Func`1,HostRegistrationPayload&) get_EncodedPoint() get_ProtectionReport()",
+            "BCryptCloseAlgorithmProvider BCryptDestroyKey BCryptImportKeyPair "
+            + "BCryptOpenAlgorithmProvider BCryptVerifySignature NCryptExportKey NCryptFreeObject NCryptGetProperty NCryptOpenKey "
+            + "NCryptOpenStorageProvider NCryptSignHash Tbsi_GetDeviceInfo");
+        // Only a key that is open and checked can supply the point and the report.
+        Surface(typeof(HostRegistrationPayload), "Create(HostRegistrationChallenge,PlatformHostKey,Func`1) GetPayload()", "");
+        Expect("only the guest signer fits the registration worker", "True False",
+            typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(typeof(HostObservationSigner)) + " "
+            + typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(typeof(HostRegistrationSigner)));
+    }
+
+    private static void Surface(Type type, string expectedEntries, string expectedImports)
     {
         const BindingFlags all = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
             | BindingFlags.DeclaredOnly;
         List<string> entries = new List<string>();
         SortedSet<string> imports = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (MethodBase member in typeof(HostObservationSigner).GetMembers(all).OfTypeMethod())
+        foreach (MethodBase member in type.GetMembers(all).OfTypeMethod())
         {
             if ((member.Attributes & MethodAttributes.PinvokeImpl) != 0) imports.Add(member.Name);
             if (member.IsPrivate) continue;
@@ -215,10 +269,8 @@ internal static class SignerChecks
                 delegate(ParameterInfo p) { return p.ParameterType.Name; })) + ")");
         }
         entries.Sort(StringComparer.Ordinal);
-        Expect("entry points of the signer", ".ctor(String) Sign(GuestRegistrationObservation)", string.Join(" ", entries));
-        Expect("native imports of the signer", "BCryptCloseAlgorithmProvider BCryptDestroyKey BCryptImportKeyPair "
-            + "BCryptOpenAlgorithmProvider BCryptVerifySignature NCryptExportKey NCryptFreeObject NCryptGetProperty NCryptOpenKey "
-            + "NCryptOpenStorageProvider NCryptSignHash Tbsi_GetDeviceInfo", string.Join(" ", imports));
+        Expect("entry points of " + type.Name, expectedEntries, string.Join(" ", entries));
+        Expect("native imports of " + type.Name, expectedImports, string.Join(" ", imports));
     }
 
     private static IEnumerable<MethodBase> OfTypeMethod(this MemberInfo[] members)
@@ -234,6 +286,7 @@ internal static class SignerChecks
     {
         CheckSurface();
         CheckSigning();
+        CheckHostRegistration();
         CheckIdentityAndKey();
         CheckAccess();
         CheckTpmAndPublicKey();

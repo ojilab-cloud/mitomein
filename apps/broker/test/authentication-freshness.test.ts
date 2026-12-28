@@ -256,7 +256,14 @@ describe('current environment and UV scope composed with DA issuance', () => {
       { ...request, permissions: [{ resource: 'repository:2', operation: 'write' }] },
       { ...request, permissions: [{ resource: 'repository:1', operation: 'read' }] },
       { ...request, ttl: 39 }, { ...request, redelegates: true }, { ...request, approvalId: null },
-    ]) expect(issuer.issue(10, changed, operationInput)).toMatchObject({ status: 'rejected' });
+    ]) {
+      // Give the changed request its own matching Attestation packet so the
+      // rejection still exercises operation UV rather than the new request guard.
+      const binding = requestBinding(changed);
+      const changedInput: EnvironmentIssueInput = { ...operationInput, request: verified(binding),
+        evidence: verified({ ...evidence, attestation: { ...evidence.attestation, requestBinding: structuredClone(binding) }, uv: operationUv }) };
+      expect(issuer.issue(10, changed, changedInput)).toMatchObject({ status: 'rejected' });
+    }
     for (const changed of [{ vm: 'vm-2' }, { runGeneration: 'run-2' }, { presenterKeyRef: 'key-2' }]) {
       const moved: EnvironmentIssueInput = { ...operationInput, current: verified({ ...current, ...changed }),
         evidence: verified({ ...evidence, attestation: { ...evidence.attestation, ...changed }, uv: operationUv }),

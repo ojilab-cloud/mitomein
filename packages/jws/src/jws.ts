@@ -1,5 +1,5 @@
 // JWS compact serialisation (RFC 7515 §7.1) over WebCrypto, as a strict profile: one signature, a protected header
-// of exactly alg, kid, and typ, and the algorithms Ed25519 and RS256. RFC 7515 allows more header parameters and
+// of exactly alg, kid, and typ, and explicitly allowlisted algorithms Ed25519, RS256, and ML-DSA-65. RFC 7515 allows more header parameters and
 // other algorithms; this profile refuses them, which removes every way a token could choose its key or change how
 // it is processed. No JOSE library is needed for that.
 import { InvalidBase64urlError, base64urlDecode, base64urlEncode } from "@mitomein/base64url";
@@ -45,6 +45,8 @@ const ED25519_SIGNATURE_BYTES = 64;
 const SIGNATURE_ALGORITHMS = {
   Ed25519: { name: "Ed25519" },
   RS256: { name: "RSASSA-PKCS1-v1_5" },
+  // RFC 9964 §5 requires pure ML-DSA with an empty context (WebCrypto default).
+  "ML-DSA-65": { name: "ML-DSA-65" },
 } as const;
 
 const encoder = new TextEncoder();
@@ -60,6 +62,9 @@ const encoder = new TextEncoder();
  * @returns The unpadded base64url signature.
  */
 export async function createJwsSignature(key: JwsSigningKey, signingInput: string): Promise<string> {
+  if (key.alg === "ML-DSA-65" && (key.privateKey.type !== "private" || key.privateKey.algorithm.name !== "ML-DSA-65")) {
+    throw new InvalidJwsError("ML-DSA-65 requires its own private key");
+  }
   const signature = await crypto.subtle.sign(SIGNATURE_ALGORITHMS[key.alg], key.privateKey, encoder.encode(signingInput));
   return base64urlEncode(new Uint8Array(signature));
 }
@@ -124,6 +129,9 @@ export async function verifyJws(token: string, options: JwsVerificationOptions):
   if (alg === "Ed25519" && signature.length !== ED25519_SIGNATURE_BYTES) {
     throw new InvalidJwsError("Ed25519 signature is not 64 bytes");
   }
+  if (alg === "ML-DSA-65" && (signature.length !== 3309 || key.publicKey.type !== "public" || key.publicKey.algorithm.name !== "ML-DSA-65")) {
+    throw new InvalidJwsError("ML-DSA-65 requires a 3309-byte signature and its own public key");
+  }
   const signingInput = encoder.encode(`${headerSegment}.${payloadSegment}`);
   if (!(await crypto.subtle.verify(SIGNATURE_ALGORITHMS[alg], key.publicKey, signature, signingInput))) {
     throw new InvalidJwsError("signature does not verify");
@@ -147,12 +155,40 @@ function decodeSegment(segment: string, part: string): Uint8Array<ArrayBuffer> {
   }
 }
 
+// JSON.parse alone silently keeps the last duplicate, allowing different consumers
+// to interpret the same signed bytes differently. Inspect tokens only after syntax validation.
+function rejectDuplicateMembers(text: string): void {
+  const tokens = text.match(/"(?:\\[\s\S]|[^"\\])*"|[{}\[\]:,]|[^\s{}\[\]:,]+/gu)!;
+  let index = 0;
+  const value = (): void => {
+    const token = tokens[index++];
+    if (token === '{') {
+      const members = new Set<string>();
+      if (tokens[index] !== '}') {
+        do {
+          const member = JSON.parse(tokens[index++]!) as string;
+          if (members.has(member)) throw new InvalidJwsError('duplicate JSON member');
+          members.add(member);
+          index++; // colon
+          value();
+        } while (tokens[index++] === ',');
+      } else index++;
+    } else if (token === '[') {
+      if (tokens[index] !== ']') {
+        do { value(); } while (tokens[index++] === ',');
+      } else index++;
+    }
+  };
+  value();
+}
+
 function decodeObject(segment: string, part: string): Readonly<Record<string, unknown>> {
   let parsed: unknown;
   try {
     // ignoreBOM keeps a leading BOM as content, so JSON.parse rejects it instead of the decoder silently dropping it.
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(decodeSegment(segment, part));
     parsed = JSON.parse(text);
+    rejectDuplicateMembers(text);
   } catch (error) {
     if (error instanceof InvalidJwsError) throw error;
     throw new InvalidJwsError(`${part} is not UTF-8 JSON`);

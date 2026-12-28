@@ -5,7 +5,8 @@ import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import { daExchangeProofBytes, type DaExchangeRequest } from '../src/domain/da-exchange.js';
-import type { SignedAssertion } from '../src/domain/da-assertion.js';
+import { inspectAssertion } from './support/da-wire.js';
+import { base64urlEncode } from '@mitomein/base64url';
 import type { DaDelegation, DaIssueRequest, DaIssuanceChecks } from '../src/domain/da-issuance.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
@@ -13,8 +14,7 @@ const permission = { resource: 'synthetic:1', operation: 'read' };
 const context = { request: 'synthetic-request', delegator: { kind: 'human' as const, id: 'owner' }, delegatee: 'w1', recipient: 'w1', useMode: 'direct' as const };
 const issueRequest: DaIssueRequest = { context, permissions: [permission], parentId: null, approvalId: 'approval', ttl: 10, redelegates: false };
 
-type WireSigned = { assertion: SignedAssertion['assertion']; signature: number[] };
-const signedValue = (wire: WireSigned): SignedAssertion => ({ ...wire, signature: new Uint8Array(wire.signature).buffer });
+type WireSigned = string;
 
 async function bundle(name: string): Promise<string> {
   const result = await build({ configFile: false, logLevel: 'warn', build: { write: false, minify: false,
@@ -69,10 +69,10 @@ async function setup() {
     const sign = (id: string) => da('/sign', { id }) as Promise<WireSigned>;
     const present = async (signed: WireSigned, now: number, suppliedNonce?: string) => {
       const { nonce } = suppliedNonce ? { nonce: suppliedNonce } : await verify('/challenge', { now }) as { nonce: string };
-      const d = signed.assertion.delegation;
+      const d = inspectAssertion(signed).delegation;
       const request: DaExchangeRequest = { audience: d.audience, delegatee: d.context.delegatee, recipient: d.context.recipient,
         useMode: d.context.useMode, permissions: d.permissions, expiresAt: d.expiresAt };
-      const proof = await crypto.subtle.sign('ML-DSA-65', presenter.privateKey, daExchangeProofBytes(signedValue(signed), nonce, request));
+      const proof = await crypto.subtle.sign('ML-DSA-65', presenter.privateKey, daExchangeProofBytes(signed, nonce, request));
       return { signed, nonce, request, presenterJwk, proof: [...new Uint8Array(proof)] };
     };
     return { mf, da, verify, daDb, verifierDb, issue, issued, sign, present };
@@ -80,6 +80,48 @@ async function setup() {
 }
 
 describe('DA vertical path inside real workerd with independent local D1 databases', () => {
+  it('verifies received compact bytes, enforces bindings, and binds possession to the complete compact value', async () => {
+    const s = await setup();
+    try {
+      const d = await s.issued();
+      const signed = await s.sign(d.id);
+      const a = inspectAssertion(signed);
+      const text = JSON.stringify({ delegation: a.delegation, issuer: a.issuer, version: a.version, format: a.format }, null, 2)
+        .replace('"version": 1', '"version": 1e0');
+      const alternate = await s.da('/synthetic-sign-text', { text }) as string;
+      const p = await s.present(alternate, 2);
+      const pieces = alternate.split('.');
+      const substituted = `${pieces[0]}.${base64urlEncode(new TextEncoder().encode(JSON.stringify(inspectAssertion(alternate))))}.${pieces[2]}`;
+      const badPresentations = [
+        await s.present(substituted, 2, p.nonce),
+        { ...p, signed }, // Same claims, different signed compact bytes; old proof cannot be reused.
+        { ...p, request: { ...p.request, audience: 'other-verifier' } },
+        { ...p, request: { ...p.request, recipient: 'other-workload' } },
+        { ...p, request: { ...p.request, useMode: 'proxy' } },
+      ];
+      for (const presentation of badPresentations) {
+        expect(await s.verify('/exchange', { presentation, now: 2 })).toMatchObject({ status: 'rejected' });
+      }
+      for (const payload of [
+        { ...a, issuer: 'other-da' }, { ...a, version: 2 }, { ...a, format: 'JWT' },
+        { ...a, delegation: { ...a.delegation, presenterKeyRef: 'other-key' } },
+        { ...a, delegation: { ...a.delegation, audience: 'other-verifier' } },
+      ]) {
+        const invalid = await s.da('/synthetic-sign-text', { text: JSON.stringify(payload) }) as string;
+        expect(await s.verify('/exchange', { presentation: await s.present(invalid, 2, p.nonce), now: 2 })).toMatchObject({ status: 'rejected' });
+      }
+      for (const text of [JSON.stringify(a).replace('"version":1', '"version":2,"version":1'), '{}']) {
+        const invalid = await s.da('/synthetic-sign-text', { text }) as string;
+        expect(await s.verify('/exchange', { presentation: { ...p, signed: invalid }, now: 2 })).toMatchObject({ status: 'rejected' });
+      }
+      expect((await s.verifierDb.prepare('SELECT * FROM da_exchange_claims').all()).results).toEqual([]);
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toEqual([]);
+      expect(await s.verify('/exchange', { presentation: p, now: 2 })).toMatchObject({ status: 'issued' });
+      expect(await s.verify('/exchange', { presentation: await s.present(signed, 2), now: 2 })).toEqual({ status: 'rejected', reason: 'used' });
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toHaveLength(1);
+    } finally { await s.mf.dispose(); }
+  }, 30000);
+
   it('commits concurrent unique immutable records, signs only IDs, and exchanges each at most once', async () => {
     const s = await setup();
     try {
@@ -88,7 +130,7 @@ describe('DA vertical path inside real workerd with independent local D1 databas
       expect(await s.sign('not-committed')).toBeNull();
       const first = delegations[0]!;
       const signed = await s.sign(first.id);
-      expect(signed.assertion.delegation).toEqual(first);
+      expect(inspectAssertion(signed).delegation).toEqual(first);
       await expect(s.daDb.prepare('UPDATE da_delegations SET body = ? WHERE id = ?').bind('{}', first.id).run()).rejects.toThrow();
       const p = await s.present(signed, 2);
       const results = await Promise.all(Array.from({ length: 8 }, () => s.verify('/exchange', { presentation: p, now: 2 })));
@@ -131,7 +173,7 @@ describe('DA vertical path inside real workerd with independent local D1 databas
       const rejected = await Promise.all(Array.from({ length: 8 }, () => s.issue(2)));
       for (const result of rejected) expect(result).toMatchObject({ status: 'rejected' });
       // Signing after withdrawal still derives only the unchanged pre-withdrawal record.
-      expect((await s.sign(before.id)).assertion).toEqual(signed.assertion);
+      expect(inspectAssertion(await s.sign(before.id))).toEqual(inspectAssertion(signed));
       expect(await s.verify('/exchange', { presentation: await s.present(signed, 10), now: 10 }))
         .toEqual({ status: 'issued', value: { permissions: [permission], expiresAt: 11 } });
       const p = await s.present(await s.sign(atBoundary.id), 10);

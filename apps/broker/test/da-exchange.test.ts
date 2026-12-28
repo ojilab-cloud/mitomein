@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { inspectAssertion, signAssertion } from './support/da-wire.js';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import { assertionBytes, createDaAssertionSigner, verifyOffline, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
+import { validDaAssertion, createDaAssertionSigner, verifyOffline, type Assertion, type SignedAssertion } from '../src/domain/da-assertion.js';
 import { createDaExchangeVerifier, daExchangeProofBytes, type DaExchangeConfig, type DaExchangeLedger,
   type DaExchangeRequest, type DaPresentation } from '../src/domain/da-exchange.js';
 import { createDaIssuanceState, issueDaDelegation, type DaContext, type DaIssuanceChecks } from '../src/domain/da-issuance.js';
@@ -40,11 +41,10 @@ async function fixture(mode: 'direct' | 'proxy' = 'direct') {
   const signed = await createDaAssertionSigner({ issuer: 'instance-da', privateKey: da.privateKey,
     readDelegation: async id => result.state.delegations.find(d => d.id === id) ?? null })(result.delegation.id);
   if (!signed) throw new Error('Expected committed assertion');
-  const assertion = signed.assertion;
+  const assertion = inspectAssertion(signed);
   // Verifier rejection cases deliberately use a synthetic, trusted-key signature.
   // This bypasses issuance only for adversarial verifier inputs, never DA signing.
-  const sign = async (a: Assertion = assertion): Promise<SignedAssertion> => ({ assertion: a,
-    signature: await crypto.subtle.sign('ML-DSA-65', da.privateKey, assertionBytes(a)) });
+  const sign = async (a: Assertion = assertion): Promise<SignedAssertion> => signAssertion(a, da.privateKey);
   const request: DaExchangeRequest = { audience: 'verifier', delegatee: 'workload', recipient: assertion.delegation.context.recipient,
     useMode: mode, permissions: [read], expiresAt: 25 };
   const clock = { now: 10 };
@@ -59,7 +59,7 @@ async function fixture(mode: 'direct' | 'proxy' = 'direct') {
     return { signed: s, nonce: n, request: r, presenterJwk: await crypto.subtle.exportKey('jwk', pair.publicKey) as Record<string, unknown>,
       proof: await crypto.subtle.sign('ML-DSA-65', pair.privateKey, daExchangeProofBytes(s, n, r)) };
   };
-  return { directory, path, ledger, da, presenter, jwk, signed, sign, request, clock, issue, prepare, config, verifier, presentation };
+  return { directory, path, ledger, da, presenter, jwk, signed, assertion, sign, request, clock, issue, prepare, config, verifier, presentation };
 }
 
 describe('independent DA single exchange verifier', () => {
@@ -71,7 +71,7 @@ describe('independent DA single exchange verifier', () => {
     expect(f.prepare).toHaveBeenCalledWith(f.request);
     expect(f.issue).toHaveBeenCalledTimes(1);
     expect(network).not.toHaveBeenCalled();
-    expect(f.signed.assertion.delegation.expiresAt).toBe(30);
+    expect(f.assertion.delegation.expiresAt).toBe(30);
     expect(f.ledger.db.prepare('SELECT issuer, delegation_id FROM exchange_claims').all()).toEqual([{ issuer: 'instance-da', delegation_id: 'delegation-0' }]);
   });
 
@@ -113,9 +113,9 @@ describe('independent DA single exchange verifier', () => {
     const claim = vi.spyOn(f.ledger, 'claim');
     const value = field === 'useMode' ? 'proxy' : 'other';
     const request = { ...f.request, [field]: value } as DaExchangeRequest;
-    const assertion: Assertion = field === 'audience' ? { ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation, audience: value } }
-      : { ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation,
-        context: { ...f.signed.assertion.delegation.context, [field]: value } } } as Assertion;
+    const assertion: Assertion = field === 'audience' ? { ...f.assertion, delegation: { ...f.assertion.delegation, audience: value } }
+      : { ...f.assertion, delegation: { ...f.assertion.delegation,
+        context: { ...f.assertion.delegation.context, [field]: value } } } as Assertion;
     const signed = await f.sign(assertion);
     const p = await f.presentation(request, signed);
     expect(await f.verifier.exchange(p)).toEqual({ status: 'rejected', reason: 'binding' });
@@ -132,7 +132,7 @@ describe('independent DA single exchange verifier', () => {
     const p = await f.presentation();
     const altered: DaPresentation = field === 'request' ? { ...p, request: { ...p.request, expiresAt: 24 } }
       : field === 'nonce' ? { ...p, nonce: (await f.verifier.challenge()).nonce }
-      : field === 'assertion' ? { ...p, signed: await f.sign({ ...p.signed.assertion, delegation: { ...p.signed.assertion.delegation, id: 'd2' } }) }
+      : field === 'assertion' ? { ...p, signed: await f.sign({ ...f.assertion, delegation: { ...f.assertion.delegation, id: 'd2' } }) }
       : field === 'key' ? { ...p, presenterJwk: await crypto.subtle.exportKey('jwk', (await keys()).publicKey) as Record<string, unknown> }
       : { ...p, proof: new ArrayBuffer(3309) };
     expect(await f.verifier.exchange(altered)).toMatchObject({ status: 'rejected' });
@@ -145,8 +145,8 @@ describe('independent DA single exchange verifier', () => {
     const p = await f.presentation();
     const ed = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
     const cases = [
-      { ...p, signed: { ...p.signed, signature: new ArrayBuffer(3309) } },
-      { ...p, signed: { ...p.signed, assertion: { ...p.signed.assertion, issuer: 'other-da' } } },
+      { ...p, signed: `${p.signed.slice(0, -1)}!` },
+      { ...p, signed: await f.sign({ ...f.assertion, issuer: 'other-da' }) },
       { ...p, presenterJwk: { ...p.presenterJwk, priv: 'forbidden' } },
       { ...p, presenterJwk: await crypto.subtle.exportKey('jwk', ed.publicKey) as Record<string, unknown> },
     ];
@@ -171,7 +171,7 @@ describe('independent DA single exchange verifier', () => {
 
   it('rejects delegation scope overflow even when the local ceiling permits it', async () => {
     const f = await fixture();
-    const signed = await f.sign({ ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation, permissions: [read] } });
+    const signed = await f.sign({ ...f.assertion, delegation: { ...f.assertion.delegation, permissions: [read] } });
     const verifier = createDaExchangeVerifier({ ...f.config, ceiling: [read, write] });
     expect(await verifier.exchange(await f.presentation({ ...f.request, permissions: [write] }, signed))).toEqual({ status: 'rejected', reason: 'scope' });
     expect(f.issue).not.toHaveBeenCalled();
@@ -195,7 +195,7 @@ describe('independent DA single exchange verifier', () => {
     expect(await f.verifier.exchange(await f.presentation(f.request, f.signed, wrongAudience))).toEqual({ status: 'rejected', reason: 'used' });
     const p = await f.presentation();
     expect(await f.verifier.exchange(p)).toMatchObject({ status: 'issued' });
-    const signed = await f.sign({ ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation, id: 'd2' } });
+    const signed = await f.sign({ ...f.assertion, delegation: { ...f.assertion.delegation, id: 'd2' } });
     expect(await f.verifier.exchange(await f.presentation(f.request, signed, p.nonce))).toEqual({ status: 'rejected', reason: 'used' });
     expect(await f.verifier.exchange(await f.presentation(f.request, signed))).toMatchObject({ status: 'issued' });
     expect(f.issue).toHaveBeenCalledTimes(2);
@@ -234,19 +234,20 @@ describe('independent DA single exchange verifier', () => {
     const f = await fixture();
     const claim = vi.spyOn(f.ledger, 'claim');
     for (const value of [{ id: 'unexpected' }, ['unexpected'], 42, true, new String('unexpected'), new Number(42)]) {
-      const assertion = structuredClone(f.signed.assertion);
+      const assertion = structuredClone(f.assertion);
       const parts = path.split('.');
       let target = assertion as unknown as Record<string, unknown>;
       for (const part of parts.slice(0, -1)) target = target[part] as Record<string, unknown>;
       target[parts.at(-1)!] = value;
-      const bytes = new TextEncoder().encode(JSON.stringify(assertion));
-      const signed = { assertion, signature: await crypto.subtle.sign('ML-DSA-65', f.da.privateKey, bytes) };
+      // Boxed values cannot cross JSON as objects: the signing boundary rejects
+      // them, while ordinary malformed JSON values are rejected by the verifier.
+      expect(validDaAssertion(assertion)).toBe(false);
+      if (value instanceof String || value instanceof Number) continue;
+      const signed = await signAssertion(assertion, f.da.privateKey);
       const nonce = (await f.verifier.challenge()).nonce;
-      const proof = await crypto.subtle.sign('ML-DSA-65', f.presenter.privateKey,
-        new TextEncoder().encode(JSON.stringify(['mitomein-da-exchange-v1', nonce, assertion, f.request])));
-      expect(() => assertionBytes(assertion)).toThrow();
+      const proof = await crypto.subtle.sign('ML-DSA-65', f.presenter.privateKey, daExchangeProofBytes(signed, nonce, f.request));
       expect(await verifyOffline(signed, f.config.trusted, { ...f.request,
-        presenterKeyRef: f.signed.assertion.delegation.presenterKeyRef, permissions: assertion.delegation.permissions }, 10)).toBe(false);
+        presenterKeyRef: f.assertion.delegation.presenterKeyRef, permissions: assertion.delegation.permissions }, 10)).toBe(false);
       expect(await f.verifier.exchange({ signed, nonce, proof, request: f.request, presenterJwk: f.jwk }))
         .toEqual({ status: 'rejected', reason: 'binding' });
     }
@@ -319,7 +320,7 @@ describe('independent DA single exchange verifier', () => {
     const p = await f.presentation();
     const promise = f.verifier.exchange(p);
     Object.assign(p.request, { recipient: 'attacker', permissions: [write], expiresAt: 100 });
-    Object.assign(p.signed.assertion.delegation, { id: 'attacker-id', expiresAt: 100 });
+    Object.assign(p, { signed: 'attacker-input' });
     expect(await promise).toMatchObject({ status: 'issued' });
     expect(f.prepare).toHaveBeenCalledWith({ audience: 'verifier', delegatee: 'workload', recipient: 'workload', useMode: 'direct', permissions: [read], expiresAt: 25 });
     expect(f.ledger.db.prepare('SELECT delegation_id FROM exchange_claims').all()).toEqual([{ delegation_id: 'delegation-0' }]);
@@ -331,7 +332,7 @@ describe('independent DA single exchange verifier', () => {
     expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'outcome-unknown' });
     expect(await f.verifier.exchange(await f.presentation())).toEqual({ status: 'rejected', reason: 'used' });
     expect(f.issue).toHaveBeenCalledTimes(1);
-    const signed = await f.sign({ ...f.signed.assertion, delegation: { ...f.signed.assertion.delegation, id: 'd2' } });
+    const signed = await f.sign({ ...f.assertion, delegation: { ...f.assertion.delegation, id: 'd2' } });
     const uncertain: DaExchangeLedger = { create: (...args) => f.ledger.create(...args), claim: async input => {
       await f.ledger.claim(input); throw new Error('Claim response lost');
     } };

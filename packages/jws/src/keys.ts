@@ -1,8 +1,9 @@
 // The algorithms and key shapes the JWS functions work with: Ed25519 (RFC 8037 §3.1, under the fully specified name
-// of RFC 9864 §2.2) and RS256 (RFC 7518 §3.3). Each key is used with exactly one algorithm (RFC 8725 §3.1).
+// of RFC 9864 §2.2), RS256 (RFC 7518 §3.3), and ML-DSA-65 (RFC 9964 §5).
+// Each key is used with exactly one algorithm (RFC 8725 §3.1).
 
-/** The JWS algorithms this package signs and verifies with (RFC 9864 §2.2 `Ed25519`, RFC 7518 §3.3 `RS256`). */
-export type JwsAlgorithm = "Ed25519" | "RS256";
+/** Supported algorithms; each verifier must explicitly allow the algorithms for its own use case. */
+export type JwsAlgorithm = "Ed25519" | "RS256" | "ML-DSA-65";
 
 /** A key that signs. */
 export type JwsSigningKey = {

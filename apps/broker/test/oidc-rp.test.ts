@@ -95,6 +95,14 @@ describe("OIDC RP verification against a fake OP", () => {
     }, nonce, now)).rejects.toBeInstanceOf(InvalidIdTokenError);
   });
 
+  it('does not enable ML-DSA-65 for OIDC even if a caller supplies its key and allowlist', async () => {
+    const pair = await crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as CryptoKeyPair;
+    const key: JwsSigningKey = { alg: 'ML-DSA-65', kid: 'da', privateKey: pair.privateKey };
+    const token = await signJwt(key, 'JWT', claims());
+    await expect(verifyIdToken(token, { ...trust, algorithms: ['ML-DSA-65'],
+      keys: [{ alg: 'ML-DSA-65', kid: 'da', publicKey: pair.publicKey }] }, nonce, now)).rejects.toBeInstanceOf(InvalidIdTokenError);
+  });
+
   it("rejects payload modification without a new signature", async () => {
     const token = await signJwt(signingKey, "JWT", claims());
     const parts = token.split(".");

@@ -8,7 +8,7 @@ export default {
   async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
     const input = await request.json() as {
       jwk: JsonWebKey; now: number; presentation: Omit<DaPresentation, 'proof' | 'signed'> & {
-        proof: number[]; signed: { assertion: DaPresentation['signed']['assertion']; signature: number[] };
+        proof: number[]; signed: string;
       };
     };
     if (new URL(request.url).pathname === '/trust') {
@@ -32,8 +32,7 @@ export default {
       case '/challenge': return Response.json(await verifier.challenge());
       case '/exchange': {
         const p = input.presentation;
-        return Response.json(await verifier.exchange({ ...p, proof: new Uint8Array(p.proof).buffer,
-          signed: { ...p.signed, signature: new Uint8Array(p.signed.signature).buffer } }));
+        return Response.json(await verifier.exchange({ ...p, proof: new Uint8Array(p.proof).buffer }));
       }
       default: return new Response(null, { status: 404 });
     }

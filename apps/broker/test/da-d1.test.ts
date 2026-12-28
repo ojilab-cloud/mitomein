@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
+import { inspectAssertion } from './support/da-wire.js';
 import { createDaAssertionSigner, verifyOffline } from '../src/domain/da-assertion.js';
 import { LocalDaStore, type LocalD1, type QueryMeasurement } from './support/da-d1/store.js';
 import type { DaApproval, DaContext, DaDelegation, DaEvidenceReference, DaIssueRequest, DaIssuanceChecks, DaPolicy } from '../src/domain/da-issuance.js';
@@ -107,7 +108,7 @@ describe('isolated local D1 DA persistence', () => {
       const sign = createDaAssertionSigner({ issuer: 'instance-da', privateKey: pair.privateKey, readDelegation: id => store.readDelegation(id) });
       const signed = await sign(committed.id);
       if (!signed) throw new Error('Expected committed assertion');
-      expect(signed.assertion.delegation).toEqual(committed);
+      expect(inspectAssertion(signed).delegation).toEqual(committed);
       const expected = { audience: 'local-broker', presenterKeyRef: 'key-w2', delegatee: 'w2', recipient: 'local', useMode: 'direct' as const, permissions: [read] };
       const trusted = { issuer: 'instance-da', publicKey: pair.publicKey };
       expect(await verifyOffline(signed, trusted, expected, 2)).toBe(true);
@@ -115,7 +116,7 @@ describe('isolated local D1 DA persistence', () => {
       expect(await verifyOffline(signed, trusted, { ...expected, presenterKeyRef: 'another-key' }, 2)).toBe(false);
       expect(await sign('not-committed')).toBeNull();
       await expect(db.prepare('UPDATE da_delegations SET body = ? WHERE id = ?').bind(JSON.stringify({ ...committed, audience: 'another-verifier' }), committed.id).run()).rejects.toThrow();
-      expect((await sign(committed.id))?.assertion).toEqual(signed.assertion);
+      expect(inspectAssertion((await sign(committed.id))!)).toEqual(inspectAssertion(signed));
       expect(await store.readDelegation(committed.id)).toEqual(committed);
     } finally { await mf?.dispose(); await rm(directory, { recursive: true, force: true }); }
   });

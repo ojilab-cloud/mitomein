@@ -1,6 +1,6 @@
 import { verifyMlDsa65 } from '@mitomein/http-message-signatures';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import { daCapabilities, daString, daTime, validDaAssertion, verifyOffline, withinDaScope, type SignedAssertion } from './da-assertion.js';
+import { daCapabilities, daString, daTime, readDaAssertion, matchesDaUse, withinDaScope, type SignedAssertion } from './da-assertion.js';
 import type { Capability, Evidence } from './policy.js';
 
 export interface DaExchangeRequest {
@@ -59,8 +59,8 @@ const validRequest = (r: DaExchangeRequest): boolean => daString(r.audience) && 
 
 /** Internal proof transcript; no public protocol or canonical JSON contract. */
 export function daExchangeProofBytes(signed: SignedAssertion, nonce: string, request: DaExchangeRequest): Uint8Array<ArrayBuffer> {
-  if (!daString(nonce) || !validDaAssertion(signed.assertion) || !validRequest(request)) throw new Error('Invalid DA proof input');
-  return new Uint8Array(new TextEncoder().encode(JSON.stringify(['mitomein-da-exchange-v1', nonce, signed.assertion, request])));
+  if (!daString(nonce) || !daString(signed) || !validRequest(request)) throw new Error('Invalid DA proof input');
+  return new Uint8Array(new TextEncoder().encode(JSON.stringify(['mitomein-da-exchange-v2', nonce, signed, request])));
 }
 
 /** Independent verifier: no DA connection, session lookup, discovery or signing key. */
@@ -89,9 +89,11 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
       try {
         const p = structuredClone(presentation);
         const { request: r, signed } = p;
-        if (!validRequest(r) || !validDaAssertion(signed.assertion) || !daString(p.nonce)
-          || !(p.proof instanceof ArrayBuffer) || !(signed.signature instanceof ArrayBuffer)) return reject('binding');
-        const d = signed.assertion.delegation;
+        if (!validRequest(r) || !daString(signed) || !daString(p.nonce)
+          || !(p.proof instanceof ArrayBuffer)) return reject('binding');
+        const assertion = await readDaAssertion(signed, config.trusted);
+        if (assertion === null) return reject('binding');
+        const d = assertion.delegation;
         if (!d.id || !r.delegatee || r.audience !== config.audience || r.recipient !== config.recipient || r.useMode !== config.useMode) return reject('binding');
         const now = config.now();
         const end = Math.min(d.expiresAt, config.expiresAt, r.expiresAt);
@@ -100,7 +102,7 @@ export function createDaExchangeVerifier<T>(input: DaExchangeConfig<T>): {
         const jwk = p.presenterJwk;
         if (jwk['kty'] !== 'AKP' || jwk['alg'] !== 'ML-DSA-65' || typeof jwk['pub'] !== 'string' || 'priv' in jwk) return reject('proof');
         const ref = await jwkThumbprint(jwk);
-        if (!await verifyOffline(signed, config.trusted, { ...r, presenterKeyRef: ref, permissions: d.permissions }, now)) return reject('binding');
+        if (!matchesDaUse(assertion, { ...r, presenterKeyRef: ref, permissions: d.permissions }, now)) return reject('binding');
         const publicJwk = { kty: 'AKP', alg: 'ML-DSA-65', pub: jwk['pub'] };
         const key = await crypto.subtle.importKey('jwk', publicJwk, 'ML-DSA-65', false, ['verify']);
         if (!await verifyMlDsa65(key, new Uint8Array(p.proof), daExchangeProofBytes(signed, p.nonce, r))) return reject('proof');

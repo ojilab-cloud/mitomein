@@ -57,6 +57,12 @@ describe('offline GitHub App client', () => {
     expect((await githubAppConfig({ clientId: 'client', privateKeyPem: fake.pem }))?.clientId).toBe('client');
   });
 
+  it('keeps GitHub App JWT signing restricted to RS256 after shared JWS adds ML-DSA-65', async () => {
+    const pair = await crypto.subtle.generateKey('ML-DSA-65', false, ['sign', 'verify']) as CryptoKeyPair;
+    await expect(githubAppJwt({ alg: 'ML-DSA-65', kid: 'da', privateKey: pair.privateKey }, 'client', now))
+      .rejects.toThrow('Invalid GitHub App authentication configuration');
+  });
+
   it('rejects invalid JWT inputs and sanitizes signing errors', async () => {
     const key = await importGithubAppKey(fake.pem);
     for (const time of [NaN, Infinity, 59, 1.5, Number.MAX_SAFE_INTEGER]) {

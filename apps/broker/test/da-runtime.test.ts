@@ -144,7 +144,7 @@ describe('DA vertical path inside real workerd with independent local D1 databas
       const d = await s.issued();
       const signed = await s.sign(d.id);
       const a = inspectAssertion(signed);
-      const text = JSON.stringify({ delegation: a.delegation, issuer: a.issuer, version: a.version, format: a.format }, null, 2)
+      const text = JSON.stringify({ delegation: a.delegation, issuer: a.issuer, version: a.version }, null, 2)
         .replace('"version": 1', '"version": 1e0');
       const alternate = await s.da('/synthetic-sign-text', { text }) as string;
       const p = await s.present(alternate, 2);

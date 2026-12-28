@@ -322,7 +322,7 @@ describe('independent DA single exchange verifier', () => {
     expect(await f.verifier.exchange(await f.presentation())).toMatchObject({ status: 'issued' });
   });
 
-  it('permits retry after preparation fails, but never calls issuance before a confirmed claim', async () => {
+  it('leaves a failed preparation unclaimed and never calls issuance before a confirmed claim', async () => {
     const f = await fixture();
     const p = await f.presentation();
     f.prepare.mockRejectedValueOnce(new Error('Cannot resolve effective rights'));

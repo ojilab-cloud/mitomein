@@ -1,5 +1,6 @@
 export {
   InvalidJwsError,
+  MAX_TOKEN_LENGTH,
   createJwsSignature,
   signJwt,
   verifyJws,

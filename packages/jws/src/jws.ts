@@ -35,7 +35,7 @@ export class InvalidJwsError extends Error {
 }
 
 // Tokens of this profile are well under 2 KiB even with RS256; the cap bounds the work spent on hostile input.
-const MAX_TOKEN_LENGTH = 8192;
+export const MAX_TOKEN_LENGTH = 8192;
 
 const HEADER_MEMBERS = ["alg", "kid", "typ"].join();
 

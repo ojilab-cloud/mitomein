@@ -1,17 +1,15 @@
-import { signJwt, verifyJws } from '@mitomein/jws';
+import { MAX_TOKEN_LENGTH, signJwt, verifyJws } from '@mitomein/jws';
 import type { DaDelegation } from './da-issuance.js';
 import type { Capability } from './policy.js';
 
-/** Internal experiment, not a public JSON/JWS input contract. */
+/** Signed payload v1. The protected typ identifies the protocol. */
 export interface Assertion {
-  readonly format: 'offline-da-experiment';
   readonly version: 1;
   readonly issuer: string;
   readonly delegation: DaDelegation;
 }
-/** Internal compact JWS candidate; not a published wire contract. */
 export type SignedAssertion = string;
-export const DA_ASSERTION_TYP = 'mitomein-da-experiment+jws';
+export const DA_ASSERTION_TYP = 'mitomein-delegation-assertion+jws';
 /** Preconfigured for one instance; never selected from assertion claims or URLs. */
 export interface DaVerificationTrust {
   readonly issuer: string;
@@ -37,10 +35,10 @@ export const daCapabilities = (value: readonly Capability[]): boolean => Array.i
 export function validDaAssertion(a: Assertion): boolean {
   const d = a.delegation;
   const c = d.context;
-  return members(a, ['format', 'version', 'issuer', 'delegation'])
+  return members(a, ['version', 'issuer', 'delegation'])
     && members(d, ['id', 'audience', 'presenterKeyRef', 'context', 'permissions', 'issuedAt', 'expiresAt', 'redelegates', 'parentId', 'policies', 'approvalId'])
     && members(c, ['request', 'delegator', 'delegatee', 'recipient', 'useMode']) && members(c.delegator, ['kind', 'id'])
-    && a.format === 'offline-da-experiment' && a.version === 1 && daString(a.issuer) && daString(d.audience) && daString(d.presenterKeyRef)
+    && a.version === 1 && daString(a.issuer) && daString(d.audience) && daString(d.presenterKeyRef)
     && daString(d.id) && daString(c.request) && daString(c.delegator.id)
     && (c.delegator.kind === 'human' || c.delegator.kind === 'workload')
     && daString(c.delegatee) && daString(c.recipient) && (c.useMode === 'direct' || c.useMode === 'proxy')
@@ -70,9 +68,12 @@ export function createDaAssertionSigner(config: {
     if (record === null) return null;
     const delegation = structuredClone(record);
     if (delegation.id !== delegationId) throw new Error('Delegation ID mismatch');
-    const assertion: Assertion = { format: 'offline-da-experiment', version: 1, issuer, delegation };
+    const assertion: Assertion = { version: 1, issuer, delegation };
     if (!validDaAssertion(assertion)) throw new Error('Invalid DA assertion');
-    return signJwt({ alg: 'ML-DSA-65', kid, privateKey }, DA_ASSERTION_TYP, assertion);
+    const compact = await signJwt({ alg: 'ML-DSA-65', kid, privateKey }, DA_ASSERTION_TYP, assertion);
+    // Never truncate a committed delegation to fit the verifier's wire limit.
+    if (compact.length > MAX_TOKEN_LENGTH) throw new Error('DA assertion exceeds compact JWS limit');
+    return compact;
   };
 }
 

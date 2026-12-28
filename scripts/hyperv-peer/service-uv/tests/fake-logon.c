@@ -6,7 +6,7 @@
 #include <string.h>
 
 enum { SESSION = 30, ACCOUNT = 31, SLOTS = 32, PROCESS = -1, TOKEN = 0x1234 };
-typedef struct { uint8_t data[1100]; int32_t length, pointer, ok, size_error, read_error, written; } answer_t;
+typedef struct { uint8_t data[1100]; int32_t length, pointer, ok, size_error, written; } answer_t;
 static size_t stored(int32_t length) { return length < 1100 ? (size_t)length : 1100; }
 static answer_t answers[2][SLOTS]; /* One set per opened token: first and second reading. */
 static int32_t opens, open_ok, handles, buffers, unexpected;
@@ -21,12 +21,12 @@ void fake_answer(int32_t reading, int32_t slot, const uint8_t *data, int32_t len
     answer_t *a = &answers[reading][slot];
     memcpy(a->data, data, stored(length));
     a->length = length; a->pointer = pointer; a->ok = ok;
-    a->size_error = 122; a->read_error = 0; a->written = -1;
+    a->size_error = 122; a->written = -1;
 }
 /* size_error 0: asking for the length succeeds. written -1: the real length. */
-void fake_token(int32_t reading, int32_t slot, int32_t size_error, int32_t read_error, int32_t written) {
+void fake_token(int32_t reading, int32_t slot, int32_t size_error, int32_t written) {
     answer_t *a = &answers[reading][slot];
-    a->size_error = size_error; a->read_error = read_error; a->written = written;
+    a->size_error = size_error; a->written = written;
 }
 void fake_open(int32_t ok) { open_ok = ok; }
 int32_t fake_leaks(void) { return handles + buffers + unexpected; }
@@ -52,10 +52,10 @@ int32_t GetTokenInformation(void *token, int32_t kind, uint8_t *buffer, int32_t 
     const answer_t *a = current(kind);
     *written = a->length;
     if (!capacity) { errno = a->size_error; return !a->size_error; }
-    /* Assumption under test, not a known rule: fixed structures need their exact length. */
-    if ((kind == 10 || kind == 12 || kind == 20) && capacity != a->length) { errno = 24; return 0; }
+    /* Observed on Windows for TokenElevation only: a longer buffer is ERROR_BAD_LENGTH. */
+    if (kind == 20 && capacity != a->length) { errno = 24; return 0; }
     if (capacity < a->length) { errno = 122; return 0; }
-    if (a->read_error || !a->ok) { errno = a->read_error; return 0; }
+    if (!a->ok) { errno = 5; return 0; }
     if (a->written >= 0) *written = a->written;
     memcpy(buffer, a->data, stored(a->length));
     if (a->pointer >= 0) {

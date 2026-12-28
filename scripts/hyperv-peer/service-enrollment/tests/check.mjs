@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
-// Offline: synthetic key readings and P-256 keys, real C# payload builder (Mono),
+// Offline: real C# host registration signer (Mono) on a synthetic CNG with a published key,
 // real Console packet reader, real Broker router and verifier (local D1).
 assert.equal(process.platform, 'linux');
 const [flag, mono, ...extra] = process.argv.slice(2);
@@ -20,19 +20,26 @@ chmodSync(temporary, 0o700);
 let server, mf;
 try {
   const runtime = join(mono, 'usr/bin/mono-sgen'), libraries = join(mono, 'usr/lib/mono/4.5');
-  const env = { MONO_PATH: libraries, MONO_CFG_DIR: join(mono, 'etc'), HOME: temporary, LC_ALL: 'C.UTF-8' };
-  const fixture = join(temporary, 'SyntheticEnrollment.exe');
-  const compiled = spawnSync(runtime, [join(libraries, 'mcs.exe'), '-langversion:5', '-platform:x64', '-warn:4', '-warnaserror',
-    `-out:${fixture}`, ...['HyperVHostKeyInspection.cs', 'HyperVHostSetupPolicy.cs', 'service-wire/GuestRegistrationObservation.cs',
-      'service-enrollment/HostRegistrationPayload.cs', 'service-enrollment/tests/SyntheticEnrollment.cs'].map(file => join(peer, file))],
-  { env, encoding: 'utf8' });
-  assert.equal(compiled.status, 0, String(compiled.error ?? compiled.stdout + compiled.stderr));
-  const build = cases => {
-    const input = cases.map(c => [c.origin, c.text, c.clock, c.blob, c.reading ?? 'none']
+  const env = { MONO_PATH: libraries, LD_LIBRARY_PATH: join(mono, 'usr/lib'), MONO_CFG_DIR: join(mono, 'etc'), HOME: temporary, LC_ALL: 'C.UTF-8' };
+  const cng = join(temporary, 'libfake.so'), fixture = join(temporary, 'SyntheticEnrollment.exe');
+  const run = (command, args, options) => {
+    const result = spawnSync(command, args, { encoding: 'utf8', ...options });
+    assert.equal(result.status, 0, String(result.error ?? result.stdout + result.stderr));
+    return result.stdout;
+  };
+  run('cc', ['-shared', '-fPIC', '-Wall', '-Wextra', '-Werror', '-o', cng, join(peer, 'service-signer/tests/fake-cng.c'), '-lcrypto']);
+  run(runtime, [join(libraries, 'mcs.exe'), '-langversion:5', '-platform:x64', '-warn:4', '-warnaserror', `-out:${fixture}`,
+    ...['HyperVHostKeyInspection.cs', 'HyperVHostSetupPolicy.cs', 'service-runtime/StopCode.cs',
+      'service-wire/GuestRegistrationObservation.cs', 'service-signer/PlatformHostKey.cs',
+      'service-enrollment/HostRegistrationPayload.cs', 'service-enrollment/HostRegistrationSigner.cs',
+      'service-signer/tests/SyntheticIdentity.cs', 'service-signer/tests/SyntheticHostKey.cs',
+      'service-enrollment/tests/SyntheticEnrollment.cs'].map(file => join(peer, file))], { env });
+  writeFileSync(`${fixture}.config`, `<configuration>${['fake', 'ncrypt.dll', 'bcrypt.dll', 'tbs.dll']
+    .map(dll => `<dllmap dll="${dll}" target="${cng}"/>`).join('')}</configuration>`);
+  const sign = cases => {
+    const input = cases.map(c => [c.origin, c.fingerprint, c.text, c.clock, c.after ?? c.clock]
       .map(v => Buffer.from(String(v)).toString('base64')).join(' ')).join('\n') + '\n';
-    const run = spawnSync(runtime, [fixture], { env, input, encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stderr);
-    const lines = run.stdout.trimEnd().split('\n');
+    const lines = run(runtime, [fixture], { env, input }).trimEnd().split('\n');
     assert.equal(lines.length, cases.length);
     return lines;
   };
@@ -74,27 +81,26 @@ try {
     assert.equal(response.status, 201);
     return response.json();
   };
-  const makeKey = async () => {
-    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
-    const point = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey));
-    // BCRYPT_ECCKEY_BLOB: "ECS1", the coordinate length, X and Y.
-    const blob = Buffer.concat([Buffer.from('ECS1'), Buffer.from([32, 0, 0, 0]), point.subarray(1)]).toString('base64');
-    return { pair, point, blob };
-  };
-  const sign = async (key, payload) => ({ payload: Buffer.from(payload).toString('base64url'), signature: Buffer.from(
-    await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.pair.privateKey, payload)).toString('base64url') });
-  const parse = line => {
-    const [kind, payload, fingerprint, expiresAt] = line.split(' ');
-    assert.equal(kind, 'payload', line);
-    return { payload: Buffer.from(payload, 'base64'), fingerprint, expiresAt: Number(expiresAt) };
-  };
-  const register = async (packet, fingerprint) => (await post('', { ...packet, fingerprint, confirmedPhysicalTpm: true })).status;
+  // The public example key of RFC 6979 A.2.5, the one inside fake-cng.c. Holding it here lets
+  // each altered packet differ from the real one in a single item and still be signed correctly.
+  const url = hex => Buffer.from(hex, 'hex').toString('base64url');
+  const x = '60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6', y = '7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299';
+  const algorithm = { name: 'ECDSA', namedCurve: 'P-256' };
+  const hostKey = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: url(x), y: url(y),
+    d: url('C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721') }, algorithm, false, ['sign']);
+  const otherKey = await crypto.subtle.generateKey(algorithm, false, ['sign', 'verify']);
+  const hash = async point => Buffer.from(await crypto.subtle.digest('SHA-256', point)).toString('hex');
+  const point = Buffer.from(`04${x}${y}`, 'hex'), fingerprint = await hash(point);
+  const otherFingerprint = await hash(await crypto.subtle.exportKey('raw', otherKey.publicKey));
+  const resign = async (key, payload) => ({ payload: Buffer.from(payload).toString('base64url'), signature: Buffer.from(
+    await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, Buffer.from(payload))).toString('base64url') });
+  const register = async (packet, claimed = fingerprint) => (await post('', { ...packet, fingerprint: claimed, confirmedPhysicalTpm: true })).status;
   const registered = async () => (await db.prepare('SELECT count(*) AS n FROM hyperv_hosts').first()).n;
 
-  const key = await makeKey(), otherKey = await makeKey(), challenge = await issue();
-  const input = { origin, text: JSON.stringify(challenge), clock: now, blob: key.blob };
+  const challenge = await issue();
+  const input = { origin, fingerprint, text: JSON.stringify(challenge), clock: now };
 
-  // Refusals inside C#: nothing is produced to sign.
+  // Refusals inside C#: no packet is returned. Key conditions are covered by service-signer/tests.
   const zeroBits = 'AEIMQUYcgkosw048', last = challenge.challenge.at(-1);
   const loose = challenge.challenge.slice(0, -1) + 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[zeroBits.indexOf(last) * 4 + 1];
   const text = changes => ({ text: JSON.stringify({ ...challenge, ...changes }) });
@@ -104,42 +110,35 @@ try {
       text({ brokerOrigin: otherOrigin }), { origin: otherOrigin }, text({ challenge: 'short' }), text({ challenge: loose }),
       text({ issuedAt: -1 }), text({ expiresAt: challenge.issuedAt }), text({ expiresAt: challenge.issuedAt + 301 }),
       text({ issuedAt: 9007199254740990, expiresAt: 9007199254740992 })],
-    Clock: [{ clock: challenge.issuedAt - 1 }, { clock: challenge.expiresAt }, { clock: -1 }],
-    Protection: ['nothing-read', 'provider-missing', 'provider-software', 'implementation-missing', 'implementation-software',
-      'implementation-both', 'tpm-missing', 'tpm-1.2', 'name-missing', 'name-empty', 'name-algorithm', 'type-missing', 'type-user',
-      'export-missing', 'export-allowed', 'usage-missing', 'usage-all', 'access-missing', 'access-other-service'].map(reading => ({ reading })),
-    PublicKey: ['blob-missing', 'blob-short'].map(reading => ({ reading })),
+    Clock: [{ clock: challenge.issuedAt - 1 }, { clock: challenge.expiresAt }, { clock: -1 }, { after: challenge.expiresAt }],
+    'key PublicKey': [{ fingerprint: otherFingerprint }],
   };
   const cases = Object.entries(refusals).flatMap(([refusal, changes]) => changes.map(change => ({ refusal, change })));
-  for (const [index, line] of build(cases.map(({ change }) => ({ ...input, ...change }))).entries())
+  for (const [index, line] of sign(cases.map(({ change }) => ({ ...input, ...change }))).entries())
     assert.equal(line, `refused ${cases[index].refusal}`, `case ${index}: ${JSON.stringify(cases[index].change)}`);
 
   // Each Broker refusal below changes one thing while the same challenge stays live.
-  const [goodLine, misconfiguredLine] = build([input, { ...input, origin: otherOrigin, ...text({ brokerOrigin: otherOrigin }) }]);
-  const good = parse(goodLine), misconfigured = parse(misconfiguredLine);
-  assert.equal(good.payload.toString(), JSON.stringify(['mitomein-hyperv-host-registration-v1', origin, challenge.challenge,
-    challenge.issuedAt, challenge.expiresAt, key.point.toString('base64url'), HYPERV_PROTECTION_REPORT]));
-  assert.equal(good.expiresAt, challenge.expiresAt);
-  const packet = await sign(key, good.payload);
-  assert.equal((await inspectPacket(JSON.stringify(packet), challenge)).fingerprint, good.fingerprint, 'Console must display the host fingerprint');
+  const [good, misconfigured] = sign([input, { ...input, origin: otherOrigin, ...text({ brokerOrigin: otherOrigin }) }])
+    .map(line => { assert.match(line, /^packet /); return line.slice(7); });
+  const packet = JSON.parse(good), payload = Buffer.from(packet.payload, 'base64url').toString();
+  assert.equal(payload, JSON.stringify(['mitomein-hyperv-host-registration-v1', origin, challenge.challenge,
+    challenge.issuedAt, challenge.expiresAt, point.toString('base64url'), HYPERV_PROTECTION_REPORT]));
+  assert.equal((await inspectPacket(good, challenge)).fingerprint, fingerprint, 'Console must accept the text and display the confirmed fingerprint');
 
-  for (const purpose of ['mitomein-hyperv-guest-observation-v1', 'mitomein-hyperv-host-evidence-v1']) {
-    const payload = Buffer.from(JSON.stringify(JSON.parse(good.payload).with(0, purpose)));
-    assert.equal(await register(await sign(key, payload), good.fingerprint), 409, purpose);
-  }
-  assert.equal(await register(await sign(key, misconfigured.payload), misconfigured.fingerprint), 409, 'another origin');
-  const [otherLine] = build([{ ...input, blob: otherKey.blob }]);
-  assert.equal(await register(packet, parse(otherLine).fingerprint), 409, 'another fingerprint');
-  assert.equal(await register(await sign(otherKey, good.payload), good.fingerprint), 409, 'another signing key');
+  for (const purpose of ['mitomein-hyperv-guest-observation-v1', 'mitomein-hyperv-host-evidence-v1'])
+    assert.equal(await register(await resign(hostKey, JSON.stringify(JSON.parse(payload).with(0, purpose)))), 409, purpose);
+  assert.equal(await register(JSON.parse(misconfigured)), 409, 'another origin');
+  assert.equal(await register(packet, otherFingerprint), 409, 'another fingerprint');
+  assert.equal(await register(await resign(otherKey.privateKey, payload)), 409, 'another signing key');
   assert.equal(await registered(), 0);
 
   now = challenge.expiresAt;
-  assert.equal(await register(packet, good.fingerprint), 409, 'the deadline itself is expired');
+  assert.equal(await register(packet), 409, 'the deadline itself is expired');
   now = challenge.expiresAt - 1;
-  assert.equal(await register(packet, good.fingerprint), 201, 'the unchanged packet must register before the deadline');
-  assert.equal(await register(packet, good.fingerprint), 409, 'the challenge is spent');
+  assert.equal(await register(packet), 201, 'the unchanged packet must register before the deadline');
+  assert.equal(await register(packet), 409, 'the challenge is spent');
   assert.equal(await registered(), 1);
-  console.log(`Service enrollment: 1 generated payload registered by Broker, 7 altered, late or repeated submissions refused, ${cases.length} refusals in C#; synthetic only.`);
+  console.log(`Service enrollment: 1 packet from the C# signer registered by Broker, 7 altered, late or repeated submissions refused, ${cases.length} refusals in C#; synthetic only.`);
 } finally {
   await mf?.dispose();
   await server?.close();

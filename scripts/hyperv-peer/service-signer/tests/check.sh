@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the signer against a synthetic CNG and runs its checks. Needs cc and OpenSSL headers.
+# Builds both signers against a synthetic CNG and runs its checks. Needs cc and OpenSSL headers.
 # Usage: check.sh <directory containing usr/bin/mono-sgen>
 set -eu
 [ $# -eq 1 ] || { echo "usage: check.sh <mono-root>" >&2; exit 2; }
@@ -17,12 +17,15 @@ compile() {
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" "$@" \
         "$peer/HyperVHostKeyInspection.cs" "$peer/HyperVHostSetupPolicy.cs" "$peer/service-runtime/StopCode.cs" \
         "$peer/service-wire/GuestRegistrationObservation.cs" "$peer/service-transport/GuestRegistrationExchange.cs" \
-        "$peer/service-transport/HyperVRegistrationSocket.cs" "$peer/service-signer/HostObservationSigner.cs"
+        "$peer/service-transport/HyperVRegistrationSocket.cs" "$peer/service-signer/PlatformHostKey.cs" \
+        "$peer/service-signer/HostObservationSigner.cs" "$peer/service-enrollment/HostRegistrationPayload.cs" \
+        "$peer/service-enrollment/HostRegistrationSigner.cs"
 }
 
-# The real identity check must compile with the signer; only the checks replace it.
+# The real identity check must compile with the signers; only the checks replace it.
 compile -target:library -out:"$work/Signer.dll" "$peer/service-runtime/ServiceIdentity.cs"
-compile -out:"$work/Checks.exe" "$peer/service-signer/tests/SyntheticIdentity.cs" "$peer/service-signer/tests/SignerChecks.cs"
+compile -out:"$work/Checks.exe" "$peer/service-signer/tests/SyntheticIdentity.cs" "$peer/service-signer/tests/SyntheticHostKey.cs" \
+    "$peer/service-signer/tests/SignerChecks.cs"
 {
     echo '<configuration>'
     for library in fake ncrypt.dll bcrypt.dll tbs.dll; do

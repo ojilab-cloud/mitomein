@@ -2,7 +2,7 @@
 
 [DA の設計契約](../design/delegation-authority.md) · [委譲証明の拡張](delegation-policy.md) · [形式モデル](../../formal/README.md)
 
-#60 の最初の動作単位として、[発行判定](../../apps/broker/src/domain/da-issuance.ts)と[Vitest の実証](../../apps/broker/test/da-issuance.test.ts)を用意しています。署名する前の判断だけを扱う内部プロトタイプです。本番入口、HTTP API、製品の D1、認証器、Credential 発行には接続していません。MVP の GitHub 発行経路と、一つの個別承認済み Grant からの Credential 発行回数は変更しません。
+#60 の内部プロトタイプとして、[発行判定](../../apps/broker/src/domain/da-issuance.ts)から不変記録の保存、署名、独立した検証者での一回交換までを扱います。[部品単位の検査](../../apps/broker/test/da-issuance.test.ts)と[workerd 上の垂直検証](../../apps/broker/test/da-runtime.test.ts)を用意しています。本番入口、HTTP API、製品の D1、認証器、Credential 発行には接続していません。MVP の GitHub 発行経路と、一つの個別承認済み Grant からの Credential 発行回数は変更しません。
 
 ## 責務と入力
 
@@ -40,7 +40,7 @@ DA の最大 TTL は初期設定にあり、申請とは分離しています。
 
 ## 試験専用のローカル D1 永続化
 
-[保存実験](../../apps/broker/test/support/da-d1/store.ts)は上記の判定を再利用し、[専用スキーマ](../../apps/broker/test/support/da-d1/schema.sql)だけに保存します。製品 migration や本番の経路には追加しません。audience と presenterKeyRef も発行記録の本文に含め、既存の更新・削除禁止を適用します。初期入力は検証済みの一人の Human と不変の Policy・承認です。発行 ID は永続カウンターの代わりに UUID と主キー制約で一意にし、既存記録を上書きしません。
+[内部 D1 保存層](../../apps/broker/src/store/da.ts)は上記の判定を再利用し、[専用スキーマ](../../apps/broker/test/support/da-d1/schema.sql)だけに保存します。製品 migration や本番の経路には追加しません。audience と presenterKeyRef も発行記録の本文に含め、既存の更新・削除禁止を適用します。初期入力は検証済みの一人の Human と不変の Policy・承認です。発行 ID は永続カウンターの代わりに UUID と主キー制約で一意にし、既存記録を上書きしません。
 
 発行時は再帰 CTE で実親チェーンを取得し、今回の束縛に一致する Policy と、全祖先が実際に採用した Policy・個別承認を一つの SELECT で読みます。親ごとの SQL 往復やインスタンス全件の取得は行いません。祖先の循環や欠落は既存判定が拒否し、D1 の実行制限や問い合わせ失敗も発行成功に変換しません。
 
@@ -49,6 +49,18 @@ DA の最大 TTL は初期設定にあり、申請とは分離しています。
 時刻と認証・現在権限・Provider 分類の真正性は、引き続き外部前提です。検査は呼び出し側が渡す論理時刻を使い、永続的な単調時計は持ちません。初期時刻未満は拒否しますが、別の発行との時刻の前後関係、待機中の実時間の経過、読み取りから確定までに起きた外部セッション終了・権限変更の直列化は保証しません。申請・検証済み入力・撤回確認は最初の await 前に複製し、処理中の呼び出し側の変更と分離します。今回実証するのは、同じ DB 内の撤回と新規発行の競合です。
 
 `pnpm exec vitest run apps/broker/test/da-d1.test.ts` は実ローカル D1 で、古い読み取り後の自身・祖父・中間祖先の Policy／承認撤回、発行先行、並行発行、一意 ID、独立した発行の継続、再起動後の保持、失敗時の非発行を検査します。深さ 1・4・12・32・64 は各 5 回計測し、発行の statement 数、D1 の rows_read・rows_written・duration、呼び出し全体の実時間を実行した worktree の `target/da60-d1/measurements.json` に出力します。別 worktree の検査と出力先を共有しません。無関係な Policy・承認・発行記録を各 256 件追加しても、スナップショットの読み取り行数が増えないことを確認します。計測対象は発行だけで、初期化と撤回は含めません。撤回は設定の SELECT と撤回保存の INSERT の二つを使います。本番の性能・課金値とは区別します。
+
+## workerd と独立した D1 による垂直検証
+
+`pnpm exec vitest run apps/broker/test/da-runtime.test.ts` は、発行判定・不変記録の確定・記録 ID からの ML-DSA-65 署名を DA の workerd 内で実行します。別の検証者 Worker は事前設定した DA 公開鍵と[独立した D1 交換台帳](../../apps/broker/src/store/da-exchange.ts)だけを使い、DA の DB・秘密鍵・状態読取関数を持ちません。双方の外向き通信を拒否し、製品とは異なる試験専用 entry とスキーマを使います。
+
+保存層は Node.js と Miniflare に依存しない内部モジュールに集約しています。既存の D1 検査も同じ実装を呼びます。製品の入口や migration には接続していません。認証・宛先評価・現在権限は合成の検証済み入力であり、提示者の鍵の真正性や CLI Session 非依存の認証を実証するものではありません。
+
+一回交換は、nonce の宛先・有効区間を確認する単一の INSERT SELECT と、nonce および発行者・Delegation ID の一意制約で確定します。同時交換 8 件で発行 callback が一回だけ動くことを D1 の合成発行記録で確認します。使用済み Delegation に別 nonce を使った失敗はその nonce を消費せず、使用済み nonce に別 Delegation を提示した失敗もその Delegation を消費しません。これらは別々の書き込みに分割しません。
+
+同一承認からの並行発行は異なる ID の独立した Delegation となります。撤回後の並行発行拒否、撤回前の未使用証明の満了直前の交換、満了ちょうどと満了後の拒否、承認期限直前の発行と期限到達時の新規発行拒否、所持証明の改変が台帳を消費しないことも確認します。派生する権限は合成の対象・操作・絶対期限だけで、実 GitHub トークンや秘密値は扱いません。
+
+互換日付は 2026-10-01、フラグは webcrypto_modern_algorithms とし、鍵生成・署名・検証に workerd 標準 Web Crypto と既存の標準パッケージを使います。提示者側だけは Node.js 標準 Web Crypto で nonce と要求に署名します。D1 のスキーマは試験専用のままで、公開形式、鍵保管、信頼設定、台帳の共有範囲・保持・巻き戻し対策、実 Provider による期限強制、実 GitHub 利用は未確認です。交換台帳を期限内に削除・巻き戻ししないことは呼び出し側の運用前提です。
 
 ## 実証と未確認の範囲
 

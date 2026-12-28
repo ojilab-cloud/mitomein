@@ -4,6 +4,7 @@ import { base64urlEncode } from '@mitomein/base64url';
 import { canonicalJson } from '../src/domain/request-content.js';
 import { hypervRequestTrial, verifyHypervRequest } from '../src/http/hyperv-request.js';
 import { createSigner } from './support/signer.js';
+import { readMigrations, splitSql } from './support/migrations.js';
 import { startWorkerd } from './support/workerd.js';
 
 it('binds an actual guest-signed POST and current challenge to host evidence and existing DA issuance without CLI Sessions', async () => {
@@ -13,11 +14,10 @@ it('binds an actual guest-signed POST and current challenge to host evidence and
   const operation = { context: { request: 'request-1', delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload',
     recipient: 'local', useMode: 'direct' }, permissions: [{ resource: 'repository:1', operation: 'write' }],
     ttl: 20, redelegates: false, parentId: null, approvalId: null };
-  const document = { purpose: hypervRequestTrial.purpose, challenge, operation };
+  const document = { purpose: hypervRequestTrial.purpose, host: 'host', guest: 'guest-1', challenge, operation };
   const body = canonicalJson(document);
   const runtime = await startWorkerd(new URL('./hyperv-request-worker.ts', import.meta.url), { env: {
-    GUEST_JWK: { type: 'text', value: JSON.stringify(guest.publicJwk) },
-    HOST_KEY: { type: 'text', value: base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey))) },
+    DB: { type: 'd1', id: 'isolated-guest-proof' },
     CHALLENGE: { type: 'text', value: challenge },
   } });
   const sign = (text = body, target = url) => guest.sign(10, { method: 'POST', url: target, body: text, nonce: 'http-nonce-not-host-challenge' });
@@ -35,13 +35,22 @@ it('binds an actual guest-signed POST and current challenge to host evidence and
       ...(request.body !== null ? { body: await request.clone().arrayBuffer() } : {}) })).json();
   };
   try {
-    const mutableTrust = { workload: 'workload', publicJwk: { ...guest.publicJwk }, challenge };
-    const mutableRequest = await sign();
-    const pending = verifyHypervRequest(mutableRequest, { status: 'verified', value: mutableTrust },
+    const db = await runtime.getD1Database('DB');
+    for (const migration of readMigrations()) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));
+    await db.batch([
+      db.prepare("INSERT INTO humans VALUES ('owner', 'https://op.test', 'subject')"),
+      db.prepare("INSERT INTO hyperv_hosts VALUES ('host', 'owner', ?, 1, NULL)")
+        .bind(base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey)))),
+      db.prepare("INSERT INTO hyperv_guests VALUES ('guest-1', 'host', 'vm-1', '1000', 'workload', ?, ?, 1, NULL)")
+        .bind(JSON.stringify(guest.publicJwk), guest.keyId),
+    ]);
+    const mutableTrust = { humanId: 'owner', host: 'host', guest: 'guest-1', challenge };
+    const mutableRequest = await sign(), mutableReceipt = await receipt();
+    const pending = verifyHypervRequest(db as unknown as D1Database, mutableRequest, mutableReceipt, { status: 'verified', value: mutableTrust },
       { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 }, 10);
-    mutableTrust.challenge = 'changed'; mutableTrust.workload = 'other'; mutableTrust.publicJwk.alg = 'other';
+    mutableTrust.challenge = 'changed'; mutableTrust.guest = 'other'; mutableReceipt.signature.fill(0);
     mutableRequest.headers.set('signature', 'changed');
-    expect(await pending).toMatchObject({ status: 'verified', value: { challenge, workload: 'workload' } });
+    expect(await pending).toMatchObject({ status: 'verified', value: { request: { challenge }, guest: { osUser: '1000' } } });
     const success = await send(await sign());
     expect(success).toMatchObject({ status: 'issued', delegations: 1,
       requestDigest: createHash('sha256').update(body).digest('base64url'),
@@ -52,6 +61,7 @@ it('binds an actual guest-signed POST and current challenge to host evidence and
     const cli = await sign(body, 'https://broker.example/v1/requests');
     const malformed = [
       canonicalJson({ ...document, purpose: 'cli-request' }),
+      canonicalJson({ ...document, guest: 'old-registration' }),
       canonicalJson({ ...document, extra: true }),
       canonicalJson({ ...document, operation: { ...operation, extra: true } }),
       canonicalJson({ ...document, operation: { ...operation, context: { ...operation.context, delegatee: 'other' } } }),
@@ -86,5 +96,7 @@ it('binds an actual guest-signed POST and current challenge to host evidence and
     const outsidePolicy = canonicalJson({ ...document, operation: { ...operation,
       context: { ...operation.context, recipient: 'other' } } });
     expect(await send(await sign(outsidePolicy), receipt(outsidePolicy))).toMatchObject({ status: 'rejected', delegations: 0 });
+    await db.prepare("UPDATE hyperv_hosts SET revoked_at = 9 WHERE id = 'host'").run();
+    expect(await send(await sign())).toMatchObject({ status: 'rejected', delegations: 0 });
   } finally { await runtime.dispose(); }
 }, 30000);

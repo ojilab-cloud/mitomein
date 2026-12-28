@@ -1,8 +1,6 @@
 import { base64urlDecode } from '@mitomein/base64url';
 import { createHypervGuestRegistrationVerifier } from '../domain/hyperv-guest-registration.js';
-import { createHypervRegistrationVerifier } from '../domain/hyperv-registration.js';
 import { exactKeys, isObject } from '../domain/request-content.js';
-import { HypervEnrollmentStore } from '../store/hyperv-enrollment.js';
 import { HypervGuestEnrollmentStore } from '../store/hyperv-guest-enrollment.js';
 import { listConsoleHypervGuests } from '../store/hyperv-guest-list.js';
 import { HypervRegistry } from '../store/hyperv-registry.js';
@@ -19,15 +17,18 @@ function observation(value: unknown) {
     return { payload, signature };
   } catch { return undefined; }
 }
+const noAuthority = async () => ({ status: 'unavailable', reason: 'No registration authority' } as const);
+
 export function createConsoleHypervGuestHandlers(deps: ConsoleHypervDependencies) {
   const authenticate = createConsoleHypervContext(deps);
   const store = new HypervGuestEnrollmentStore(deps.database);
+  // Guest confirmation only reads the current parent key; it must never carry host enrollment authority.
+  const hosts: Pick<HypervRegistry, 'resolveHost'> = new HypervRegistry(deps.database,
+    { verifyHost: noAuthority, verifyGuest: noAuthority, verifyRemoval: noAuthority });
   async function context(request: Request, method: string) {
     const ctx = await authenticate(request, method);
     if (ctx instanceof Response) return ctx;
-    const resolver = new HypervRegistry(deps.database, createHypervRegistrationVerifier({ ...ctx,
-      store: new HypervEnrollmentStore(deps.database) }), deps.now);
-    const verifier = createHypervGuestRegistrationVerifier({ ...ctx, now: deps.now, store, registry: resolver });
+    const verifier = createHypervGuestRegistrationVerifier({ ...ctx, now: deps.now, store, registry: hosts });
     return { ...ctx, verifier, registry: new HypervRegistry(deps.database, verifier, deps.now) };
   }
   return {

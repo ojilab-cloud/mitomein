@@ -4,6 +4,7 @@ import { advanceDaIssuanceTime, createDaIssuanceState, issueDaDelegation, type D
 import type { Evidence } from '../src/domain/policy.js';
 import { EnvironmentDaIssuer, type CurrentEnvironment, type EnvironmentEvidence, type EnvironmentIssueInput } from '../src/domain/environment-authentication.js';
 import { withdrawDaEvidence } from '../src/domain/da-issuance.js';
+import { verifyHypervHostEvidence } from '../src/domain/hyperv-host-evidence.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const permissions = [{ resource: 'repository:1', operation: 'write' }];
@@ -48,6 +49,58 @@ function confirmedEnvironment() {
 }
 
 describe('current environment and UV scope composed with DA issuance', () => {
+  it('authenticates raw host observations before current-state and freshness checks permit DA issuance', async () => {
+    const { input, evidence } = confirmedEnvironment();
+    const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
+    const registered = verified({ host: 'host', publicKey });
+    const binding = { requestDigest: 'verified-request-digest', challenge: 'verified-challenge', workload: 'workload', presenterKeyRef: 'key' };
+    const fields: unknown[] = ['mitomein-hyperv-host-evidence-v1', 'host', binding.requestDigest, binding.challenge,
+      'vm-1', 'run-1', 'workload', 'key', 10, 90];
+    const sign = async (payload: Uint8Array) => ({ payload,
+      signature: new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, new Uint8Array(payload))) });
+    // Whitespace is deliberately not JSON.stringify's compact representation.
+    const received = await sign(new TextEncoder().encode(JSON.stringify(fields, null, 1)));
+    const issueObservation = (attestation: Awaited<ReturnType<typeof verifyHypervHostEvidence>>, now = 10) =>
+      new EnvironmentDaIssuer(initial(true), () => 'consumed').issue(now, request, { ...input,
+        evidence: attestation.status === 'verified' ? verified({ ...evidence, attestation: attestation.value }) : attestation });
+    const authenticated = await verifyHypervHostEvidence(received, registered, verified(binding));
+    expect(issueObservation(authenticated).status).toBe('issued');
+    expect(issueObservation(authenticated, 30)).toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    const changedPayload = received.payload.slice(); changedPayload[changedPayload.length - 1] = 32;
+    const changedSignature = received.signature.slice(); changedSignature[0] = changedSignature[0]! ^ 1;
+    const other = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    for (const observation of [
+      await verifyHypervHostEvidence({ ...received, payload: changedPayload }, registered, verified(binding)),
+      await verifyHypervHostEvidence({ ...received, signature: changedSignature }, registered, verified(binding)),
+      await verifyHypervHostEvidence(received, verified({ host: 'host', publicKey: new Uint8Array(await crypto.subtle.exportKey('raw', other.publicKey)) }), verified(binding)),
+      await verifyHypervHostEvidence(received, { status: 'unavailable', reason: 'Not registered' }, verified(binding)),
+      await verifyHypervHostEvidence(received, registered, { status: 'unavailable', reason: 'Unverified request' }),
+      ...await Promise.all(['requestDigest', 'challenge', 'workload', 'presenterKeyRef'].map(field =>
+        verifyHypervHostEvidence(received, registered, verified({ ...binding, [field]: 'other' })))),
+    ]) {
+      expect(observation.status).toBe('unavailable');
+      expect(issueObservation(observation)).toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    }
+    for (const [index, value] of [[1, 'other-host'], [4, 'other-vm'], [5, 'other-run'], [7, 'other-key'],
+      [8, 11], [8, -1], [8, 0.5], [8, Number.MAX_SAFE_INTEGER + 1], [8, '10'], [9, 10], [9, 9]] as const) {
+      const altered = fields.with(index, value);
+      const observation = await verifyHypervHostEvidence(await sign(new TextEncoder().encode(JSON.stringify(altered))), registered, verified(binding));
+      expect(issueObservation(observation), `${index}: ${value}`).toMatchObject({ status: 'rejected', state: { delegations: [] } });
+    }
+    for (const malformed of [fields.slice(0, 9), [...fields, 'extra'], fields.with(0, 'other-domain'), fields.with(4, ''), fields.with(5, null), {}]) {
+      expect((await verifyHypervHostEvidence(await sign(new TextEncoder().encode(JSON.stringify(malformed))), registered, verified(binding))).status).toBe('unavailable');
+    }
+    // Signed malformed UTF-8 must not become a replacement-character VM identity.
+    const invalidUtf8 = new Uint8Array([...new TextEncoder().encode(JSON.stringify(fields.with(4, 'X')))]);
+    invalidUtf8[invalidUtf8.indexOf(88)] = 255;
+    expect((await verifyHypervHostEvidence(await sign(invalidUtf8), registered, verified(binding))).status).toBe('unavailable');
+    const mutable = { payload: received.payload.slice(), signature: received.signature.slice() };
+    const mutableHost = { host: 'host', publicKey: publicKey.slice() }, mutableBinding = { ...binding };
+    const pending = verifyHypervHostEvidence(mutable, verified(mutableHost), verified(mutableBinding));
+    mutable.payload.fill(0); mutable.signature.fill(0); mutableHost.publicKey.fill(0); mutableHost.host = 'other'; mutableBinding.challenge = 'other';
+    expect(issueObservation(await pending).status).toBe('issued');
+  });
   it('matches only the selected Policy host and VM/key target, never CLI permissions or names', () => {
     const { input, evidence, current } = confirmedEnvironment();
     const base = initial(true);

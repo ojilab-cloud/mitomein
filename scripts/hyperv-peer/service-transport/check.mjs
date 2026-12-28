@@ -77,7 +77,7 @@ try {
     ['ListenerFailed:10053', { failStage: listenerWaitFails, failCode: 10053, failCount: 1 }],
     ...[10053, 10054].map(failCode => ['AcceptStopped', { failStage: acceptFails, failCode, failCount: 1e6, stopAfter: 900 }]),
   ];
-  const approved = { challenge, issuedAt: now - 10, expiresAt: now + 200 };
+  const approved = { approvedVm: vm, challenge, issuedAt: now - 10, expiresAt: now + 200 };
   const input = cases.map(([, change]) => Object.entries({ ...base, ...approved, ...change })
     .map(([name, value]) => `${name}=${Buffer.from(Buffer.isBuffer(value) ? value : String(value)).toString('base64')}`).join(' ')).join('\n') + '\n';
   const run = spawnSync(runtime, [fixture], { env, input, encoding: 'utf8', timeout: 120_000 });

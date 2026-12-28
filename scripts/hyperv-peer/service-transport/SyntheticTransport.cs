@@ -10,7 +10,8 @@ using System.Text;
 using System.Threading;
 
 // Offline check driver only; do not ship with a service. Winsock is replaced by
-// synthetic-winsock.c, and the signer below is a marker, not a signature.
+// synthetic-winsock.c. The signer below returns a marker, or passes the payload to
+// the calling check, which holds a throwaway key. Neither is a service signer.
 public static class SyntheticTransport
 {
     [DllImport("Ws2_32.dll")]
@@ -79,6 +80,9 @@ public static class SyntheticTransport
                     switch (text("signer"))
                     {
                         case "marker": return Marker(payload);
+                        case "external":
+                            Console.WriteLine("sign " + Convert.ToBase64String(payload));
+                            return Convert.FromBase64String(Console.In.ReadLine());
                         case "short": return new byte[63];
                         case "null": return null;
                         case "stop": stop.Cancel(); return Marker(payload);
@@ -94,7 +98,7 @@ public static class SyntheticTransport
                     {
                         HyperVRegistrationPeer peer = listener.Accept(stop.Token);
                         GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer,
-                            new GuestRegistrationApproval(new GuestRegistrationTrust(text("origin"), text("host")), peer.VmId, text("challenge"),
+                            new GuestRegistrationApproval(new GuestRegistrationTrust(text("origin"), text("host")), Guid.Parse(text("approvedVm")), text("challenge"),
                                 long.Parse(text("issuedAt"), CultureInfo.InvariantCulture), long.Parse(text("expiresAt"), CultureInfo.InvariantCulture)),
                             inventory, () => now, signer);
                         outcome = result.Outcome + (result.Refusal.HasValue ? ":" + result.Refusal.Value : "");

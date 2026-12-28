@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -36,11 +37,11 @@ internal static class RuntimeChecks
         return new Scenario { PropertyValue = 1, PropertySize = 4, StopWhen = StopOnFree };
     }
 
-    private static string Drive(Scenario scenario, Func<uint> identity)
+    private static string Drive(Scenario scenario, Func<uint> identity, Func<CancellationToken, SigningWindow, uint> serve = null)
     {
         fake_reset(ref scenario);
-        bool dispatched = ServiceHost.Dispatch(identity, ServiceHost.WaitForStop, fake_abandon,
-            TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(400));
+        bool dispatched = ServiceHost.Dispatch(identity, serve ?? ServiceHost.WaitForStop, fake_abandon,
+            TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(5000));
         string events = Marshal.PtrToStringAnsi(fake_events()).Trim();
         return dispatched ? events : "not-dispatched";
     }
@@ -91,6 +92,77 @@ internal static class RuntimeChecks
                 && events.IndexOf("stopped", StringComparison.Ordinal) == events.LastIndexOf("stopped", StringComparison.Ordinal);
         }
         Expect("immediate stop reports success only when observed", true, consistent);
+    }
+
+    private static string Sign(SigningWindow window, Action during)
+    {
+        try { return window.Run(delegate { during(); return new byte[64]; }).Length == 64 ? "signed" : "invalid"; }
+        catch (TimeoutException) { return "late"; }
+        catch (InvalidOperationException) { return "refused"; }
+    }
+
+    private static void CheckSigningWindow()
+    {
+        Action nothing = delegate { };
+        SigningWindow window = new SigningWindow(TimeSpan.FromSeconds(5));
+        Expect("signatures in turn", "signed signed", Sign(window, nothing) + " " + Sign(window, nothing));
+        string second = null;
+        Expect("no parallel signature", "signed refused",
+            Sign(window, delegate { second = Sign(window, nothing); }) + " " + second);
+        Expect("signature completed after closing", "late", Sign(window, window.Close));
+        Expect("closed for good", "refused 0", Sign(window, nothing) + " " + window.Remaining().Ticks);
+
+        // Nobody watches here: the late signature itself must close the window.
+        window = new SigningWindow(TimeSpan.FromMilliseconds(20));
+        Expect("unwatched late signature", "late refused",
+            Sign(window, delegate { Thread.Sleep(40); }) + " " + Sign(window, nothing));
+        Expect("nothing completes at the limit", "late", Sign(new SigningWindow(TimeSpan.Zero), nothing));
+
+        // Completion and expiry around the same instant: exactly one of them may win.
+        bool exclusive = true;
+        int signed = 0;
+        for (int i = 0; i < 400; i++)
+        {
+            SigningWindow raced = new SigningWindow(TimeSpan.FromMilliseconds(2));
+            bool expired = false;
+            using (ManualResetEvent started = new ManualResetEvent(false))
+            {
+                Thread watcher = new Thread(delegate()
+                {
+                    started.WaitOne();
+                    for (Stopwatch watch = Stopwatch.StartNew(); watch.ElapsedMilliseconds < 4 && !expired;)
+                        expired = raced.Remaining() == TimeSpan.Zero;
+                });
+                watcher.Start();
+                int spin = 1900 + i % 200;
+                string outcome = Sign(raced, delegate
+                {
+                    Stopwatch busy = Stopwatch.StartNew();
+                    started.Set();
+                    while (busy.Elapsed.Ticks < spin * 10) { }
+                });
+                watcher.Join();
+                if (outcome == "signed") signed++;
+                exclusive &= outcome == "signed" ? !expired : outcome == "late" && raced.Remaining() == TimeSpan.Zero;
+            }
+        }
+        Expect("completion and expiry never both win", true, exclusive);
+        Console.WriteLine("     race: {0} signed, {1} late", signed, 400 - signed);
+
+        // The stop limit passes before the signing limit; the signature must still be discarded.
+        string abandoned = null;
+        ManualResetEvent release = new ManualResetEvent(false), ended = new ManualResetEvent(false);
+        Scenario s = Healthy(); s.StopWhen = StopOnFree;
+        Expect("signature outliving the stop limit", "starting running open read free stopping abandoned",
+            Drive(s, delegate { return 0; }, delegate(CancellationToken stop, SigningWindow signing)
+            {
+                abandoned = Sign(signing, delegate { release.WaitOne(); });
+                ended.Set();
+                return StopCode.None;
+            }));
+        release.Set();
+        ended.WaitOne(5000);
+        Expect("signature outliving the stop limit is discarded", "late", abandoned);
     }
 
     private static readonly SecurityIdentifier Service = new SecurityIdentifier("S-1-5-80-1-2-3-4-5");
@@ -191,6 +263,7 @@ internal static class RuntimeChecks
         CheckIdentityPolicy();
         CheckTokenParsing();
         CheckService();
+        CheckSigningWindow();
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
         return failures == 0 ? 0 : 1;
     }

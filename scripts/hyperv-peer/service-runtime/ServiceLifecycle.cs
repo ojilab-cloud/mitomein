@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 
 internal enum ServiceState { Stopped = 1, StartPending = 2, StopPending = 3, Running = 4 }
@@ -7,13 +8,17 @@ internal enum ServiceState { Stopped = 1, StartPending = 2, StopPending = 3, Run
 // requires a completed provider check and work that ended because a stop was requested.
 internal sealed class ServiceLifecycle
 {
+    // A signature may start during a wait; this bounds how late that wait notices it.
+    private static readonly TimeSpan CheckInterval = TimeSpan.FromMilliseconds(250);
+
     private readonly Func<ServiceState, uint, bool> report;
     private readonly Func<uint> checkIdentity;
     private readonly Func<uint> checkProvider;
-    private readonly Func<CancellationToken, uint> serve;
+    private readonly Func<CancellationToken, SigningWindow, uint> serve;
     private readonly Action abandon;
     private readonly TimeSpan providerLimit;
     private readonly TimeSpan stopLimit;
+    private readonly SigningWindow signing;
 
     // Mutable because SCM delivers controls on another thread; guarded by gate.
     private readonly object gate = new object();
@@ -22,14 +27,15 @@ internal sealed class ServiceLifecycle
     private readonly CancellationTokenSource stop = new CancellationTokenSource();
     private readonly ManualResetEvent providerConfirmed = new ManualResetEvent(false);
     private readonly ManualResetEvent workerEnded = new ManualResetEvent(false);
-    private uint workerResult = StopCode.ProviderNotObserved; // Read only after joining the worker.
+    private uint workerResult = StopCode.ProviderNotObserved; // Read only after workerEnded.
 
     // abandon must end the process: a blocked CNG call cannot be cancelled, and STOPPED
     // must not be reported while the worker may still hold a provider handle.
     // serve runs on the worker only after the provider check and returns once stop is set.
+    // It must sign only through the given window, which this thread watches.
     public ServiceLifecycle(Func<ServiceState, uint, bool> report, Func<uint> checkIdentity,
-        Func<uint> checkProvider, Func<CancellationToken, uint> serve, Action abandon,
-        TimeSpan providerLimit, TimeSpan stopLimit)
+        Func<uint> checkProvider, Func<CancellationToken, SigningWindow, uint> serve, Action abandon,
+        TimeSpan providerLimit, TimeSpan stopLimit, TimeSpan signingLimit)
     {
         this.report = report;
         this.checkIdentity = checkIdentity;
@@ -38,6 +44,7 @@ internal sealed class ServiceLifecycle
         this.abandon = abandon;
         this.providerLimit = providerLimit;
         this.stopLimit = stopLimit;
+        signing = new SigningWindow(signingLimit);
     }
 
     public void Run()
@@ -55,10 +62,31 @@ internal sealed class ServiceLifecycle
 
         WaitHandle stopRequested = stop.Token.WaitHandle;
         int first = WaitHandle.WaitAny(new WaitHandle[] { workerEnded, stopRequested, providerConfirmed }, providerLimit);
-        if (first == 2) WaitHandle.WaitAny(new WaitHandle[] { workerEnded, stopRequested });
+        bool expired = first == WaitHandle.WaitTimeout
+            || (first == 2 && !Await(TimeSpan.MaxValue, workerEnded, stopRequested));
         RequestStop();
-        if (first == WaitHandle.WaitTimeout || !worker.Join(stopLimit)) { abandon(); return; }
+        // A stop does not extend a signature: whichever limit comes first ends the process.
+        if (expired || !Await(stopLimit, workerEnded))
+        {
+            signing.Close(); // Stays effective even if the process fails to end.
+            abandon();
+            return;
+        }
         Finish(workerResult);
+    }
+
+    // Returns false if limit or the current signature's limit passes before any handle is set.
+    private bool Await(TimeSpan limit, params WaitHandle[] handles)
+    {
+        Stopwatch waited = Stopwatch.StartNew();
+        while (true)
+        {
+            TimeSpan left = limit - waited.Elapsed, signature = signing.Remaining();
+            if (signature < left) left = signature;
+            if (left <= TimeSpan.Zero) return WaitHandle.WaitAny(handles, 0) != WaitHandle.WaitTimeout;
+            if (left > CheckInterval) left = CheckInterval;
+            if (WaitHandle.WaitAny(handles, left) != WaitHandle.WaitTimeout) return true;
+        }
     }
 
     public void RequestStop()
@@ -79,7 +107,7 @@ internal sealed class ServiceLifecycle
             workerResult = checkProvider();
             if (workerResult != StopCode.None) return;
             providerConfirmed.Set();
-            uint served = serve(stop.Token);
+            uint served = serve(stop.Token, signing);
             // Work that ends on its own is a failure even if it reports none.
             workerResult = served == StopCode.None && !stop.IsCancellationRequested ? StopCode.WorkerFaulted : served;
         }

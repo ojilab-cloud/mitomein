@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -107,7 +108,8 @@ internal static class JoinChecks
     // One service run: a VM that is visible and running, a valid request, and a healthy provider,
     // unless the arrangement changes them. drive must lead to a stop.
     private static string Serve(MarkerSigner signer, Action arrange, Action drive, Guid accepted, int family = 34,
-        uint identity = StopCode.None, uint providerValue = 1, uint rejectState = 0, int stopMilliseconds = 5000)
+        uint identity = StopCode.None, uint providerValue = 1, uint rejectState = 0, int stopMilliseconds = 5000,
+        int signingMilliseconds = 5000)
     {
         Scenario scenario = new Scenario { PropertyValue = providerValue, PropertySize = 4, RejectState = rejectState };
         byte[] request = Request();
@@ -120,7 +122,8 @@ internal static class JoinChecks
         Thread service = new Thread(delegate()
         {
             ServiceHost.Dispatch(delegate { return identity; }, worker.Run, fake_abandon,
-                TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(stopMilliseconds));
+                TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(stopMilliseconds),
+                TimeSpan.FromMilliseconds(signingMilliseconds));
         });
         service.IsBackground = true;
         service.Start();
@@ -229,6 +232,42 @@ internal static class JoinChecks
         Expect("stuck signer: a late signature is not sent", 0, Sent().Length);
     }
 
+    private static void CheckSigningLimit()
+    {
+        const string abandoned = "starting running open read free stopping abandoned";
+        ManualResetEvent stuck = new ManualResetEvent(false);
+        MarkerSigner signer = new MarkerSigner { Before = delegate { stuck.WaitOne(); } };
+        Expect("stuck signer ends the process without a stop request", abandoned,
+            Serve(signer, Nothing, Nothing, Vm, signingMilliseconds: 300));
+        stuck.Set();
+        Until(delegate { return synthetic_open() == 0 && synthetic_startups() == 0; });
+        Expect("stuck signer: no late response, further connection or signature", "0 1 1", string.Join(" ",
+            Sent().Length, synthetic_accepts(), signer.Calls));
+
+        // The stop limit alone would allow five more seconds.
+        stuck = new ManualResetEvent(false);
+        signer = new MarkerSigner { Before = delegate { fake_stop(); stuck.WaitOne(); } };
+        Stopwatch elapsed = Stopwatch.StartNew();
+        Expect("a stop does not extend the signature", abandoned, Serve(signer, Nothing, Nothing, Vm, signingMilliseconds: 300));
+        Expect("a stop does not extend the signature: ended early", true, elapsed.ElapsedMilliseconds < 2500);
+        stuck.Set();
+        Until(delegate { return synthetic_open() == 0 && synthetic_startups() == 0; });
+        Expect("a stop does not extend the signature: no late response", 0, Sent().Length);
+
+        signer = new MarkerSigner();
+        bool answered = false;
+        Expect("waiting longer than the signing limit is allowed", Clean, Serve(signer, Nothing, delegate
+        {
+            Until(delegate { return Closed(1); });
+            Thread.Sleep(900);
+            synthetic_reconnect();
+            Until(delegate { return Closed(2); });
+            answered = AnsweredFor(Vm);
+            fake_stop();
+        }, Vm, signingMilliseconds: 300));
+        Expect("waiting longer than the signing limit: the next guest is answered", "True 2", answered + " " + signer.Calls);
+    }
+
     private static void CheckFailures()
     {
         MarkerSigner signer = new MarkerSigner { Before = delegate { throw new InvalidOperationException(); } };
@@ -257,9 +296,12 @@ internal static class JoinChecks
         List<string> signers = new List<string>();
         foreach (Type type in Assembly.GetExecutingAssembly().GetTypes())
             if (type.IsClass && typeof(IGuestRegistrationObservationSigner).IsAssignableFrom(type)) signers.Add(type.Name);
-        Expect("the only signer is the one in this check", "MarkerSigner", string.Join(" ", signers));
+        // WatchedSigner only forwards to the signer it is given.
+        signers.Sort(StringComparer.Ordinal);
+        Expect("the only signer is the one in this check", "MarkerSigner WatchedSigner", string.Join(" ", signers));
         CheckExchange();
         CheckStop();
+        CheckSigningLimit();
         CheckFailures();
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
         return failures == 0 ? 0 : 1;

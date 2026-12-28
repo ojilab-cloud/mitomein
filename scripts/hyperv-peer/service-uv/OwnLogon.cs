@@ -5,16 +5,29 @@ using Microsoft.Win32.SafeHandles;
 
 internal enum LogonRefusal { None, Unavailable, Token, Elevated, Session, Subject, State, Changed }
 
+// TOKEN_INFORMATION_CLASS values of the only items that are read.
+internal enum TokenItem { User = 1, Statistics = 10, Session = 12, Elevation = 20, LogonSid = 28 }
+
+// Where reading one item stopped. Names a check, never a value that was read.
+internal enum TokenFault
+{
+    None, Unexpected, Open,
+    SizeQuery, SizeRange,                               // Asking for the length.
+    ReadBadLength, ReadTooSmall, ReadDenied, ReadOther, // GetTokenInformation failed.
+    Written,                                            // Length of the answer.
+    Count, Attributes, PointerLow, PointerHigh, SidLength, SidForm,
+}
+
 // Reads the logon of the calling process only: there is no way to name a process, session or
 // person. The result is what this process sees about itself. It is not evidence for another
 // process, so it must not become an ICurrentLogon of the service.
 internal static class OwnLogon
 {
     private const int TokenQuery = 8;
-    private const int TokenUser = 1, TokenStatistics = 10, TokenSessionId = 12, TokenElevation = 20, TokenLogonSid = 28;
     private const int CurrentSession = -1, SessionInfoEx = 25, SidTypeUser = 1;
     private const uint LogonIdGroup = 0xc0000000;
-    private const int Capacity = 1024; // All five token answers are far smaller.
+    private const int Oversized = 1024, MaximumSize = 65536;
+    private const int AccessDenied = 5, BadLength = 24, InsufficientBuffer = 122;
 
     [DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern IntPtr GetCurrentProcess();
@@ -22,8 +35,8 @@ internal static class OwnLogon
     private static extern bool CloseHandle(IntPtr handle);
     [DllImport("advapi32.dll", ExactSpelling = true)]
     private static extern bool OpenProcessToken(IntPtr process, int access, out SafeTokenHandle token);
-    [DllImport("advapi32.dll", ExactSpelling = true)]
-    private static extern bool GetTokenInformation(SafeTokenHandle token, int kind, IntPtr buffer, int capacity, out int written);
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool GetTokenInformation(SafeTokenHandle token, TokenItem item, IntPtr buffer, int capacity, out int written);
     [DllImport("advapi32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern bool LookupAccountSidW(IntPtr system, byte[] sid, [Out] char[] name, ref int nameLength,
         [Out] char[] domain, ref int domainLength, out int use);
@@ -41,7 +54,9 @@ internal static class OwnLogon
     private sealed class Refused : Exception
     {
         public readonly LogonRefusal Refusal;
+        public readonly TokenFault Fault;
         public Refused(LogonRefusal refusal) { Refusal = refusal; }
+        public Refused(TokenFault fault) { Refusal = LogonRefusal.Token; Fault = fault; }
     }
 
     // The token and the session are separate sources, so both are read twice. Anything that
@@ -61,50 +76,107 @@ internal static class OwnLogon
         catch (Exception) { return LogonRefusal.Unavailable; }
     }
 
+    // Trial only: reads one item of this process as TryRead does, without the session or account
+    // queries. oversized repeats the first version, which passed 1024 bytes for every item.
+    public static TokenFault CheckToken(TokenItem item, bool oversized)
+    {
+        if (IntPtr.Size != 8) return TokenFault.Unexpected;
+        try
+        {
+            using (SafeTokenHandle token = Open())
+            {
+                if (item == TokenItem.User) Read(token, item, oversized, ParseUser);
+                else if (item == TokenItem.LogonSid) Read(token, item, oversized, ParseLogonSid);
+                else Read(token, item, oversized, ParseNothing);
+            }
+            return TokenFault.None;
+        }
+        catch (Refused refused) { return refused.Fault; }
+        catch (Exception) { return TokenFault.Unexpected; }
+    }
+
     private static WindowsLogon ReadOnce()
     {
         SecurityIdentifier human;
         int session;
         long logonSid, authenticationId;
-        IntPtr buffer = Marshal.AllocHGlobal(Capacity);
-        try
+        using (SafeTokenHandle token = Open())
         {
-            SafeTokenHandle token;
-            Require(OpenProcessToken(GetCurrentProcess(), TokenQuery, out token), LogonRefusal.Token);
-            using (token)
-            {
-                // An elevated token may belong to a linked logon with another AuthenticationId.
-                Query(token, TokenElevation, buffer, 4);
-                Require(Marshal.ReadInt32(buffer) == 0, LogonRefusal.Elevated);
-                Query(token, TokenSessionId, buffer, 4);
-                session = Marshal.ReadInt32(buffer);
-                Require(session > 0, LogonRefusal.Session);
-                human = ReadSid(buffer, Query(token, TokenUser, buffer, 16), 0);
-                // TOKEN_STATISTICS: TokenId, then AuthenticationId.
-                Query(token, TokenStatistics, buffer, 16);
-                authenticationId = Marshal.ReadInt64(buffer, 8);
-                logonSid = ReadLogonSid(buffer, Query(token, TokenLogonSid, buffer, 24));
-            }
+            // An elevated token may belong to a linked logon with another AuthenticationId.
+            Require(Read(token, TokenItem.Elevation, false, ParseInt32) == 0, LogonRefusal.Elevated);
+            session = Read(token, TokenItem.Session, false, ParseInt32);
+            Require(session > 0, LogonRefusal.Session);
+            human = Read(token, TokenItem.User, false, ParseUser);
+            authenticationId = Read(token, TokenItem.Statistics, false, ParseAuthenticationId);
+            logonSid = Read(token, TokenItem.LogonSid, false, ParseLogonSid);
         }
-        finally { Marshal.FreeHGlobal(buffer); }
         return ReadSession(human, session, logonSid, authenticationId);
     }
 
-    private static int Query(SafeTokenHandle token, int kind, IntPtr buffer, int minimum)
+    private static SafeTokenHandle Open()
     {
-        int written;
-        Require(GetTokenInformation(token, kind, buffer, Capacity, out written) && written >= minimum && written <= Capacity,
-            LogonRefusal.Token);
-        return written;
+        SafeTokenHandle token;
+        Require(OpenProcessToken(GetCurrentProcess(), TokenQuery, out token), TokenFault.Open);
+        return token;
     }
 
-    // TOKEN_GROUPS with exactly one entry: count, padding, SID pointer, attributes.
-    private static long ReadLogonSid(IntPtr buffer, int length)
+    // The exact size of a fixed structure, or zero for one that ends with a SID.
+    private static int FixedSize(TokenItem item)
     {
-        Require(Marshal.ReadInt32(buffer) == 1
-            && (unchecked((uint)Marshal.ReadInt32(buffer, 16)) & LogonIdGroup) == LogonIdGroup, LogonRefusal.Token);
+        if (item == TokenItem.Elevation || item == TokenItem.Session) return 4;
+        return item == TokenItem.Statistics ? 56 : 0;
+    }
+
+    private static T Read<T>(SafeTokenHandle token, TokenItem item, bool oversized, Func<IntPtr, int, T> parse)
+    {
+        int exact = FixedSize(item), written;
+        int size = oversized ? Oversized : exact != 0 ? exact : QuerySize(token, item);
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!GetTokenInformation(token, item, buffer, size, out written)) throw new Refused(ReadFault());
+            Require(exact != 0 ? written == exact : written >= Minimum(item) && written <= size, TokenFault.Written);
+            return parse(buffer, written);
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static int QuerySize(SafeTokenHandle token, TokenItem item)
+    {
+        int size;
+        Require(!GetTokenInformation(token, item, IntPtr.Zero, 0, out size)
+            && Marshal.GetLastWin32Error() == InsufficientBuffer, TokenFault.SizeQuery);
+        Require(size >= Minimum(item) && size <= MaximumSize, TokenFault.SizeRange);
+        return size;
+    }
+
+    // The part before the SID: TOKEN_USER, or TOKEN_GROUPS with one entry.
+    private static int Minimum(TokenItem item) { return item == TokenItem.User ? 16 : 24; }
+
+    private static TokenFault ReadFault()
+    {
+        switch (Marshal.GetLastWin32Error())
+        {
+            case AccessDenied: return TokenFault.ReadDenied;
+            case BadLength: return TokenFault.ReadBadLength;
+            case InsufficientBuffer: return TokenFault.ReadTooSmall;
+            default: return TokenFault.ReadOther;
+        }
+    }
+
+    private static bool ParseNothing(IntPtr buffer, int length) { return true; }
+    private static int ParseInt32(IntPtr buffer, int length) { return Marshal.ReadInt32(buffer); }
+    // TOKEN_STATISTICS: TokenId, then AuthenticationId.
+    private static long ParseAuthenticationId(IntPtr buffer, int length) { return Marshal.ReadInt64(buffer, 8); }
+    private static SecurityIdentifier ParseUser(IntPtr buffer, int length) { return ReadSid(buffer, length, 0); }
+
+    // TOKEN_GROUPS with exactly one entry: count, padding, SID pointer, attributes.
+    private static long ParseLogonSid(IntPtr buffer, int length)
+    {
+        Require(Marshal.ReadInt32(buffer) == 1, TokenFault.Count);
+        Require((unchecked((uint)Marshal.ReadInt32(buffer, 16)) & LogonIdGroup) == LogonIdGroup, TokenFault.Attributes);
         SecurityIdentifier sid = ReadSid(buffer, length, 8);
-        Require(sid.BinaryLength == 20 && sid.Value.StartsWith("S-1-5-5-", StringComparison.Ordinal), LogonRefusal.Token);
+        Require(sid.BinaryLength == 20 && sid.Value.StartsWith("S-1-5-5-", StringComparison.Ordinal), TokenFault.SidForm);
         byte[] bytes = new byte[20];
         sid.GetBinaryForm(bytes, 0);
         return BitConverter.ToInt64(bytes, 12);
@@ -114,9 +186,11 @@ internal static class OwnLogon
     private static SecurityIdentifier ReadSid(IntPtr buffer, int length, int pointerOffset)
     {
         long offset = Marshal.ReadIntPtr(buffer, pointerOffset).ToInt64() - buffer.ToInt64();
-        Require(offset >= pointerOffset + 16 && offset <= length - 8, LogonRefusal.Token);
-        int size = 8 + 4 * Marshal.ReadByte(buffer, (int)offset + 1);
-        Require(size <= length - offset, LogonRefusal.Token);
+        Require(offset >= pointerOffset + 16, TokenFault.PointerLow);
+        Require(offset <= length - 8, TokenFault.PointerHigh);
+        int parts = Marshal.ReadByte(buffer, (int)offset + 1), size = 8 + 4 * parts;
+        Require(Marshal.ReadByte(buffer, (int)offset) == 1 && parts <= 15, TokenFault.SidForm);
+        Require(size <= length - offset, TokenFault.SidLength);
         byte[] sid = new byte[size];
         Marshal.Copy(new IntPtr(buffer.ToInt64() + offset), sid, 0, size);
         return new SecurityIdentifier(sid, 0);
@@ -171,5 +245,10 @@ internal static class OwnLogon
     private static void Require(bool condition, LogonRefusal refusal)
     {
         if (!condition) throw new Refused(refusal);
+    }
+
+    private static void Require(bool condition, TokenFault fault)
+    {
+        if (!condition) throw new Refused(fault);
     }
 }

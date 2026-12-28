@@ -10,6 +10,7 @@ internal static class OwnLogonChecks
 {
     [DllImport("fake")] private static extern void fake_reset();
     [DllImport("fake")] private static extern void fake_answer(int reading, int slot, byte[] data, int length, int pointer, int ok);
+    [DllImport("fake")] private static extern void fake_token(int reading, int slot, int sizeError, int readError, int written);
     [DllImport("fake")] private static extern void fake_open(int ok);
     [DllImport("fake")] private static extern int fake_leaks();
 
@@ -29,6 +30,9 @@ internal static class OwnLogonChecks
         public readonly HashSet<int> Failed = new HashSet<int>();
         public readonly Dictionary<int, int> Lengths = new Dictionary<int, int>();
 
+        public int Quirky, SizeError = 122, ReadError = 0, Written = -1; // Quirky: the item they apply to.
+        public byte SidRevision = 1, SidParts = 0; // Zero keeps the real count.
+
         private void Put(int reading, int slot, byte[] data, int pointer)
         {
             int length = Lengths.ContainsKey(slot) ? Lengths[slot] : data.Length;
@@ -45,11 +49,13 @@ internal static class OwnLogonChecks
 
         private static byte[] I(int value) { return BitConverter.GetBytes(value); }
         private static byte[] L(long value) { return BitConverter.GetBytes(value); }
-        private static byte[] S(string value)
+        private byte[] S(string value)
         {
             SecurityIdentifier sid = new SecurityIdentifier(value);
             byte[] bytes = new byte[sid.BinaryLength];
             sid.GetBinaryForm(bytes, 0);
+            bytes[0] = SidRevision;
+            if (SidParts != 0) bytes[1] = SidParts;
             return bytes;
         }
 
@@ -70,6 +76,7 @@ internal static class OwnLogonChecks
             Put(reading, 30, Join(I(Level), I(0), I(Session), I(State), I(Flags), W("station", 33), W(User, 21), W(Domain, 18),
                 new byte[4], L(LogonTime), new byte[24], L(Now)), -1);
             Put(reading, 31, Join(I(Use), I(NameLength), I(DomainLength), W(Name, 256), W(Authority, 256)), -1);
+            if (Quirky != 0) fake_token(reading, Quirky, SizeError, ReadError, Written);
         }
     }
 
@@ -118,7 +125,7 @@ internal static class OwnLogonChecks
             int slot = kind;
             Case("token class " + kind + " fails", LogonRefusal.Token, a => a.Failed.Add(slot));
             Case("token class " + kind + " is short", LogonRefusal.Token, a => a.Lengths[slot] = 3);
-            Case("token class " + kind + " is too long", LogonRefusal.Token, a => a.Lengths[slot] = 1025);
+            Case("token class " + kind + " answers with another length", LogonRefusal.Token, a => { a.Quirky = slot; a.Written = 3; });
         }
         Case("elevated", LogonRefusal.Elevated, a => a.Elevation = 1);
         Case("service session", LogonRefusal.Session, a => { a.TokenSession = 0; a.Session = 0; });
@@ -159,6 +166,78 @@ internal static class OwnLogonChecks
             a.User = a.Name = new string('a', 21); a.NameLength = 21; });
     }
 
+    private static void Fault(TokenItem item, TokenFault expected, Action<Answers> change, bool oversized = false)
+    {
+        fake_reset();
+        Answers a = new Answers();
+        change(a);
+        // Neither a session nor an account answer is needed to locate a token problem.
+        a.Failed.Add(30);
+        a.Failed.Add(31);
+        a.Install(0);
+        Expect(item + (oversized ? " oversized " : " ") + expected, expected + " 0", OwnLogon.CheckToken(item, oversized) + " " + fake_leaks());
+    }
+
+    private static void CheckFaults()
+    {
+        foreach (TokenItem each in Enum.GetValues(typeof(TokenItem)))
+        {
+            TokenItem item = each;
+            int slot = (int)item;
+            bool sid = item == TokenItem.User || item == TokenItem.LogonSid;
+            Fault(item, TokenFault.None, delegate { });
+            Fault(item, sid ? TokenFault.None : TokenFault.ReadBadLength, delegate { }, true);
+            foreach (KeyValuePair<int, TokenFault> error in new Dictionary<int, TokenFault> { { 5, TokenFault.ReadDenied },
+                { 24, TokenFault.ReadBadLength }, { 122, TokenFault.ReadTooSmall }, { 87, TokenFault.ReadOther } })
+            {
+                int code = error.Key;
+                Fault(item, error.Value, a => { a.Quirky = slot; a.ReadError = code; });
+            }
+            foreach (int written in new[] { 0, 3, 5, 57, 70000 })
+            {
+                int length = written;
+                Fault(item, TokenFault.Written, a => { a.Quirky = slot; a.Written = length; });
+            }
+            fake_reset();
+            fake_open(0);
+            Expect(item + " Open", "Open 0", OwnLogon.CheckToken(item, false) + " " + fake_leaks());
+            if (!sid) continue;
+
+            int minimum = item == TokenItem.User ? 16 : 24;
+            Fault(item, TokenFault.SizeQuery, a => { a.Quirky = slot; a.SizeError = 0; });
+            Fault(item, TokenFault.SizeQuery, a => { a.Quirky = slot; a.SizeError = 5; });
+            Fault(item, TokenFault.SizeRange, a => a.Lengths[slot] = minimum - 1);
+            Fault(item, TokenFault.SizeRange, a => a.Lengths[slot] = 65537);
+            foreach (long low in new long[] { long.MinValue / 2, -8, 0, minimum - 1 })
+            {
+                long offset = low;
+                Fault(item, TokenFault.PointerLow, a => a.UserPointer = a.LogonPointer = offset);
+            }
+            foreach (long high in new long[] { minimum + 28, 1 << 20 })
+            {
+                long offset = high;
+                Fault(item, TokenFault.PointerHigh, a => a.UserPointer = a.LogonPointer = offset);
+            }
+            Fault(item, TokenFault.SidLength, a => a.SidParts = 15);
+            Fault(item, TokenFault.SidForm, a => a.SidParts = 16);
+            Fault(item, TokenFault.SidForm, a => a.SidRevision = 2);
+        }
+        Fault(TokenItem.LogonSid, TokenFault.Count, a => a.Groups = 0);
+        Fault(TokenItem.LogonSid, TokenFault.Count, a => a.Groups = 2);
+        Fault(TokenItem.LogonSid, TokenFault.Attributes, a => a.GroupFlags = 7);
+        Fault(TokenItem.LogonSid, TokenFault.Attributes, a => a.GroupFlags = 0x40000007);
+        Fault(TokenItem.LogonSid, TokenFault.SidForm, a => a.LogonSid = "S-1-5-6-7-8");
+        Fault(TokenItem.LogonSid, TokenFault.SidForm, a => a.LogonSid = "S-1-5-5-7");
+
+        // One failing item does not hide the others.
+        fake_reset();
+        new Answers { Quirky = 1, ReadError = 5 }.Install(0);
+        new Answers { Quirky = 1, ReadError = 5 }.Install(1);
+        Expect("trial report", "tokenElevation=ok oversized=ReadBadLength|tokenSession=ok oversized=ReadBadLength|"
+            + "tokenUser=ReadDenied oversized=ReadDenied|tokenStatistics=ok oversized=ReadBadLength|tokenLogonSid=ok oversized=ok",
+            string.Join("|", OwnLogonProbe.DescribeToken()));
+    }
+
     private static void CheckChanges()
     {
         Dictionary<string, Action<Answers>> changes = new Dictionary<string, Action<Answers>> {
@@ -184,7 +263,8 @@ internal static class OwnLogonChecks
             if (!m.IsPrivate) entries.Add(m.Name + "(" + string.Join(",", Array.ConvertAll(m.GetParameters(), p => p.ParameterType.Name)) + ")");
         }
         imports.Sort(StringComparer.Ordinal);
-        Expect("entry points", "TryRead(WindowsLogon&)", string.Join(" ", entries));
+        entries.Sort(StringComparer.Ordinal);
+        Expect("entry points", "CheckToken(TokenItem,Boolean) TryRead(WindowsLogon&)", string.Join(" ", entries));
         Expect("native imports", "CloseHandle GetCurrentProcess GetTokenInformation LookupAccountSidW OpenProcessToken "
             + "WTSFreeMemory WTSQuerySessionInformationW", string.Join(" ", imports));
     }
@@ -192,6 +272,7 @@ internal static class OwnLogonChecks
     public static int Main()
     {
         CheckReading();
+        CheckFaults();
         CheckChanges();
         CheckSurface();
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");

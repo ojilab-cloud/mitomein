@@ -18,7 +18,8 @@ compile() {
 }
 
 compile -out:"$work/UvChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/SessionUserVerification.cs" "$uv/tests/UvChecks.cs"
-compile -out:"$work/OwnLogonChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/OwnLogon.cs" "$uv/tests/OwnLogonChecks.cs"
+compile -out:"$work/OwnLogonChecks.exe" -main:OwnLogonChecks -r:"$MONO_PATH/System.Core.dll" "$uv/OwnLogon.cs" \
+    "$uv/OwnLogonProbe.cs" "$uv/tests/OwnLogonChecks.cs"
 compile -out:"$work/OwnLogonProbe.exe" "$uv/OwnLogon.cs" "$uv/OwnLogonProbe.cs"
 {
     echo '<configuration>'

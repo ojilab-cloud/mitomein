@@ -1,3 +1,4 @@
+import { base64urlEncode } from '@mitomein/base64url';
 import type { Evidence } from '../domain/policy.js';
 import type { StoreDatabase } from './index.js';
 
@@ -21,6 +22,15 @@ export interface HypervDirectAuthority {
    * exact registration IDs, fixed read scope and period. Not a JSON parser. */
   confirm(candidate: unknown): Promise<Evidence<HypervDirectPermit>>;
   withdraw(candidate: unknown): Promise<Evidence<{ readonly humanId: string; readonly permitId: string }>>;
+  /** Must authenticate which exact permission and registrations are requested;
+   * an unsigned client selector is not evidence. */
+  challenge(candidate: unknown): Promise<Evidence<HypervDirectChallengeTarget>>;
+}
+export interface HypervDirectChallengeTarget {
+  readonly permitId: string;
+  readonly humanId: string;
+  readonly host: string;
+  readonly guest: string;
 }
 export interface DirectBasis {
   readonly permit: HypervDirectPermit;
@@ -28,6 +38,8 @@ export interface DirectBasis {
   readonly githubUserId: number;
   readonly linkedAt: number;
 }
+/** Trial limit for collecting the guest signature and host evidence. */
+const challengeLifetime = 60;
 const text = (s: unknown): s is string => typeof s === 'string' && s.trim() === s && s.length > 0;
 const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
 const id = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
@@ -65,31 +77,60 @@ export class HypervDirectStore {
     return result.results.length === 1;
   }
 
-  async basis(permitId: string, now: number): Promise<DirectBasis | null> {
-    const { results } = await this.db.prepare(`SELECT * FROM hyperv_direct_live WHERE id = ? AND valid_from <= ? AND valid_until > ?`)
-      .bind(permitId, now, now).all<{
+  /** One statement orders issuance against withdrawal, removal and unlink. */
+  async challenge(candidate: unknown, clock: () => number): Promise<{ readonly challenge: string; readonly expiresAt: number } | null> {
+    const confirmed = structuredClone(await this.authority.challenge(structuredClone(candidate)));
+    if (confirmed.status !== 'verified') return null;
+    const t = confirmed.value, now = clock();
+    if (![t.permitId, t.humanId, t.host, t.guest].every(text) || !time(now) || !time(now + challengeLifetime)) return null;
+    // Expired rows grant nothing; bounded cleanup only limits retention.
+    await this.db.prepare(`DELETE FROM hyperv_direct_challenges WHERE challenge IN
+      (SELECT challenge FROM hyperv_direct_challenges WHERE expires_at <= ? ORDER BY expires_at LIMIT 100)`).bind(now).all();
+    const challenge = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+    const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_challenges
+      (challenge, permit_id, binding_id, github_user_id, linked_at, issued_at, expires_at)
+      SELECT ?, id, binding_id, github_user_id, linked_at, ?, min(?, valid_until) FROM hyperv_direct_live
+      WHERE id = ? AND human_id = ? AND host_id = ? AND guest_id = ? AND valid_from <= ? AND valid_until > ?
+      RETURNING expires_at`).bind(challenge, now, now + challengeLifetime, t.permitId, t.humanId, t.host, t.guest, now, now)
+      .all<{ expires_at: number }>();
+    return results[0] ? { challenge, expiresAt: results[0].expires_at } : null;
+  }
+
+  /** The unverified challenge is only a lookup key. The permission, registrations
+   * and deadline come from its row; the caller must still verify the signed copy. */
+  async challenged(challenge: string, now: number): Promise<{ readonly basis: DirectBasis; readonly until: number } | null> {
+    const { results } = await this.db.prepare(`SELECT l.*, c.expires_at AS challenge_until
+      FROM hyperv_direct_challenges c JOIN hyperv_direct_live l ON l.id = c.permit_id AND l.binding_id = c.binding_id
+        AND l.github_user_id = c.github_user_id AND l.linked_at = c.linked_at
+      WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at > ? AND l.valid_from <= ? AND l.valid_until > ?`)
+      .bind(challenge, now, now, now, now).all<{
         id: string; human_id: string; host_id: string; guest_id: string; organization_id: number;
         installation_id: number; repository_id: number; valid_from: number; valid_until: number;
         max_ttl: number; authority_reference: string; binding_id: string; github_user_id: number; linked_at: number;
+        challenge_until: number;
       }>();
     const p = results[0];
-    return p ? { permit: { id: p.id, humanId: p.human_id, host: p.host_id, guest: p.guest_id,
+    return p ? { until: p.challenge_until, basis: { permit: { id: p.id, humanId: p.human_id, host: p.host_id, guest: p.guest_id,
       organizationId: p.organization_id, installationId: p.installation_id, repositoryId: p.repository_id,
       validFrom: p.valid_from, validUntil: p.valid_until, maxTtl: p.max_ttl, authorityReference: p.authority_reference },
-      bindingId: p.binding_id, githubUserId: p.github_user_id, linkedAt: p.linked_at } : null;
+      bindingId: p.binding_id, githubUserId: p.github_user_id, linkedAt: p.linked_at } } : null;
   }
 
-  /** One statement orders permission/registration/unlink withdrawal against claim.
+  /** One statement orders permission/registration/unlink withdrawal against claim
+   * and requires the challenge issued under this same basis. No match, no change.
    * A confirmed claim is never released, even if no provider result is received. */
   async claim(issuanceId: string, basis: DirectBasis, request: { readonly id: string; readonly digest: string; readonly challenge: string },
     until: number, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_issuances
       (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, linked_at, valid_until, claimed_at, state)
-      SELECT ?, id, ?, ?, ?, binding_id, github_user_id, linked_at, ?, ?, 'claimed'
-      FROM hyperv_direct_live WHERE id = ? AND binding_id = ? AND github_user_id = ? AND linked_at = ?
-        AND valid_from <= ? AND valid_until >= ? AND ? > ?
+      SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.linked_at, ?, ?, 'claimed'
+      FROM hyperv_direct_live l JOIN hyperv_direct_challenges c ON c.permit_id = l.id AND c.binding_id = l.binding_id
+        AND c.github_user_id = l.github_user_id AND c.linked_at = l.linked_at
+      WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
+        AND l.id = ? AND l.binding_id = ? AND l.github_user_id = ? AND l.linked_at = ?
+        AND l.valid_from <= ? AND l.valid_until >= ? AND ? > ?
       ON CONFLICT DO NOTHING RETURNING id`)
-      .bind(issuanceId, request.id, request.digest, request.challenge, until, now, basis.permit.id,
+      .bind(issuanceId, request.id, request.digest, until, now, request.challenge, now, until, basis.permit.id,
         basis.bindingId, basis.githubUserId, basis.linkedAt, now, until, until, now).all();
     return results.length === 1;
   }

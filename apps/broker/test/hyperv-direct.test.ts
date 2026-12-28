@@ -24,11 +24,13 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
   let mode: 'normal' | 'unknown' | 'scope' | 'owner' | 'expiry' = 'normal';
   let onMint: (() => Promise<void>) | undefined;
   let onResolved: (() => Promise<void>) | undefined;
+  let beforeClaim: (() => Promise<void>) | undefined;
   const runtime = await startWorkerd(new URL('./hyperv-direct-worker.ts', import.meta.url), {
     env: { DB: { type: 'd1', id: 'isolated-hyperv-direct' }, APP_PEM: { type: 'text', value: fake.pem } },
     outboundService: { type: 'fetcher', async handler(request) {
       if (new URL(request.url).origin !== 'https://api.github.com') throw new Error('External access forbidden');
       const path = new URL(request.url).pathname;
+      if (path === '/__test/before-claim') { const action = beforeClaim!; beforeClaim = undefined; await action(); return new MiniflareResponse(null, { status: 204 }); }
       const body = request.method === 'POST' ? await request.text() : null;
       const init = { method: request.method, headers: Object.fromEntries(request.headers), body, redirect: 'manual' as const };
       if (path === '/app/installations/17' && request.method === 'GET') return MiniflareResponse.json({ id: 17,
@@ -67,29 +69,34 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     await db.batch([
       db.prepare("INSERT INTO humans VALUES ('owner', 'issuer', 'subject')"),
       db.prepare("INSERT INTO hyperv_hosts VALUES ('host', 'owner', ?, ?, NULL)")
-        .bind(base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey))), now - 2),
+        .bind(base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey))), now - 60),
       db.prepare("INSERT INTO hyperv_guests VALUES ('guest', 'host', 'vm-1', '1000', 'workload', ?, ?, ?, NULL)")
-        .bind(JSON.stringify(guest.publicJwk), guest.keyId, now - 2),
+        .bind(JSON.stringify(guest.publicJwk), guest.keyId, now - 60),
       db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', 1)"),
       db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
     ]);
-    const command = async (path: string, id = permit) => (await runtime.dispatchFetch('https://broker.example/test/' + path,
-      { method: 'POST', body: JSON.stringify(id) })).json();
+    const command = async (path: string, body: unknown = permit) => (await runtime.dispatchFetch('https://broker.example/test/' + path,
+      { method: 'POST', body: JSON.stringify(body) })).json();
+    const target = (changes: object = {}) => ({ permitId: permit, humanId: 'owner', host: 'host', guest: 'guest', ...changes });
+    const challengeFor = async (changes: object = {}, at = now) =>
+      await command('challenge', { target: target(changes), at }) as { challenge: string; expiresAt: number } | null;
+    const unissued = 'A'.repeat(43);
+    const outstanding = (challenge: string) => db.prepare('SELECT count(*) AS n FROM hyperv_direct_challenges WHERE challenge = ?').bind(challenge).first('n');
     const confirm = async () => { permit = `permit-${++serial}`; expect(await command('confirm')).toBe(true); };
     const operation = () => ({ context: { request: `request-${++serial}`, delegator: { kind: 'human', id: 'owner' },
       delegatee: 'workload', recipient: 'workload', useMode: 'direct' }, permissions, ttl: 20, redelegates: false, parentId: null, approvalId: null });
-    const signed = async (changes: object = {}, scenario?: string, signer = guest, attestedAt = now) => {
-      const challenge = `challenge-${++serial}`;
+    const signed = async (changes: object = {}, scenario?: string, signer = guest, attestedAt = now, issued?: string) => {
+      const age = scenario === 'challenge-expiry-during-provider' ? 50 : scenario === 'challenge-expiry-before-claim' ? 30 : 0;
+      const challenge = issued ?? (await challengeFor({}, now - age))!.challenge;
+      serial++;
       const document = { purpose: hypervRequestTrial.purpose, host: 'host', guest: 'guest', challenge, operation: operation(), ...changes };
       const body = canonicalJson(document), url = 'https://broker.example' + hypervRequestTrial.path;
-      const request = await signer.sign(now, { method: 'POST', url, body, nonce: `nonce-${serial}` });
+      const request = await signer.sign(now, { method: 'POST', url, body, nonce: `nonce-${serial}`,
+        ...(scenario?.startsWith('signature-expiry') ? { expires: now + 30 } : {}) });
       const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
         createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', 'workload', guest.keyId, attestedAt, attestedAt + 300]));
       request.headers.set('x-trial-host-payload', base64urlEncode(payload));
       request.headers.set('x-trial-host-signature', base64urlEncode(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload))));
-      request.headers.set('x-test-permit', permit);
-      request.headers.set('x-test-challenge-permit', permit);
-      request.headers.set('x-test-challenge-guest', 'guest');
       request.headers.set('x-test-challenge', challenge);
       if (scenario) request.headers.set('x-test-environment', scenario);
       return request;
@@ -97,10 +104,12 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const send = async (request: Pick<Request, 'url' | 'headers' | 'arrayBuffer'>) => (await runtime.dispatchFetch(request.url, { method: 'POST',
       headers: Object.fromEntries(request.headers), body: await request.arrayBuffer(), redirect: 'manual' })).json() as Promise<{ status: string; token?: string; expiresAt?: number }>;
     // Registration and linked GitHub authority do not confer VM permission.
-    expect((await send(await signed())).status).toBe('rejected');
+    expect(await challengeFor()).toBeNull();
+    expect((await send(await signed({}, undefined, guest, now, unissued))).status).toBe('rejected');
     expect(minted).toBe(0);
     // A future authorization must be cancellable before its first usable second.
     expect(await command('confirm', 'scheduled')).toBe(true);
+    expect(await challengeFor({ permitId: 'scheduled' })).toBeNull();
     expect(await command('withdraw', 'scheduled')).toBe(true);
     expect(await db.prepare("SELECT id FROM hyperv_direct_live WHERE id = 'scheduled'").first()).toBeNull();
     await confirm();
@@ -115,14 +124,46 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
         valid_from, valid_until, max_ttl, authority_reference)
       SELECT 'foreign-permit', human_id, host_id, guest_id, 30, 18, repository_id,
         valid_from, valid_until, max_ttl, 'other-explicit-fixture' FROM hyperv_direct_permits WHERE id = ?`).bind(permit).run();
-    const substituted = await signed();
-    substituted.headers.set('x-test-permit', 'foreign-permit');
-    expect((await send(substituted)).status).toBe('delivered');
+    expect(await challengeFor({ permitId: 'foreign-permit' })).toBeNull(); // Its installation is not linked.
+    // The transport copy only selects a row; the signed copy must be the same one.
+    const swapped = await signed(), swappedFrom = swapped.headers.get('x-test-challenge')!, swappedTo = (await challengeFor())!.challenge;
+    swapped.headers.set('x-test-challenge', swappedTo);
+    expect((await send(swapped.clone())).status).toBe('rejected');
+    expect([await outstanding(swappedFrom), await outstanding(swappedTo)]).toEqual([1, 1]);
+    swapped.headers.set('x-test-challenge', swappedFrom);
+    expect((await send(swapped)).status).toBe('delivered');
+    expect([await outstanding(swappedFrom), await outstanding(swappedTo)]).toEqual([0, 1]);
+    // Issuance requires authenticated selection of the permit's exact registrations.
+    expect(await command('challenge', { target: null, at: now })).toBeNull();
+    for (const changes of [{ guest: 'guest-new' }, { host: 'other-host' }, { humanId: 'other' }, { permitId: 'missing' }]) {
+      expect(await challengeFor(changes)).toBeNull();
+    }
+    expect((await challengeFor())!.expiresAt).toBe(now + 60);
+    expect(await command('confirm', 'short')).toBe(true);
+    expect((await challengeFor({ permitId: 'short' }))!.expiresAt).toBe(now + 5);
+    // Expired and, after a clock rollback, not-yet-issued challenges both fail.
+    const beforeClock = minted;
+    for (const issuedAt of [now - 60, now + 1]) {
+      const c = (await challengeFor({}, issuedAt))!.challenge;
+      expect((await send(await signed({}, undefined, guest, now, c))).status).toBe('rejected');
+    }
+    expect(minted).toBe(beforeClock);
+    await expect(db.prepare('UPDATE hyperv_direct_challenges SET expires_at = expires_at + 1').run()).rejects.toThrow('cannot be rebound');
+    // Issuing again removes expired rows without touching live ones.
+    const live = (await challengeFor())!.challenge, stale = (await challengeFor({}, now - 60))!.challenge;
+    await challengeFor();
+    expect([await outstanding(live), await outstanding(stale)]).toEqual([1, 0]);
     const duplicate = await signed();
     const beforeConcurrent = minted;
     const concurrent = await Promise.all(Array.from({ length: 8 }, () => send(duplicate.clone())));
     expect(concurrent.filter(r => r.status === 'delivered')).toHaveLength(1);
     expect(minted - beforeConcurrent).toBe(1);
+    // Different signed operations cannot share one challenge either.
+    const shared = (await challengeFor())!.challenge, beforeShared = minted;
+    const rivals = await Promise.all(Array.from({ length: 4 }, () => signed({}, undefined, guest, now, shared)));
+    expect((await Promise.all(rivals.map(r => send(r)))).filter(r => r.status === 'delivered')).toHaveLength(1);
+    expect(minted - beforeShared).toBe(1);
+    expect((await send(await signed({}, undefined, guest, now, shared))).status).toBe('rejected');
     const beforeInvalid = minted;
     for (const changes of [
       { guest: 'old-guest' }, { host: 'other-host' },
@@ -144,8 +185,19 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     // The read of the permit precedes this independently committed withdrawal.
     // claim must not rely on that snapshot.
     onResolved = async () => { expect(await command('withdraw')).toBe(true); };
-    const beforePreClaim = minted;
-    expect((await send(await signed())).status).toBe('rejected');
+    const beforePreClaim = minted, pending = await signed(), idle = await signed();
+    expect((await send(pending)).status).toBe('rejected');
+    expect(minted).toBe(beforePreClaim);
+    expect(await outstanding(pending.headers.get('x-test-challenge')!)).toBe(1); // A failed claim changes nothing.
+    // Withdrawal also stops an unused challenge and any further one.
+    expect((await send(idle)).status).toBe('rejected');
+    expect(await challengeFor()).toBeNull();
+    // Whichever commits first, concurrent issuance never outlives withdrawal.
+    await confirm();
+    const racing = await Promise.all([...Array.from({ length: 4 }, () => challengeFor()), command('withdraw'), challengeFor()]);
+    for (const c of racing) if (c && typeof c === 'object') {
+      expect((await send(await signed({}, undefined, guest, now, (c as { challenge: string }).challenge))).status).toBe('rejected');
+    }
     expect(minted).toBe(beforePreClaim);
     await confirm();
     onMint = async () => { expect(await command('withdraw')).toBe(true); };
@@ -173,42 +225,63 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect((await send(await signed({ operation: { ...operation(), ttl: 120 } }, scenario))).status).toBe('withheld');
       expect(revoked).toBe(before + 1);
     }
-    // GitHub unbind and rebind with a new ID cannot retarget a pending issuance.
-    onMint = async () => {
-      await db.prepare("UPDATE github_installation_bindings SET unbound_by = 'owner', unbound_at = ? WHERE id = 'binding'").bind(now).run();
-      await db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding-new', 17, 29, 'owner', 'new-confirmation', ?)").bind(now).run();
+    let binding = 'binding', linkedAt = now;
+    const rebind = async () => {
+      const next = `binding-${++serial}`;
+      await db.prepare("UPDATE github_installation_bindings SET unbound_by = 'owner', unbound_at = ? WHERE id = ?").bind(now, binding).run();
+      await db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES (?, 17, 29, 'owner', 'new-confirmation', ?)").bind(next, now).run();
+      binding = next;
     };
-    expect((await send(await signed())).status).toBe('withheld');
-    // Unlink/relink does not turn a previous identity observation into a lease.
-    onMint = async () => {
+    const relink = async () => {
       await db.batch([
         db.prepare("UPDATE github_accounts SET linked_github_user_id = NULL, linked_login = NULL, linked_at = NULL WHERE human_id = 'owner'"),
-        db.prepare("UPDATE github_accounts SET linked_github_user_id = 7, linked_login = 'new-link', linked_at = ? WHERE human_id = 'owner'").bind(now),
+        db.prepare("UPDATE github_accounts SET linked_github_user_id = 7, linked_login = 'new-link', linked_at = ? WHERE human_id = 'owner'").bind(linkedAt++),
       ]);
     };
+    // A challenge issued before unlink cannot use the relinked same target, both
+    // before the lookup and between the lookup and the claim.
+    for (const change of [rebind, relink]) {
+      const before = minted, early = await signed(), late = await signed();
+      await change();
+      expect((await send(early)).status).toBe('rejected');
+      expect((await send(late)).status).toBe('rejected');
+      const during = await signed({}, 'change-before-claim');
+      beforeClaim = change;
+      expect((await send(during)).status).toBe('rejected');
+      expect(beforeClaim).toBeUndefined();
+      expect(await outstanding(during.headers.get('x-test-challenge')!)).toBe(1);
+      expect(minted).toBe(before);
+      expect((await send(await signed())).status).toBe('delivered');
+    }
+    // GitHub unbind and rebind with a new ID cannot retarget a pending issuance.
+    onMint = rebind;
+    expect((await send(await signed())).status).toBe('withheld');
+    // Unlink/relink does not turn a previous identity observation into a lease.
+    onMint = relink;
     expect((await send(await signed())).status).toBe('withheld');
     // Registration removal also wins against delivery after a confirmed claim.
+    const beforeRemoval = await signed(), retarget = await signed({ guest: 'guest-new' });
     onMint = async () => { await db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'guest'").bind(now).run(); };
     expect((await send(await signed())).status).toBe('withheld');
-    expect((await send(await signed())).status).toBe('rejected');
+    expect((await send(beforeRemoval)).status).toBe('rejected');
+    expect(await challengeFor()).toBeNull();
     // Re-registering the same VM/key does not revive the old exact-ID permit.
     await db.prepare("INSERT INTO hyperv_guests VALUES ('guest-new', 'host', 'vm-1', '1000', 'workload', ?, ?, ?, NULL)")
       .bind(JSON.stringify(guest.publicJwk), guest.keyId, now).run();
-    expect((await send(await signed({ guest: 'guest-new' }))).status).toBe('rejected');
+    expect((await send(retarget)).status).toBe('rejected');
+    expect(await challengeFor({ guest: 'guest-new' })).toBeNull();
     // A separate explicit permission for the new registration can work, but
     // revoking its parent host during issuance still blocks delivery.
     permit = 'permit-reregistered';
     expect(await command('confirm')).toBe(true);
-    const newGuestRequest = async () => {
-      const r = await signed({ guest: 'guest-new' });
-      r.headers.set('x-test-challenge-guest', 'guest-new');
-      return r;
-    };
+    const newGuestRequest = async () => signed({ guest: 'guest-new' }, undefined, guest, now, (await challengeFor({ guest: 'guest-new' }))!.challenge);
+    const beforeHostRemoval = await newGuestRequest();
     expect((await send(await newGuestRequest())).status).toBe('delivered');
     onMint = async () => { await db.prepare("UPDATE hyperv_hosts SET revoked_at = ? WHERE id = 'host'").bind(now).run(); };
     expect((await send(await newGuestRequest())).status).toBe('withheld');
     const afterHostRemoval = minted;
-    expect((await send(await newGuestRequest())).status).toBe('rejected');
+    expect((await send(beforeHostRemoval)).status).toBe('rejected');
+    expect(await challengeFor({ guest: 'guest-new' })).toBeNull();
     expect(minted).toBe(afterHostRemoval);
     expect(await db.prepare('SELECT count(*) AS n FROM workload_sessions').first('n')).toBe(0);
     expect(await db.prepare('SELECT count(*) AS n FROM delegation_policies').first('n')).toBe(0);

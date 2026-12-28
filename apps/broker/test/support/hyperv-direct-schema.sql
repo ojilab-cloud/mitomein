@@ -38,6 +38,20 @@ JOIN github_installation_bindings b ON b.installation_id = p.installation_id
   AND b.organization_id = p.organization_id AND b.bound_by = p.human_id AND b.unbound_at IS NULL
 JOIN github_accounts a ON a.human_id = p.human_id AND a.linked_github_user_id = a.expected_github_user_id
 WHERE p.revoked_at IS NULL AND (SELECT count(*) FROM humans) = 1;
+-- The immutable permit fixes the Human and registration pair. The GitHub link is
+-- not derivable from it, so a later relink must not inherit this challenge.
+CREATE TABLE hyperv_direct_challenges (
+  challenge TEXT PRIMARY KEY CHECK (length(challenge) = 43),
+  permit_id TEXT NOT NULL REFERENCES hyperv_direct_permits(id),
+  binding_id TEXT NOT NULL REFERENCES github_installation_bindings(id),
+  github_user_id INTEGER NOT NULL,
+  linked_at INTEGER NOT NULL,
+  issued_at INTEGER NOT NULL CHECK (issued_at >= 0),
+  expires_at INTEGER NOT NULL CHECK (expires_at > issued_at AND expires_at <= issued_at + 60)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER hyperv_direct_challenge_update BEFORE UPDATE ON hyperv_direct_challenges BEGIN
+  SELECT RAISE(ABORT, 'direct challenge cannot be rebound or extended');
+END;
 CREATE TABLE hyperv_direct_issuances (
   id TEXT PRIMARY KEY,
   permit_id TEXT NOT NULL REFERENCES hyperv_direct_permits(id),
@@ -61,6 +75,10 @@ CREATE TRIGGER hyperv_direct_claim_replace BEFORE INSERT ON hyperv_direct_issuan
   SELECT RAISE(ABORT, 'direct claim cannot be replaced') WHERE EXISTS (
     SELECT 1 FROM hyperv_direct_issuances WHERE id = NEW.id OR challenge = NEW.challenge
       OR (permit_id = NEW.permit_id AND request_id = NEW.request_id));
+END;
+-- Retention only: UNIQUE(challenge) on the claim remains the one-time guarantee.
+CREATE TRIGGER hyperv_direct_claim_challenge AFTER INSERT ON hyperv_direct_issuances BEGIN
+  DELETE FROM hyperv_direct_challenges WHERE challenge = NEW.challenge;
 END;
 CREATE TRIGGER hyperv_direct_claim_update BEFORE UPDATE ON hyperv_direct_issuances BEGIN
   SELECT RAISE(ABORT, 'direct claim cannot be released or rebound') WHERE

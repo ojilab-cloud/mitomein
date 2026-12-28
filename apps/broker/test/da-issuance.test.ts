@@ -93,6 +93,29 @@ describe('offline DA pre-signing issuance', () => {
     expect(unrelated.state.withdrawals).toEqual([{ kind, id }]);
   });
 
+  it('checks the entire actual chain at different depths, not just the nearest parent', () => {
+    const contexts: DaContext[] = Array.from({ length: 12 }, (_, i) => ({ request: `depth-${i}`,
+      delegator: { kind: 'workload', id: `w${i + 1}` }, delegatee: `w${i + 2}`, recipient: 'local', useMode: 'direct' }));
+    const base = initial();
+    let state = initial([...base.policies, ...contexts.map((c, i) => policy(`depth-policy-${i}`, c, [read]))]);
+    const first = issue(state);
+    state = first.state;
+    let parentId = first.delegation.id;
+    const requests: DaIssueRequest[] = [];
+    for (const context of contexts) {
+      const req = { ...request(context, parentId), permissions: [read], approvalId: null };
+      requests.push(req);
+      const next = issue(state, req);
+      state = next.state;
+      parentId = next.delegation.id;
+    }
+    const revoked = withdraw(state, 'approval', 'approval-root');
+    for (const req of requests) expect(issueDaDelegation(revoked, req, checks(req)))
+      .toMatchObject({ status: 'rejected', reason: 'ancestor-evidence' });
+    expect(revoked.delegations).toEqual(state.delegations);
+    expect(revoked.delegations.map(d => d.expiresAt)).toEqual(Array(13).fill(21));
+  });
+
   it('cannot replace a withdrawn ancestor source even when an equivalent live policy exists', () => {
     const base = initial();
     const duplicate = policy('z-equivalent', root, [read], 'ApprovalRequest');
@@ -204,6 +227,19 @@ describe('offline DA pre-signing issuance', () => {
     const stoppedReq = request(child, stopped.delegation.id);
     expect(issueDaDelegation(stopped.state, stoppedReq, checks(stoppedReq))).toMatchObject({ status: 'rejected', reason: 'parent' });
     expect(issueDaDelegation(advanceDaIssuanceTime(first.state, 21), req, input)).toMatchObject({ status: 'rejected', reason: 'parent' });
+  });
+
+  it('rejects unsupported parent references, mismatched authentication and missing approval', () => {
+    const req = request();
+    expect(issueDaDelegation(initial(), { ...req, approvalId: null }, checks(req)))
+      .toMatchObject({ status: 'rejected', reason: 'approval' });
+    const unknownParent = request(child, 'not-issued');
+    expect(issueDaDelegation(initial(), unknownParent, checks(unknownParent)))
+      .toMatchObject({ status: 'rejected', reason: 'parent' });
+    expect(issueDaDelegation(initial(), req, { ...checks(req), authentication: verified({ context: { ...root, request: 'other' },
+      actor: 'w1', sessionId: 'session', sessionUntil: 90 }) })).toMatchObject({ status: 'rejected', reason: 'authentication' });
+    expect(issueDaDelegation(initial(), req, { ...checks(req), authentication: verified({ context: root,
+      actor: 'w1', sessionId: 'session', sessionUntil: 1 }) })).toMatchObject({ status: 'rejected', reason: 'authentication' });
   });
 
   it('rejects another Human and backwards time; initial evidence is copied, not aliased', () => {

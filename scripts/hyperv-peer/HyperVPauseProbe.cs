@@ -52,17 +52,19 @@ public static class HyperVPauseProbe
             {
                 try
                 {
-                    // Windows SDK shared/hvsocket.h: a nonzero ULONG requests
-                    // connection survival across VM pause. Do not enable it.
-                    uint requested = 0;
-                    string before, after;
-                    if (!Observe(handle, out before)) result = "before=" + before;
-                    else if (setsockopt(handle, Raw, ConnectedSuspend, ref requested, sizeof(uint)) != 0)
-                        result = "before=" + before + " set-error-" + WSAGetLastError();
+                    // Positive control on a disposable unbound socket only. The
+                    // previous zero-only observation returned a length of zero.
+                    uint enable = 1, disable = 0;
+                    string enabled, disabled;
+                    if (setsockopt(handle, Raw, ConnectedSuspend, ref enable, sizeof(uint)) != 0)
+                        result = "enable-error-" + WSAGetLastError();
+                    else if (!Observe(handle, out enabled)) result = "enabled=" + enabled;
+                    else if (setsockopt(handle, Raw, ConnectedSuspend, ref disable, sizeof(uint)) != 0)
+                        result = "enabled=" + enabled + " disable-error-" + WSAGetLastError();
                     else
                     {
-                        Observe(handle, out after);
-                        result = "before=" + before + " set-ok after=" + after;
+                        Observe(handle, out disabled);
+                        result = "enabled=" + enabled + " disabled=" + disabled;
                     }
                 }
                 finally { close = closesocket(handle); }

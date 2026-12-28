@@ -3,12 +3,15 @@ import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import type { RegisteredHypervHost } from '../domain/hyperv-host-evidence.js';
 import type { Evidence } from '../domain/policy.js';
 import type { StoreDatabase } from './index.js';
+import { HypervEnrollmentStore, type HypervConfirmation, type HypervRemovalConfirmation } from './hyperv-enrollment.js';
 
 export interface HypervHostEnrollment {
   readonly humanId: string;
   readonly publicKey: Uint8Array;
   /** Human checked the local TPM report on the physical host, not remote attestation. */
   readonly humanConfirmedHostTpmReport: true;
+  /** Present only when the trusted Console verifier authenticated this confirmation. */
+  readonly confirmation?: HypervConfirmation;
 }
 export interface HypervGuestEnrollment {
   readonly humanId: string;
@@ -24,6 +27,7 @@ export interface HypervRemoval {
   readonly humanId: string;
   readonly kind: 'host' | 'guest';
   readonly id: string;
+  readonly confirmation?: HypervRemovalConfirmation;
 }
 /** Trusted authority, not an input parser. Host success requires the registered
  * Human's explicit approval and physical TPM protection of this exact key.
@@ -52,7 +56,8 @@ const unavailable = <T>(): Evidence<T> => ({ status: 'unavailable', reason: 'Cur
  * All mutations pass the configured authority; no raw persistence API or upsert
  * is exposed. Resolutions are current snapshots, not leases or authorization. */
 export class HypervRegistry {
-  constructor(private readonly db: StoreDatabase, private readonly verifier: HypervRegistrationVerifier) {}
+  constructor(private readonly db: StoreDatabase, private readonly verifier: HypervRegistrationVerifier,
+    private readonly confirmationClock?: () => number) {}
 
   static fromD1(db: D1Database, verifier: HypervRegistrationVerifier): HypervRegistry {
     // D1Database (without withSession) routes every operation to the primary.
@@ -70,6 +75,12 @@ export class HypervRegistry {
       const point = new Uint8Array(h.publicKey);
       await crypto.subtle.importKey('raw', point, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
       const id = crypto.randomUUID();
+      if (h.confirmation) {
+        now = this.confirmationClock?.() ?? now;
+        if (!time(now)) return null;
+        await new HypervEnrollmentStore(this.db).register(id, h.humanId, base64urlEncode(point), h.confirmation, now);
+        return id;
+      }
       const result = await this.db.prepare(`INSERT INTO hyperv_hosts(id, human_id, public_key, created_at)
         SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM humans) = 1 AND EXISTS (SELECT 1 FROM humans WHERE id = ?)
         ON CONFLICT DO NOTHING RETURNING id`).bind(id, h.humanId, base64urlEncode(point), now, h.humanId).all<{ id: string }>();
@@ -108,6 +119,13 @@ export class HypervRegistry {
       if (evidence.status !== 'verified') return false;
       const r = evidence.value;
       if (!nonempty(r.humanId) || !nonempty(r.id)) return false;
+      if (r.confirmation) {
+        if (r.kind !== 'host') return false;
+        now = this.confirmationClock?.() ?? now;
+        if (!time(now)) return false;
+        await new HypervEnrollmentStore(this.db).remove(r.id, r.humanId, r.confirmation, now);
+        return true;
+      }
       const owner = r.kind === 'host' ? 'human_id = ?' : r.kind === 'guest'
         ? 'EXISTS (SELECT 1 FROM hyperv_hosts h WHERE h.id = hyperv_guests.host_id AND h.human_id = ?)' : null;
       if (!owner) return false;

@@ -20,11 +20,11 @@ it('keeps existing D1 data/schema and resolves only live, approved identity/key 
   try {
     const db = await mf.getD1Database('DB');
     const migrations = readMigrations();
-    for (const migration of migrations.slice(0, -1)) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));
+    for (const migration of migrations.slice(0, 12)) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));
     await db.prepare("INSERT INTO humans VALUES ('owner', 'https://op.test', 'subject')").run();
     await db.prepare(`INSERT INTO permission_sets VALUES ('existing-set', 'owner', 'Existing', '', '[{"resource":"repository:1","operation":"read"}]', 1, NULL)`).run();
     const before = await db.prepare(schemaQuery).all();
-    await db.batch(splitSql(migrations.at(-1)!).map(sql => db.prepare(sql)));
+    for (const migration of migrations.slice(12)) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));
     const after = await db.prepare(schemaQuery).all<{ name: string }>();
     expect(after.results.filter(r => !r.name.startsWith('hyperv_'))).toEqual(before.results);
     expect((await db.prepare("SELECT name FROM permission_sets WHERE id = 'existing-set'").all()).results).toEqual([{ name: 'Existing' }]);

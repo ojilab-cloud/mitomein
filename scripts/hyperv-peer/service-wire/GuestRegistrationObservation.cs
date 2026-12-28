@@ -1,0 +1,162 @@
+using System;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+// Unconnected prototype. This file opens no socket, key, service or VM inventory.
+public enum GuestRegistrationRefusal { Configuration, Request, Target, Clock, Inventory }
+
+/// <summary>Carries only the refused boundary, never packet or configuration values.</summary>
+public sealed class GuestRegistrationRefusedException : Exception
+{
+    public GuestRegistrationRefusal Refusal { get; private set; }
+    public GuestRegistrationRefusedException(GuestRegistrationRefusal refusal)
+        : base("Guest registration observation refused: " + refusal) { Refusal = refusal; }
+}
+
+/// <summary>Broker origin and parent registration fixed by the Human at service
+/// configuration time. Must never be built from a guest request.</summary>
+public sealed class GuestRegistrationTrust
+{
+    // DNS origins only. The last label starts with a letter because WHATWG URL
+    // parsing rewrites numeric hosts, which would break Broker's exact comparison.
+    private static readonly Regex Origin = new Regex(
+        @"\Ahttps://(?=[^:]{1,253}(?::|\z))(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?::([1-9][0-9]{0,4}))?\z",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex Identifier = new Regex(@"\A[!-~]{1,256}\z", RegexOptions.CultureInvariant);
+
+    public string BrokerOrigin { get; private set; }
+    public string HostRegistrationId { get; private set; }
+
+    public GuestRegistrationTrust(string brokerOrigin, string hostRegistrationId)
+    {
+        Match origin = Origin.Match(brokerOrigin ?? "");
+        if (!origin.Success || !Identifier.IsMatch(hostRegistrationId ?? ""))
+            throw new GuestRegistrationRefusedException(GuestRegistrationRefusal.Configuration);
+        if (origin.Groups[1].Success)
+        {
+            int port = int.Parse(origin.Groups[1].Value, CultureInfo.InvariantCulture);
+            // An explicit default port is not a canonical origin.
+            if (port == 443 || port > 65535)
+                throw new GuestRegistrationRefusedException(GuestRegistrationRefusal.Configuration);
+        }
+        BrokerOrigin = brokerOrigin;
+        HostRegistrationId = hostRegistrationId;
+    }
+}
+
+/// <summary>One VM as reported by the host's own Hyper-V inventory.</summary>
+public sealed class HyperVInventoryEntry
+{
+    public Guid Id { get; private set; }
+    public string State { get; private set; }
+    public HyperVInventoryEntry(Guid id, string state) { Id = id; State = state; }
+}
+
+/// <summary>The only payload a registration signer may accept. It cannot be built
+/// from caller-supplied bytes. It asserts the VM observed by the host and the digest
+/// of the received PoP; not a valid PoP signature, a guest UID, or an approval.</summary>
+public sealed class GuestRegistrationObservation
+{
+    private const string ObservationDomain = "mitomein-hyperv-guest-observation-v1";
+    private const string DigestDomain = "mitomein-hyperv-guest-pop-digest-v1";
+    private const long MaximumSafeInteger = 9007199254740991;
+    private const int MaximumEncodedLength = 16384;
+
+    // Accept one serialization instead of a general JSON reader: .NET Framework
+    // readers tolerate syntax that Broker's JSON.parse rejects or reads differently.
+    private const string Text = @"""((?:[!#-\[\]-~]|\\[""\\])*)""";
+    private const string Integer = @"(0|[1-9][0-9]{0,15})";
+    private static readonly Regex Possession = new Regex(
+        @"\A\[""mitomein-hyperv-guest-registration-v1""," + Text + "," + Text + "," + Integer + "," + Integer + ","
+            + Text + "," + Text + "," + Integer + "," + Text + "," + Text + @"\]\z", RegexOptions.CultureInvariant);
+    private static readonly Regex Base64Url = new Regex(@"\A[A-Za-z0-9_-]+\z", RegexOptions.CultureInvariant);
+
+    private readonly byte[] payload;
+    private GuestRegistrationObservation(byte[] bytes) { payload = bytes; }
+
+    /// <summary>Returns a copy so that holders cannot alter the checked bytes.</summary>
+    public byte[] GetPayload() { return (byte[])payload.Clone(); }
+
+    /// <param name="acceptedVmId">SOCKADDR_HV.VmId from accept, never a guest claim.</param>
+    /// <param name="readInventory">Fresh host inventory lookup for that VM ID.</param>
+    /// <param name="unixSeconds">Host clock; read on both sides of the lookup.</param>
+    public static GuestRegistrationObservation Create(GuestRegistrationTrust trust, Guid acceptedVmId,
+        string popPayload, string popSignature, Func<Guid, HyperVInventoryEntry> readInventory, Func<long> unixSeconds)
+    {
+        if (trust == null) throw new ArgumentNullException("trust");
+        if (readInventory == null) throw new ArgumentNullException("readInventory");
+        if (unixSeconds == null) throw new ArgumentNullException("unixSeconds");
+
+        Match pop = Possession.Match(Ascii(Decode(popPayload)));
+        Require(pop.Success && Decode(popSignature).Length == 3309, GuestRegistrationRefusal.Request);
+        string challenge = Unescape(pop.Groups[2].Value);
+        long issuedAt = ParseInteger(pop.Groups[3].Value), expiresAt = ParseInteger(pop.Groups[4].Value);
+        string workload = Unescape(pop.Groups[8].Value);
+        Require(Decode(challenge).Length == 32 && Decode(Unescape(pop.Groups[9].Value)).Length == 1952
+            && ParseInteger(pop.Groups[7].Value) <= uint.MaxValue && workload.Length >= 1 && workload.Length <= 256
+            && expiresAt > issuedAt && expiresAt - issuedAt <= 300, GuestRegistrationRefusal.Request);
+
+        string vm = acceptedVmId.ToString("D");
+        Require(acceptedVmId != Guid.Empty
+            && string.Equals(Unescape(pop.Groups[1].Value), trust.BrokerOrigin, StringComparison.Ordinal)
+            && string.Equals(Unescape(pop.Groups[5].Value), trust.HostRegistrationId, StringComparison.Ordinal)
+            && string.Equals(Unescape(pop.Groups[6].Value), vm, StringComparison.Ordinal), GuestRegistrationRefusal.Target);
+
+        // Sign the time before the lookup so a slow lookup cannot overstate freshness.
+        long observedAt = unixSeconds();
+        Require(observedAt >= issuedAt, GuestRegistrationRefusal.Clock);
+        HyperVInventoryEntry current = readInventory(acceptedVmId);
+        Require(current != null && current.Id == acceptedVmId
+            && string.Equals(current.State, "Running", StringComparison.Ordinal), GuestRegistrationRefusal.Inventory);
+        long checkedAt = unixSeconds();
+        Require(checkedAt >= observedAt && checkedAt < expiresAt, GuestRegistrationRefusal.Clock);
+
+        string digest = Sha256("[\"" + DigestDomain + "\",\"" + popPayload + "\",\"" + popSignature + "\"]");
+        // The challenge deadline is already within 300 seconds of any accepted observation.
+        return new GuestRegistrationObservation(Encoding.ASCII.GetBytes("[\"" + ObservationDomain + "\",\""
+            + trust.BrokerOrigin + "\",\"" + Escape(trust.HostRegistrationId) + "\",\"" + vm + "\",\"" + challenge
+            + "\",\"" + digest + "\"," + observedAt.ToString(CultureInfo.InvariantCulture) + ","
+            + expiresAt.ToString(CultureInfo.InvariantCulture) + "]"));
+    }
+
+    private static void Require(bool condition, GuestRegistrationRefusal refusal)
+    {
+        if (!condition) throw new GuestRegistrationRefusedException(refusal);
+    }
+
+    private static byte[] Decode(string value)
+    {
+        Require(value != null && value.Length <= MaximumEncodedLength && value.Length % 4 != 1
+            && Base64Url.IsMatch(value), GuestRegistrationRefusal.Request);
+        string padded = value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4);
+        byte[] bytes = Convert.FromBase64String(padded);
+        // Nonzero trailing bits decode successfully but are not the canonical text.
+        Require(string.Equals(Convert.ToBase64String(bytes), padded, StringComparison.Ordinal), GuestRegistrationRefusal.Request);
+        return bytes;
+    }
+
+    private static string Ascii(byte[] bytes)
+    {
+        // Encoding.ASCII would silently replace other bytes with a question mark.
+        foreach (byte value in bytes) Require(value >= 0x20 && value <= 0x7e, GuestRegistrationRefusal.Request);
+        return Encoding.ASCII.GetString(bytes);
+    }
+
+    private static long ParseInteger(string value)
+    {
+        long parsed = long.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
+        Require(parsed <= MaximumSafeInteger, GuestRegistrationRefusal.Request);
+        return parsed;
+    }
+
+    private static string Unescape(string value) { return Regex.Replace(value, @"\\(.)", "$1"); }
+    private static string Escape(string value) { return value.Replace("\\", "\\\\").Replace("\"", "\\\""); }
+
+    private static string Sha256(string value)
+    {
+        using (SHA256 sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.ASCII.GetBytes(value))).Replace("-", "").ToLowerInvariant();
+    }
+}

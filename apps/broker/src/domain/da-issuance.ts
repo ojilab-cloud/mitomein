@@ -24,6 +24,8 @@ export interface DaApproval {
 export type DaEvidenceReference = { readonly kind: 'policy' | 'approval'; readonly id: string };
 export interface DaDelegation {
   readonly id: string;
+  readonly audience: string;
+  readonly presenterKeyRef: string;
   readonly context: DaContext;
   readonly permissions: readonly Capability[];
   readonly issuedAt: number;
@@ -55,6 +57,11 @@ export interface DaIssuanceChecks {
   /** Authenticator binds the complete request context. Root actor is the delegatee;
    * child actor is the parent delegatee, not the child or a supplied parent ID. */
   readonly authentication: Evidence<{ readonly context: DaContext; readonly actor: string; readonly sessionId: string; readonly sessionUntil: number }>;
+  /** Trusted target-condition evaluation, not a requester-selected verifier. */
+  readonly verifier: Evidence<{ readonly context: DaContext; readonly permissions: readonly Capability[]; readonly audience: string }>;
+  /** Authenticator has verified the delegatee's own key for this request.
+   * A parent's authenticated request alone is not evidence of the child's key. */
+  readonly presenter: Evidence<{ readonly context: DaContext; readonly presenterKeyRef: string; readonly sessionUntil: number }>;
   readonly authority: Evidence<readonly Capability[]>;
   readonly mandatoryApproval: Evidence<readonly Capability[]>;
 }
@@ -113,9 +120,16 @@ export function issueDaDelegation(state: DaIssuanceState, request: DaIssueReques
   const reject = (reason: Extract<DaIssuanceResult, { status: 'rejected' }>['reason']): DaIssuanceResult => ({ status: 'rejected', state, reason });
   if (!time(request.ttl) || request.ttl < 1 || request.ttl > state.maxTtl || !time(state.now + request.ttl)
     || !Number.isSafeInteger(state.serial + 1) || request.permissions.length === 0) return reject('input');
-  if (checks.authentication.status !== 'verified' || checks.authority.status !== 'verified' || checks.mandatoryApproval.status !== 'verified') return reject('unavailable');
+  if (checks.authentication.status !== 'verified' || checks.verifier.status !== 'verified' || checks.presenter.status !== 'verified'
+    || checks.authority.status !== 'verified' || checks.mandatoryApproval.status !== 'verified') return reject('unavailable');
   const auth = checks.authentication.value;
-  if (!sameContext(auth.context, request.context) || !time(auth.sessionUntil) || auth.sessionUntil <= state.now) return reject('authentication');
+  const verifier = checks.verifier.value;
+  const presenter = checks.presenter.value;
+  if (!sameContext(auth.context, request.context) || !time(auth.sessionUntil) || auth.sessionUntil <= state.now
+    || !sameContext(verifier.context, request.context) || !within(request.permissions, verifier.permissions) || !within(verifier.permissions, request.permissions)
+    || typeof verifier.audience !== 'string' || verifier.audience.length === 0
+    || !sameContext(presenter.context, request.context) || typeof presenter.presenterKeyRef !== 'string' || presenter.presenterKeyRef.length === 0
+    || !time(presenter.sessionUntil) || presenter.sessionUntil <= state.now) return reject('authentication');
   if (!within(request.permissions, checks.authority.value)) return reject('scope');
   const parent = request.parentId === null ? null : state.delegations.find(d => d.id === request.parentId);
   if (request.parentId !== null && !parent) return reject('parent');
@@ -152,11 +166,12 @@ export function issueDaDelegation(state: DaIssuanceState, request: DaIssueReques
   if (needsApproval ? !approval || !approvalLive(state, approval) || !sameContext(approval.context, request.context)
     || !within(request.permissions, approval.permissions) || (request.redelegates && !approval.allowsRedelegation) : request.approvalId !== null) return reject('approval');
   const sources = evaluated.policies.map(r => eligible.find(p => p.policy.id === r.policyId)!);
-  const expiresAt = Math.min(state.now + request.ttl, auth.sessionUntil, parent?.expiresAt ?? Infinity,
+  const expiresAt = Math.min(state.now + request.ttl, auth.sessionUntil, presenter.sessionUntil, parent?.expiresAt ?? Infinity,
     approval?.validUntil ?? Infinity, ...sources.flatMap(p => [p.policy.validUntil ?? Infinity, state.now + p.policy.maxGrantDuration]));
   if (!time(expiresAt) || expiresAt <= state.now) return reject('expiry');
-  const delegation: DaDelegation = structuredClone({ id: `delegation-${state.serial}`, context: request.context, permissions: request.permissions,
+  const delegation: DaDelegation = structuredClone({ id: `delegation-${state.serial}`, audience: verifier.audience,
+    presenterKeyRef: presenter.presenterKeyRef, context: request.context, permissions: request.permissions,
     issuedAt: state.now, expiresAt, redelegates: request.redelegates, parentId: request.parentId,
     policies: evaluated.policies, approvalId: request.approvalId });
-  return { status: 'issued', delegation, state: { ...state, serial: state.serial + 1, delegations: [...state.delegations, delegation] } };
+  return { status: 'issued', delegation, state: { ...state, serial: state.serial + 1, delegations: [...state.delegations, structuredClone(delegation)] } };
 }

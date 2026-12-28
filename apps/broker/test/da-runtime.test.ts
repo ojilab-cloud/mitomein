@@ -54,12 +54,13 @@ async function setup() {
     const checks: DaIssuanceChecks = { authentication: verified({ context, actor: 'w1', sessionId: 'synthetic-session', sessionUntil: 90 }),
       verifier: verified({ context, permissions: [permission], audience: 'synthetic-verifier' }),
       presenter: verified({ context, presenterKeyRef: keyRef, sessionUntil: 90 }), authority: verified([permission]), mandatoryApproval: verified([]) };
-    const publicJwk = await da('/initialize', { config: { human: 'owner', now: 1, maxTtl: 10 }, confirmed: verified({ human: 'owner',
+    const publicKey = await da('/initialize', { kid: 'old-da-key', config: { human: 'owner', now: 1, maxTtl: 10 }, confirmed: verified({ human: 'owner',
       policies: [{ binding: context, allowsRedelegation: false, policy: { id: 'policy', delegator: 'owner', permissionSetId: 'set',
         condition: { kind: 'cli' }, rule: 'ApprovalRequest', permissions: [permission], validFrom: 0, validUntil: 100, maxGrantDuration: 10 } }],
       approvals: [{ id: 'approval', context, permissions: [permission], validFrom: 0, validUntil: 30, allowsRedelegation: false }],
-    }) });
-    await verify('/trust', { jwk: publicJwk });
+    }) }) as { kid: string; jwk: JsonWebKey };
+    const trust = (keys: readonly { kid: string; jwk: JsonWebKey }[], issuer = 'synthetic-da') => verify('/trust', { issuer, keys });
+    await trust([publicKey]);
     const issue = (now = 1) => da('/issue', { request: issueRequest, checks, now });
     const issued = async (now = 1) => {
       const result = await issue(now) as { status: string; delegation: DaDelegation };
@@ -75,7 +76,7 @@ async function setup() {
       const proof = await crypto.subtle.sign('ML-DSA-65', presenter.privateKey, daExchangeProofBytes(signed, nonce, request));
       return { signed, nonce, request, presenterJwk, proof: [...new Uint8Array(proof)] };
     };
-    return { mf, da, verify, daDb, verifierDb, issue, issued, sign, present };
+    return { mf, da, verify, daDb, verifierDb, issue, issued, sign, present, trust, publicKey };
   } catch (error) { await mf.dispose(); throw error; }
 }
 
@@ -181,6 +182,54 @@ describe('DA vertical path inside real workerd with independent local D1 databas
       expect(await s.verify('/exchange', { presentation: p, now: 12 })).toEqual({ status: 'rejected', reason: 'expiry' });
       expect((await s.daDb.prepare('SELECT body FROM da_delegations').all()).results).toHaveLength(2);
       expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toEqual([{ id: 1, expires_at: 11 }]);
+    } finally { await s.mf.dispose(); }
+  }, 30000);
+
+  it('applies supplied key sets for rollover and stops without resetting issuer/delegation claims', async () => {
+    const s = await setup();
+    try {
+      const records = await Promise.all(Array.from({ length: 4 }, () => s.issued()));
+      const oldSigned = await Promise.all(records.map(d => s.sign(d.id)));
+      const nextKey = await s.da('/rotate-key', { kid: 'new-da-key' }) as { kid: string; jwk: JsonWebKey };
+      const newSigned = await Promise.all(records.map(d => s.sign(d.id)));
+      for (const [i, signed] of newSigned.entries()) {
+        expect(inspectAssertion(signed)).toEqual(inspectAssertion(oldSigned[i]!));
+      }
+      const exchange = async (signed: string) => s.verify('/exchange', { presentation: await s.present(signed, 2), now: 2 });
+      const claims = async () => (await s.verifierDb.prepare('SELECT issuer, delegation_id FROM da_exchange_claims').all()).results;
+      // Changing the DA signing key does not update a disconnected verifier.
+      expect(await exchange(newSigned[0]!)).toEqual({ status: 'rejected', reason: 'binding' });
+      expect(await exchange(oldSigned[0]!)).toMatchObject({ status: 'issued' });
+      await s.trust([s.publicKey, nextKey]);
+      expect(await exchange(newSigned[0]!)).toEqual({ status: 'rejected', reason: 'used' });
+      expect(await exchange(newSigned[1]!)).toMatchObject({ status: 'issued' });
+      expect(await exchange(oldSigned[1]!)).toEqual({ status: 'rejected', reason: 'used' });
+      expect(await claims()).toHaveLength(2);
+
+      // Ambiguous kid configuration rejects even an otherwise matching key.
+      await s.trust([s.publicKey, { ...nextKey, kid: s.publicKey.kid }]);
+      expect(await exchange(oldSigned[2]!)).toEqual({ status: 'rejected', reason: 'binding' });
+      expect(await exchange(newSigned[2]!)).toEqual({ status: 'rejected', reason: 'binding' });
+      await s.trust([nextKey], 'another-instance');
+      expect(await exchange(newSigned[2]!)).toEqual({ status: 'rejected', reason: 'binding' });
+      await s.trust([nextKey]);
+      const oldPresentation = await s.present(oldSigned[2]!, 2);
+      expect(await s.verify('/exchange', { presentation: oldPresentation, now: 2 })).toEqual({ status: 'rejected', reason: 'binding' });
+      expect(await claims()).toHaveLength(2);
+      // Rejected stopped-key input burns neither delegation nor its unused nonce.
+      expect(await s.verify('/exchange', { presentation: await s.present(newSigned[2]!, 2, oldPresentation.nonce), now: 2 }))
+        .toMatchObject({ status: 'issued' });
+      await s.trust([]);
+      const stopped = await s.present(newSigned[3]!, 2);
+      expect(await exchange(oldSigned[3]!)).toEqual({ status: 'rejected', reason: 'binding' });
+      expect(await s.verify('/exchange', { presentation: stopped, now: 2 })).toEqual({ status: 'rejected', reason: 'binding' });
+      expect(await claims()).toHaveLength(3);
+      await s.trust([nextKey]);
+      expect(await s.verify('/exchange', { presentation: stopped, now: 2 })).toMatchObject({ status: 'issued' });
+      expect(await exchange(newSigned[0]!)).toEqual({ status: 'rejected', reason: 'used' });
+      expect(await claims()).toHaveLength(4);
+      expect((await s.verifierDb.prepare('SELECT * FROM synthetic_issues').all()).results).toHaveLength(4);
+      expect((await s.daDb.prepare('SELECT body FROM da_delegations').all()).results).toHaveLength(4);
     } finally { await s.mf.dispose(); }
   }, 30000);
 

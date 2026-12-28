@@ -11,8 +11,8 @@ export function inspectAssertion(token: string): Assertion {
 export async function signAssertion(value: unknown, privateKey: CryptoKey): Promise<string> {
   return signAssertionText(JSON.stringify(value), privateKey);
 }
-export async function signAssertionText(text: string, privateKey: CryptoKey): Promise<string> {
+export async function signAssertionText(text: string, privateKey: CryptoKey, kid = 'configured-da-key'): Promise<string> {
   const encode = (text: string) => base64urlEncode(new TextEncoder().encode(text));
-  const input = `${encode(JSON.stringify({ alg: 'ML-DSA-65', kid: 'configured-da-key', typ: DA_ASSERTION_TYP }))}.${encode(text)}`;
-  return `${input}.${await createJwsSignature({ alg: 'ML-DSA-65', kid: 'configured-da-key', privateKey }, input)}`;
+  const input = `${encode(JSON.stringify({ alg: 'ML-DSA-65', kid, typ: DA_ASSERTION_TYP }))}.${encode(text)}`;
+  return `${input}.${await createJwsSignature({ alg: 'ML-DSA-65', kid, privateKey }, input)}`;
 }

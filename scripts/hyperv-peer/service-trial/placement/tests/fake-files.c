@@ -27,7 +27,11 @@ static int calls, fault_at, action_at, action, violations, short_io;
 static const char *known_folder;
 static int deny_relative, missing_ids, reader_seen;
 void fake_deny_relative(void) { deny_relative = 1; }
-void fake_redirect_parent(void) { objects[0].attributes |= 0x400; }
+/* After it was opened: 0 becomes a reparse point, 1 moves elsewhere. */
+void fake_redirect_parent(int moved) {
+    if (moved) strcpy(objects[0].name, "Moved");
+    else objects[0].attributes |= 0x400;
+}
 int fake_reader_seen(void) { return reader_seen; }
 int fake_act(int which);
 
@@ -154,7 +158,8 @@ int fake_act(int which) {
     case 15: {
         uint32_t owner;
         memcpy(&owner, objects[f].security + 4, 4);
-        objects[f].security[owner + 12] ^= 1; /* different owner, same DACL */
+        /* SYSTEM: also an acceptable owner, but not the one that was set. Same DACL. */
+        memcpy(objects[f].security + owner, "\1\1\0\0\0\0\0\5\x12\0\0\0", 12);
         break;
     }
     case 16: missing_ids = 1; break;

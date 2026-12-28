@@ -18,7 +18,7 @@ internal static class PlacementChecks
     [DllImport("fake")] private static extern void fake_plan(int fault, int at, int action);
     [DllImport("fake")] private static extern void fake_short_io();
     [DllImport("fake")] private static extern void fake_deny_relative();
-    [DllImport("fake")] private static extern void fake_redirect_parent();
+    [DllImport("fake")] private static extern void fake_redirect_parent(int moved);
     [DllImport("fake")] private static extern int fake_reader_seen();
     [DllImport("fake")] private static extern void fake_add_existing(int kind);
     [DllImport("fake")] private static extern int fake_act(int action);
@@ -127,14 +127,17 @@ internal static class PlacementChecks
             Check("access denied proves neither absence nor collision", placement.FindDirectory() == Presence.Unknown
                 && placement.CreateDirectory(out directory) == Creation.Unknown && directory == null && fake_left() == 0);
         }
-        Reset();
-        using (TrialPlacement placement = new TrialPlacement())
+        for (int moved = 0; moved < 2; moved++)
         {
-            ITrialDirectory directory;
-            fake_redirect_parent();
-            Check("a parent that became a reparse point cannot authorize placement",
-                Refuses(delegate { placement.FindDirectory(); }) && Refuses(delegate { placement.ReadParentDescriptor(); })
-                && placement.CreateDirectory(out directory) == Creation.Refused && fake_left() == 0);
+            Reset();
+            using (TrialPlacement placement = new TrialPlacement())
+            {
+                ITrialDirectory directory;
+                fake_redirect_parent(moved);
+                Check("a parent that " + (moved == 0 ? "became a reparse point" : "was moved") + " cannot authorize placement",
+                    Refuses(delegate { placement.FindDirectory(); }) && Refuses(delegate { placement.ReadParentDescriptor(); })
+                    && placement.CreateDirectory(out directory) == Creation.Refused && fake_left() == 0);
+            }
         }
         Reset(WritableParent);
         using (TrialPlacement placement = new TrialPlacement())

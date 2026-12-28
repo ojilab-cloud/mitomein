@@ -53,6 +53,10 @@ CREATE TABLE hyperv_direct_challenges (
   issued_at INTEGER NOT NULL CHECK (issued_at >= 0),
   expires_at INTEGER NOT NULL CHECK (expires_at > issued_at AND expires_at <= issued_at + 60)
 ) STRICT, WITHOUT ROWID;
+CREATE TRIGGER hyperv_direct_challenge_insert BEFORE INSERT ON hyperv_direct_challenges BEGIN
+  SELECT RAISE(ABORT, 'direct challenge cannot be replaced') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenges WHERE challenge = NEW.challenge);
+END;
 CREATE TRIGGER hyperv_direct_challenge_update BEFORE UPDATE ON hyperv_direct_challenges BEGIN
   SELECT RAISE(ABORT, 'direct challenge cannot be rebound or extended');
 END;

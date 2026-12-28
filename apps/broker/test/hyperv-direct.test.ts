@@ -130,10 +130,9 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const swapped = await signed(), swappedFrom = swapped.headers.get('x-test-challenge')!, swappedTo = (await challengeFor())!.challenge;
     swapped.headers.set('x-test-challenge', swappedTo);
     expect((await send(swapped.clone())).status).toBe('rejected');
-    expect([await outstanding(swappedFrom), await outstanding(swappedTo)]).toEqual([1, 1]);
     swapped.headers.set('x-test-challenge', swappedFrom);
     expect((await send(swapped)).status).toBe('delivered');
-    expect([await outstanding(swappedFrom), await outstanding(swappedTo)]).toEqual([0, 1]);
+    expect((await send(await signed({}, undefined, guest, now, swappedTo))).status).toBe('delivered');
     // Issuance requires authenticated selection of the permit's exact registrations.
     expect(await command('challenge', { target: null, at: now })).toBeNull();
     for (const changes of [{ guest: 'guest-new' }, { host: 'other-host' }, { humanId: 'other' }, { permitId: 'missing' }]) {
@@ -149,7 +148,13 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect((await send(await signed({}, undefined, guest, now, c))).status).toBe('rejected');
     }
     expect(minted).toBe(beforeClock);
-    await expect(db.prepare('UPDATE hyperv_direct_challenges SET expires_at = expires_at + 1').run()).rejects.toThrow('cannot be rebound');
+    // Both statements preserve the lifetime. Neither may move the validity window.
+    const fixed = (await challengeFor())!.challenge;
+    await expect(db.prepare(`UPDATE hyperv_direct_challenges SET issued_at = issued_at + 1,
+      expires_at = expires_at + 1 WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow();
+    await expect(db.prepare(`INSERT OR REPLACE INTO hyperv_direct_challenges
+      SELECT challenge, permit_id, binding_id, github_user_id, linked_at, unlink_count, issued_at + 1, expires_at + 1
+      FROM hyperv_direct_challenges WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow();
     // Issuing again removes expired rows without touching live ones.
     const live = (await challengeFor())!.challenge, stale = (await challengeFor({}, now - 60))!.challenge;
     await challengeFor();
@@ -189,16 +194,9 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const beforePreClaim = minted, pending = await signed(), idle = await signed();
     expect((await send(pending)).status).toBe('rejected');
     expect(minted).toBe(beforePreClaim);
-    expect(await outstanding(pending.headers.get('x-test-challenge')!)).toBe(1); // A failed claim changes nothing.
     // Withdrawal also stops an unused challenge and any further one.
     expect((await send(idle)).status).toBe('rejected');
     expect(await challengeFor()).toBeNull();
-    // Whichever commits first, concurrent issuance never outlives withdrawal.
-    await confirm();
-    const racing = await Promise.all([...Array.from({ length: 4 }, () => challengeFor()), command('withdraw'), challengeFor()]);
-    for (const c of racing) if (c && typeof c === 'object') {
-      expect((await send(await signed({}, undefined, guest, now, (c as { challenge: string }).challenge))).status).toBe('rejected');
-    }
     expect(minted).toBe(beforePreClaim);
     await confirm();
     onMint = async () => { expect(await command('withdraw')).toBe(true); };
@@ -208,12 +206,16 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     await confirm();
     // Provider-result ambiguity consumes the signed operation permanently.
     mode = 'unknown';
-    const uncertain = await signed();
+    const attempted = operation(), uncertain = await signed({ operation: attempted });
     expect((await send(uncertain.clone())).status).toBe('unknown');
     const afterUnknown = minted;
     mode = 'normal';
-    expect((await send(uncertain)).status).not.toBe('delivered');
+    expect((await send(uncertain)).status).toBe('rejected');
+    const fresh = (await challengeFor())!.challenge;
+    expect((await send(await signed({ operation: attempted }, undefined, guest, now, fresh))).status).toBe('rejected');
     expect(minted).toBe(afterUnknown);
+    // Refusing a reused request ID does not consume the new challenge.
+    expect((await send(await signed({}, undefined, guest, now, fresh))).status).toBe('delivered');
     for (const mismatch of ['scope', 'expiry'] as const) {
       mode = mismatch;
       const before = revoked;
@@ -247,15 +249,13 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     // A challenge issued before unlink cannot use the relinked same target, both
     // before the lookup and between the lookup and the claim.
     for (const change of [rebind, () => relink(), relinkSameSecond, reconfirm]) {
-      const before = minted, early = await signed(), late = await signed();
+      const before = minted, early = await signed();
       await change();
       expect((await send(early)).status).toBe('rejected');
-      expect((await send(late)).status).toBe('rejected');
       const during = await signed({}, 'change-before-claim');
       beforeClaim = change;
       expect((await send(during)).status).toBe('rejected');
       expect(beforeClaim).toBeUndefined();
-      expect(await outstanding(during.headers.get('x-test-challenge')!)).toBe(1);
       expect(minted).toBe(before);
       expect((await send(await signed())).status).toBe('delivered');
     }

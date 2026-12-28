@@ -131,9 +131,10 @@ export class HypervDirectStore {
       WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
         AND l.id = ? AND l.binding_id = ? AND l.github_user_id = ? AND l.linked_at = ? AND l.unlink_count = ?
         AND l.valid_from <= ? AND l.valid_until >= ? AND ? > ?
-      ON CONFLICT DO NOTHING RETURNING id`)
+        AND NOT EXISTS (SELECT 1 FROM hyperv_direct_issuances i WHERE i.permit_id = l.id AND i.request_id = ?)
+      RETURNING id`)
       .bind(issuanceId, request.id, request.digest, until, now, request.challenge, now, until, basis.permit.id,
-        basis.bindingId, basis.githubUserId, basis.linkedAt, basis.unlinkCount, now, until, until, now).all();
+        basis.bindingId, basis.githubUserId, basis.linkedAt, basis.unlinkCount, now, until, until, now, request.id).all();
     return results.length === 1;
   }
 

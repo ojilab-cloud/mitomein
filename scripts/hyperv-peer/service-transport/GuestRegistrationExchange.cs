@@ -58,7 +58,10 @@ public static class GuestRegistrationExchange
                 GuestRegistrationObservation observation = GuestRegistrationObservation.Create(
                     trust, peer.VmId, popPayload, popSignature, id => Known(readInventory, id), unixSeconds);
                 peer.RequireLive();
-                peer.Send(Respond(observation, Sign(signer, observation)));
+                byte[] signature = Sign(signer, observation);
+                // Not a signer failure: a guest may choose a challenge that is about to expire.
+                observation.RequireCurrent(unixSeconds());
+                peer.Send(Respond(observation, signature));
                 return new GuestRegistrationResult(GuestRegistrationOutcome.Answered);
             }
             catch (GuestRegistrationRefusedException refused)

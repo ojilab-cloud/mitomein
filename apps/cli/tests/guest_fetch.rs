@@ -3,7 +3,7 @@
 //! against the real verifier by scripts/check-guest-fetch-request.mjs.
 use mitomein::{
     broker::BrokerOrigin,
-    guest_fetch::{FetchTarget, signed_request},
+    guest_fetch::{ChallengeTarget, FetchTarget, signed_challenge_request, signed_request},
     guest_key,
 };
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -44,11 +44,54 @@ fn target(origin: &BrokerOrigin) -> FetchTarget<'_> {
     }
 }
 
+fn challenge_target(origin: &BrokerOrigin) -> ChallengeTarget<'_> {
+    ChallengeTarget {
+        origin,
+        permit: "permit",
+        human: "owner",
+        host: "host",
+        guest: "guest",
+    }
+}
+
+#[test]
+fn malformed_challenge_targets_are_refused_before_signing() {
+    let fixture = Fixture::new();
+    guest_key::initialize(&fixture.0).unwrap();
+    let origin = BrokerOrigin::parse("https://broker.example").unwrap();
+    let base = || challenge_target(&origin);
+    let long = "x".repeat(257);
+    let sign = |target, now| signed_challenge_request(&fixture.0, &target, now);
+    for target in [
+        ChallengeTarget {
+            permit: "",
+            ..base()
+        },
+        ChallengeTarget {
+            human: "a b",
+            ..base()
+        },
+        ChallengeTarget {
+            host: "ホスト",
+            ..base()
+        },
+        ChallengeTarget {
+            guest: &long,
+            ..base()
+        },
+    ] {
+        assert!(sign(target, NOW).is_err());
+    }
+    assert!(sign(base(), u64::MAX).is_err());
+    assert!(sign(base(), NOW).is_ok());
+}
+
 #[test]
 fn missing_key_is_never_created() {
     let fixture = Fixture::new();
     let origin = BrokerOrigin::parse("https://broker.example").unwrap();
     assert!(signed_request(&fixture.0, &target(&origin), NOW).is_err());
+    assert!(signed_challenge_request(&fixture.0, &challenge_target(&origin), NOW).is_err());
     assert!(guest_key::show(&fixture.0).is_err());
 }
 

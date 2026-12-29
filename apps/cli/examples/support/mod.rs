@@ -2,6 +2,7 @@
 use base64::{Engine, prelude::BASE64_STANDARD};
 use mitomein::{
     broker::BrokerOrigin,
+    broker::transport::HttpRequest,
     guest_fetch::{FetchTarget, signed_request},
 };
 use serde_json::{Value, json};
@@ -28,10 +29,14 @@ pub fn signed(input: &Value) -> Option<Value> {
         number("now"),
     )
     .ok()?;
-    Some(json!({
+    Some(piped(signed))
+}
+
+pub fn piped(signed: HttpRequest) -> Value {
+    json!({
         "method": signed.method.as_str(),
         "url": signed.url,
         "headers": signed.headers,
         "body": BASE64_STANDARD.encode(signed.body.expect("POST body")),
-    }))
+    })
 }

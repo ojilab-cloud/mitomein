@@ -24,7 +24,7 @@ export const parse = (text, source) => {
  * UV, GitHub and Human decision are synthetic. `token` names each minted value. */
 export async function createGuestTrial({ example, token }) {
   const built = spawnSync('cargo', ['build', '--locked', '--offline', '-p', 'mitomein', '--bin', 'mitomein',
-    '--example', example], { cwd: root, encoding: 'utf8' });
+    '--example', 'guest-fetch-driver', '--example', example], { cwd: root, encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   const keys = mkdtempSync(join(tmpdir(), 'mitomein-guest-fetch-'));
   const guestKey = name => {
@@ -87,8 +87,23 @@ export async function createGuestTrial({ example, token }) {
     const command = async (path, body) => parse(await (await runtime.dispatchFetch(`${origin}/test/${path}`,
       { method: 'POST', body: JSON.stringify(body) })).text(), path);
     assert.equal(await command('confirm', 'permit'), true);
-    const issueChallenge = () => command('challenge', { at: now,
-      target: { permitId: 'permit', humanId: 'owner', host: 'host', guest: 'guest' } });
+    const received = ({ method, url, headers, body }) =>
+      ({ method, url, headers: Object.fromEntries(headers), body: Buffer.from(body, 'base64') });
+    /** One signed request from the real CLI builders; a `permit` asks for a challenge. */
+    const sign = input => {
+      const output = spawnSync(join(root, 'target/debug/examples/guest-fetch-driver'), { encoding: 'utf8', env: {}, input: JSON.stringify(input) });
+      assert.equal(output.status, 0, 'driver refused a well-formed target');
+      assert(output.stderr === '', 'driver wrote to stderr');
+      return received(parse(output.stdout, 'driver'));
+    };
+    const signChallenge = (changes = {}) => sign({ storeDir: guest.directory, origin, permit: 'permit', human: 'owner', host: 'host', guest: 'guest', now, ...changes });
+    const sendChallenge = async ({ url, method, headers, body }) => parse(await (await runtime.dispatchFetch(url,
+      { method, headers, body, redirect: 'manual' })).text(), 'challenge');
+    const issueChallenge = async () => {
+      const issued = await sendChallenge(signChallenge());
+      assert(issued, 'challenge refused');
+      return issued;
+    };
     // The host always attests exactly what is delivered, so a refusal of an altered
     // request comes from the guest proof or the Broker's bindings, not a stale digest.
     const send = async (request, challenge) => {
@@ -104,9 +119,7 @@ export async function createGuestTrial({ example, token }) {
     // Every claim a well-formed request makes; callers override one at a time.
     const claims = (issued, changes = {}) => ({ storeDir: guest.directory, origin, human: 'owner', host: 'host', guest: 'guest',
       workload: 'workload', repositoryId: 31, ttl: 20, challenge: issued.challenge, challengeExpiresAt: issued.expiresAt, now, ...changes });
-    const received = ({ method, url, headers, body }) =>
-      ({ method, url, headers: Object.fromEntries(headers), body: Buffer.from(body, 'base64') });
-    return { guest, other, db, minted, issueChallenge, claims, received, send, close };
+    return { guest, other, db, minted, sign, signChallenge, sendChallenge, issueChallenge, claims, received, send, close };
   } catch (error) {
     await close();
     throw error;

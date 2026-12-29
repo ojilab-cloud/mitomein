@@ -50,11 +50,59 @@ CREATE TABLE hyperv_direct_challenges (
   github_user_id INTEGER NOT NULL,
   unlink_count INTEGER NOT NULL,
   issued_at INTEGER NOT NULL CHECK (issued_at >= 0),
-  expires_at INTEGER NOT NULL CHECK (expires_at > issued_at AND expires_at <= issued_at + 60)
+  expires_at INTEGER NOT NULL CHECK (expires_at > issued_at AND expires_at <= issued_at + 60),
+  request_nonce TEXT NOT NULL CHECK (length(request_nonce) = 43),
+  request_until INTEGER NOT NULL CHECK (request_until > issued_at)
+) STRICT, WITHOUT ROWID;
+-- Nonces outlive the challenge: a claim or its expiry must not free a signature
+-- that is still acceptable. accepted_at never goes back, and only nonces expired
+-- by then are removed, so a rolled-back clock cannot accept a removed one again.
+CREATE TABLE hyperv_direct_challenge_clocks (
+  permit_id TEXT PRIMARY KEY REFERENCES hyperv_direct_permits(id),
+  accepted_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TABLE hyperv_direct_challenge_nonces (
+  permit_id TEXT NOT NULL REFERENCES hyperv_direct_permits(id),
+  nonce_hash TEXT NOT NULL,
+  accept_until INTEGER NOT NULL,
+  PRIMARY KEY (permit_id, nonce_hash)
 ) STRICT, WITHOUT ROWID;
 CREATE TRIGGER hyperv_direct_challenge_insert BEFORE INSERT ON hyperv_direct_challenges BEGIN
   SELECT RAISE(ABORT, 'direct challenge cannot be replaced') WHERE EXISTS (
     SELECT 1 FROM hyperv_direct_challenges WHERE challenge = NEW.challenge);
+  SELECT RAISE(ABORT, 'direct challenge request cannot be reused') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_nonces WHERE permit_id = NEW.permit_id AND nonce_hash = NEW.request_nonce)
+    OR EXISTS (SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = NEW.permit_id AND accepted_at > NEW.issued_at);
+END;
+CREATE TRIGGER hyperv_direct_challenge_accept AFTER INSERT ON hyperv_direct_challenges BEGIN
+  INSERT INTO hyperv_direct_challenge_clocks SELECT NEW.permit_id, NEW.issued_at WHERE NOT EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = NEW.permit_id);
+  UPDATE hyperv_direct_challenge_clocks SET accepted_at = NEW.issued_at WHERE permit_id = NEW.permit_id;
+  INSERT INTO hyperv_direct_challenge_nonces VALUES (NEW.permit_id, NEW.request_nonce, NEW.request_until);
+  DELETE FROM hyperv_direct_challenge_nonces WHERE permit_id = NEW.permit_id AND accept_until <= NEW.issued_at;
+END;
+-- REPLACE can bypass both UPDATE and DELETE guards in SQLite.
+CREATE TRIGGER hyperv_direct_challenge_clock_insert BEFORE INSERT ON hyperv_direct_challenge_clocks BEGIN
+  SELECT RAISE(ABORT, 'direct challenge clock cannot be replaced') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = NEW.permit_id);
+END;
+CREATE TRIGGER hyperv_direct_challenge_nonce_insert BEFORE INSERT ON hyperv_direct_challenge_nonces BEGIN
+  SELECT RAISE(ABORT, 'direct challenge nonce cannot be replaced') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_nonces WHERE permit_id = NEW.permit_id AND nonce_hash = NEW.nonce_hash);
+END;
+CREATE TRIGGER hyperv_direct_challenge_clock_update BEFORE UPDATE ON hyperv_direct_challenge_clocks BEGIN
+  SELECT RAISE(ABORT, 'direct challenge clock cannot go back') WHERE
+    NEW.permit_id IS NOT OLD.permit_id OR NEW.accepted_at < OLD.accepted_at;
+END;
+CREATE TRIGGER hyperv_direct_challenge_clock_delete BEFORE DELETE ON hyperv_direct_challenge_clocks BEGIN
+  SELECT RAISE(ABORT, 'direct challenge clock cannot be deleted');
+END;
+CREATE TRIGGER hyperv_direct_challenge_nonce_update BEFORE UPDATE ON hyperv_direct_challenge_nonces BEGIN
+  SELECT RAISE(ABORT, 'direct challenge nonce is immutable');
+END;
+CREATE TRIGGER hyperv_direct_challenge_nonce_delete BEFORE DELETE ON hyperv_direct_challenge_nonces BEGIN
+  SELECT RAISE(ABORT, 'direct challenge nonce is still acceptable') WHERE NOT EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = OLD.permit_id AND accepted_at >= OLD.accept_until);
 END;
 CREATE TRIGGER hyperv_direct_challenge_update BEFORE UPDATE ON hyperv_direct_challenges BEGIN
   SELECT RAISE(ABORT, 'direct challenge cannot be rebound or extended');

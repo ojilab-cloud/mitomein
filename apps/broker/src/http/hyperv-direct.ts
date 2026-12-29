@@ -16,6 +16,11 @@ const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0 && Number
 type EnvironmentObservation = Pick<EnvironmentIssueInput, 'current' | 'selection'> & {
   readonly evidence: Evidence<Omit<EnvironmentEvidence, 'attestation'>>;
 };
+/** Only a verified lock state is folded: a screen lock alone does not stop normal
+ * UV, while every other difference, including a logout, must still withhold. */
+const ignoringScreenLock = (e: EnvironmentObservation): EnvironmentObservation =>
+  e.current.status === 'verified' && e.current.value.login === 'locked'
+    ? { ...e, current: { ...e.current, value: { ...e.current.value, login: 'active' } } } : e;
 export interface HypervDirectDependencies {
   readonly database: D1Database;
   readonly store: HypervDirectStore;
@@ -117,7 +122,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       const current = structuredClone(await deps.environment(structuredClone(o)));
       const deliveryAt = deps.provider.now();
       if (!time(deliveryAt) || deliveryAt < resultAt) throw new Error('Clock unavailable');
-      if (canonicalJson(current) !== canonicalJson(environment)) reason ??= 'environment-changed';
+      if (canonicalJson(ignoringScreenLock(current)) !== canonicalJson(ignoringScreenLock(environment))) reason ??= 'environment-changed';
       if (!reason && !await deps.store.deliver(issuanceId, deliveryAt)) reason = 'basis-changed';
       if (reason) {
         await deps.store.withhold(issuanceId, reason);

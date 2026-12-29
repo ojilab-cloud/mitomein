@@ -61,6 +61,7 @@ struct Fake {
     deny: bool,
     failed: bool,
     acquisition_failed: bool,
+    unusable_expiry: bool,
     logout_failed: bool,
     approval: bool,
     acquisition_id: String,
@@ -149,9 +150,10 @@ impl Transport for Fake {
                 }
                 let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
                 self.acquisition_id = body["acquisitionId"].as_str().unwrap().into();
+                let expires_at = if self.unusable_expiry { 100 } else { 200 };
                 response(
                     201,
-                    json!({"issuanceId":ID,"token":TOKEN,"expiresAt":200,"revocation":{"target":"github-installation-access-token"}}),
+                    json!({"issuanceId":ID,"token":TOKEN,"expiresAt":expires_at,"revocation":{"target":"github-installation-access-token"}}),
                 )
             }
             p if p == format!("/v1/issuances/{ID}/revocation") => {
@@ -874,6 +876,39 @@ fn executes_reports_unknown_and_logs_out_in_order() {
             "/v1/session/logout".into()
         ]
     );
+}
+#[test]
+fn unusable_expiry_exits_as_an_acquisition_failure_in_both_session_modes() {
+    for stored in [false, true] {
+        let mut fake = Fake {
+            unusable_expiry: true,
+            ..Fake::default()
+        };
+        let (code, output) = if stored {
+            let fixture = StoreFixture::new();
+            let store = fixture.open();
+            store
+                .lock("test")
+                .unwrap()
+                .replace(&record(9, 300, &config()).encode())
+                .unwrap();
+            named_run(&store, &mut fake)
+        } else {
+            run(&mut fake, "/bin/true", vec![])
+        };
+        assert_eq!(code, ExitCode::from(4));
+        assert!(!output.contains(TOKEN));
+        // The configured choice not to ask the Provider still holds and is still shown.
+        assert!(output.contains("Provider での失効は要求していない"));
+        assert_eq!(
+            fake.calls
+                .iter()
+                .filter(|p| p.ends_with("/revocation"))
+                .count(),
+            1
+        );
+        assert_eq!(logout_count(&fake), usize::from(!stored));
+    }
 }
 #[test]
 fn recovery_establishes_the_same_memory_only_key() {

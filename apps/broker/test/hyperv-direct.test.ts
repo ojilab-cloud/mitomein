@@ -11,6 +11,7 @@ import { fakeGithub } from './support/fake-github.js';
 import { githubOwnerResponse } from './support/github-owner.js';
 import { applyD1Migrations, splitSql } from './support/migrations.js';
 import { startWorkerd } from './support/workerd.js';
+import type { EnvironmentTimeline } from './hyperv-direct-worker.js';
 
 const now = 1_800_000_000;
 const scope = { installationId: 17, organizationId: 29, repositoryIds: [31], permissions: { contents: 'read' as const, metadata: 'read' as const } };
@@ -239,6 +240,39 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       const before = revoked;
       expect((await send(await signed({ operation: { ...operation(), ttl: 120 } }, scenario))).status).toBe('withheld');
       expect(revoked).toBe(before + 1);
+    }
+    const observe = async (timeline: EnvironmentTimeline) => {
+      await confirm();
+      const request = await signed(), counts = [minted, revoked] as const;
+      request.headers.set('x-test-timeline', JSON.stringify(timeline));
+      const { status } = await send(request);
+      const row = await db.prepare('SELECT valid_until, withheld_reason FROM hyperv_direct_issuances WHERE challenge = ?')
+        .bind(request.headers.get('x-test-challenge')).first<{ valid_until: number; withheld_reason: string | null }>();
+      return { status, minted: minted - counts[0], revoked: revoked - counts[1], until: row?.valid_until, reason: row?.withheld_reason };
+    };
+    const active = { login: 'active' } as const, locked = { login: 'locked' } as const;
+    // Locking or unlocking alone neither withholds the IAT nor moves the deadline.
+    for (const [from, to] of [[active, locked], [locked, active], [locked, locked]] as const) {
+      expect(await observe({ before: { current: from }, after: { current: to } }), `${from.login} to ${to.login}`)
+        .toEqual({ status: 'delivered', minted: 1, revoked: 0, until: now + 20, reason: null });
+    }
+    // A lock hides no other change, including one that would extend a deadline.
+    const withheld = { status: 'withheld', minted: 1, revoked: 1, until: now + 20, reason: 'environment-changed' };
+    const changes: NonNullable<EnvironmentTimeline['after']>[] = [
+      { current: null }, { current: { login: 'logged-out' } }, { uv: { observedAt: now } },
+      ...[{ loginGeneration: 'login-2' }, { runGeneration: 'run-2' }, { guestRegistrationId: 'guest-new' }, { revoked: true },
+        { hostRegistered: false }, { loginUntil: now + 601 }].map(current => ({ current: { ...locked, ...current } })),
+    ];
+    for (const after of changes) {
+      expect(await observe({ before: { current: active }, after }), JSON.stringify(after)).toEqual(withheld);
+    }
+    expect(await observe({ before: { current: locked }, after: { current: { login: 'logged-out' } } })).toEqual(withheld);
+    // The deadline fixed before the lock still ends delivery.
+    const before = { current: { loginUntil: now + 10 } };
+    expect(await observe({ before, after: { current: { ...before.current, ...locked }, at: now + 10 } }))
+      .toEqual({ ...withheld, until: now + 10, reason: 'basis-changed' });
+    for (const current of [null, { login: 'logged-out' } as const]) {
+      expect(await observe({ before: { current }, after: { current: locked } })).toMatchObject({ status: 'rejected', minted: 0 });
     }
     let binding = 'binding', linkedAt = now;
     const account = () => db.prepare("SELECT * FROM github_accounts WHERE human_id = 'owner'").first();

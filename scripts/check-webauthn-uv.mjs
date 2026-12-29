@@ -1,12 +1,14 @@
 // Experiment (#187, #201): can a Broker verify a browser's UV assertion with Web Crypto alone, accept it once, and
-// then hold it as the ordinary UV of the existing policy, only for the same logon and at most 24 hours?
+// then hold it as the ordinary UV of the existing policy, only for the same logon and at most 24 hours? And does the
+// #210 issuer hand over an IAT only while that UV holds?
 // Run only as: scripts/loopback-only.sh env -i PATH=... HOME=<empty dir> CLOUDFLARE_CF_FETCH_ENABLED=false \
 //   node scripts/check-webauthn-uv.mjs
 // Real Chrome and its CDP virtual platform authenticator -> trial Worker in local workerd -> local D1. This process
 // plays two parts: the untrusted applicant relaying assertions, and the trusted side that synthesizes the current
 // state in D1 and has the #191 store register and remove keys. The store and its schema are the real ones, but its
 // authority is synthetic: the Console session, the Human's consent and the attestation are assumed, not verified, so
-// nothing here proves who holds the key or how it is protected. Not a product verifier.
+// nothing here proves who holds the key or how it is protected. Not a product verifier. For the issuer, GitHub, the
+// VM's state and the Human's permission are synthetic too; see lib/webauthn-uv-issuance.mjs.
 // Compare signed content only as booleans: assertion errors would otherwise print it.
 import assert from 'node:assert/strict';
 import { createHash, getRandomValues, verify as nodeVerify } from 'node:crypto';
@@ -27,11 +29,13 @@ assert.equal(process.env.CLOUDFLARE_CF_FETCH_ENABLED, 'false', 'must be fixed be
 const { Response: RuntimeResponse } = await import('miniflare');
 const { startWorkerd } = await import('../apps/broker/test/support/workerd.ts');
 const { readMigrations, splitSql } = await import('../apps/broker/test/support/migrations.ts');
+const { createIssuance } = await import('./lib/webauthn-uv-issuance.mjs');
 
 const RP_ID = 'localhost';
 const UP = 0x01, UV = 0x04;
 const COPIES = 8;
 const DAY = 24 * 60 * 60, TTL = 60;
+const now = 1_800_000_000;
 
 // Conversion vectors that a handful of random signatures would rarely produce.
 const hex = value => Uint8Array.from(Buffer.from(value, 'hex'));
@@ -79,7 +83,9 @@ try {
   let reached = 0, beforeAccept = async () => {};
   // Reached once the Worker has judged the held UV unusable, immediately before it discards it.
   let beforeDiscard = async () => {};
-  runtime = await startWorkerd(new URL('./lib/webauthn-uv-worker.mjs', import.meta.url), { env: {
+  const issuance = await createIssuance(now);
+  runtime = await startWorkerd(new URL('./lib/webauthn-uv-worker.mjs', import.meta.url), { outboundService: issuance.outboundService, env: {
+    ...issuance.env,
     DB: { type: 'd1', id: 'webauthn-uv' },
     BEFORE_ACCEPT: { type: 'fetcher', async handler() {
       reached++;
@@ -95,8 +101,9 @@ try {
   // session is what the trusted side last knew: active, locked, logged-out, disconnected, stopped or unknown.
   const STATE = 'human TEXT NOT NULL, host TEXT NOT NULL, logon TEXT NOT NULL, service TEXT NOT NULL, ' +
     'purpose TEXT NOT NULL, registration TEXT NOT NULL, origin TEXT NOT NULL, rp_id TEXT NOT NULL';
-  const registrationSchema = readFileSync(new URL('../apps/broker/test/support/webauthn-registration-schema.sql', import.meta.url), 'utf8');
-  for (const source of [...readMigrations(), registrationSchema]) await db.batch(splitSql(source).map(sql => db.prepare(sql)));
+  const trialSchemas = ['webauthn-registration-schema', 'hyperv-direct-schema']
+    .map(name => readFileSync(new URL(`../apps/broker/test/support/${name}.sql`, import.meta.url), 'utf8'));
+  for (const source of [...readMigrations(), ...trialSchemas]) await db.batch(splitSql(source).map(sql => db.prepare(sql)));
   await db.batch([
     `CREATE TABLE current_state (only_row INTEGER PRIMARY KEY CHECK (only_row = 1), ${STATE},
       session TEXT NOT NULL, now INTEGER NOT NULL) STRICT`,
@@ -173,16 +180,15 @@ try {
 
   // Trusted side: writes the current state into D1 directly, which no request can do, and registers through the store.
   const random = () => base64urlEncode(getRandomValues(new Uint8Array(32)));
-  const now = 1_800_000_000;
   // registration is the one that the trusted side has selected for this logon.
   let initial = {
-    state: { human: 'human-1', host: 'host-1', logon: 'logon-1', service: 'service-1', purpose: 'ordinary-uv',
+    state: { human: 'owner', host: 'host', logon: 'logon-1', service: 'service-1', purpose: 'ordinary-uv',
       registration: 'none', origin, rp_id: RP_ID, session: 'active', now },
     act: () => db.prepare("DELETE FROM humans WHERE id = 'human-2'").run(),
   };
   await db.batch([
-    db.prepare("INSERT INTO humans VALUES ('human-1', 'https://op.test', 'subject-1')"),
-    db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('console-1', 'human-1', 'console', ?)").bind(now + 7 * DAY),
+    db.prepare("INSERT INTO humans VALUES ('owner', 'https://op.test', 'subject-1')"),
+    db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('console-1', 'owner', 'console', ?)").bind(now + 7 * DAY),
     db.prepare(`INSERT INTO current_state (only_row, ${Object.keys(initial.state)})
       VALUES (1, ${Object.keys(initial.state).map(() => '?')})`).bind(...Object.values(initial.state)),
   ]);
@@ -193,7 +199,7 @@ try {
   }
   async function store(operation, value) {
     const at = await db.prepare('SELECT now FROM current_state').first('now');
-    return post('/registration', JSON.stringify({ operation, at, value: { humanId: 'human-1', sessionId: 'console-1', ...value } }));
+    return post('/registration', JSON.stringify({ operation, at, value: { humanId: 'owner', sessionId: 'console-1', ...value } }));
   }
   const registrationChallenge = async () => (await store('challenge')).challenge;
   const enroll = ({ id, spki }, challenge) =>
@@ -544,9 +550,207 @@ try {
   }
   await confirm();
   await usable(now + TTL);
+
+  // The same held UV, now read by the #210 issuer. Its clock always shows `now`, so an old UV is one confirmed earlier.
+  // It never discards a UV itself. Until state_changed exists below, restoring the state therefore brings the UV back:
+  // that shows that the one change was the whole cause of a refusal, and why the writer of the state must end the UV.
+  const clear = async () => { await change({ state: { session: 'logged-out' } }); await change(initial); };
+  await issuance.enroll(runtime, 'owner');
+  let handedOver = 0, notClaimed = 0, withheld = 0, revivals = 0;
+  async function delivers(operation, { until = now + 20, extra } = {}) {
+    assert.deepEqual(await operation.send(extra), { status: 'delivered', handedOver: true, expiresAt: now + 3600, minted: 1, revoked: 0 });
+    assert.deepEqual(await operation.recorded(),
+      { registration: initial.state.registration, until, state: 'delivered', reason: null, revocation: 'not_requested' });
+    handedOver++;
+  }
+  async function rejects(operation, extra) {
+    assert.deepEqual(await operation.send(extra), { status: 'rejected', handedOver: false, expiresAt: undefined, minted: 0, revoked: 0 });
+    assert.equal(await operation.recorded(), null, 'a refused operation must leave no claim');
+    notClaimed++;
+  }
+
+  // Test inputs that choose the UV, logon or registration of the issuer's own tests choose nothing here.
+  await clear();
+  let operation = await issuance.prepare('owner');
+  await rejects(operation);
+  await rejects(operation, { 'x-test-uv-registration': initial.state.registration });
+  await rejects(operation, { 'x-test-uv-registration': initial.state.registration,
+    'x-test-timeline': JSON.stringify({ before: { current: { login: 'active' }, uv: { observedAt: now } } }) });
+  for (const path of ['webauthn', 'challenge', 'withdraw', 'relink', 'reconfirm']) {
+    assert.equal((await runtime.dispatchFetch(`https://broker.example/test/${path}`, { method: 'POST', body: '{}' })).status, 404);
+  }
+  await confirm();
+  await delivers(operation, { extra: { 'x-test-uv-registration': secondRegistration, 'x-test-environment': 'uv-expired',
+    'x-test-timeline': JSON.stringify({ before: { current: null }, after: { current: null, at: now + 301 } }) } });
+  // One UV serves further operations, and a locked screen does not stop it.
+  await change({ state: { session: 'locked' } });
+  await delivers(await issuance.prepare('owner'));
+  await change(initial);
+
+  // Exactly 24 hours old is too old. A little younger still limits how long the authorization lasts.
+  await clear();
+  await at(now - DAY);
+  await confirm();
+  await change(initial);
+  operation = await issuance.prepare('owner');
+  await rejects(operation);
+  await at(now - DAY + 10);
+  await confirm();
+  await change(initial);
+  await delivers(operation, { until: now + 10 });
+
+  // A UV of another logon, service start, host, or registration selection.
+  for (const name of ['logon generation', 'service generation', 'host', 'selected registration']) {
+    await clear();
+    await confirm();
+    operation = await issuance.prepare('owner');
+    await change(changes[name]);
+    await rejects(operation);
+    await change(initial);
+    await delivers(operation);
+  }
+  // The permission also names the host, so above it could have refused alone. Here only the UV is of another host.
+  await clear();
+  await change(changes.host);
+  await confirm();
+  await change(initial);
+  operation = await issuance.prepare('owner');
+  await rejects(operation);
+  await confirm();
+  await delivers(operation);
+
+  // A UV and a pending challenge both expire, the issuer refuses, and then the recorded clock goes back.
+  async function expireAndRollBack() {
+    await clear();
+    await at(now - DAY);
+    const pending = await authenticate(await issue());
+    await confirm();
+    await at(now);
+    await rejects(await issuance.prepare('owner'));
+    await at(now - DAY + TTL - 1);
+    return pending;
+  }
+  // The counterexample: without the rule below, both hold again.
+  const expired = await expireAndRollBack();
+  await usable(now - DAY + TTL - 1 + TTL);
+  await accepted(expired);
+  await change(initial);
+
+  // The rule that the issuer relies on: of what the trusted side writes, only locking, unlocking and the clock moving
+  // forward keep a UV or a confirmation under way. Together with session_interrupted, any other write ends both in its
+  // own transaction, so nobody has to notice the change before the values return. Everything above ran without this
+  // trigger on purpose: it would hide whether the comparisons alone refuse.
+  // It compares the row only with its previous version. It cannot see time or changes that were never written there, a
+  // restored database, or another clock that disagrees, such as the issuer's.
+  await clear();
+  const BOUND = ['human', 'host', 'logon', 'service', 'purpose', 'registration', 'origin', 'rp_id'];
+  const version = row => BOUND.map(column => `${row}.${column}`).join(', ');
+  await db.prepare(`CREATE TRIGGER state_changed AFTER UPDATE ON current_state
+    WHEN (${version('NEW')}) <> (${version('OLD')}) OR NEW.now < OLD.now
+    BEGIN DELETE FROM challenges; END`).run();
+  const interruptions = {
+    ...Object.fromEntries(['human', 'host', 'logon generation', 'service generation', 'purpose', 'selected registration',
+      'origin', 'RP ID', 'clock rollback'].map(name => [name, changes[name]])),
+    ...Object.fromEntries(['logged-out', 'disconnected', 'stopped', 'unknown'].map(session => [session, { state: { session } }])),
+  };
+  for (const [name, interruption] of Object.entries(interruptions)) {
+    const comeAndGo = async () => { await change(interruption); await change(initial); };
+    const pending = await authenticate(await issue());
+    await confirm();
+    await usable(now + TTL);
+    operation = await issuance.prepare('owner');
+    await comeAndGo();
+    // The issuer is asked first, since /use could discard a UV itself.
+    await rejects(operation);
+    await unusable('absent');
+    await refusedDespiteSignature('challenge', pending);
+    // The same while a verified answer waits to be accepted.
+    const waiting = await authenticate(await issue());
+    beforeAccept = comeAndGo;
+    await refusedDespiteSignature('notCurrent', waiting);
+    beforeAccept = async () => {};
+    await refusedDespiteSignature('challenge', waiting);
+    await rejects(operation);
+    // The same while the provider makes the IAT. A new UV was all that the operation lacked.
+    await confirm();
+    issuance.onMint(comeAndGo);
+    assert.deepEqual(await operation.send(), { status: 'withheld', handedOver: false, expiresAt: undefined, minted: 1, revoked: 1 }, name);
+    withheld++;
+    await confirm();
+    await delivers(await issuance.prepare('owner'));
+    await clear();
+    revivals++;
+  }
+  // A lock come and gone keeps both, and so does time passing.
+  const throughLock = await authenticate(await issue());
+  await confirm();
+  await change({ state: { session: 'locked' } });
+  await change({ state: { session: 'active', now: now + 1 } });
+  await delivers(await issuance.prepare('owner'));
+  await accepted(throughLock);
+  await clear();
+
+  // The counterexample again, step by step the same.
+  const stillExpired = await expireAndRollBack();
+  await unusable('absent');
+  await refusedDespiteSignature('challenge', stillExpired);
+  await change(initial);
+  await confirm();
+
+  // A logoff ends the UV for good; only a new one lets the operation through.
+  operation = await issuance.prepare('owner');
+  await change({ state: { session: 'logged-out' } });
+  await rejects(operation);
+  await change(initial);
+  await rejects(operation);
+  await confirm();
+  await delivers(operation);
+  // So does removal, even when the same key is registered again and selected.
+  for (const removal of Object.values(removals)) {
+    operation = await issuance.prepare('owner');
+    await change(removal);
+    await rejects(operation);
+    await selectSuccessor();
+    await rejects(operation);
+    await confirm();
+    await delivers(operation);
+  }
+
+  // The IAT exists by the time of these changes: it is revoked instead of handed over, and the claim keeps its reason.
+  const duringProvider = {
+    logoff: () => change({ state: { session: 'logged-out' } }),
+    'logoff and a new UV of the next logon': async () => { await clear(); await change({ state: { logon: 'logon-2' } }); await confirm(); },
+    'new service start': () => change(changes['service generation']),
+    removal: () => change(removals.removed),
+    'same key registered and confirmed again': async () => {
+      await change(removals['same key registered again']);
+      await selectSuccessor();
+      await confirm();
+    },
+  };
+  for (const [name, action] of Object.entries(duringProvider)) {
+    await clear();
+    await confirm();
+    operation = await issuance.prepare('owner');
+    const { registration } = initial.state;
+    issuance.onMint(action);
+    assert.deepEqual(await operation.send(), { status: 'withheld', handedOver: false, expiresAt: undefined, minted: 1, revoked: 1 }, name);
+    assert.deepEqual(await operation.recorded(),
+      { registration, until: now + 20, state: 'issued', reason: 'environment-changed', revocation: 'confirmed' }, name);
+    withheld++;
+    if (name === 'removal') await selectSuccessor();
+    await change(initial);
+  }
+  await clear();
+  await confirm();
+  issuance.onMint(() => change({ state: { session: 'locked' } }));
+  await delivers(await issuance.prepare('owner'));
+  assert.deepEqual(issuance.counts, { minted: handedOver + withheld, revoked: withheld });
+
   console.log(`PASS WebAuthn UV: Chrome ${browser.version()} virtual platform authenticator, ES256 through workerd Web Crypto ` +
     `and local D1 with the #191 registration store, ${acceptances} accepted, ${refusals} refused by cause, 1 of ${COPIES} concurrent copies accepted; ` +
-    `ordinary UV used ${uses} times, ended for good ${ended} times; ${process.version}.`);
+    `ordinary UV used ${uses} times, ended for good ${ended} times; #210 issuer with synthetic GitHub: ${handedOver} IATs handed over, ` +
+    `${notClaimed} operations refused before a claim, ${withheld} IATs withheld and revoked, no revival after ${revivals} kinds of interruption; ${process.version}.`);
 } finally {
   try { await browser?.close(); } finally {
     try { await runtime?.dispose(); } finally {

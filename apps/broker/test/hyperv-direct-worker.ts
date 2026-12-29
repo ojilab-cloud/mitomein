@@ -3,6 +3,7 @@ import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { hypervChallengeTrial, verifyHypervChallengeRequest } from '../src/http/hyperv-challenge.js';
 import type { CurrentEnvironment, EnvironmentEvidence } from '../src/domain/environment-authentication.js';
+import type { Evidence } from '../src/domain/policy.js';
 import { createConsoleHypervPermitHandlers } from '../src/http/console-hyperv-permits.js';
 import { createHypervDirectIssuer } from '../src/http/hyperv-direct.js';
 import type { StoreDatabase } from '../src/store/index.js';
@@ -28,10 +29,17 @@ interface EnvironmentChange {
   readonly current?: Partial<CurrentEnvironment> | null;
   readonly uv?: Partial<Pick<EnvironmentEvidence['uv'], 'observedAt'>>;
 }
+/** Replaces the synthetic person, logon and UV. It gets no request, so nothing sent
+ * can choose among them. Only a Worker that wraps this one can supply it in code. */
+export type LogonObserver = () => Promise<Evidence<{
+  readonly logon: Pick<CurrentEnvironment, 'human' | 'host' | 'loginGeneration' | 'login'>;
+  readonly uv: EnvironmentEvidence['uv'];
+  readonly uvRegistrationId: string;
+}>>;
 /** Test-only authorities. These commands, header inputs and synthetic UV are not
  * imported by any production entry and must never be used as real verification. */
 export default {
-  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string; LOOPBACK_ORIGIN?: string }): Promise<Response> {
+  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string; LOOPBACK_ORIGIN?: string; LOGON?: LogonObserver }): Promise<Response> {
     const signatureConfiguration = signatureConfigurationFor(env.LOOPBACK_ORIGIN);
     const human: Pick<HypervDirectAuthority, 'confirm' | 'withdraw'> = {
       async confirm(candidate) {
@@ -101,6 +109,17 @@ export default {
     const issue = createHypervDirectIssuer({ database: env.DB, store, provider, resolveGithubScope,
       signatureConfiguration,
       async environment(o) {
+        const authentication = { context: o.request.operation.context, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 };
+        const vm = { vm: 'vm-1', runGeneration: 'run-1', workload: 'workload', presenterKeyRef: o.guest.presenterKeyRef,
+          guestRegistrationId: o.guest.id, running: true, revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600 };
+        // With an observer, test headers cannot supply the person, logon or UV.
+        if (env.LOGON) {
+          const observed = await env.LOGON();
+          if (observed.status !== 'verified') return { selection: null, current: observed, evidence: observed };
+          const { logon, uv, uvRegistrationId } = observed.value;
+          return { selection: null, current: verified({ ...vm, ...logon }),
+            evidence: verified({ uvRegistrationId, authentication, attestation: o.attestation, uv }) };
+        }
         observations++;
         // Scope resolution is complete here, so only the claim can see this change.
         if (scenario === 'change-before-claim' && observations === 1) await fetch('https://api.github.com/__test/before-claim');
@@ -115,18 +134,15 @@ export default {
           // the verified observation retained by the issuance owner.
           Object.assign(o.attestation, { observedAt: now, validUntil: now + 300 });
         }
-        const c = o.request.operation.context;
-        return { selection: null, current: change.current === null ? { status: 'unavailable', reason: 'Unverified fixture state' } : verified({ human: 'owner', host: 'host', loginGeneration: 'login-1',
-          vm: 'vm-1', runGeneration: scenario === 'run-mismatch' ? 'run-2' : 'run-1', workload: 'workload',
-          presenterKeyRef: o.guest.presenterKeyRef, guestRegistrationId: o.guest.id, login: 'active' as const,
-          running: scenario !== 'stopped' && !(scenario === 'stop-during-provider' && observations > 1),
-          revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600, ...change.current }),
+        return { selection: null, current: change.current === null ? { status: 'unavailable', reason: 'Unverified fixture state' } : verified({
+          ...vm, human: 'owner', host: 'host', loginGeneration: 'login-1', login: 'active' as const,
+          runGeneration: scenario === 'run-mismatch' ? 'run-2' : 'run-1',
+          running: scenario !== 'stopped' && !(scenario === 'stop-during-provider' && observations > 1), ...change.current }),
           // Do not look up the ID here: the issuing statements must detect removal
           // even if this port continues to report the original registration.
           evidence: verified({ uvRegistrationId: (observations > 1 ? after?.uvRegistrationId : undefined)
               ?? request.headers.get('x-test-uv-registration') ?? '',
-            authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
-            attestation: o.attestation, uv: { kind: 'uv' as const, mode: 'reusable' as const, observedAt: now - 1,
+            authentication, attestation: o.attestation, uv: { kind: 'uv' as const, mode: 'reusable' as const, observedAt: now - 1,
               validUntil: scenario === 'uv-expired' ? now : now + 600, human: 'owner', host: 'host',
               loginGeneration: scenario === 'login-mismatch' ? 'login-2' : 'login-1', ...change.uv } }) };
       } });

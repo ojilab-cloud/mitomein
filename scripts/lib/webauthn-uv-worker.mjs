@@ -2,11 +2,14 @@
 // lets the existing policy decide how long and for which logon the accepted UV may be reused.
 // Not a product verifier. The trusted side writes current_state straight into D1; no request can. Registrations belong
 // to the #208 store: its own trial Worker handles POST /registration, which stands for the trusted side's requests and
-// verifies nothing.
+// verifies nothing. Issuing belongs to the #210 issuer: its trial Worker handles the guest's signed requests, and reads
+// the person, logon and UV only through observe() below.
 import { base64urlDecode, base64urlEncode } from '../../packages/base64url/src/base64url.ts';
 import { createDaIssuanceState } from '../../apps/broker/src/domain/da-issuance.ts';
 import { defaultEnvironmentFreshness, EnvironmentDaIssuer } from '../../apps/broker/src/domain/environment-authentication.ts';
-
+import { hypervChallengeTrial } from '../../apps/broker/src/http/hyperv-challenge.ts';
+import { hypervRequestTrial } from '../../apps/broker/src/http/hyperv-request.ts';
+import directTrial from '../../apps/broker/test/hyperv-direct-worker.ts';
 import registrationTrial from '../../apps/broker/test/webauthn-registration-worker.ts';
 import { ecdsaDerToRaw } from './ecdsa-der.mjs';
 
@@ -136,21 +139,39 @@ function evaluate({ now, human, host, loginGeneration, login }, uv) {
   });
 }
 
-// Judges the one held UV against the state read in the same statement. This is a decision on a snapshot: a real
-// issuance would have to check again when it commits.
-async function use(env) {
-  const row = await env.DB.prepare(`SELECT c.hash, s.now, s.human, s.host, s.logon, s.service, s.session, c.issued_at AS observedAt,
-      c.human AS uvHuman, c.host AS uvHost, c.logon AS uvLogon, c.service AS uvService, ${sameRegistration('c')} AS registered
+// The one held UV and the state, read in the same statement. It judges only what the existing policy does not know.
+async function readHeld(db) {
+  const row = await db.prepare(`SELECT c.hash, s.now, s.human, s.host, s.logon, s.service, s.session, c.issued_at AS observedAt,
+      c.human AS uvHuman, c.host AS uvHost, c.logon AS uvLogon, c.service AS uvService, c.registration, ${sameRegistration('c')} AS registered
     FROM current_state s, held h JOIN challenges c ON c.hash = h.hash`).first();
-  if (!row) return { refused: 'absent' };
+  if (!row) return undefined;
   // The policy knows one login generation. A new start of the service or a new logon must each make a new one.
   const generation = (logon, service) => JSON.stringify([logon, service]);
-  const result = evaluate({ now: row.now, human: row.human, host: row.host, login: row.session,
-    loginGeneration: generation(row.logon, row.service) }, row.registered ? { status: 'verified', value: {
-    // The person answered at some unknown moment after the challenge was issued, so its issue is the only safe start.
-    kind: 'uv', mode: 'reusable', observedAt: row.observedAt, validUntil: row.observedAt + defaultEnvironmentFreshness.uvMaxAge,
-    human: row.uvHuman, host: row.uvHost, loginGeneration: generation(row.uvLogon, row.uvService),
-  } } : { status: 'unavailable', reason: 'registration changed' });
+  return { hash: row.hash, now: row.now, registration: row.registration,
+    logon: { human: row.human, host: row.host, login: row.session, loginGeneration: generation(row.logon, row.service) },
+    uv: row.registered ? { status: 'verified', value: {
+      // The person answered at some unknown moment after the challenge was issued, so its issue is the only safe start.
+      kind: 'uv', mode: 'reusable', observedAt: row.observedAt, validUntil: row.observedAt + defaultEnvironmentFreshness.uvMaxAge,
+      human: row.uvHuman, host: row.uvHost, loginGeneration: generation(row.uvLogon, row.uvService),
+    } } : { status: 'unavailable', reason: 'registration changed' } };
+}
+
+// What the issuer learns of the person, logon and UV, before the claim and again after the provider replied. The issuer
+// decides on the logon, generation and expiry by its own clock, and its claim and delivery check the registration again.
+// Its refusals discard nothing. That is safe only if the trusted side keeps its part: it updates the one state row for
+// every change it learns of, and that same transaction ends the UV and pending challenges (state_changed and
+// session_interrupted in the check). A change or passage of time that it never wrote is not covered.
+async function observe(db) {
+  const held = await readHeld(db);
+  if (held?.uv.status !== 'verified') return { status: 'unavailable', reason: 'no UV holds' };
+  return { status: 'verified', value: { logon: held.logon, uv: held.uv.value, uvRegistrationId: held.registration } };
+}
+
+// A decision on a snapshot: a real issuance has to check again when it commits.
+async function use(env) {
+  const row = await readHeld(env.DB);
+  if (!row) return { refused: 'absent' };
+  const result = evaluate({ now: row.now, ...row.logon }, row.uv);
   if (result.status === 'issued') return { expiresAt: result.delegation.expiresAt };
   // Lets the check accept another UV here, after this one was judged.
   if (!(await env.BEFORE_DISCARD.fetch('http://check.invalid/', { method: 'POST' })).ok) throw new Error('check failed');
@@ -163,8 +184,13 @@ async function use(env) {
 export default {
   async fetch(request, env) {
     try {
+      const { pathname } = new URL(request.url);
+      // The issuer's other test commands stay unreachable, apart from the Human's synthetic permission.
+      if ([hypervChallengeTrial.path, hypervRequestTrial.path, '/test/confirm'].includes(pathname)) {
+        return await directTrial.fetch(request, { ...env, LOGON: () => observe(env.DB) });
+      }
       const text = await request.text();
-      switch (`${request.method} ${new URL(request.url).pathname}`) {
+      switch (`${request.method} ${pathname}`) {
         case 'POST /challenge':
           return Response.json(text === '' ? await issue(env.DB) : { refused: 'request' });
         case 'POST /assertion': {

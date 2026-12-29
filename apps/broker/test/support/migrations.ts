@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
+import type { Miniflare } from "miniflare";
 
 export function readMigrations(): string[] {
   const directory = new URL("../../src/store/migrations/", import.meta.url);
@@ -47,6 +48,39 @@ export async function applyD1Migrations(database: D1Database): Promise<void> {
   for (const migration of readMigrations()) {
     const statements = splitSql(migration).map(sql => database.prepare(sql));
     if (statements.length) await database.batch(statements);
+  }
+}
+
+// Each proxied prepare() costs a synchronous HTTP round trip from Node, so this Worker runs
+// the same per-migration batches inside workerd. The SQL is embedded; requests only select a range.
+export function migrationWorker(): string {
+  return `const migrations = ${JSON.stringify(readMigrations().map(splitSql))};
+export default { async fetch(request, env) {
+  try {
+    const { from, to } = await request.json();
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= to || to > migrations.length) {
+      throw new Error("Invalid migration range");
+    }
+    const applied = [];
+    for (const statements of migrations.slice(from, to)) {
+      const results = statements.length ? await env.DB.batch(statements.map(sql => env.DB.prepare(sql))) : [];
+      if (results.length !== statements.length || results.some(result => result.success !== true)) {
+        throw new Error("Incomplete migration batch");
+      }
+      applied.push(results.length);
+    }
+    return Response.json({ applied });
+  } catch (error) { return Response.json({ error: String(error) }, { status: 500 }); }
+} };`;
+}
+
+/** Applies migrations [from, to) through migrationWorker(); rejects unless every statement is confirmed. */
+export async function applyMigrationsInWorkerd(runtime: Miniflare, from = 0, to = readMigrations().length): Promise<void> {
+  const response = await runtime.dispatchFetch("http://migrations.invalid/", { method: "POST", body: JSON.stringify({ from, to }) });
+  const body = await response.text();
+  const applied = readMigrations().slice(from, to).map(migration => splitSql(migration).length);
+  if (response.status !== 200 || body !== JSON.stringify({ applied })) {
+    throw new Error(`Migrations were not fully applied (${response.status}): ${body}`);
   }
 }
 

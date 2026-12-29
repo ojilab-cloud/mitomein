@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Mitomein #187 実認証器の試験</title>
+<script type="module" src="page.js"></script>
+<h1>実認証器の試験（一回限り）</h1>
+<p>試験用の登録を一つだけ作り、その登録で一度だけ本人確認をします。権限や本番環境には影響しません。</p>
+<p>保存先として、この Windows デバイス（Windows Hello）以外を求められたらキャンセルしてください。</p>
+<p><button id="create">1. 試験用の登録を作る</button></p>
+<p><button id="get" disabled>2. 作った登録で確認する</button></p>
+<p role="status" id="status">まだ何も作成していません。</p>
+<p>削除に使う credential ID: <code id="credential">なし</code></p>
+</html>

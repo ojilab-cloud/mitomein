@@ -83,7 +83,14 @@ fn malformed_challenge_targets_are_refused_before_signing() {
         assert!(sign(target, NOW).is_err());
     }
     assert!(sign(base(), u64::MAX).is_err());
-    assert!(sign(base(), NOW).is_ok());
+    let request = sign(base(), NOW).unwrap();
+    let lifetime = format!(";created={NOW};expires={};", NOW + 60);
+    assert!(
+        request
+            .headers
+            .iter()
+            .any(|(name, value)| name == "Signature-Input" && value.contains(&lifetime))
+    );
 }
 
 #[test]

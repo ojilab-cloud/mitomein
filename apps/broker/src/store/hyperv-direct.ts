@@ -38,6 +38,8 @@ export interface HypervDirectChallengeRequest extends HypervDirectChallengeTarge
   /** First second at which the same signature can no longer be accepted,
    * including allowed skew. Not the challenge's own deadline. */
   readonly signatureUntil: number;
+  /** Retain across changes to the configured skew, without extending acceptance. */
+  readonly nonceUntil: number;
 }
 export interface DirectBasis {
   readonly permit: HypervDirectPermit;
@@ -97,7 +99,8 @@ export class HypervDirectStore {
     if (confirmed.status !== 'verified') return null;
     const t = confirmed.value, now = clock();
     if (![t.permitId, t.humanId, t.host, t.guest, t.nonceHash].every(text) || !time(now) || !time(now + challengeLifetime)
-      || now < started || !time(t.signatureUntil) || t.signatureUntil <= now) return null;
+      || now < started || !time(t.signatureUntil) || t.signatureUntil <= now
+      || !time(t.nonceUntil) || t.nonceUntil < t.signatureUntil) return null;
     // Expired rows grant nothing; bounded cleanup only limits retention.
     await this.db.prepare(`DELETE FROM hyperv_direct_challenges WHERE challenge IN
       (SELECT challenge FROM hyperv_direct_challenges WHERE expires_at <= ? ORDER BY expires_at LIMIT 100)`).bind(now).all();
@@ -108,7 +111,7 @@ export class HypervDirectStore {
       WHERE id = ? AND human_id = ? AND host_id = ? AND guest_id = ? AND valid_from <= ? AND valid_until > ?
         AND NOT EXISTS (SELECT 1 FROM hyperv_direct_challenge_clocks k WHERE k.permit_id = l.id AND k.accepted_at > ?)
         AND NOT EXISTS (SELECT 1 FROM hyperv_direct_challenge_nonces n WHERE n.permit_id = l.id AND n.nonce_hash = ?)
-      RETURNING expires_at`).bind(challenge, now, now + challengeLifetime, t.nonceHash, t.signatureUntil,
+      RETURNING expires_at`).bind(challenge, now, now + challengeLifetime, t.nonceHash, t.nonceUntil,
         t.permitId, t.humanId, t.host, t.guest, now, now, now, t.nonceHash)
       .all<{ expires_at: number }>();
     return results[0] ? { challenge, expiresAt: results[0].expires_at } : null;

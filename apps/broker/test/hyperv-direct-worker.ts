@@ -31,7 +31,7 @@ export default {
     // request still passes the store's nonce and clock checks as a distinct one.
     const store = new HypervDirectStore(env.DB, { ...human, async challenge(candidate, at) {
       return candidate === null ? { status: 'unavailable', reason: 'Missing fixture selection' }
-        : verified({ ...candidate as HypervDirectChallengeTarget, signatureUntil: at + 60,
+        : verified({ ...candidate as HypervDirectChallengeTarget, signatureUntil: at + 60, nonceUntil: at + 90,
           nonceHash: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
     } });
     const path = new URL(request.url).pathname;

@@ -56,10 +56,17 @@ it('issues at most one challenge per guest signature, across claim, cleanup, clo
 
     // Refusals change nothing, so the untouched request still works afterwards.
     await confirm();
-    const empty = await state(), valid = await signed();
+    const valid = await signed(), firstPermit = permitId;
+    await confirm();
+    const secondPermit = permitId;
+    permitId = firstPermit;
+    await db.prepare("INSERT INTO hyperv_guests VALUES ('neighbor', 'host', 'vm-1', '1000', 'another', ?, ?, ?, NULL)")
+      .bind(JSON.stringify(other.publicJwk), other.keyId, now - 60).run();
+    const empty = await state();
     const body = await valid.clone().text();
     for (const [name, request, changes] of [
-      ['body', valid, { body: body.replace('"guest":"guest"', '"guest":"other"') }],
+      ['body', valid, { body: body.replace(firstPermit, secondPermit) }],
+      ['another registered guest', await signed({ guest: 'neighbor' }, {}, other)],
       ['query', valid, { url: `${url}?a=1` }],
       ['method', valid, { method: 'PUT' }],
       ['other origin', await signed({}, { url: 'https://other.example' + hypervChallengeTrial.path }), { url }],
@@ -79,6 +86,7 @@ it('issues at most one challenge per guest signature, across claim, cleanup, clo
     // Expired, or the clock went back, while the signature was being verified.
     expect(await send(valid, at(now, now + 60))).toBeNull();
     expect(await send(valid, at(now, now - 1))).toBeNull();
+    expect(await send(await signed({}, { at: now + 600 }), at(now + 600))).toBeNull();
     expect(await state()).toEqual(empty);
 
     // One signature, one challenge; other signatures in the same second all work.
@@ -110,6 +118,15 @@ it('issues at most one challenge per guest signature, across claim, cleanup, clo
       expect(await send(await signed({}, { at: clock }), { ...skewed, ...at(clock) })).toBeNull();
     }
     expect((await state()).slice(1)).toEqual(beforeRollback.slice(1));
+    // A later skew increase must not revive a signature after nonce cleanup.
+    permitId = secondPermit;
+    const initial = await signed();
+    expect(await send(initial)).not.toBeNull();
+    const later = await signed({}, { at: now + 61 });
+    expect(await send(later, at(now + 61))).not.toBeNull();
+    expect(await send(initial, { ...skewed, ...at(now + 61) })).toBeNull();
+    expect(await send(await signed({}, { at: now + 90 }), at(now + 90))).not.toBeNull();
+    expect(await send(initial, { 'x-test-skew': '31', ...at(now + 90) })).toBeNull();
     // Another permit has its own clock.
     await confirm();
     expect(await send(await signed())).not.toBeNull();

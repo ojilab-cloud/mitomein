@@ -24,6 +24,8 @@ export async function listen(tls, handler) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return { origin: `https://localhost:${server.address().port}`, failures: () => server.failures,
+    /** For new connections only. */
+    setTls: next => server.setSecureContext(next),
     async close() { server.closeAllConnections(); await new Promise(done => server.close(done)); } };
 }
 

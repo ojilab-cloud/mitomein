@@ -10,14 +10,10 @@ internal static class TrialPolicy
 {
     public const string FileName = "ServiceHost.exe";
     private const string AllServices = "S-1-5-80-0";
-    private const int Disabled = 4, ErrorNormal = 1;
 
-    // The service checks its own token and refuses others; the final list is the Human's decision.
-    public static string[] RequiredPrivileges() { return new[] { "SeChangeNotifyPrivilege" }; }
+    // What the inspection of the service expects to read back.
+    public static string[] RequiredPrivileges() { return new[] { ServiceTrialExpectation.OnlyPrivilege }; }
 
-    // Query configuration and status, enumerate dependents, interrogate, user-defined control,
-    // read control. Without start, stop, pause, change, delete or ownership.
-    private const int ServiceRead = 0x2018D;
     // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, and the generic forms used by inherited entries.
     private const int FileRead = 0x1200A9 | unchecked((int)0xA0000000);
 
@@ -51,24 +47,6 @@ internal static class TrialPolicy
         RequireFileDescriptor(facts.FileDescriptor);
     }
 
-    public static void RequireService(ServiceFacts facts, string executablePath, bool enabled)
-    {
-        Require(facts.Name == HyperVHostSetupPolicy.ServiceName && facts.DisplayName == HyperVHostSetupPolicy.ServiceName
-            && string.Equals(facts.Account, HyperVHostSetupPolicy.ServiceAccount, StringComparison.OrdinalIgnoreCase)
-            && facts.ImagePath == ImagePath(executablePath)
-            && facts.Type == HyperVHostSetupPolicy.ServiceOwnProcess
-            && facts.StartType == (enabled ? HyperVHostSetupPolicy.ServiceDemandStart : Disabled)
-            && facts.ErrorControl == ErrorNormal
-            && facts.SidType == HyperVHostSetupPolicy.ServiceSidTypeUnrestricted
-            && string.IsNullOrEmpty(facts.LoadOrderGroup) && facts.Dependencies.Length == 0
-            && facts.Triggers == 0 && !facts.DelayedStart
-            && facts.RecoveryActions == 0 && !facts.RecoveryOnError && string.IsNullOrEmpty(facts.RecoveryCommand));
-        string[] privileges = RequiredPrivileges();
-        Require(facts.RequiredPrivileges.Length == privileges.Length);
-        for (int i = 0; i < privileges.Length; i++) Require(facts.RequiredPrivileges[i] == privileges[i]);
-        RequireDescriptor(facts.Descriptor, ServiceRead);
-    }
-
     // Quoted because an unquoted path with spaces lets SCM try other files first.
     public static string ImagePath(string executablePath)
     {
@@ -77,11 +55,9 @@ internal static class TrialPolicy
         return "\"" + executablePath + "\"";
     }
 
-    public static void RequireFileDescriptor(byte[] descriptor) { RequireDescriptor(descriptor, FileRead); }
-
-    // Everyone but the administrators gets at most readMask. This judges a short list of plain
+    // Everyone but the administrators gets at most FileRead. This judges a short list of plain
     // entries; it does not evaluate arbitrary Windows ACLs.
-    private static void RequireDescriptor(byte[] bytes, int readMask)
+    public static void RequireFileDescriptor(byte[] bytes)
     {
         Require(bytes != null && bytes.Length > 0 && bytes.Length <= 65536);
         RawSecurityDescriptor descriptor = new RawSecurityDescriptor(bytes, 0);
@@ -94,7 +70,7 @@ internal static class TrialPolicy
             Require(ace != null && !ace.IsCallback && ace.AceQualifier == AceQualifier.AccessAllowed);
             // CREATOR OWNER only shapes entries of future children, whose owner is an administrator.
             bool inheritedByOwner = ace.SecurityIdentifier.Value == "S-1-3-0" && (ace.AceFlags & AceFlags.InheritOnly) != 0;
-            Require(IsAdministrator(ace.SecurityIdentifier) || inheritedByOwner || (ace.AccessMask & ~readMask) == 0);
+            Require(IsAdministrator(ace.SecurityIdentifier) || inheritedByOwner || (ace.AccessMask & ~FileRead) == 0);
         }
     }
 

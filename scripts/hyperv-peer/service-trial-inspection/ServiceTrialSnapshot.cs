@@ -4,13 +4,6 @@ using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 
-// The part of the service that could not be read, or that differs from the fixed policy.
-internal enum ServiceTrialItem
-{
-    None, Environment, Expectation, Handle, Status, Type, Start, ErrorControl, Program, Account, Name, Dependencies,
-    Recovery, Trigger, ServiceSid, Privileges, Protection, Access,
-}
-
 /// <summary>Carries only the item, never a value or an error of the operating system.</summary>
 internal sealed class ServiceTrialUnreadableException : Exception
 {

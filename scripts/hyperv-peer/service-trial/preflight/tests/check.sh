@@ -7,6 +7,7 @@ mono_root=$(cd "$1" && pwd)
 preflight=$(cd "$(dirname "$0")/.." && pwd)
 contract=$(cd "${2:-$preflight/..}" && pwd)
 policy="$preflight/../../HyperVHostSetupPolicy.cs"
+verdict="$preflight/../../service-trial-inspection/ServiceTrialVerdict.cs"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # A copy, so that both builds see the same version while the contract is being edited.
@@ -18,7 +19,7 @@ mono="$mono_root/usr/bin/mono-sgen"
 compile() {
     "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" \
-        "$@" "$policy" "$work/ITrialHost.cs" "$preflight"/*.cs
+        "$@" "$policy" "$verdict" "$work/ITrialHost.cs" "$preflight"/*.cs
 }
 
 compile -target:library -out:"$work/HostPreflight.dll"

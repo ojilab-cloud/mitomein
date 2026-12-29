@@ -18,7 +18,7 @@ internal static class ManagerChecks
     private const string Parent = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;OICIIO;GA;;;CO)(A;;0x1200a9;;;BU)";
     private const string Protected = "O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)";
     private const string Service = "O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
-    private const string ServiceSid = "S-1-5-80-2212889291-1644782125-3518091545-1092996091-2566468191";
+    private const string ServiceSid = "S-1-5-80-2544159242-1199228935-1245548016-2476506506-1423743820";
     private const string TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
     private const string Run = @"C:\Program Files\MitomeinHyperVTrialLaunch";
     private const string Variables = "SystemRoot=C:\\Windows\nwindir=C:\\Windows\nSystemDrive=C:\nPATH=C:\\Windows\\System32;C:\\Windows\n"
@@ -28,7 +28,8 @@ internal static class ManagerChecks
     private static readonly string[] Items = { "Service", "Directory", "Process", "Profile", "LogonRight" };
     private static readonly string[] Refusals = { "Argument", "Platform", "Elevation", "Location", "Environment", "Payload", "Output" };
     private static readonly string[] Stages = { "Artifact", "Preflight", "Place", "Register", "Restrict", "Enable", "Start",
-        "Observe", "Stop", "Recheck", "RemoveService", "RemoveFiles", "Completed" };
+        "Observe", "Stop", "Recheck", "RemoveService", "RemoveFiles", "Completed", "NotRun", "Connect", "Key" };
+    private static readonly string[] Keys = { "NotAttempted", "Passed", "Failed", "FailedMayRemain", "SignedMayRemain", "Unknown" };
     private static readonly string[] States = { "Unknown/Investigate", "None/None", "Present/Investigate", "Present/Cleanup" };
     private static readonly HashSet<string> seen = new HashSet<string>();
     private static readonly string Hash = HashOf(Artifact);
@@ -42,6 +43,11 @@ internal static class ManagerChecks
     [DllImport("fake")] private static extern int join_file_calls();
     [DllImport("fake")] private static extern int join_open_handles();
     [DllImport("fake")] private static extern int join_violations();
+    [DllImport("fake")] private static extern void pipe_reset(int peer, int fault);
+    [DllImport("fake")] private static extern int pipe_peers();
+    [DllImport("fake")] private static extern int pipe_calls();
+    [DllImport("fake")] private static extern void key_reset(int plan);
+    [DllImport("fake")] private static extern int key_left();
     [DllImport("fake")] private static extern int fake_left();
     [DllImport("fake")] private static extern int fake_get(int what);
     [DllImport("fake")] private static extern IntPtr fake_calls();
@@ -152,6 +158,7 @@ internal static class ManagerChecks
         int code = 0x53000000 + 0x100000 * Array.IndexOf(Stages, outcome["stage"]);
         if (outcome["changeAttempted"] == "True") code += 0x80000;
         if (outcome["servicePassed"] == "True") code += 0x40000;
+        code += 0x8000 * Array.IndexOf(Keys, outcome["key.outcome"]);
         for (int i = 0, unit = 1; i < Items.Length; i++, unit *= 8)
             code += unit * Array.IndexOf(States, outcome["residue." + Items[i]] + "/" + outcome["action." + Items[i]]);
         return code;
@@ -162,7 +169,7 @@ internal static class ManagerChecks
         if (code >> 24 != 0x53) return code;
         int stage = code >> 20 & 15;
         if (stage == 13) return 20;
-        if (stage != 12 || (code & 0x40000) == 0) return 30;
+        if (stage != 12 || (code & 0x78000) != 0x48000) return 30;
         return (code & 0x7FFF) == 0x1249 ? 0 : 10;
     }
 
@@ -240,8 +247,8 @@ internal static class ManagerChecks
             { "another program name", delegate { run_rename(Manager, "Other.exe"); start_paths(Run + @"\Other.exe", Run); } },
             { "a directory elsewhere", delegate { start_paths(@"C:\Users\TrialManager.exe", @"C:\Users"); } },
             { "the parent itself", delegate { start_paths(@"C:\Program Files\TrialManager.exe", @"C:\Program Files"); } },
-            { "the directory of the trial", delegate { run_rename(Folder, "MitomeinHyperVServiceTrial");
-                start_paths(@"C:\Program Files\MitomeinHyperVServiceTrial\TrialManager.exe", @"C:\Program Files\MitomeinHyperVServiceTrial"); } },
+            { "the directory of the trial", delegate { run_rename(Folder, "MitomeinHyperVTrial418dc0f1");
+                start_paths(@"C:\Program Files\MitomeinHyperVTrial418dc0f1\TrialManager.exe", @"C:\Program Files\MitomeinHyperVTrial418dc0f1"); } },
             { "a path that resolves differently", delegate { run_rename(Folder, "mitomeinhypervtriallaunch"); } },
             { "a configuration file", delegate { run_extra("TrialManager.exe.config"); } },
             { "a library", delegate { run_extra("userenv.dll"); } },
@@ -309,10 +316,13 @@ internal static class ManagerChecks
         string[] lines = healthy.Text.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
         // The whole contract with the reader of the output.
         Expect("healthy", "run=Starting result=Reported refused=None stage=Completed changeAttempted=True servicePassed=True "
-            + "exitCode=0x00000000 specificExitCode=0x00000000 residue.Service=None action.Service=None residue.Directory=None "
+            + "exitCode=0x00000000 specificExitCode=0x00000000 "
+            + "key.outcome=Passed key.mayRemain=False key.stage=Completed key.check=None key.status=0x00000000 key.reopen=Denied "
+            + "key.reopenStatus=NotRecorded key.useStarted=True key.service=Passed key.createAttempted=True key.deleteStatus=0x00000000 "
+            + "key.absenceStatus=NotRecorded key.releaseFailed=False residue.Service=None action.Service=None residue.Directory=None "
             + "action.Directory=None residue.Process=None action.Process=None residue.Profile=Present action.Profile=Cleanup "
             + "residue.LogonRight=None action.LogonRight=None manualActionRequired=True output=Complete ", string.Join(" ", lines));
-        Expect("healthy: code", "53CC1649 10", healthy.ExitCode.ToString("X8") + " " + healthy.Code);
+        Expect("healthy: code", "53CC9649 10", healthy.ExitCode.ToString("X8") + " " + healthy.Code);
         string[] calls = Marshal.PtrToStringAnsi(fake_calls()).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
         Expect("healthy: created once", 1, Array.FindAll(calls, delegate(string call) { return call == "CreateService"; }).Length);
         int files = join_file_calls(), queries = start_count();
@@ -357,6 +367,35 @@ internal static class ManagerChecks
         }
     }
 
+    private static void CheckKey()
+    {
+        Reset();
+        Start("the pipe of a healthy run");
+        int calls = pipe_calls();
+        for (int at = 0; at < calls; at++)
+        {
+            Reset();
+            pipe_reset(0, at);
+            CheckHonest("pipe call " + at);
+        }
+        for (int peer = 1; peer < pipe_peers(); peer++)
+        {
+            Reset();
+            pipe_reset(peer, -1);
+            CheckHonest("peer " + peer);
+        }
+        string[] codes = { null, "53FD165B", "53FD965B", "53FE165B", "53FE965B", "53FE965B" };
+        for (int plan = 1; plan < codes.Length; plan++)
+        {
+            Reset();
+            key_reset(plan);
+            CheckHonest("key plan " + plan);
+            Reset();
+            key_reset(plan);
+            Expect("key plan " + plan + ": code", codes[plan], Start("key plan " + plan).ExitCode.ToString("X8"));
+        }
+    }
+
     private static void CheckHonest(string name)
     {
         Outcome outcome = Start(name);
@@ -370,6 +409,9 @@ internal static class ManagerChecks
             Expect(name + ": " + item + " is named", true, outcome.Values.ContainsKey("residue." + item) && outcome.Values.ContainsKey("action." + item));
             manual |= outcome["action." + item] != "None";
         }
+        bool keyLeft = outcome["key.mayRemain"] == "True";
+        Expect(name + ": the key", false, key_left() != 0 && !keyLeft);
+        manual |= keyLeft;
         Expect(name + ": manual action", manual.ToString(), outcome["manualActionRequired"]);
         bool finished = outcome["stage"] == "Completed" && outcome["servicePassed"] == "True";
         Expect(name + ": code", outcome["result"] == "NotRun" ? 20 : !finished ? 30 : manual ? 10 : 0, outcome.Code);
@@ -393,6 +435,11 @@ internal static class ManagerChecks
     // What the trial cannot be made to report here, given to the encoder directly. Null if it refuses.
     private static string Encode(int stage, bool changed, bool passed, params int[] items)
     {
+        return Encode(stage, changed, passed, stage >= 11 ? "Passed" : "NotAttempted", items);
+    }
+
+    private static string Encode(int stage, bool changed, bool passed, string key, int[] items)
+    {
         Assembly manager = entry.DeclaringType.Assembly;
         const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         Type item = manager.GetType("ItemReport"), report = manager.GetType("TrialReport");
@@ -400,26 +447,40 @@ internal static class ManagerChecks
         for (int i = 0; i < list.Length; i++)
             list.SetValue(item.GetConstructors(Any)[0].Invoke(new[] { Enum.ToObject(manager.GetType("TrialItem"), items[3 * i]),
                 Enum.ToObject(manager.GetType("Residue"), items[3 * i + 1]), Enum.ToObject(manager.GetType("ManualAction"), items[3 * i + 2]) }), i);
-        object value = report.GetConstructors(Any)[0].Invoke(new[] { Enum.ToObject(manager.GetType("TrialStage"), stage), changed, passed, null, null, list });
+        object value = report.GetConstructors(Any)[0].Invoke(new[] { Enum.ToObject(manager.GetType("TrialStage"), stage), changed, passed, null, null, list,
+            manager.GetType("KeyTrialResult").GetConstructors(Any)[0].Invoke(new[] { Enum.Parse(manager.GetType("KeyOutcome"), key),
+                new KeyValuePair<string, string>[0] }) });
         try { return ((int)manager.GetType("ResultCode").GetMethod("Of", Any, null, new[] { report }, null).Invoke(null, new[] { value })).ToString("X8"); }
         catch (TargetInvocationException) { return null; }
     }
 
     private static void CheckEncoder()
     {
-        Expect("nothing left", "53CC1249", Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
+        Expect("nothing left", "53CC9249", Encode(14, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
         Expect("artifact, all unknown", "53000000", Encode(0, false, false, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0));
-        Expect("in another order", "53CC1649", Encode(12, true, true, 4, 1, 1, 3, 2, 2, 2, 1, 1, 1, 1, 1, 0, 1, 1));
-        Expect("unknown stage", null, Encode(13, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
-        Expect("missing item", null, Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1));
-        Expect("item given twice", null, Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 3, 1, 1));
-        Expect("extra item", null, Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1, 4, 2, 0));
+        Expect("in another order", "53CC9649", Encode(14, true, true, 4, 1, 1, 3, 2, 2, 2, 1, 1, 1, 1, 1, 0, 1, 1));
+        Expect("unknown stage", null, Encode(15, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
+        Expect("missing item", null, Encode(14, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1));
+        Expect("item given twice", null, Encode(14, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 3, 1, 1));
+        Expect("extra item", null, Encode(14, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1, 4, 2, 0));
         // Every pair of residue and action that has no number.
         foreach (int[] pair in new[] { new[] { 0, 1 }, new[] { 0, 2 }, new[] { 1, 0 }, new[] { 1, 2 }, new[] { 2, 1 }, new[] { 3, 0 } })
-            Expect("pair " + pair[0] + "/" + pair[1], null, Encode(12, true, true, 0, pair[0], pair[1], 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
+            Expect("pair " + pair[0] + "/" + pair[1], null, Encode(14, true, true, 0, pair[0], pair[1], 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
+        // Stages are given by their place in the enum. Every pair with a key result: what each stage allows.
+        string[] stages = { "Artifact", "Preflight", "Place", "Register", "Restrict", "Enable", "Start", "Observe", "Connect",
+            "Key", "Stop", "Recheck", "RemoveService", "RemoveFiles", "Completed" };
+        for (int stage = 0; stage < stages.Length; stage++)
+            foreach (string key in Keys)
+            {
+                bool fits = stage < 9 ? key == "NotAttempted" : stage == 9 ? key != "NotAttempted" && key != "Passed"
+                    : stage == 10 ? key != "NotAttempted" : key == "Passed";
+                string code = !fits ? null : (0x53081249 + 0x100000 * Array.IndexOf(Stages, stages[stage]) + 0x8000 * Array.IndexOf(Keys, key)).ToString("X8");
+                Expect("key " + key + " at " + stages[stage], code,
+                    Encode(stage, true, false, key, new[] { 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1 }));
+            }
         // Artifact is refused before the trial and is covered above.
         foreach (string stage in Stages)
-            if (stage != "Artifact") Expect("a trial ended at " + stage, true, seen.Contains(stage));
+            if (stage != "Artifact" && stage != "NotRun") Expect("a trial ended at " + stage, true, seen.Contains(stage));
     }
 
     public static int Main(string[] args)
@@ -430,6 +491,7 @@ internal static class ManagerChecks
         CheckDirectory();
         CheckPayload();
         CheckReports();
+        CheckKey();
         CheckLostOutput();
         CheckEncoder();
         Console.WriteLine(failures == 0 ? "manager-checks-passed ({0} runs)" : "{1} failures in {0} runs", runs, failures);

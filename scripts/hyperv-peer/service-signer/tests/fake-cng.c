@@ -10,6 +10,10 @@
 #include <string.h>
 #include <unistd.h>
 
+/* The checks of the trial build this file with the name of the trial key. */
+#ifndef KEY_NAME
+#define KEY_NAME "Mitomein.HyperV.HostEvidence.v1"
+#endif
 enum { PROVIDER = 0x1230, KEY = 0x1240, ALGORITHM = 0x1250, PUBLIC = 0x1260, FAILED = -1 };
 enum { OPEN_PROVIDER = 1, OPEN_KEY, EXPORT, SIGN, TBS, OPEN_ALGORITHM, IMPORT, VERIFY };
 enum { WRONG_KEY = 1, DAMAGED, SHORT };
@@ -66,6 +70,9 @@ void fake_property(const char *name, const uint8_t *value, int length, int statu
 }
 void fake_fail(int call) { failing = call; }
 void fake_signature(int fault) { signature_fault = fault; }
+/* Another key takes the name once this one was exported. */
+static int replaced;
+void fake_replace_after_export(void) { replaced = 1; }
 void fake_blob(int offset, uint8_t value, int length) { blob[offset] = value; export_length = length; }
 void fake_tpm(int version) { tpm_version = version; }
 void fake_block(int block) { blocked = block; }
@@ -87,7 +94,7 @@ int NCryptOpenStorageProvider(void **out, const uint16_t *name, int flags) {
     return open_handle(OPEN_PROVIDER, out, PROVIDER);
 }
 int NCryptOpenKey(void *provider, void **out, const uint16_t *name, int legacy, int flags) {
-    require(provider == (void *)PROVIDER && is(name, "Mitomein.HyperV.HostEvidence.v1") && !legacy && flags == 0x60);
+    require(provider == (void *)PROVIDER && is(name, KEY_NAME) && !legacy && flags == 0x60);
     return open_handle(OPEN_KEY, out, KEY);
 }
 int NCryptGetProperty(void *handle, const uint16_t *name, uint8_t *out, int size, int *written, int flags) {
@@ -106,6 +113,7 @@ int NCryptGetProperty(void *handle, const uint16_t *name, uint8_t *out, int size
 int NCryptExportKey(void *key, void *wrap, const uint16_t *type, void *parameters, uint8_t *out, int size, int *written, int flags) {
     require(key == (void *)KEY && !wrap && is(type, "ECCPUBLICBLOB") && !parameters && size == 72 && flags == 0x40);
     memcpy(out, blob, 72);
+    if (replaced) blob[20] ^= 1, replaced = 0;
     *written = export_length;
     return failing == EXPORT ? FAILED : 0;
 }

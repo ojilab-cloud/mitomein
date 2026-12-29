@@ -14,7 +14,7 @@ internal static class TrialChecks
         "CreateDirectory", "WriteFile", "CreateService", "SetSid", "SetPrivileges", "SetDemandStart",
         "Start", "RequestStop", "DeleteService", "DeleteDirectory",
     };
-    private const string Approved = @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
+    private const string Approved = @"C:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe";
     private static int failures, checks;
 
     private static void Expect(string name, object expected, object actual)
@@ -71,7 +71,13 @@ internal static class TrialChecks
             Expect(name + ": " + item.Item + " is not to be cleaned while something runs", false, running && item.Action == ManualAction.Cleanup);
             manual |= item.Action != ManualAction.None;
         }
-        Expect(name + ": manual action", manual, report.ManualActionRequired);
+        Expect(name + ": manual action", manual || report.Key.MayRemain, report.ManualActionRequired);
+        Expect(name + ": a key that is left is not hidden", false, host.KeyThere && !report.Key.MayRemain);
+        Expect(name + ": the key is used at most once, and after the whole observation", true, host.Count("RunKey") <= 1
+            && (host.RunningBeforeKey < 0 || host.RunningBeforeKey >= 35));
+        Expect(name + ": no key means that none was used", true, report.Key.Outcome != KeyOutcome.NotAttempted || host.Count("RunKey") == 0);
+        Expect(name + ": removal only after the key passed", true, report.Key.Outcome == KeyOutcome.Passed
+            || host.Count("DeleteService") + host.Count("DeleteDirectory") == 0);
     }
 
     private static TrialReport Check(string name, string expected, Action<FakeHost> arrange)
@@ -101,13 +107,40 @@ internal static class TrialChecks
         Check("no profile, nothing left", "Completed passed", delegate(FakeHost h) { h.MakesProfile = false; });
     }
 
+    // The service is stopped and judged as always, but nothing is removed.
+    private static void CheckKey()
+    {
+        const string Left = " Service:Present:Cleanup Directory:Present:Cleanup Profile:Present:Cleanup";
+        foreach (KeyOutcome outcome in new[] { KeyOutcome.Failed, KeyOutcome.FailedMayRemain, KeyOutcome.SignedMayRemain, KeyOutcome.Unknown })
+        {
+            KeyTrialResult answer = new KeyTrialResult(outcome);
+            FakeHost used = null;
+            TrialReport report = Check("key " + outcome, "Key passed" + Left,
+                delegate(FakeHost h) { used = h; h.KeyAnswer = answer; h.LeavesKey = outcome != KeyOutcome.Failed; });
+            Expect("key " + outcome + ": reported as it is, and the service is stopped", outcome + " 1 0",
+                report.Key.Outcome + " " + used.Count("RequestStop") + " " + report.ExitCode);
+            report = Check("key " + outcome + " and the service fails too", "Stop not-passed" + Left,
+                delegate(FakeHost h) { h.KeyAnswer = answer; h.StopExitCode = 1066; });
+            Expect("key " + outcome + " and the service fails too: both are reported", outcome + " 1066", report.Key.Outcome + " " + report.ExitCode);
+        }
+        TrialReport silent = Check("no answer about the key", "Key passed" + Left, delegate(FakeHost h) { h.KeyAnswer = null; });
+        Expect("no answer about the key is unknown", KeyOutcome.Unknown, silent.Key.Outcome);
+        TrialReport failed = Check("the key passes but the service does not", "Stop not-passed" + Left, delegate(FakeHost h) { h.StopExitCode = 1066; });
+        Expect("the key passes but the service does not: the key", KeyOutcome.Passed, failed.Key.Outcome);
+        List<string> healthy = HealthyCalls();
+        failed = Check("the wrong process is connected", "Connect not-passed" + Left,
+            delegate(FakeHost h) { h.FaultAt = healthy.IndexOf("Accept"); h.FaultKind = Fault.ThrowBefore; });
+        Expect("the wrong process is connected: no key", KeyOutcome.NotAttempted, failed.Key.Outcome);
+        Expect("the channel is there before the first change", true, healthy.IndexOf("OpenKeyChannel") < healthy.IndexOf("CreateDirectory"));
+    }
+
     private static void CheckPreflight()
     {
         FakeHost untouched = new FakeHost();
         Expect("wrong artifact", "Artifact not-passed", Text(ServiceTrial.Run(untouched, Artifact, Hash(new byte[1]), Approved)));
         Expect("wrong artifact is not placed", false, untouched.Calls.Contains("CreateDirectory"));
 
-        const string Elsewhere = @"D:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
+        const string Elsewhere = @"D:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe";
         foreach (string path in new[] { null, "\"" + Approved + "\"", Approved.ToLowerInvariant(), Elsewhere })
         {
             // The host agrees with the approval, so only the fixed policy can refuse.
@@ -275,7 +308,7 @@ internal static class TrialChecks
         report = Check("ours cannot be opened", "Start not-passed " + Left, delegate(FakeHost h) { used = h; h.HidesProcess = true; });
         Expect("so it is not stopped either", "0 ", used.Count("RequestStop") + " " + report.ExitCode);
         report = Check("another process while observing", "Observe not-passed " + Left,
-            delegate(FakeHost h) { used = h; h.FaultAt = healthy.IndexOf("RequestStop") - 1; h.Interfere = replace; });
+            delegate(FakeHost h) { used = h; h.FaultAt = healthy.IndexOf("Accept") - 1; h.Interfere = replace; });
         Expect("nor is that one", "0 ", used.Count("RequestStop") + " " + report.ExitCode);
         Check("restarted after the service passed", "Recheck passed " + Left,
             delegate(FakeHost h) { h.FaultAt = healthy.IndexOf("InspectRemoval"); h.Interfere = delegate(FakeHost x) { x.Restart(); }; });
@@ -390,6 +423,7 @@ internal static class TrialChecks
     public static int Main(string[] args)
     {
         CheckHealthy();
+        CheckKey();
         CheckPreflight();
         CheckFileRights();
         CheckReadBack();

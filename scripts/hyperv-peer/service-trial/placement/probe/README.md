@@ -79,7 +79,7 @@ Windows 11 Pro build 26300 で、`0055267` の入力 5 件の SHA-256 を照合�
 
 ## ビルドと合成検査
 
-ビルドの入力は、RemovalProbe.cs、FileObject.cs、ITrialHost.cs、TrialPolicy.cs と、`service-trial-inspection` の ServiceTrialVerdict.cs の 5 件です。C# 5 と .NET Framework 4 の範囲で書いています。
+ビルドの入力は、RemovalProbe.cs、FileObject.cs、KeyTrialResult.cs、ITrialHost.cs、TrialPolicy.cs と、`service-trial-inspection` の ServiceTrialVerdict.cs の 6 件です。C# 5 と .NET Framework 4 の範囲で書いています。
 
 [tests/check.sh](tests/check.sh) に Mono の展開先を渡すと、一般ユーザーとループバックだけのネットワークで検査します。配置先の偽ファイルシステムを使い、正常な清掃、親の拒否、使えない ID、段階ごとの失敗、最後の確認の失敗、他者による追加と置換を確かめます。
 

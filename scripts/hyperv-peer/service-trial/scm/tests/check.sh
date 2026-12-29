@@ -18,7 +18,7 @@ mono="$mono_root/usr/bin/mono-sgen"
 compile() {
     unshare -Urn "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" \
-        "$@" "$scm"/*.cs "$trial"/*.cs "$inspection"/*.cs "$scm/../../HyperVHostSetupPolicy.cs"
+        "$@" "$scm"/*.cs "$trial"/*.cs "$inspection"/*.cs "$scm/../identity/TrialIdentity.cs"
 }
 
 unshare -Urn cc -shared -fPIC -Wall -Wextra -Werror -o "$work/libfake.so" "$scm/tests/fake-scm.c"

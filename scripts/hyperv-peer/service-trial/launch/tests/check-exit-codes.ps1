@@ -37,7 +37,11 @@ $test = Get-PureFunction $ast 'Test-ManagerExitCode'
 $get = Get-PureFunction $ast 'Get-LaunchExitCode'
 
 $valid = @(
-    0x53CC1649, # Completed and passed, only the profile is left for cleanup
+    0x53CC9649, # Completed and passed, only the profile is left for cleanup
+    0x53E816DB, # Connect, no key
+    0x53F9165B, 0x53F9965B, 0x53FA165B, 0x53FA965B, # Key: failed, may remain, signed but may remain, unknown
+    0x5388965B, 0x5389165B, 0x5389965B, 0x538A165B, 0x538A965B, # Stop with each result of a used key
+    0x5398965B, 0x53A8965B, 0x53BC9659, # Recheck, RemoveService, RemoveFiles
     0x53001249, # Artifact, nothing changed or left
     0x53280000, # Place, everything unknown
     0x53282492, # Place, everything present and to be investigated
@@ -47,9 +51,12 @@ $valid = @(
 $invalid = @(
     0, 1, 10, 20, 30, 40, -1, -532462766, # Old codes, a killed process and an unhandled .NET exception
     0x52CC1649, 0x54CC1649, 0x55100001,
-    0x53E00000, 0x53F00000, # Reserved stages
+    0x53F8165B, 0x53F8965B, # Key without a result, or passed
+    0x5388165B, 0x538B165B, 0x538B965B, # Stop without a key, or with a reserved result
+    0x53E8965B, 0x5378965B, 0x53288000, # A key before it can exist
+    0x5398165B, 0x5399165B, 0x53AA965B, 0x53BC1659, # Removal without a key that passed
     0x53D00000, 0x53D88000, 0x53D48000, 0x53D08001, 0x53D0C000, # NotRun without a refusal, or with more
-    0x53CC9649, # A refusal although the trial ran
+    0x53CC1649, 0x53CD1649, 0x53CD9649, # Completed without a key that passed
     0x53280004, 0x53280020, 0x53280100, 0x53280800, 0x53284000, 0x53280007 # Reserved item values
 )
 foreach ($code in $valid) { Compare-Result ('valid 0x' + $code.ToString('X8')) $true (& $test -Code $code) }
@@ -57,12 +64,12 @@ foreach ($code in $invalid) { Compare-Result ('invalid 0x' + $code.ToString('X8'
 
 # Start attempted, reported, manager code, directory, step, line, expected
 $launches = @(
-    @($true, $true, 0x53CC1649, 'Removed', 0, 0, 0x53CC1649),
-    @($true, $true, 0x53CC1649, 'Left', 0, 0, 0x54CC1649),
+    @($true, $true, 0x53CC9649, 'Removed', 0, 0, 0x53CC9649),
+    @($true, $true, 0x53CC9649, 'Left', 0, 0, 0x54CC9649),
     @($true, $true, 0x53D08000, 'Removed', 0, 0, 0x53D08000),
     @($true, $true, 0x53D08000, 'Left', 0, 0, 0x54D08000),
     @($true, $false, 0, 'Left', 0, 250, 40),
-    @($true, $false, 0x53E00000, 'Left', 0, 250, 40),
+    @($true, $false, 0x53F00000, 'Left', 0, 250, 40),
     @($false, $false, 0, 'NotCreated', 1, 200, 0x551000C8),
     @($false, $false, 0, 'Removed', 5, 1, 0x55540001),
     @($false, $false, 0, 'Left', 4, 1, 0x55480001),

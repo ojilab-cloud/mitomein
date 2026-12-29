@@ -21,7 +21,7 @@ $Stage = $Parent + '\' + $StageName
 $ManagerPath = $Stage + '\TrialManager.exe'
 $PayloadPath = $Stage + '\TrialPayload.exe'
 $StageSddl = 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
-$TimeLimitMilliseconds = 240000
+$TimeLimitMilliseconds = 300000
 $Administrators = @('S-1-5-18', 'S-1-5-32-544',
     'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') # The last is TrustedInstaller.
 $OwnerAndAccess = [System.Security.AccessControl.AccessControlSections] 'Owner, Access'
@@ -38,7 +38,13 @@ function Test-ManagerExitCode {
     $stage = ($Code -shr 20) -band 0xF
     $refusal = ($Code -shr 15) -band 7
     if ($stage -eq 13) { return ($refusal -ne 0 -and ($Code -band 0xC7FFF) -eq 0) }
-    if ($stage -gt 13 -or $refusal -ne 0) { return $false }
+    # In all other stages these bits are the result of the key. The rule of ResultCode.Fits.
+    $key = $refusal
+    if ($key -gt 5) { return $false }
+    if ($stage -eq 15) { if ($key -lt 2) { return $false } }
+    elseif ($stage -eq 8) { if ($key -eq 0) { return $false } }
+    elseif ($stage -ge 9 -and $stage -le 12) { if ($key -ne 1) { return $false } }
+    elseif ($key -ne 0) { return $false }
     foreach ($shift in @(0, 3, 6, 9, 12)) {
         if ((($Code -shr $shift) -band 7) -gt 3) { return $false }
     }

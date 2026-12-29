@@ -50,7 +50,7 @@ static int find(int parent, const char *name) {
         if (objects[i].used && objects[i].parent == parent && !strcasecmp(objects[i].name, name)) return i;
     return -1;
 }
-static int folder(void) { return find(0, "MitomeinHyperVServiceTrial"); }
+static int folder(void) { return find(0, "MitomeinHyperVTrial418dc0f1"); }
 static int file(void) { int f = folder(); return f < 0 ? -1 : find(f, "ServiceHost.exe"); }
 
 /* IoCheckShareAccess: only data and delete access count, on either side. */
@@ -145,7 +145,7 @@ int fake_act(int which) {
     case 8: objects[d].attributes |= 0x400; break;
     case 9: if ((h = fake_outsider(0, DELETE, 7))) {
         strcpy(objects[d].name, "Moved");
-        add(0, "MitomeinHyperVServiceTrial", 1, 1);
+        add(0, "MitomeinHyperVTrial418dc0f1", 1, 1);
     } break;
     case 10: if ((h = fake_outsider(1, DELETE, 7))) strcpy(objects[f].name, "old.exe"); break;
     case 11: /* Users may now change the parent: 0x1200a9 becomes 0x1301bf. */
@@ -168,7 +168,7 @@ int fake_act(int which) {
     return h || (which != 2 && which != 3 && which != 9 && which != 10);
 }
 void fake_add_existing(int kind) {
-    int n = add(0, "mitomeinhypervservicetrial", kind != 1, 1);
+    int n = add(0, "mitomeinhypervtrial418dc0f1", kind != 1, 1);
     if (kind == 2) objects[n].attributes |= 0x400;
 }
 
@@ -281,7 +281,12 @@ uint32_t GetFinalPathNameByHandleW(intptr_t value, uint16_t *out, uint32_t capac
     widen(full, out);
     return length;
 }
+/* Only in the joined trial, where the same two functions also serve the pipe of the key. */
+int pipe_owns(intptr_t value) __attribute__((weak));
+int pipe_ReadFile(intptr_t value, uint8_t *out, int length, int *read, const void *overlapped) __attribute__((weak));
+int pipe_WriteFile(intptr_t value, const uint8_t *data, int length, int *written, const void *overlapped) __attribute__((weak));
 int ReadFile(intptr_t value, uint8_t *out, int length, int *read, const uint64_t *start) {
+    if (pipe_owns && pipe_owns(value)) return pipe_ReadFile(value, out, length, read, start);
     if (broken()) return fail(ACCESS_DENIED);
     handle_t *h = get(value, READ);
     if (!h || start[2]) return 0;
@@ -290,6 +295,7 @@ int ReadFile(intptr_t value, uint8_t *out, int length, int *read, const uint64_t
     return 1;
 }
 int WriteFile(intptr_t value, const uint8_t *data, int length, int *written, const uint64_t *start) {
+    if (pipe_owns && pipe_owns(value)) return pipe_WriteFile(value, data, length, written, start);
     if (broken()) return fail(ACCESS_DENIED);
     handle_t *h = get(value, WRITE);
     if (!h || start[2] || length > 64) return 0;

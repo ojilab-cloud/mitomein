@@ -24,6 +24,9 @@ internal interface ITrialHost
     LogonRightFacts ReadLogonRight();
     // The directory that will contain the trial directory. Throws unless it is TrialPolicy.ParentPath.
     byte[] ReadParentDescriptor();
+    // Throws unless the trial key belongs to the fixed service and the channel is newly made.
+    // Uses no key. The channel ends with this process, so it is no change of the host.
+    ITrialKeyChannel OpenKeyChannel();
 
     // Both must fail atomically if the name is taken, and never open what is there.
     Creation CreateDirectory(out ITrialDirectory directory);
@@ -57,6 +60,16 @@ internal interface ITrialService : IDisposable
     ITrialProcess OpenProcess();
     void RequestStop();
     void Delete();
+}
+
+// The way to the running service, and with it the one trial key.
+internal interface ITrialKeyChannel : IDisposable
+{
+    // Once only. Throws unless the service of this very process has connected. Uses no key.
+    void Accept(ITrialProcess process);
+    // Once only, after Accept. Creates the key, lets the service sign, and deletes the key.
+    // Reports a failure instead of throwing.
+    KeyTrialResult Run();
 }
 
 // Query and synchronize access only.

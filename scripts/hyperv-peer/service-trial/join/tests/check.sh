@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the joined trial as a library, then runs it on one synthetic computer made of the
-# synthetic libraries of its parts. No network access. Needs gcc.
+# synthetic libraries of its parts. No network access. Needs gcc and OpenSSL headers.
 # Usage: check.sh <directory containing usr/bin/mono-sgen>
 set -eu
 [ $# -eq 1 ] || { echo "usage: check.sh <mono-root>" >&2; exit 2; }
@@ -17,8 +17,9 @@ mono="$mono_root/usr/bin/mono-sgen"
 compile() {
     unshare -Urn "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" \
-        "$@" "$peer/HyperVHostSetupPolicy.cs" "$peer"/service-trial-inspection/*.cs "$trial"/*.cs \
-        "$trial"/preflight/*.cs "$trial"/placement/*.cs "$trial"/scm/*.cs "$join"/*.cs
+        "$@" "$trial/identity/TrialIdentity.cs" "$peer"/service-trial-inspection/*.cs "$trial"/*.cs \
+        "$trial"/preflight/*.cs "$trial"/placement/*.cs "$trial"/scm/*.cs "$join"/*.cs \
+        "$trial"/signing/shared/*.cs "$trial"/signing/manager/*.cs "$trial/signing/tests/SyntheticKeyTrial.cs"
 }
 
 # fake <prefix> <source> <names that fake-host.c wraps or that occur more than once>
@@ -37,10 +38,12 @@ fake files "$trial/placement/tests/fake-files.c" fake_reset fake_plan fake_calls
     CloseHandle SetFileInformationByHandle
 fake scm "$trial/scm/tests/fake-scm.c" fake_reset OpenSCManagerW CloseServiceHandle CloseHandle CreateServiceW StartServiceW
 fake host "$join/tests/fake-host.c"
-gcc -shared -Wl,-Bsymbolic -o "$work/libfake.so" "$work"/*.o
+fake pipe "$trial/signing/tests/fake-pipe.c"
+fake cng "$peer/service-signer/tests/fake-cng.c" fake_reset fake_open_handles fake_bad_calls
+gcc -shared -Wl,-Bsymbolic -o "$work/libfake.so" "$work"/*.o -lcrypto
 {
     echo '<configuration>'
-    for library in fake advapi32.dll kernel32.dll ntdll.dll shell32.dll userenv.dll; do
+    for library in fake advapi32.dll kernel32.dll ntdll.dll shell32.dll userenv.dll bcrypt.dll; do
         echo "<dllmap dll=\"$library\" target=\"$work/libfake.so\"/>"
     done
     echo '</configuration>'

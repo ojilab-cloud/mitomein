@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds TrialManager.exe from the product sources, then runs that very file on a synthetic computer.
-# Runs as an ordinary user without any network but the loopback. Needs gcc and unshare.
+# Runs as an ordinary user without any network but the loopback. Needs gcc, unshare and OpenSSL headers.
 # Usage: check.sh <directory containing usr/bin/mono-sgen>
 set -eu
 [ $# -eq 1 ] || { echo "usage: check.sh <mono-root>" >&2; exit 2; }
@@ -37,19 +37,30 @@ fake() {
     gcc -D_DEFAULT_SOURCE -std=c11 -Wall -Wextra -Werror -fno-builtin -fPIC $renames -c -o "$work/$prefix.o" "$source"
 }
 
-set -- "$peer/HyperVHostSetupPolicy.cs" "$peer"/service-trial-inspection/*.cs "$trial"/*.cs \
-    "$trial"/preflight/*.cs "$trial"/placement/*.cs "$trial"/scm/*.cs "$trial"/join/*.cs
-[ $# -eq 15 ] || { echo "expected the 15 sources of the trial, found $#" >&2; exit 1; }
+set -- "$trial/identity/TrialIdentity.cs" "$peer"/service-trial-inspection/*.cs "$trial"/*.cs \
+    "$trial"/preflight/*.cs "$trial"/placement/*.cs "$trial"/scm/*.cs "$trial"/join/*.cs \
+    "$trial"/signing/shared/*.cs "$trial"/signing/manager/*.cs "$trial/signing/tests/SyntheticKeyTrial.cs"
+[ $# -eq 22 ] || { echo "expected the 22 sources of the trial, found $#" >&2; exit 1; }
 compile -target:exe -out:"$work/TrialManager.exe" "$@" "$entry"/*.cs
 compile -target:exe -out:"$work/Checks.exe" "$entry/tests/ManagerChecks.cs"
+# The payload has to name the same service as the manager, and neither may name the real one.
+compile -target:exe -main:TrialServiceHost -out:"$work/TrialPayload.exe" "$trial/identity/TrialIdentity.cs" "$peer"/service-runtime/*.cs \
+    "$peer/service-signer/PlatformHostKey.cs" "$trial"/signing/shared/*.cs "$trial"/signing/service/*.cs "$trial/signing/tests/SyntheticKeyTrial.cs"
+for program in TrialManager TrialPayload; do
+    tr -d '\000' < "$work/$program.exe" > "$work/$program.text"
+    grep -aq MitomeinHyperVTrial418dc0f1 "$work/$program.text" || { echo "$program does not name the trial" >&2; exit 1; }
+    ! grep -aq MitomeinHyperVHostEvidence "$work/$program.text" || { echo "$program names the real service" >&2; exit 1; }
+done
 fake files "$entry/tests/fake-run-files.c" fake_reset fake_plan fake_calls fake_violations fake_open_handles \
     CloseHandle SetFileInformationByHandle
 fake scm "$trial/scm/tests/fake-scm.c" fake_reset OpenSCManagerW CloseServiceHandle CloseHandle CreateServiceW StartServiceW
 fake start "$entry/tests/fake-start.c"
-gcc -shared -Wl,-Bsymbolic -o "$work/libfake.so" "$work"/*.o
+fake pipe "$trial/signing/tests/fake-pipe.c"
+fake cng "$peer/service-signer/tests/fake-cng.c" fake_reset fake_open_handles fake_bad_calls
+gcc -shared -Wl,-Bsymbolic -o "$work/libfake.so" "$work"/*.o -lcrypto
 {
     echo '<configuration>'
-    for library in fake advapi32.dll kernel32.dll ntdll.dll shell32.dll userenv.dll; do
+    for library in fake advapi32.dll kernel32.dll ntdll.dll shell32.dll userenv.dll bcrypt.dll; do
         echo "<dllmap dll=\"$library\" target=\"$work/libfake.so\"/>"
     done
     echo '</configuration>'

@@ -20,7 +20,7 @@ internal static class PreflightChecks
     [DllImport("fake")] private static extern void fake_policy(int status);
     [DllImport("fake")] private static extern void fake_right(int deny, int status, string sids, int count);
 
-    private const string Name = "MitomeinHyperVHostEvidence";
+    private const string Name = "MitomeinHyperVTrial418dc0f1";
     private const string Services = @"HKLM\SYSTEM\CurrentControlSet\Services";
     private const string Profiles = @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
     private const string AllServices = "S-1-5-80-0", Everyone = "S-1-1-0";

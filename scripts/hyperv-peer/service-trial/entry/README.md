@@ -2,13 +2,13 @@
 
 `TrialManager.exe` は、[試験の流れ](../README.md)を実環境で一回だけ呼ぶ入口です。本人が UAC で昇格した後に、起動側のプログラムから起動します。自分では昇格を求めません。
 
-起動条件を確かめ、承認済みのサービス本体を読み、`TrialHost.Run` を一回呼び、結果を固定の語だけでコンソールに出力します。同じ結果を終了コードにも載せるので、起動側はコンソールを読まずに回収できます。再試行、別の清掃、プロセスの強制終了、鍵の操作、通信は行いません。
+起動条件を確かめ、承認済みのサービス本体を読み、`TrialHost.Run` を一回呼び、結果を固定の語だけでコンソールに出力します。同じ結果を終了コードにも載せるので、起動側はコンソールを読まずに回収できます。再試行、別の清掃、プロセスの強制終了、ネットワーク通信は行いません。鍵の操作は、[試験鍵一つの作成、署名の検証、削除](../signing/README.md)だけです。
 
 **この EXE を起動すると、起動条件を満たした場合は Windows にファイルとサービスを作成します。** Windows 実機ではサービスの起動・停止と登録の削除に成功し、実行ファイルの清掃で止まりました。
 
 ## ビルド
 
-C# 5、x64 の実行ファイルとして、既存の 15 ファイルとこのディレクトリ直下の 4 ファイルを一緒にコンパイルします。15 ファイルの内訳は `tests/check.sh` にあります。ビルドは作業先とは別の保護された場所で行います。
+C# 5、x64 の実行ファイルとして、試験の 21 ファイル、このディレクトリ直下の 4 ファイル、`HyperVHostKeyInspection.cs` と [試験鍵の管理部品](../../machine-key-trial/README.md)直下の 4 ファイルを一緒にコンパイルします。21 ファイルの内訳は `tests/check.sh` にあります。検査では、鍵部品の代わりに代役を 1 ファイル加えます。サービス名は[試験専用の定義](../identity/TrialIdentity.cs)で固定し、本配備の `HyperVHostSetupPolicy.cs` は含めません。サービス本体も同じ定義でビルドします。検査は、両方の EXE が試験の名前を持ち、本配備の名前を持たないことを確かめます。ビルドは作業先とは別の保護された場所で行います。
 
 ## 起動側が用意するもの
 
@@ -48,6 +48,8 @@ ASCII の `項目=値` を一行ずつ出します。パス、アカウント名
 | `stage` | [`TrialReport.cs`](../TrialReport.cs) の `TrialStage` の語。報告がなければ `Unknown` |
 | `changeAttempted`、`servicePassed` | `True`、`False`、`Unknown` |
 | `exitCode`、`specificExitCode` | `0x` と 16 進 8 桁、`NotRecorded`、`Unknown` |
+| `key.outcome`、`key.mayRemain` | [`KeyTrialResult.cs`](../KeyTrialResult.cs) の `KeyOutcome` の語と、鍵が残っている可能性。報告がなければ `Unknown` |
+| `key.<項目>` | 鍵部品が報告した段階や状態値。鍵を使った場合だけ出す |
 | `residue.<対象>` | `TrialReport.cs` の `Residue` の語 |
 | `action.<対象>` | `TrialReport.cs` の `ManualAction` の語 |
 | `manualActionRequired` | `True`、`False` |
@@ -62,10 +64,10 @@ ASCII の `項目=値` を一行ずつ出します。パス、アカウント名
 | ビット | 内容 |
 | --- | --- |
 | 31〜24 | マーカー `0x53` |
-| 23〜20 | 段階。0 から順に `Artifact`、`Preflight`、`Place`、`Register`、`Restrict`、`Enable`、`Start`、`Observe`、`Stop`、`Recheck`、`RemoveService`、`RemoveFiles`、`Completed`（12）。13 は `NotRun`、14 と 15 は予約 |
+| 23〜20 | 段階。0 から順に `Artifact`、`Preflight`、`Place`、`Register`、`Restrict`、`Enable`、`Start`、`Observe`、`Stop`、`Recheck`、`RemoveService`、`RemoveFiles`、`Completed`（12）。13 は `NotRun`、14 は `Connect`、15 は `Key`。14 と 15 は、実行順では `Observe` と `Stop` の間 |
 | 19 | `changeAttempted` |
 | 18 | `servicePassed` |
-| 17〜15 | `NotRun` の場合の `refused`。1 から順に `Argument`、`Platform`、`Elevation`、`Location`、`Environment`、`Payload`、`Output`（7）。それ以外の場合は 0 |
+| 17〜15 | `NotRun` の場合の `refused`。1 から順に `Argument`、`Platform`、`Elevation`、`Location`、`Environment`、`Payload`、`Output`（7）。それ以外は鍵の結果。0 から順に `NotAttempted`、`Passed`、`Failed`、`FailedMayRemain`、`SignedMayRemain`、`Unknown`（5） |
 | 14〜12 | `LogonRight` の残存 |
 | 11〜9 | `Profile` の残存 |
 | 8〜6 | `Process` の残存 |
@@ -86,7 +88,7 @@ ASCII の `項目=値` を一行ずつ出します。パス、アカウント名
 | 30: 試験が失敗したか、完了しなかった | 上のどれでもない段階か、`servicePassed` が 0 | あり | あり |
 | 40: 不明 | 40 | 不定 | なし |
 
-マーカーのないほかの値、予約値、上の形式に反する値、応答なしは、不明として手動で確認します。正常に終わってもサービス用アカウントのプロファイルが残るので、成功時は `0x53CC1649`、分類 10 の見込みです。
+マーカーのないほかの値、予約値、上の形式に反する値、応答なしは、不明として手動で確認します。正常に終わってもサービス用アカウントのプロファイルが残るので、成功時は `0x53CC9649`、分類 10 の見込みです。
 
 マーカーは、CLR の異常終了などの値と区別するためのものです。値の真正性は示しません。起動側は、自分が起動したプロセスのハンドルから読みます。
 
@@ -102,7 +104,7 @@ ASCII の `項目=値` を一行ずつ出します。パス、アカウント名
 
 確認するのは、起動条件ごとの拒否、ファイル共有、出力の全文、出力の失敗です。終了コードは、すべての実行で出力の内容と照合します。さらに、起動条件の照会、ファイル操作、サービス操作を一回ずつ失敗させ、残ったものを「残存なし」と報告しないことを確かめます。
 
-2026-12-29 に Linux x64 の Mono で 655 回の実行がすべて成功しました。CI と `pnpm run check` には組み込んでいません。Ctrl+C の無視は合成検査でも確かめていません。
+2026-12-29 に Linux x64 の Mono で 705 回の実行がすべて成功しました。CI と `pnpm run check` には組み込んでいません。Ctrl+C の無視は合成検査でも確かめていません。
 
 Windows 11 Pro build 26300 では、`a68aac8` の入力 18 件の SHA-256 を照合し、一般権限で .NET Framework 付属の x64 版 csc を実行しました。終了コードは 0 で、`TrialManager.exe` の生成を確認しました。生成物は読み込みも実行もせず、入力 18 件、EXE、専用の作業先を削除して不在を確認しました。
 

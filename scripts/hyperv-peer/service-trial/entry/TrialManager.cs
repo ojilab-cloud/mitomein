@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -17,7 +18,7 @@ internal static class TrialManager
 
     // Part of what is approved with this executable. Spelled out, because the flow compares it
     // with TrialPolicy: a value taken from there would be compared with itself.
-    private const string ApprovedPath = @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
+    private const string ApprovedPath = @"C:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe";
 
     /// <param name="args">Only the approved SHA-256 of the artifact, as 64 hexadecimal digits.</param>
     public static int Main(string[] args)
@@ -93,7 +94,13 @@ internal static class TrialManager
             Add(text, "servicePassed", report == null ? "Unknown" : report.ServicePassed.ToString());
             Add(text, "exitCode", Code(report, report == null ? null : report.ExitCode));
             Add(text, "specificExitCode", Code(report, report == null ? null : report.SpecificExitCode));
-            bool manual = false;
+            // Before any run no key was used. Without a report of a run nothing is known.
+            KeyTrialResult key = report != null ? report.Key
+                : new KeyTrialResult(result == Result.NotRun ? KeyOutcome.NotAttempted : KeyOutcome.Unknown);
+            Add(text, "key.outcome", key.Outcome);
+            Add(text, "key.mayRemain", key.MayRemain);
+            foreach (KeyValuePair<string, string> fact in key.Facts) Add(text, "key." + fact.Key, fact.Value);
+            bool manual = key.MayRemain;
             foreach (TrialItem item in Enum.GetValues(typeof(TrialItem)))
             {
                 ItemReport found = Find(report, item);

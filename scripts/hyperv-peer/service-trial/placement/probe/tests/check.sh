@@ -23,7 +23,7 @@ mono="$mono_root/usr/bin/mono-sgen"
 compile() {
     "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" "$@" \
-        "$probe/RemovalProbe.cs" "$probe/../FileObject.cs" "$probe/../../ITrialHost.cs" "$probe/../../TrialPolicy.cs" \
+        "$probe/RemovalProbe.cs" "$probe/../FileObject.cs" "$probe/../../KeyTrialResult.cs" "$probe/../../ITrialHost.cs" "$probe/../../TrialPolicy.cs" \
         "$probe/../../../service-trial-inspection/ServiceTrialVerdict.cs"
 }
 

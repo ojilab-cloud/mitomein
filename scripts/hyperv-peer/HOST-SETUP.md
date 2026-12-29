@@ -6,6 +6,8 @@
 
 配備とは別に、鍵を使わないサービスを一回だけ試して取り除く[試験フロー](service-trial/README.md)があります。サービスの構成の合否は[構成照合部品](service-trial-inspection/README.md)だけが判定します。[試験専用の管理 EXE](service-trial/entry/README.md) は実際にサービスを作成します。合成検査の成功は Windows での動作や実行許可を意味しません。
 
+運用鍵の生成とは別に、固定の新規名の試験鍵を一件だけ作って削除する[試験部品](machine-key-trial/README.md)があります。Windows では未実行です。
+
 ## 固定するサービス主体
 
 | 項目 | 初回構成 |

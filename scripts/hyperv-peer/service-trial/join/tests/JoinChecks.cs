@@ -28,6 +28,12 @@ internal static class JoinChecks
     [DllImport("fake")] private static extern int join_file_calls();
     [DllImport("fake")] private static extern int join_open_handles();
     [DllImport("fake")] private static extern int join_violations();
+    [DllImport("fake")] private static extern void pipe_reset(int peer, int fault);
+    [DllImport("fake")] private static extern int pipe_calls();
+    [DllImport("fake")] private static extern int pipe_requests();
+    [DllImport("fake")] private static extern void key_reset(int plan);
+    [DllImport("fake")] private static extern int key_left();
+    [DllImport("fake")] private static extern int key_made();
     [DllImport("fake")] private static extern int fake_left();
     [DllImport("fake")] private static extern int fake_get(int what);
     [DllImport("fake")] private static extern IntPtr fake_calls();
@@ -70,7 +76,7 @@ internal static class JoinChecks
         TrialReport report;
         runs++;
         using (SHA256 sha = SHA256.Create()) report = TrialHost.Run(Artifact, sha.ComputeHash(Artifact),
-            @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe");
+            @"C:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe");
         if (expected != null) Expect(name, expected, Text(report));
         bool service = fake_get(0) != 0, folder = (fake_left() & (OurFolder | OurFile)) != 0;
         Expect(name + ": open handles", 0, join_open_handles());
@@ -85,6 +91,11 @@ internal static class JoinChecks
             fake_left() > 0 && (fake_left() & ForeignFile) != 0 && report.Items[1].Action == ManualAction.Cleanup);
         Expect(name + ": completed means removed", false, report.Stage == TrialStage.Completed && (service || folder));
         Expect(name + ": the files outlive the service", false, service && Array.IndexOf(ServiceCalls, "CreateService") >= 0 && !folder);
+        bool left = key_left() != 0;
+        Expect(name + ": a key that is left is reported", false, left && !report.Key.MayRemain);
+        Expect(name + ": a used key is reported", false, key_made() != 0 && report.Key.Outcome == KeyOutcome.NotAttempted);
+        Expect(name + ": removal needs a key that passed", false, Array.IndexOf(ServiceCalls, "Delete") >= 0 && report.Key.Outcome != KeyOutcome.Passed);
+        Expect(name + ": the service is asked at most once", true, pipe_requests() <= 1);
         if (!report.ChangeAttempted) Expect(name + ": nothing was made", false, folder || Array.IndexOf(ServiceCalls, "CreateService") >= 0);
         return report;
     }
@@ -112,6 +123,47 @@ internal static class JoinChecks
         Reset(Healthy);
         fake_right(1, 0, "S-1-5-32-545", -1);
         Run("denied right", Untouched + "None:None None:None None:None None:None None:None");
+    }
+
+    // What the service answers, and what becomes of the key. The service itself is healthy each time.
+    private static void CheckKey()
+    {
+        const string InPlace = "Key passed Present:Cleanup Present:Cleanup None:None Present:Cleanup None:None ";
+        const string Unconnected = "Connect failed Present:Cleanup Present:Cleanup None:None Present:Cleanup None:None NotAttempted 0";
+        string[] peers = { "Completed passed None:None None:None None:None Present:Cleanup None:None Passed 0",
+            InPlace + "FailedMayRemain 1", InPlace + "FailedMayRemain 1", InPlace + "Failed 0", // unknown, different, refused
+            InPlace + "FailedMayRemain 1", InPlace + "FailedMayRemain 1",                       // wrong signature, other message
+            InPlace + "FailedMayRemain 1", InPlace + "FailedMayRemain 1",                       // silent, hangs up
+            InPlace + "FailedMayRemain 1", InPlace + "FailedMayRemain 1", InPlace + "FailedMayRemain 1", // less, more, stays open
+            InPlace + "FailedMayRemain 1", InPlace + "FailedMayRemain 1",                       // wrong header, refusal with a signature
+            Unconnected, Unconnected, InPlace + "Failed 0" };                                   // never, another process, gone before the request
+        for (int peer = 0; peer < peers.Length; peer++)
+        {
+            Reset(Healthy);
+            pipe_reset(peer, -1);
+            TrialReport report = Run("peer " + peer);
+            Expect("peer " + peer, peers[peer], Text(report) + " " + report.Key.Outcome + " " + key_left());
+        }
+        string[] plans = { null, "Failed 0", "FailedMayRemain 1", "SignedMayRemain 1", "Unknown 1", "Unknown 1" };
+        for (int plan = 1; plan < plans.Length; plan++)
+        {
+            Reset(Healthy);
+            key_reset(plan);
+            TrialReport report = Run("key plan " + plan);
+            Expect("key plan " + plan, InPlace + plans[plan], Text(report) + " " + report.Key.Outcome + " " + key_left());
+        }
+        Reset(Healthy);
+        Run("reference");
+        int calls = pipe_calls();
+        Expect("the pipe is used", true, calls > 5);
+        for (int at = 0; at < calls; at++)
+        {
+            Reset(Healthy);
+            pipe_reset(0, at);
+            TrialReport report = Run("pipe call " + at);
+            Expect("pipe call " + at + ": nothing passes", false, report.Stage == TrialStage.Completed || report.Key.Outcome == KeyOutcome.Passed);
+            if (at == 0) Expect("no pipe, no change", false, report.ChangeAttempted);
+        }
     }
 
     // Each call of a healthy run fails once, or someone else acts right before it.
@@ -161,6 +213,7 @@ internal static class JoinChecks
     {
         Expect("no entry point", null, Assembly.LoadFrom(args[0]).EntryPoint);
         CheckOutcomes();
+        CheckKey();
         CheckEveryCall();
         Console.WriteLine(failures == 0 ? "join-checks-passed ({0} runs)" : "{1} failures in {0} runs", runs, failures);
         return failures == 0 ? 0 : 1;

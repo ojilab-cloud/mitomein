@@ -10,13 +10,10 @@ using System.Text;
 // Writes fixed words and exit codes only: no path, account, SID or exception text.
 internal static class TrialManager
 {
-    // The condition that was being checked when the start was refused.
-    private enum Refusal { None, Argument, Platform, Elevation, Location, Environment, Payload, Output }
-
     private enum Result { NotRun, Reported, Unknown }
 
-    // Not 1 or another code that the runtime or a shell could give for a reason of its own.
-    private const int Clean = 0, ManualActionLeft = 10, NotRun = 20, Incomplete = 30, Unknown = 40;
+    // Every other result is a ResultCode, and only after it has been written to the console.
+    private const int Unknown = 40;
 
     // Part of what is approved with this executable. Spelled out, because the flow compares it
     // with TrialPolicy: a value taken from there would be compared with itself.
@@ -52,14 +49,21 @@ internal static class TrialManager
             Console.Out.WriteLine("run=Starting");
             Console.Out.Flush();
         }
-        catch (Exception) { return Write(Result.NotRun, checking, null) ? NotRun : Unknown; }
+        catch (Exception) { return Write(Result.NotRun, checking, null) ? ResultCode.Of(checking) : Unknown; }
 
-        TrialReport report = null;
-        try { report = TrialHost.Run(content, expectedSha256, ApprovedPath); }
-        catch (Exception) { }
-        if (!Write(report == null ? Result.Unknown : Result.Reported, Refusal.None, report) || report == null) return Unknown;
-        if (report.Stage != TrialStage.Completed || !report.ServicePassed) return Incomplete;
-        return report.ManualActionRequired ? ManualActionLeft : Clean;
+        TrialReport report;
+        int code;
+        try
+        {
+            report = TrialHost.Run(content, expectedSha256, ApprovedPath);
+            code = ResultCode.Of(report);
+        }
+        catch (Exception)
+        {
+            Write(Result.Unknown, Refusal.None, null);
+            return Unknown;
+        }
+        return Write(Result.Reported, Refusal.None, report) ? code : Unknown;
     }
 
     private static byte[] ParseSha256(string[] args)
@@ -80,6 +84,7 @@ internal static class TrialManager
     {
         try
         {
+            StartConditions.RequireConsole();
             StringBuilder text = new StringBuilder();
             Add(text, "result", result);
             Add(text, "refused", refusal);

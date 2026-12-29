@@ -26,6 +26,11 @@ internal static class ManagerChecks
     private const int Folder = 0, Manager = 1, Payload = 2;
     private static readonly byte[] Artifact = { 77, 90, 1, 2, 3 };
     private static readonly string[] Items = { "Service", "Directory", "Process", "Profile", "LogonRight" };
+    private static readonly string[] Refusals = { "Argument", "Platform", "Elevation", "Location", "Environment", "Payload", "Output" };
+    private static readonly string[] Stages = { "Artifact", "Preflight", "Place", "Register", "Restrict", "Enable", "Start",
+        "Observe", "Stop", "Recheck", "RemoveService", "RemoveFiles", "Completed" };
+    private static readonly string[] States = { "Unknown/Investigate", "None/None", "Present/Investigate", "Present/Cleanup" };
+    private static readonly HashSet<string> seen = new HashSet<string>();
     private static readonly string Hash = HashOf(Artifact);
     private static MethodInfo entry;
     private static int failures, runs;
@@ -63,7 +68,8 @@ internal static class ManagerChecks
 
     private sealed class Outcome
     {
-        public int Code;
+        // Code is what a starter makes of the exit code: 0, 10, 20, 30 or 40.
+        public int ExitCode, Code;
         public string Text;
         public readonly Dictionary<string, string> Values = new Dictionary<string, string>();
         public string this[string name] { get { string value; return Values.TryGetValue(name, out value) ? value : "(missing)"; } }
@@ -116,7 +122,7 @@ internal static class ManagerChecks
         TextWriter console = Console.Out;
         runs++;
         Console.SetOut(output);
-        try { outcome.Code = (int)entry.Invoke(null, new object[] { args }); }
+        try { outcome.ExitCode = (int)entry.Invoke(null, new object[] { args }); }
         finally { Console.SetOut(console); }
         outcome.Text = output.ToString();
         foreach (string line in outcome.Text.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries))
@@ -124,6 +130,9 @@ internal static class ManagerChecks
             int separator = line.IndexOf('=');
             outcome.Values.Add(line.Substring(0, separator), line.Substring(separator + 1));
         }
+        Expect(name + ": exit code", ExpectedExitCode(outcome).ToString("X8"), outcome.ExitCode.ToString("X8"));
+        outcome.Code = Classify(outcome.ExitCode);
+        if (outcome.ExitCode >> 20 != 0x53D && outcome.ExitCode != 40) seen.Add(outcome["stage"]);
         foreach (char c in outcome.Text)
             if (c > '~' || c == '\\' || c == ' ') { Expect(name + ": fixed words only", "", outcome.Text); break; }
         Expect(name + ": no SID", false, outcome.Text.Contains("S-1-"));
@@ -132,6 +141,29 @@ internal static class ManagerChecks
         Expect(name + ": violations", 0, join_violations());
         Expect(name + ": its own directory is untouched", 1, run_intact());
         return outcome;
+    }
+
+    // The format once more, written from README.md: the exit code must say what the output says.
+    private static int ExpectedExitCode(Outcome outcome)
+    {
+        if (outcome["result"] == "NotRun")
+            return 0x53D00000 + 0x8000 * (1 + Array.IndexOf(Refusals, outcome["refused"]));
+        if (outcome["output"] != "Complete") return 40;
+        int code = 0x53000000 + 0x100000 * Array.IndexOf(Stages, outcome["stage"]);
+        if (outcome["changeAttempted"] == "True") code += 0x80000;
+        if (outcome["servicePassed"] == "True") code += 0x40000;
+        for (int i = 0, unit = 1; i < Items.Length; i++, unit *= 8)
+            code += unit * Array.IndexOf(States, outcome["residue." + Items[i]] + "/" + outcome["action." + Items[i]]);
+        return code;
+    }
+
+    private static int Classify(int code)
+    {
+        if (code >> 24 != 0x53) return code;
+        int stage = code >> 20 & 15;
+        if (stage == 13) return 20;
+        if (stage != 12 || (code & 0x40000) == 0) return 30;
+        return (code & 0x7FFF) == 0x1249 ? 0 : 10;
     }
 
     private static Outcome Start(string name) { return Start(name, new StringWriter(), Hash); }
@@ -280,7 +312,7 @@ internal static class ManagerChecks
             + "exitCode=0x00000000 specificExitCode=0x00000000 residue.Service=None action.Service=None residue.Directory=None "
             + "action.Directory=None residue.Process=None action.Process=None residue.Profile=Present action.Profile=Cleanup "
             + "residue.LogonRight=None action.LogonRight=None manualActionRequired=True output=Complete ", string.Join(" ", lines));
-        Expect("healthy: code", 10, healthy.Code);
+        Expect("healthy: code", "53CC1649 10", healthy.ExitCode.ToString("X8") + " " + healthy.Code);
         string[] calls = Marshal.PtrToStringAnsi(fake_calls()).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
         Expect("healthy: created once", 1, Array.FindAll(calls, delegate(string call) { return call == "CreateService"; }).Length);
         int files = join_file_calls(), queries = start_count();
@@ -289,10 +321,12 @@ internal static class ManagerChecks
         Outcome existing = Start("same service");
         Expect("same service", "30 Preflight False Present Investigate Complete", existing.Code + " " + existing["stage"] + " "
             + existing["changeAttempted"] + " " + existing["residue.Service"] + " " + existing["action.Service"] + " " + existing["output"]);
+        Expect("same service: code", "5310124A", existing.ExitCode.ToString("X8"));
         Expect("same service: no exit code", "NotRecorded", existing["exitCode"]);
 
         // Every query about the start and every file call fails once. A refusal must leave nothing.
-        for (int at = 0; at < queries; at++)
+        // The last query is about the console again, right before the report.
+        for (int at = 0; at < queries - 1; at++)
         {
             Reset();
             start_fail(at);
@@ -300,6 +334,11 @@ internal static class ManagerChecks
             Expect("start query " + at, "20 NotRun", refused.Code + " " + refused["result"]);
             Expect("start query " + at + ": nothing was made", "0 0", ServiceCalls + " " + (fake_left() & 3));
         }
+        Reset();
+        start_fail(queries - 1);
+        Outcome gone = Start("the console is gone at the end");
+        Expect("the console is gone at the end", "40 run=Starting", gone.ExitCode + " " + gone.Text.Trim());
+        Expect("the console is gone at the end: the trial was finished", "0 0", fake_get(0) + " " + (fake_left() & 3));
         for (int at = 0; at < files; at++)
         {
             Reset();
@@ -341,13 +380,46 @@ internal static class ManagerChecks
     {
         Reset();
         start_console(0);
-        ExpectRefused("no console", "Output");
+        Outcome silent = Start("no console");
+        Expect("no console", "40  0 0", silent.ExitCode + " " + silent.Text + " " + ServiceCalls + " " + (fake_left() & 3));
         Reset();
         Outcome early = Start("no output at all", new BrokenWriter(0), Hash);
         Expect("no output at all", "40 0 0", early.Code + " " + ServiceCalls + " " + (fake_left() & 3));
         Reset();
         Outcome late = Start("the report is lost", new BrokenWriter(1), Hash);
         Expect("the report is lost", "40 run=Starting", late.Code + " " + late.Text.Trim());
+    }
+
+    // What the trial cannot be made to report here, given to the encoder directly. Null if it refuses.
+    private static string Encode(int stage, bool changed, bool passed, params int[] items)
+    {
+        Assembly manager = entry.DeclaringType.Assembly;
+        const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+        Type item = manager.GetType("ItemReport"), report = manager.GetType("TrialReport");
+        Array list = Array.CreateInstance(item, items.Length / 3);
+        for (int i = 0; i < list.Length; i++)
+            list.SetValue(item.GetConstructors(Any)[0].Invoke(new[] { Enum.ToObject(manager.GetType("TrialItem"), items[3 * i]),
+                Enum.ToObject(manager.GetType("Residue"), items[3 * i + 1]), Enum.ToObject(manager.GetType("ManualAction"), items[3 * i + 2]) }), i);
+        object value = report.GetConstructors(Any)[0].Invoke(new[] { Enum.ToObject(manager.GetType("TrialStage"), stage), changed, passed, null, null, list });
+        try { return ((int)manager.GetType("ResultCode").GetMethod("Of", Any, null, new[] { report }, null).Invoke(null, new[] { value })).ToString("X8"); }
+        catch (TargetInvocationException) { return null; }
+    }
+
+    private static void CheckEncoder()
+    {
+        Expect("nothing left", "53CC1249", Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
+        Expect("artifact, all unknown", "53000000", Encode(0, false, false, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0));
+        Expect("in another order", "53CC1649", Encode(12, true, true, 4, 1, 1, 3, 2, 2, 2, 1, 1, 1, 1, 1, 0, 1, 1));
+        Expect("unknown stage", null, Encode(13, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
+        Expect("missing item", null, Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1));
+        Expect("item given twice", null, Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 3, 1, 1));
+        Expect("extra item", null, Encode(12, true, true, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1, 4, 2, 0));
+        // Every pair of residue and action that has no number.
+        foreach (int[] pair in new[] { new[] { 0, 1 }, new[] { 0, 2 }, new[] { 1, 0 }, new[] { 1, 2 }, new[] { 2, 1 }, new[] { 3, 0 } })
+            Expect("pair " + pair[0] + "/" + pair[1], null, Encode(12, true, true, 0, pair[0], pair[1], 1, 1, 1, 2, 1, 1, 3, 1, 1, 4, 1, 1));
+        // Artifact is refused before the trial and is covered above.
+        foreach (string stage in Stages)
+            if (stage != "Artifact") Expect("a trial ended at " + stage, true, seen.Contains(stage));
     }
 
     public static int Main(string[] args)
@@ -359,6 +431,7 @@ internal static class ManagerChecks
         CheckPayload();
         CheckReports();
         CheckLostOutput();
+        CheckEncoder();
         Console.WriteLine(failures == 0 ? "manager-checks-passed ({0} runs)" : "{1} failures in {0} runs", runs, failures);
         return failures == 0 ? 0 : 1;
     }

@@ -12,6 +12,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | [Delegation Policy の拡張](delegation-policy.md) | [DA の設計契約](../design/delegation-authority.md)への案内、外部属性の条件、複数申請の影響、再委譲の未決事項 |
 | [DA の発行判定と検証者の内部プロトタイプ](da-issuance-prototype.md) | 本番と分離した発行・祖先撤回、非接続署名検証、提示鍵の所持証明、一回交換と Provider 発行結果照合・保留・失効の合成実証 |
 | [Attestation と UV の独立した鮮度判定](authentication-freshness.md) | 承認済みの既定期間・VM 間 UV 再利用・失効方針、現在状態と単一 Policy の Hyper-V 対象照合、都度 UV の一回消費の内部実証、観測ごとに独立した証明と実ホスト接続の境界 |
+| [WebAuthn 登録の保存と現在の鍵解決の内部試作](webauthn-registration.md) | 製品未接続の登録・解除、解除後の再登録条件と保持期間、期限判定の時点、利用時の再照合、store の保証外 |
 | [Hyper-V の登録情報と現在の鍵解決](hyperv-registration.md) | ホストとゲストの本人確認画面・Cookie API、用途別の短命 challenge と原子的な actor 監査、登録・解除・現在鍵解決と権限付与の分離 |
 | [ゲスト登録専用の鍵所持証明](hyperv-guest-registration-pop.md) | 既存ゲスト鍵の ML-DSA-65 署名、現在の親登録鍵による登録専用 VM 観測との照合、本人 Console・公開 API・原子的保存への接続と、未実装の Windows サービスとの境界 |
 | [登録 VM への直接 IAT 発行の内部試作](hyperv-direct-iat.md) | 単一登録 ID・単一 repo read の本人確定許可、Console セッションによる確定・撤回と監査、ゲスト署名による challenge 取得と再送防止、申請とホスト証言・UV、D1 の一回発行と解除競合、固定1時間の限定例外、製品移行の前提 |

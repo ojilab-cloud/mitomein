@@ -80,7 +80,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
     ]);
     const command = async (path: string, body: unknown) => (await runtime.dispatchFetch(`${origin}/test/${path}`,
       { method: 'POST', body: JSON.stringify(body) })).json();
-    const state = async () => (await db.batch(['hyperv_direct_permit_actions', 'hyperv_direct_permits', 'audit_events']
+    const state = async () => (await db.batch<Record<string, unknown>>(['hyperv_direct_permit_actions', 'hyperv_direct_permits', 'audit_events']
       .map(name => db.prepare(`SELECT * FROM ${name}`)))).map(r => r.results);
     let serial = 0, bindingId = 'binding';
     const permitId = () => `permit-${++serial}`.padEnd(43, '_');

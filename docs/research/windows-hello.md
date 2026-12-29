@@ -4,6 +4,10 @@
 
 ここでは [通常の本人確認](../extensions/authentication-freshness.md)を対象に、Windows の公開 API と WebAuthn の仕様を比較する。サービスとの接続や新しい資格情報の登録はまだ試していない。
 
+## Windows ホストで確認した範囲
+
+Windows 11 Pro build 26300 では、一般権限で `webauthn.dll`（10.0.26100.9949）の存在を確認した。今回の照会はファイルのメタデータに限った。[プラットフォーム認証器の利用可否を返す API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthnisuserverifyingplatformauthenticatoravailable) は呼んでいない。DLL の存在や別の API での本人確認成功から、このホストで WebAuthn の本人確認が利用可能とは判断できない。
+
 ## 接続相手の確認と本人確認を分ける
 
 [Windows サービス](https://learn.microsoft.com/en-us/windows/win32/services/interactive-services)は対話ユーザーに直接画面を表示できない。対話アプリとサービスの間に[名前付きパイプ](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)を設け、アクセス制御リストにログオン SID を指定すれば、別のログオンからの接続を制限できる。だが、対象のログオンから接続できることは、本人が確認に応じた証拠ではない。

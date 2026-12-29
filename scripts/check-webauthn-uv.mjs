@@ -1,4 +1,5 @@
-// Experiment (#187, #201): can a Broker verify a browser's UV assertion with Web Crypto alone, and accept it once?
+// Experiment (#187, #201): can a Broker verify a browser's UV assertion with Web Crypto alone, accept it once, and
+// then hold it as the ordinary UV of the existing policy, only for the same logon and at most 24 hours?
 // Run only as: scripts/loopback-only.sh env -i PATH=... HOME=<empty dir> CLOUDFLARE_CF_FETCH_ENABLED=false \
 //   node scripts/check-webauthn-uv.mjs
 // Real Chrome and its CDP virtual platform authenticator -> trial Worker in local workerd -> local D1. This process
@@ -66,6 +67,8 @@ try {
 
   // Reached only once the Worker has verified the signature, immediately before it accepts.
   let reached = 0, beforeAccept = async () => {};
+  // Reached once the Worker has judged the held UV unusable, immediately before it discards it.
+  let beforeDiscard = async () => {};
   runtime = await startWorkerd(new URL('./lib/webauthn-uv-worker.mjs', import.meta.url), { env: {
     DB: { type: 'd1', id: 'webauthn-uv' },
     BEFORE_ACCEPT: { type: 'fetcher', async handler() {
@@ -73,15 +76,28 @@ try {
       await beforeAccept();
       return new RuntimeResponse(null, { status: 204 });
     } },
+    BEFORE_DISCARD: { type: 'fetcher', async handler() {
+      await beforeDiscard();
+      return new RuntimeResponse(null, { status: 204 });
+    } },
   } });
   const db = await runtime.getD1Database('DB');
+  // session is what the trusted side last knew: active, locked, logged-out, disconnected, stopped or unknown.
   const STATE = 'human TEXT NOT NULL, host TEXT NOT NULL, logon TEXT NOT NULL, service TEXT NOT NULL, ' +
     'purpose TEXT NOT NULL, credential TEXT NOT NULL, origin TEXT NOT NULL, rp_id TEXT NOT NULL';
   await db.batch([
-    `CREATE TABLE registrations (credential TEXT PRIMARY KEY, human TEXT NOT NULL, spki TEXT NOT NULL) STRICT`,
-    `CREATE TABLE current_state (only_row INTEGER PRIMARY KEY CHECK (only_row = 1), ${STATE}, now INTEGER NOT NULL) STRICT`,
-    `CREATE TABLE challenges (hash TEXT PRIMARY KEY, ${STATE}, spki TEXT NOT NULL,
+    `CREATE TABLE registrations (credential TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, human TEXT NOT NULL, spki TEXT NOT NULL) STRICT`,
+    `CREATE TABLE current_state (only_row INTEGER PRIMARY KEY CHECK (only_row = 1), ${STATE},
+      session TEXT NOT NULL, now INTEGER NOT NULL) STRICT`,
+    `CREATE TABLE challenges (hash TEXT PRIMARY KEY, ${STATE}, registration TEXT NOT NULL, spki TEXT NOT NULL,
       issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, accepted_at INTEGER) STRICT`,
+    // At most one UV is held for the one logon that current_state describes. It names its challenge, which has the rest.
+    `CREATE TABLE held (only_row INTEGER PRIMARY KEY CHECK (only_row = 1),
+      hash TEXT NOT NULL REFERENCES challenges (hash) ON DELETE CASCADE) STRICT`,
+    // Only a lock is known to keep the same logon. Ending a UV together with the state change means that it cannot
+    // return with the state, even if nobody tried to use it in between. A confirmation under way ends too.
+    `CREATE TRIGGER session_interrupted AFTER UPDATE ON current_state WHEN NEW.session NOT IN ('active', 'locked')
+      BEGIN DELETE FROM challenges; END`,
   ].map(sql => db.prepare(sql)));
 
   // Playwright disables Chrome's sandbox unless told otherwise.
@@ -146,14 +162,15 @@ try {
 
   // Trusted side: writes D1 directly, which no request can do.
   const random = () => base64urlEncode(getRandomValues(new Uint8Array(32)));
-  const enroll = ({ id, spki }) => db.prepare('INSERT INTO registrations VALUES (?, ?, ?)').bind(id, 'human-1', base64urlEncode(spki)).run();
+  const enroll = ({ id, spki }, registration) => db.prepare('INSERT INTO registrations (credential, id, human, spki) VALUES (?, ?, ?, ?)')
+    .bind(id, registration, 'human-1', base64urlEncode(spki)).run();
   const { credential } = await register('first', random());
-  await enroll(credential);
+  await enroll(credential, 'registration-1');
   const now = 1_800_000_000;
   const initial = {
     state: { human: 'human-1', host: 'host-1', logon: 'logon-1', service: 'service-1', purpose: 'ordinary-uv',
-      credential: credential.id, origin, rp_id: RP_ID, now },
-    registration: { human: 'human-1', spki: base64urlEncode(credential.spki) },
+      credential: credential.id, origin, rp_id: RP_ID, session: 'active', now },
+    registration: { id: 'registration-1', human: 'human-1', spki: base64urlEncode(credential.spki) },
   };
   await db.prepare(`INSERT INTO current_state (only_row, ${Object.keys(initial.state)})
     VALUES (1, ${Object.keys(initial.state).map(() => '?')})`).bind(...Object.values(initial.state)).run();
@@ -197,13 +214,13 @@ try {
   // The value decodes like the others, so only the extra field can be at fault.
   await refused('request', { ...good, logon: 'AAAA' });
   await change({ registration: { human: 'human-2' } });
-  assert.equal((await post('/challenge')).refused, 'registration');
+  assert.equal((await post('/challenge')).refused, 'notCurrent');
   await change(initial);
 
   // Genuine signatures in the wrong context.
   await refusedDespiteSignature('challenge', await authenticate({ ...issued, challenge: random() }));
   const registering = await issue(), registration = await register('second', registering.challenge), second = registration.credential;
-  await enroll(second);
+  await enroll(second, 'registration-2');
   await refused('type', { ...good, clientDataJSON: registration.clientDataJSON });
   const bySecond = await authenticate({ ...issued, credential: second.id });
   await refusedDespiteSignature('credential', bySecond, second);
@@ -266,6 +283,8 @@ try {
     credential: { state: { credential: second.id } },
     origin: { state: { origin: otherOrigin } },
     'RP ID': { state: { rp_id: 'other.localhost' } },
+    'locked screen': { state: { session: 'locked' } },
+    're-registration of the same key': { registration: { id: 'registration-1b' } },
     'registered human': { registration: { human: 'human-2' } },
     'registered key': { registration: { spki: base64urlEncode(second.spki) } },
     expiry: { state: { now: issued.expiresAt } },
@@ -302,8 +321,143 @@ try {
     await accepted(await authenticate(await issue()));
   }
   assert.equal(await spent(), acceptances);
+
+  // The accepted UV as the ordinary UV of the existing policy. Its deadline counts from the issue of the challenge.
+  const DAY = 24 * 60 * 60, TTL = 60;
+  const at = time => change({ state: { now: time } });
+  const confirm = async () => accepted(await authenticate(await issue()));
+  let uses = 0, ended = 0;
+  async function usable(expiresAt) {
+    assert.deepEqual(await post('/use'), { expiresAt });
+    uses++;
+  }
+  const unusable = async reason => assert.deepEqual(await post('/use'), { refused: reason });
+  // What refused a UV once must not give it back when undone.
+  async function endedBy(changed) {
+    await change(changed);
+    await unusable('notCurrent');
+    await change(initial);
+    await unusable('absent');
+    ended++;
+  }
+  // A logoff clears what the checks above accepted.
+  await change({ state: { session: 'logged-out' } });
+  await change(initial);
+  assert.equal((await post('/use', '{}')).refused, 'request');
+
+  // Neither an unanswered challenge nor a genuine signature without UV leaves anything to use.
+  const late = await issue();
+  await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
+  await refusedDespiteSignature('UV', await authenticate(late, { userVerification: 'discouraged' }));
+  await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
+  await unusable('absent');
+  // Accepted in the challenge's last second, yet neither that delay nor any use moves the deadline.
+  const lateAnswer = await authenticate(late);
+  await at(late.expiresAt - 1);
+  await accepted(lateAnswer);
+  await usable(late.expiresAt - 1 + TTL);
+  await change({ state: { session: 'locked', now: now + DAY / 2 } });
+  await usable(now + DAY / 2 + TTL);
+  await change({ state: { session: 'active' } });
+  await usable(now + DAY / 2 + TTL);
+  await at(now + DAY - 1);
+  await usable(now + DAY);
+  await endedBy({ state: { now: now + DAY } });
+
+  // A refused renewal changes nothing; an accepted one starts from its own challenge.
+  await confirm();
+  await at(now + 3600);
+  const renewed = await authenticate(await issue());
+  await change({ state: { session: 'locked' } });
+  await refusedDespiteSignature('notCurrent', renewed);
+  await change({ state: { session: 'active', now: now + DAY - 1 } });
+  await usable(now + DAY);
+  await at(now + 3600);
+  await accepted(renewed);
+  await at(now + 3600 + DAY - 1);
+  await usable(now + 3600 + DAY);
+  await endedBy({ state: { now: now + 3600 + DAY } });
+
+  // Registered again and confirmed again within the same second: the new UV holds, and ending it uncovers no old one.
+  await confirm();
+  await change({ registration: { id: 'registration-1b' } });
+  await confirm();
+  await usable(now + TTL);
+  await endedBy(initial);
+
+  // A new UV accepted while the old one is being refused survives that refusal, with the deadline of its own challenge.
+  await confirm();
+  await change({ registration: { id: 'registration-1b' } });
+  const meanwhile = await authenticate(await issue());
+  beforeDiscard = async () => { await at(now + 1); await accepted(meanwhile); };
+  await unusable('notCurrent');
+  beforeDiscard = async () => {};
+  await usable(now + 1 + TTL);
+  await at(now + DAY - 1);
+  await usable(now + DAY);
+  await endedBy(initial);
+
+  // A slow answer to an older challenge neither shortens the later UV nor takes its place when that one ends.
+  const slow = await authenticate(await issue());
+  await at(now + 30);
+  await confirm();
+  await accepted(slow);
+  await refusedDespiteSignature('notCurrent', slow);
+  await at(now + 30 + DAY - 1);
+  await usable(now + 30 + DAY);
+  await at(now + 30);
+  await endedBy({ state: { service: 'service-2' } });
+  // But a UV from after the present clock no longer holds, so it cannot keep a valid answer out.
+  const valid = await authenticate(await issue());
+  await at(now + 30);
+  await confirm();
+  await at(now + 10);
+  await accepted(valid);
+  await usable(now + 10 + TTL);
+
+  // If the challenge cannot be spent, the held UV is not replaced either.
+  await at(now + 40);
+  const unspendable = await authenticate(await issue());
+  await db.prepare(`CREATE TRIGGER spending_fails BEFORE UPDATE OF accepted_at ON challenges
+    BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`).run();
+  await assert.rejects(submit(unspendable), { code: 'ERR_ASSERTION' });
+  await db.prepare('DROP TRIGGER spending_fails').run();
+  await at(now + DAY - 1);
+  await usable(now + DAY);
+  await at(now + 40);
+  await accepted(unspendable);
+  await at(now + DAY);
+  await usable(now + 40 + DAY);
+  await endedBy({ state: { now: now + 40 + DAY } });
+
+  // Each change alone ends a UV that was usable just before. A lock does not, and expiry is covered above.
+  const { 'locked screen': _lock, expiry: _expiry, ...ending } = changes;
+  for (const changed of Object.values(ending)) {
+    await confirm();
+    await usable(now + TTL);
+    await endedBy(changed);
+  }
+  for (const session of ['logged-out', 'disconnected', 'stopped', 'unknown']) {
+    await confirm();
+    await usable(now + TTL);
+    await change({ state: { session } });
+    assert.equal((await post('/challenge')).refused, 'notCurrent');
+    // Nobody tried to use it before the same session is back.
+    await change(initial);
+    await unusable('absent');
+    ended++;
+    // The same interruption, come and gone while a verified answer waits to be accepted.
+    const interrupted = await authenticate(await issue());
+    beforeAccept = async () => { await change({ state: { session } }); await change(initial); };
+    await refusedDespiteSignature('notCurrent', interrupted);
+    beforeAccept = async () => {};
+    await unusable('absent');
+  }
+  await confirm();
+  await usable(now + TTL);
   console.log(`PASS WebAuthn UV: Chrome ${browser.version()} virtual platform authenticator, ES256 through workerd Web Crypto ` +
-    `and local D1, ${acceptances} accepted, ${refusals} refused by cause, 1 of ${COPIES} concurrent copies accepted; ${process.version}.`);
+    `and local D1, ${acceptances} accepted, ${refusals} refused by cause, 1 of ${COPIES} concurrent copies accepted; ` +
+    `ordinary UV used ${uses} times, ended for good ${ended} times; ${process.version}.`);
 } finally {
   try { await browser?.close(); } finally {
     try { await runtime?.dispose(); } finally {

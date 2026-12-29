@@ -1,6 +1,9 @@
-// Trial Worker of scripts/check-webauthn-uv.mjs: verifies a UV assertion with Web Crypto and accepts it once in D1.
+// Trial Worker of scripts/check-webauthn-uv.mjs: verifies a UV assertion with Web Crypto, accepts it once in D1, and
+// lets the existing policy decide how long and for which logon the accepted UV may be reused.
 // Not a product verifier. The trusted side writes current_state and registrations straight into D1; no request can.
 import { base64urlDecode, base64urlEncode } from '../../packages/base64url/src/base64url.ts';
+import { createDaIssuanceState } from '../../apps/broker/src/domain/da-issuance.ts';
+import { defaultEnvironmentFreshness, EnvironmentDaIssuer } from '../../apps/broker/src/domain/environment-authentication.ts';
 import { ecdsaDerToRaw } from './ecdsa-der.mjs';
 
 const UP = 0x01, UV = 0x04;
@@ -11,16 +14,24 @@ const utf8 = text => new TextEncoder().encode(text);
 const equal = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 // The hash is enough to find a challenge again, so D1 never holds the value that gets signed.
 const challengeHash = async challenge => base64urlEncode(await sha256(utf8(challenge)));
+// The bindings that the existing UV policy does not know. A registration has its own ID, so registering the same
+// credential again is a different one.
+const sameRegistration = c => `(${c}.purpose, ${c}.credential, ${c}.origin, ${c}.rp_id) = (s.purpose, s.credential, s.origin, s.rp_id)
+  AND EXISTS (SELECT 1 FROM registrations r
+    WHERE (r.id, r.credential, r.human, r.spki) = (${c}.registration, ${c}.credential, ${c}.human, ${c}.spki))`;
+const matchesState = c => `(${c}.human, ${c}.host, ${c}.logon, ${c}.service) = (s.human, s.host, s.logon, s.service)
+  AND ${c}.issued_at <= s.now AND ${sameRegistration(c)}`;
 
 async function issue(db) {
   const challenge = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
   const bound = await db.prepare(`INSERT INTO challenges
-      (hash, human, host, logon, service, purpose, credential, origin, rp_id, spki, issued_at, expires_at)
-    SELECT ?, s.human, s.host, s.logon, s.service, s.purpose, s.credential, s.origin, s.rp_id, r.spki, s.now, s.now + ?
+      (hash, human, host, logon, service, purpose, credential, origin, rp_id, registration, spki, issued_at, expires_at)
+    SELECT ?, s.human, s.host, s.logon, s.service, s.purpose, s.credential, s.origin, s.rp_id, r.id, r.spki, s.now, s.now + ?
     FROM current_state s JOIN registrations r ON r.credential = s.credential AND r.human = s.human
+    WHERE s.session = 'active'
     RETURNING credential, rp_id AS rpId, expires_at AS expiresAt`)
     .bind(await challengeHash(challenge), LIFETIME_SECONDS).first();
-  return bound ? { challenge, ...bound } : { refused: 'registration' };
+  return bound ? { challenge, ...bound } : { refused: 'notCurrent' };
 }
 
 function parseAssertion(text) {
@@ -63,16 +74,71 @@ async function verify(assertion, env) {
 
   // Lets the check change the current state here, where a decision made from earlier reads would be stale.
   if (!(await env.BEFORE_ACCEPT.fetch('http://check.invalid/', { method: 'POST' })).ok) throw new Error('check failed');
-  // One statement compares everything bound at issue with the state and clock of this instant, and spends the
-  // challenge. A refusal spends nothing, and concurrent copies cannot both succeed.
-  const accepted = await env.DB.prepare(`UPDATE challenges AS c SET accepted_at = s.now
-    FROM current_state s, registrations r
-    WHERE c.hash = ? AND c.accepted_at IS NULL AND s.now >= c.issued_at AND s.now < c.expires_at
-      AND r.credential = c.credential AND r.human = c.human AND r.spki = c.spki
-      AND (c.human, c.host, c.logon, c.service, c.purpose, c.credential, c.origin, c.rp_id)
-        = (s.human, s.host, s.logon, s.service, s.purpose, s.credential, s.origin, s.rp_id)
-    RETURNING 1 AS accepted`).bind(hash).first();
-  return accepted ? undefined : 'notCurrent';
+  // Everything bound at issue is compared with the state and clock of this instant. A refusal spends nothing, and
+  // concurrent copies cannot both succeed. Nobody can answer on a locked desktop, so only 'active' will do here.
+  const acceptable = `c.hash = ? AND c.accepted_at IS NULL AND s.now < c.expires_at AND s.session = 'active' AND ${matchesState('c')}`;
+  // One transaction, so both statements judge the same state: the answer replaces the held UV and spends its challenge,
+  // or does neither. A slow answer to an older challenge is spent too, but must not shorten a later UV that still holds.
+  const [, spent] = await env.DB.batch([
+    env.DB.prepare(`INSERT OR REPLACE INTO held (only_row, hash) SELECT 1, c.hash FROM current_state s, challenges c
+      WHERE ${acceptable} AND NOT EXISTS (SELECT 1 FROM held h JOIN challenges k ON k.hash = h.hash
+        WHERE k.issued_at > c.issued_at AND ${matchesState('k')})`).bind(hash),
+    env.DB.prepare(`UPDATE challenges AS c SET accepted_at = s.now FROM current_state s
+      WHERE ${acceptable} RETURNING 1 AS accepted`).bind(hash),
+  ]);
+  return spent.results.length === 1 ? undefined : 'notCurrent';
+}
+
+// Everything the policy needs besides the UV and the logon is synthetic and always in order: one VM, its attestation,
+// a Permit and one request. Only the UV and the logon can therefore make it refuse.
+function evaluate({ now, human, host, loginGeneration, login }, uv) {
+  const verified = value => ({ status: 'verified', value });
+  const NEVER = Number.MAX_SAFE_INTEGER, TTL = 60;
+  const vm = { vm: 'vm-1', runGeneration: 'run-1', workload: 'workload-1', presenterKeyRef: 'key-1' };
+  const permissions = [{ resource: 'repository:1', operation: 'read' }];
+  const binding = { delegator: { kind: 'human', id: human }, delegatee: vm.workload, recipient: vm.workload, useMode: 'direct' };
+  const context = { request: 'request-1', ...binding };
+  const request = { operation: { context, permissions, ttl: TTL, redelegates: false, parentId: null, approvalId: null },
+    requestDigest: 'digest-1', challenge: 'request-challenge-1', workload: vm.workload, presenterKeyRef: vm.presenterKeyRef };
+  const state = createDaIssuanceState({ human, maxTtl: TTL, now }, verified({ human, approvals: [], policies: [{
+    binding, allowsRedelegation: false, policy: { id: 'policy-1', delegator: human, permissionSetId: 'set-1',
+      condition: { kind: 'hyperv', target: { kind: 'all-vms', host } }, rule: 'Permit',
+      validFrom: 0, validUntil: null, maxGrantDuration: TTL, permissions } }] }));
+  return new EnvironmentDaIssuer(state, () => { throw new Error('ordinary UV is never consumed'); }).issue(now, {
+    request: verified(request), policy: verified({ policyId: 'policy-1', limits: {}, uvMode: 'reusable' }), selection: null,
+    current: verified({ human, host, loginGeneration, login, ...vm, guestRegistrationId: 'guest-1', running: true,
+      revoked: false, hostRegistered: true, vmPermissionUntil: NEVER, loginUntil: NEVER }),
+    evidence: uv.status !== 'verified' ? uv : verified({
+      authentication: { context, actor: vm.workload, sessionId: 'session-1', sessionUntil: NEVER },
+      attestation: { kind: 'attestation', observedAt: now, validUntil: NEVER, host, ...vm, requestBinding: request },
+      uv: uv.value }),
+    checks: { presenter: verified({ context, presenterKeyRef: vm.presenterKeyRef, sessionUntil: NEVER }),
+      verifier: verified({ context, permissions, audience: 'broker' }), authority: verified(permissions), mandatoryApproval: verified([]) },
+  });
+}
+
+// Judges the one held UV against the state read in the same statement. This is a decision on a snapshot: a real
+// issuance would have to check again when it commits.
+async function use(env) {
+  const row = await env.DB.prepare(`SELECT c.hash, s.now, s.human, s.host, s.logon, s.service, s.session, c.issued_at AS observedAt,
+      c.human AS uvHuman, c.host AS uvHost, c.logon AS uvLogon, c.service AS uvService, ${sameRegistration('c')} AS registered
+    FROM current_state s, held h JOIN challenges c ON c.hash = h.hash`).first();
+  if (!row) return { refused: 'absent' };
+  // The policy knows one login generation. A new start of the service or a new logon must each make a new one.
+  const generation = (logon, service) => JSON.stringify([logon, service]);
+  const result = evaluate({ now: row.now, human: row.human, host: row.host, login: row.session,
+    loginGeneration: generation(row.logon, row.service) }, row.registered ? { status: 'verified', value: {
+    // The person answered at some unknown moment after the challenge was issued, so its issue is the only safe start.
+    kind: 'uv', mode: 'reusable', observedAt: row.observedAt, validUntil: row.observedAt + defaultEnvironmentFreshness.uvMaxAge,
+    human: row.uvHuman, host: row.uvHost, loginGeneration: generation(row.uvLogon, row.uvService),
+  } } : { status: 'unavailable', reason: 'registration changed' });
+  if (result.status === 'issued') return { expiresAt: result.delegation.expiresAt };
+  // Lets the check accept another UV here, after this one was judged.
+  if (!(await env.BEFORE_DISCARD.fetch('http://check.invalid/', { method: 'POST' })).ok) throw new Error('check failed');
+  // Once refused, a UV must stay refused even if the state or the clock returns. Only the one judged above is discarded:
+  // times cannot tell it from one accepted since.
+  await env.DB.prepare('DELETE FROM held WHERE hash = ?').bind(row.hash).run();
+  return { refused: 'notCurrent' };
 }
 
 export default {
@@ -87,6 +153,8 @@ export default {
           const refused = assertion ? await verify(assertion, env) : 'request';
           return Response.json(refused ? { refused } : { accepted: true });
         }
+        case 'POST /use':
+          return Response.json(text === '' ? await use(env) : { refused: 'request' });
         default: return new Response(null, { status: 404 });
       }
     } catch {

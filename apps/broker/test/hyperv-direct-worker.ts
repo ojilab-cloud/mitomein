@@ -2,7 +2,9 @@ import { base64urlDecode, base64urlEncode } from '@mitomein/base64url';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { hypervChallengeTrial, verifyHypervChallengeRequest } from '../src/http/hyperv-challenge.js';
+import { createConsoleHypervPermitHandlers } from '../src/http/console-hyperv-permits.js';
 import { createHypervDirectIssuer } from '../src/http/hyperv-direct.js';
+import type { StoreDatabase } from '../src/store/index.js';
 import { HypervDirectStore, type HypervDirectAuthority, type HypervDirectChallengeTarget, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
@@ -50,6 +52,18 @@ export default {
         return result;
       } });
       return Response.json(await signed.challenge(request, () => clocks.length > 1 ? clocks.shift()! : clocks[0]!));
+    }
+    // The real Console handlers; only the clock and one pause before commit are controlled.
+    if (path === '/test/console/confirm' || path === '/test/console/withdraw') {
+      const clocks = (request.headers.get('x-test-clock') ?? String(now)).split(',').map(Number);
+      const database: StoreDatabase = { prepare: sql => env.DB.prepare(sql), async batch(statements) {
+        if (request.headers.has('x-test-pause')) await fetch('https://api.github.com/__test/before-claim');
+        return env.DB.batch(statements as D1PreparedStatement[]);
+      } };
+      const handlers = createConsoleHypervPermitHandlers({ database, now: () => clocks.length > 1 ? clocks.shift()! : clocks[0]!,
+        config: { issuer: 'https://issuer.example', clientId: 'synthetic', clientSecret: 'synthetic', hostedDomain: 'example.test',
+          algorithms: ['RS256'], consoleOrigin: 'https://broker.example', sessionLifetimeSeconds: 600, loginLifetimeSeconds: 300 } });
+      return path === '/test/console/confirm' ? handlers.confirm(request) : handlers.withdraw(request);
     }
     if (path === '/test/confirm') return Response.json(await store.confirm(await request.json()));
     if (path === '/test/withdraw') return Response.json(await store.withdraw(await request.json(), now));

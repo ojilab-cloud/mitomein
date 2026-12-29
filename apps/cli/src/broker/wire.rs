@@ -326,14 +326,19 @@ pub(super) fn grant(v: &Value) -> Result<GrantStatus, Error> {
             .collect::<Result<_, _>>()?,
     })
 }
-pub(super) fn delivered(mut v: Value) -> Result<Acquisition, Error> {
-    exact(&v, &["issuanceId", "token", "expiresAt", "revocation"])?;
+/// A missing or malformed expiry must not discard a token that needs revocation, so
+/// it is taken out first. Everything else is still required to match exactly.
+pub(super) fn delivered(mut v: Value, now: u64) -> Result<Acquisition, Error> {
+    let expires_at = v
+        .as_object_mut()
+        .and_then(|o| o.remove("expiresAt"))
+        .and_then(|end| number(&end).ok());
+    exact(&v, &["issuanceId", "token", "revocation"])?;
     let r = exact(&v["revocation"], &["target"])?;
     if text(&r["target"])? != "github-installation-access-token" {
         return Err(Error::InvalidResponse);
     }
     let issuance_id = id(&v["issuanceId"])?;
-    let expires_at = number(&v["expiresAt"])?;
     let token = v["token"].take();
     let Value::String(token) = token else {
         return Err(Error::InvalidResponse);
@@ -341,7 +346,6 @@ pub(super) fn delivered(mut v: Value) -> Result<Acquisition, Error> {
     let credential = Credential::new(token).map_err(|_| Error::InvalidResponse)?;
     Ok(Acquisition::Delivered {
         issuance_id,
-        credential,
-        expires_at,
+        acquired: Acquired::received(credential, expires_at, now),
     })
 }

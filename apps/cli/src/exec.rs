@@ -43,11 +43,30 @@ pub enum Revocation {
     Unknown,
 }
 
-/// The provider-confirmed expiry, in seconds since the Unix epoch.
+/// A received credential, usable or not. The fields stay private so that only this
+/// module can hand it to a child, and only while its expiry permits; an unusable
+/// one can reach nothing but revocation.
 #[derive(Debug)]
 pub struct Acquired {
-    pub credential: Credential,
-    pub expires_at: u64,
+    credential: Credential,
+    /// Present only when it was later than the time of receipt.
+    expires_at: Option<u64>,
+}
+
+impl Acquired {
+    /// Times are seconds since the Unix epoch. Pass None for a missing or malformed
+    /// provider expiry rather than discarding a credential that needs revocation.
+    pub fn received(credential: Credential, expires_at: Option<u64>, now: u64) -> Self {
+        Self {
+            credential,
+            expires_at: expires_at.filter(|end| *end > now),
+        }
+    }
+
+    /// None means the credential may only be revoked.
+    pub fn usable_until(&self) -> Option<u64> {
+        self.expires_at
+    }
 }
 
 /// No default implementation: missing acquisition configuration cannot run a child.
@@ -62,6 +81,8 @@ pub enum ProcessResult {
     Exited(ExitStatus),
     SpawnFailed(ErrorKind),
     WaitFailed(ErrorKind),
+    /// Never started: the credential had no expiry later than its receipt.
+    UnusableExpiry,
 }
 
 /// Process and revocation results stay separate, including when revocation fails.
@@ -70,7 +91,32 @@ pub struct Execution {
     pub process: ProcessResult,
     pub revocation: Revocation,
     /// Provider-confirmed expiry in seconds since the Unix epoch, not Grant expiry.
-    pub credential_expires_at: u64,
+    /// None when no usable expiry was received; it is never replaced by a guess.
+    pub credential_expires_at: Option<u64>,
+}
+
+/// Acquire once, run at most once, then revoke once. Every received credential
+/// reaches revocation, whatever `run` returns or when its expiry forbids `run`.
+/// A failed or unknown acquisition is returned without running or acquiring again.
+/// `run` owns the hand-off to the child and must return errors rather than panic.
+pub fn execute_with(
+    credentials: &mut impl Credentials,
+    run: impl FnOnce(&Credential) -> ProcessResult,
+) -> Result<Execution, AcquireError> {
+    let Acquired {
+        credential,
+        expires_at,
+    } = credentials.acquire()?;
+    let process = match expires_at {
+        Some(_) => run(&credential),
+        None => ProcessResult::UnusableExpiry,
+    };
+    let revocation = credentials.revoke(&credential);
+    Ok(Execution {
+        process,
+        revocation,
+        credential_expires_at: expires_at,
+    })
 }
 
 /// Acquire once, run exactly one command without a shell wrapper, then revoke once.
@@ -101,32 +147,23 @@ pub(crate) fn execute_command(
     ] {
         command.env_remove(name);
     }
-    let Acquired {
-        credential,
-        expires_at,
-    } = credentials.acquire()?;
-    command.env("GH_TOKEN", credential.expose());
-    let process = match command.spawn() {
-        Ok(mut child) => loop {
-            match child.wait() {
-                Ok(status) => break ProcessResult::Exited(status),
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(error) => {
-                    // Do not intentionally leave a running child on a wait failure.
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break ProcessResult::WaitFailed(error.kind());
+    execute_with(credentials, move |credential| {
+        command.env("GH_TOKEN", credential.expose());
+        // Returning drops Command and its environment copy before revocation.
+        match command.spawn() {
+            Ok(mut child) => loop {
+                match child.wait() {
+                    Ok(status) => break ProcessResult::Exited(status),
+                    Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        // Do not intentionally leave a running child on a wait failure.
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break ProcessResult::WaitFailed(error.kind());
+                    }
                 }
-            }
-        },
-        Err(error) => ProcessResult::SpawnFailed(error.kind()),
-    };
-    // Drop Command's environment copy before calling the revocation adapter.
-    drop(command);
-    let revocation = credentials.revoke(&credential);
-    Ok(Execution {
-        process,
-        revocation,
-        credential_expires_at: expires_at,
+            },
+            Err(error) => ProcessResult::SpawnFailed(error.kind()),
+        }
     })
 }

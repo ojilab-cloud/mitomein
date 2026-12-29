@@ -1,0 +1,35 @@
+# Windows サービスは本人確認の何を検証できるか
+
+[Windows ホストの実機試験](hyper-v.md)では、対話アプリが Windows Hello で本人を確認し、同じログオン中に通常の本人確認結果を再利用できた。専用サービスはその場にいない。対話アプリから成功という値を受け取るだけでは、同じユーザーで動く別のプロセスが送った値と区別できない。
+
+ここでは [通常の本人確認](../extensions/authentication-freshness.md)を対象に、Windows の公開 API と WebAuthn の仕様を比較する。サービスとの接続や新しい資格情報の登録はまだ試していない。
+
+## 接続相手の確認と本人確認を分ける
+
+[Windows サービス](https://learn.microsoft.com/en-us/windows/win32/services/interactive-services)は対話ユーザーに直接画面を表示できない。対話アプリとサービスの間に[名前付きパイプ](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)を設け、アクセス制御リストにログオン SID を指定すれば、別のログオンからの接続を制限できる。だが、対象のログオンから接続できることは、本人が確認に応じた証拠ではない。
+
+| 対話アプリから受け取るもの | サービスが確認できる範囲 |
+| --- | --- |
+| [UserConsentVerifier](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.ui.userconsentverifier) の結果 | 結果は列挙値で、サービスが送った乱数に対する署名はない。既存の実機試験の成功値をそのまま信頼できない |
+| [KeyCredential の署名](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.keycredential.requestsignasync) | 登録した鍵で指定のデータに署名したことは検証できる。返された署名自体に今回の本人確認の有無を示すフラグはない |
+| [WebAuthn の応答](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/ns-webauthn-webauthn_assertion) | 認証器が報告した本人確認の有無と、今回サービスが要求した内容を一つの署名で検証できる。登録時にどの認証器の鍵を信頼したかが前提になる |
+
+## WebAuthn で確認できること
+
+[WebAuthn の認証器の処理](https://www.w3.org/TR/webauthn-3/#sctn-op-get-assertion)では、本人確認が必須なら、資格情報の利用に同意する操作に本人確認を含めなければならない。署名対象は[認証器データ](https://www.w3.org/TR/webauthn-3/#sctn-authenticator-data)とクライアントデータのハッシュを連結したものになる。認証器データには相手先の識別子（RP ID）のハッシュ、利用者の存在を示す UP、本人確認を示す UV が入る。
+
+一方、Windows のネイティブ API では[クライアントデータ](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/ns-webauthn-webauthn_client_data)を呼び出し側が渡す。対話アプリから受け取った origin が署名の対象でも、そのアプリが信頼できるブラウザーだとは分からない。本人確認を必須にするよう依頼したという自己申告も、署名された UV の代わりにはならない。
+
+[応答の検証手順](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)を基に、サービス側で次の条件を確かめる案を検討している。
+
+1. サービス自身が一回限りの乱数を発行し、対象の本人、ホスト登録、ログオン世代、通常の本人確認という用途、期限を保持する。対話アプリが提示した値で対象を選び直さない。
+2. 登録時に信頼した公開鍵で署名を検証する。資格情報 ID、RP ID のハッシュ、UP と UV、クライアントデータの種類、origin、乱数を照合する。応答と一緒に渡された公開鍵は採用しない。
+3. ログオン世代を再確認して一度だけ結果を受理する。停止、切断、世代不明、期限切れで保留中の要求を破棄する。受理した通常の本人確認にも[既存の期限と破棄条件](../../scripts/hyperv-peer/service-uv/README.md)を適用する。
+
+## 未確認の条件と採用の限界
+
+- **登録**：同じユーザーで動く別のプロセスが、任意の鍵を登録できてはならない。プラットフォーム認証器を要求する設定だけで、登録鍵が当該ホストの Windows Hello に属することをサービスが確認できるとは限らない。物理 TPM によるホスト証言と本人確認の資格情報は別に扱う。
+- **鮮度**：一回限りの乱数は古い署名の再利用を防ぐ。新しい署名のたびに Windows が画面を表示し、本人が新たに操作したことまで証明するものではない。実機では連続した要求、取消、本人確認を必須としない要求を比較し、操作なしで受理条件を満たす応答が返らないかを調べる必要がある。
+- **同意の対象**：正規の画面でも、別のプロセスが別の目的で本人確認を開始した可能性がある。資格情報の利用への同意から、特定のリポジトリや操作を本人が確認したとは推定しない。この案を都度の本人確認や操作の承認には用いない。
+
+次に検査できるのは、合成した応答で署名、対象、期限、一回消費の不一致を拒否できるかである。その検査に成功しても、Windows での登録経路や本人操作の有無は実証できない。

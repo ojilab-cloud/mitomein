@@ -32,6 +32,7 @@ Console と CLI は、登録済みの Human が 1 人に定まらない場合に
 | [今後の拡張](extensions/README.md) | GitHub Actions のジョブからの申請、実行基盤の属性に基づく Policy、再委譲、利用回数の制限、Proxy 連携 |
 | [Miniflare の接続元情報の自動取得](research/miniflare.md) | ローカルの検査と開発サーバーで取得を止める方法、確認結果と制限 |
 | [調査メモ：Windows ホストと Linux ゲストの認証](research/hyper-v.md) | Hyper-V、TPM、Windows Hello の実測、失敗した方法、未確認の保証 |
+| [Windows サービスは本人確認の何を検証できるか](research/windows-hello.md) | Windows Hello の結果と署名の違い、WebAuthn の検証案、登録と本人操作の未確認事項 |
 
 ## 権限行使の根拠をどうたどるか
 

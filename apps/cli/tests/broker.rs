@@ -721,7 +721,7 @@ struct LateReply {
 impl Transport for LateReply {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         let reply = self.fake.send(request);
-        if request.url.ends_with("/session") {
+        if request.url.ends_with("/session") || request.url.ends_with("/credentials") {
             self.clock.0.set(200);
         }
         reply
@@ -1015,6 +1015,40 @@ fn received_token_with_unusable_expiry_is_kept_only_for_revocation() {
         assert!(!format!("{acquired:?}").contains("synthetic-token-private"));
         assert_eq!(o.borrow().paths.len(), 1);
     }
+}
+#[test]
+fn token_expiring_while_its_response_arrives_is_only_revocable() {
+    let key = SessionKey::from_seed([7; 32]);
+    let observed = Rc::new(RefCell::new(Observed::default()));
+    let clock = TickClock(Rc::new(std::cell::Cell::new(100)));
+    let transport = LateReply {
+        fake: Fake {
+            replies: vec![response(201, delivered())].into(),
+            observed: observed.clone(),
+            public: key.public_key().to_vec(),
+        },
+        clock: clock.clone(),
+    };
+    let mut c = BrokerClient::new(
+        &key,
+        transport,
+        clock,
+        Random(0),
+        BrokerConfig {
+            origin: BrokerOrigin::parse(ORIGIN).unwrap(),
+            signature_lifetime_seconds: 37,
+        },
+    )
+    .unwrap();
+    let Acquisition::Delivered { acquired, .. } = c
+        .acquire(&id(), &AcquisitionId::parse("acquisition").unwrap())
+        .unwrap()
+    else {
+        panic!("a received token must not be dropped");
+    };
+    // Still valid when requested, but expired exactly on receipt.
+    assert_eq!(observed.borrow().times, [100]);
+    assert_eq!(acquired.usable_until(), None);
 }
 #[test]
 fn session_expiry_is_required_and_must_be_a_safe_unsigned_integer() {

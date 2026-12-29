@@ -2,6 +2,7 @@
 
 use mitomein::exec::{
     AcquireError, Acquired, Credential, Credentials, ProcessResult, Revocation, execute,
+    execute_with,
 };
 use std::{env, ffi::OsStr, process::Command};
 
@@ -76,13 +77,19 @@ fn revokes_once_after_signal_exit() {
 }
 
 #[test]
-fn revokes_even_when_spawn_fails() {
+fn revokes_even_when_spawn_or_wait_fails() {
     let mut adapter = Adapter::new(Revocation::Confirmed);
     let result = execute("/nonexistent/mitomein-workload", [""], &mut adapter).unwrap();
     assert_eq!(
         result.process,
         ProcessResult::SpawnFailed(std::io::ErrorKind::NotFound)
     );
+    assert_eq!(adapter.revoked, 1);
+
+    let failed = || ProcessResult::WaitFailed(std::io::ErrorKind::Other);
+    let mut adapter = Adapter::new(Revocation::Confirmed);
+    let result = execute_with(&mut adapter, |_| failed()).unwrap();
+    assert_eq!(result.process, failed());
     assert_eq!(adapter.revoked, 1);
 }
 

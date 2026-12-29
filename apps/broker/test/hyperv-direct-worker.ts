@@ -1,18 +1,20 @@
-import { base64urlDecode } from '@mitomein/base64url';
+import { base64urlDecode, base64urlEncode } from '@mitomein/base64url';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
+import { hypervChallengeTrial, verifyHypervChallengeRequest } from '../src/http/hyperv-challenge.js';
 import { createHypervDirectIssuer } from '../src/http/hyperv-direct.js';
-import { HypervDirectStore, type HypervDirectChallengeTarget, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
+import { HypervDirectStore, type HypervDirectAuthority, type HypervDirectChallengeTarget, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 1_800_000_000;
+const signatureConfiguration = { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
 /** Test-only authorities. These commands, header inputs and synthetic UV are not
  * imported by any production entry and must never be used as real verification. */
 export default {
   async fetch(request: Request, env: { DB: D1Database; APP_PEM: string }): Promise<Response> {
-    const store = new HypervDirectStore(env.DB, {
+    const human: Pick<HypervDirectAuthority, 'confirm' | 'withdraw'> = {
       async confirm(candidate) {
         if (typeof candidate !== 'string') return { status: 'unavailable', reason: 'Missing fixture confirmation' };
         return verified({ id: candidate, humanId: 'owner', host: 'host', guest: candidate === 'permit-reregistered' ? 'guest-new' : 'guest', organizationId: 29,
@@ -24,12 +26,26 @@ export default {
         return typeof candidate === 'string' ? verified({ humanId: 'owner', permitId: candidate })
           : { status: 'unavailable', reason: 'Missing fixture withdrawal' };
       },
-      async challenge(candidate) {
-        return candidate === null ? { status: 'unavailable', reason: 'Missing fixture selection' }
-          : verified(candidate as HypervDirectChallengeTarget);
-      },
-    });
+    };
+    // Stand-in for tests of later steps: selection is not authenticated, but every
+    // request still passes the store's nonce and clock checks as a distinct one.
+    const store = new HypervDirectStore(env.DB, { ...human, async challenge(candidate, at) {
+      return candidate === null ? { status: 'unavailable', reason: 'Missing fixture selection' }
+        : verified({ ...candidate as HypervDirectChallengeTarget, signatureUntil: at + 60, nonceUntil: at + 90,
+          nonceHash: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
+    } });
     const path = new URL(request.url).pathname;
+    // The real guest signature verifier; only the clock and one pause are controlled.
+    if (path === hypervChallengeTrial.path) {
+      const skew = Number(request.headers.get('x-test-skew') ?? 0);
+      const clocks = (request.headers.get('x-test-clock') ?? String(now)).split(',').map(Number);
+      const signed = new HypervDirectStore(env.DB, { ...human, async challenge(candidate, at) {
+        const result = await verifyHypervChallengeRequest(env.DB, candidate as Request, { ...signatureConfiguration, clockSkewSeconds: skew }, at);
+        if (request.headers.has('x-test-pause')) await fetch('https://api.github.com/__test/before-claim');
+        return result;
+      } });
+      return Response.json(await signed.challenge(request, () => clocks.length > 1 ? clocks.shift()! : clocks[0]!));
+    }
     if (path === '/test/confirm') return Response.json(await store.confirm(await request.json()));
     if (path === '/test/withdraw') return Response.json(await store.withdraw(await request.json(), now));
     if (path === '/test/relink' || path === '/test/reconfirm') {
@@ -49,7 +65,7 @@ export default {
     const resolveGithubScope = createGithubScopeResolver({ app: { key, clientId: 'synthetic-client' },
       store: new GitHubInstallationStore(env.DB), identityStore: new GithubIdentityStore(env.DB), ...provider });
     const issue = createHypervDirectIssuer({ database: env.DB, store, provider, resolveGithubScope,
-      signatureConfiguration: { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 },
+      signatureConfiguration,
       async environment(o) {
         observations++;
         // Scope resolution is complete here, so only the claim can see this change.

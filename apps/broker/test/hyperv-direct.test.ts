@@ -142,25 +142,31 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     expect(await command('confirm', 'short')).toBe(true);
     expect((await challengeFor({ permitId: 'short' }))!.expiresAt).toBe(now + 5);
     // Expired and, after a clock rollback, not-yet-issued challenges both fail.
+    // The clock never goes back for one permit, so each case has its own.
     const beforeClock = minted;
     for (const issuedAt of [now - 60, now + 1]) {
+      await confirm();
       const c = (await challengeFor({}, issuedAt))!.challenge;
       expect((await send(await signed({}, undefined, guest, now, c))).status).toBe('rejected');
     }
     expect(minted).toBe(beforeClock);
     // Both statements preserve the lifetime. Neither may move the validity window.
     // The error code tells a schema guard from a statement that became invalid.
-    const fixed = (await challengeFor())!.challenge, guarded = 'SQLITE_CONSTRAINT_TRIGGER';
+    await confirm();
+    const fixed = (await challengeFor({}, now - 1))!.challenge, guarded = 'SQLITE_CONSTRAINT_TRIGGER';
     await expect(db.prepare(`UPDATE hyperv_direct_challenges SET issued_at = issued_at + 1,
       expires_at = expires_at + 1 WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow(guarded);
-    const copyFixedAs = (key: string) => db.prepare(`INSERT OR REPLACE INTO hyperv_direct_challenges
-      (challenge, permit_id, binding_id, github_user_id, unlink_count, issued_at, expires_at)
-      SELECT ?, permit_id, binding_id, github_user_id, unlink_count, issued_at + 1, expires_at + 1
-      FROM hyperv_direct_challenges WHERE challenge = ?`).bind(key, fixed).run();
-    expect((await copyFixedAs('B'.repeat(43))).meta.changes).toBe(1); // Control: only the existing key is refused.
-    await expect(copyFixedAs(fixed)).rejects.toThrow(guarded);
+    const copyFixedAs = (key: string, nonce: string) => db.prepare(`INSERT OR REPLACE INTO hyperv_direct_challenges
+      (challenge, permit_id, binding_id, github_user_id, unlink_count, issued_at, expires_at, request_nonce, request_until)
+      SELECT ?, permit_id, binding_id, github_user_id, unlink_count, issued_at + 1, expires_at + 1, ?, request_until
+      FROM hyperv_direct_challenges WHERE challenge = ?`).bind(key, nonce, fixed).run();
+    await copyFixedAs('B'.repeat(43), 'N'.repeat(43)); // Control: only an existing key or nonce is refused.
+    expect(await outstanding('B'.repeat(43))).toBe(1);
+    await expect(copyFixedAs(fixed, 'M'.repeat(43))).rejects.toThrow(guarded);
+    await expect(copyFixedAs('C'.repeat(43), 'N'.repeat(43))).rejects.toThrow(guarded);
     // Issuing again removes expired rows without touching live ones.
-    const live = (await challengeFor())!.challenge, stale = (await challengeFor({}, now - 60))!.challenge;
+    await confirm();
+    const stale = (await challengeFor({}, now - 60))!.challenge, live = (await challengeFor())!.challenge;
     await challengeFor();
     expect([await outstanding(live), await outstanding(stale)]).toEqual([1, 0]);
     const duplicate = await signed();
@@ -185,6 +191,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     expect((await send(await signed({}, undefined, other))).status).toBe('rejected');
     expect((await send(await signed({}, 'refresh-attestation', guest, now - 300))).status).toBe('rejected');
     for (const scenario of ['uv-expired', 'run-mismatch', 'login-mismatch', 'stopped', 'signature-expiry-before-claim', 'challenge-expiry-before-claim']) {
+      await confirm();
       expect((await send(await signed({}, scenario))).status).toBe('rejected');
     }
     mode = 'owner';
@@ -228,6 +235,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     }
     mode = 'normal';
     for (const scenario of ['stop-during-provider', 'expiry-during-provider', 'signature-expiry-during-provider', 'challenge-expiry-during-provider']) {
+      await confirm();
       const before = revoked;
       expect((await send(await signed({ operation: { ...operation(), ttl: 120 } }, scenario))).status).toBe('withheld');
       expect(revoked).toBe(before + 1);

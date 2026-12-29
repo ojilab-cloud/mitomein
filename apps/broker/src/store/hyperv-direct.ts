@@ -137,22 +137,25 @@ export class HypervDirectStore {
       bindingId: p.binding_id, githubUserId: p.github_user_id, unlinkCount: p.unlink_count } } : null;
   }
 
-  /** One statement orders permission/registration/unlink withdrawal against claim
-   * and requires the challenge issued under this same basis. No match, no change.
+  /** One statement orders permission/registration/unlink withdrawal and removal of
+   * the UV's WebAuthn registration against claim, and requires the challenge issued
+   * under this same basis. No match, no change.
    * A confirmed claim is never released, even if no provider result is received. */
-  async claim(issuanceId: string, basis: DirectBasis, request: { readonly id: string; readonly digest: string; readonly challenge: string },
+  async claim(issuanceId: string, basis: DirectBasis, uvRegistrationId: string, request: { readonly id: string; readonly digest: string; readonly challenge: string },
     until: number, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_issuances
-      (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, unlink_count, valid_until, claimed_at, state)
-      SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.unlink_count, ?, ?, 'claimed'
+      (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, unlink_count,
+        uv_registration_id, valid_until, claimed_at, state)
+      SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.unlink_count, w.id, ?, ?, 'claimed'
       FROM hyperv_direct_live l JOIN hyperv_direct_challenges c ON c.permit_id = l.id AND c.binding_id = l.binding_id
         AND c.github_user_id = l.github_user_id AND c.unlink_count = l.unlink_count
-      WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
+      JOIN webauthn_current_registrations w ON w.human_id = l.human_id
+      WHERE w.id = ? AND c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
         AND l.id = ? AND l.binding_id = ? AND l.github_user_id = ? AND l.unlink_count = ?
         AND l.valid_from <= ? AND l.valid_until >= ? AND ? > ?
         AND NOT EXISTS (SELECT 1 FROM hyperv_direct_issuances i WHERE i.permit_id = l.id AND i.request_id = ?)
       RETURNING id`)
-      .bind(issuanceId, request.id, request.digest, until, now, request.challenge, now, until, basis.permit.id,
+      .bind(issuanceId, request.id, request.digest, until, now, uvRegistrationId, request.challenge, now, until, basis.permit.id,
         basis.bindingId, basis.githubUserId, basis.unlinkCount, now, until, until, now, request.id).all();
     return results.length === 1;
   }
@@ -163,12 +166,14 @@ export class HypervDirectStore {
     return results.length === 1;
   }
 
-  /** This is the final database authorization point, not proof of network receipt. */
+  /** This is the final database authorization point, not proof of network receipt.
+   * The UV registration comes from the claimed row, so no caller can substitute one. */
   async deliver(id: string, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET state = 'delivered', delivered_at = ?
       WHERE id = ? AND state = 'issued' AND withheld_reason IS NULL AND revocation = 'not_requested'
         AND expires_at > ? AND valid_until > ? AND EXISTS (
-        SELECT 1 FROM hyperv_direct_live b WHERE b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
+        SELECT 1 FROM hyperv_direct_live b JOIN webauthn_current_registrations w ON w.human_id = b.human_id
+        WHERE w.id = hyperv_direct_issuances.uv_registration_id AND b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
           AND b.binding_id = hyperv_direct_issuances.binding_id AND b.github_user_id = hyperv_direct_issuances.github_user_id
           AND b.unlink_count = hyperv_direct_issuances.unlink_count
       ) RETURNING id`).bind(now, id, now, now, now, now).all();

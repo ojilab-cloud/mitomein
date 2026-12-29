@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 internal enum KeyIdentity { Unknown, NotOpened, Different, Same }
 
 // Tells which key has the fixed name, before anything else about it is judged. PlatformHostKey
-// compares the fingerprint last, so its refusals alone do not say whether it was the right key.
+// opens the key anew and says itself whether that handle was still the right key.
 // It can neither sign nor change a key. PlatformHostKey still repeats every check for itself.
 internal static class TrialKeyProbe
 {

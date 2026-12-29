@@ -46,7 +46,8 @@ internal sealed class TrialKeyChannel : ITrialKeyChannel
             Fact("reopen", report.Reopen), Fact("reopenStatus", Code(report.ReopenStatus)),
             Fact("useStarted", report.UseStarted), Fact("service", report.Service),
             Fact("createAttempted", report.CreateAttempted), Fact("deleteStatus", Code(report.DeleteStatus)),
-            Fact("absenceStatus", Code(report.AbsenceStatus)), Fact("releaseFailed", report.ReleaseFailed));
+            Fact("absenceStatus", Code(report.AbsenceStatus)), Fact("releaseFailed", report.ReleaseFailed),
+            Fact("initialProtection", "unconfirmed"));
     }
 
     private static ServiceKeyVerdict Verdict(TrialReplyStatus status)

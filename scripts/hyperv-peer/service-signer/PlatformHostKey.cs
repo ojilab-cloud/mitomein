@@ -6,14 +6,20 @@ using System.Security.Principal;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
-internal enum HostSignerRefusal { Configuration, Identity, Provider, Key, Property, Access, Tpm, PublicKey, Signature }
+internal enum HostSignerRefusal { Configuration, Identity, Provider, Key, Property, Access, Tpm, PublicKey, Signature, Release }
 
-// Carries only the refused boundary, never key, token or payload values.
+// What the public point behind the refused key handle said, whatever the refusal was for.
+// Unconfirmed if no key was opened, its point was not readable, or a handle was not released.
+internal enum HostSignerKeyMatch { Unconfirmed, Different, Registered }
+
+// Carries only the refused boundary and the match, never key, token or payload values.
 internal sealed class HostSignerRefusedException : Exception
 {
     public HostSignerRefusal Refusal { get; private set; }
-    public HostSignerRefusedException(HostSignerRefusal refusal)
-        : base("Host signing refused: " + refusal) { Refusal = refusal; }
+    // Anything but Unconfirmed also promises that the key and provider handles were released.
+    public HostSignerKeyMatch KeyMatch { get; private set; }
+    public HostSignerRefusedException(HostSignerRefusal refusal, HostSignerKeyMatch keyMatch = HostSignerKeyMatch.Unconfirmed)
+        : base("Host signing refused: " + refusal) { Refusal = refusal; KeyMatch = keyMatch; }
 }
 
 // The existing fixed machine key, opened and checked for one signature. An instance exists only
@@ -64,8 +70,20 @@ internal sealed class PlatformHostKey
 
     private sealed class StorageHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
+        private bool releaseFailed;
         public StorageHandle() : base(true) { }
-        protected override bool ReleaseHandle() { return NCryptFreeObject(handle) == 0; }
+        protected override bool ReleaseHandle()
+        {
+            releaseFailed = NCryptFreeObject(handle) != 0;
+            return !releaseFailed;
+        }
+
+        // Dispose alone hides a failed release. This refusal replaces the result or the earlier one.
+        public void Release()
+        {
+            Dispose();
+            Require(!releaseFailed, HostSignerRefusal.Release);
+        }
     }
 
     private sealed class AlgorithmHandle : SafeHandleZeroOrMinusOneIsInvalid
@@ -119,7 +137,7 @@ internal sealed class PlatformHostKey
 
         StorageHandle provider;
         int status = NCryptOpenStorageProvider(out provider, HyperVHostKeyInspection.ProviderName, 0);
-        using (provider)
+        try
         {
             Require(status == 0 && !provider.IsInvalid, HostSignerRefusal.Provider);
             uint implementation = ReadDword(provider, "Impl Type");
@@ -128,18 +146,33 @@ internal sealed class PlatformHostKey
 
             StorageHandle handle;
             status = NCryptOpenKey(provider, out handle, HyperVHostKeyInspection.KeyName, 0, Machine | Silent);
-            using (handle)
+            try
             {
                 Require(status == 0 && !handle.IsInvalid, HostSignerRefusal.Key);
-                PlatformHostKey key = new PlatformHostKey(handle, hardware, account, fingerprint);
-                return key.SignChecked(createPayload(key));
+                return CheckAndSign(handle, hardware, account, fingerprint, createPayload);
             }
+            finally { handle.Release(); }
         }
+        finally { provider.Release(); }
+    }
+
+    // Reads the public point before any check can refuse, so that every refusal tells whose key it was.
+    private static byte[] CheckAndSign(StorageHandle handle, bool hardware, SecurityIdentifier account, string fingerprint,
+        Func<PlatformHostKey, byte[]> createPayload)
+    {
+        byte[] blob;
+        HostSignerKeyMatch match = ReadPublicBlob(handle, fingerprint, out blob);
+        try
+        {
+            PlatformHostKey key = new PlatformHostKey(handle, hardware, account, match, blob);
+            return key.SignChecked(createPayload(key));
+        }
+        catch (HostSignerRefusedException refused) { throw new HostSignerRefusedException(refused.Refusal, match); }
     }
 
     // The attributes are the provider's own claims about this handle. They neither attest that the
     // key was created in this TPM nor distinguish a physical TPM from a virtual one.
-    private PlatformHostKey(StorageHandle key, bool hardware, SecurityIdentifier account, string fingerprint)
+    private PlatformHostKey(StorageHandle key, bool hardware, SecurityIdentifier account, HostSignerKeyMatch match, byte[] blob)
     {
         handle = key;
         uint exportPolicy = ReadDword(key, "Export Policy"), usage = ReadDword(key, "Key Usage");
@@ -156,7 +189,8 @@ internal sealed class PlatformHostKey
         uint localTpm = ReadLocalTpmVersion();
         Require(localTpm == Tpm20, HostSignerRefusal.Tpm);
 
-        publicBlob = ReadPublicBlob(key, fingerprint);
+        Require(match == HostSignerKeyMatch.Registered, HostSignerRefusal.PublicKey);
+        publicBlob = blob;
         EncodedPoint = Encode(HyperVHostKeyInspection.PublicPointFromBlob(publicBlob));
         ProtectionReport = "[\"windows-pcp-tpm2-v1\",\"" + HyperVHostKeyInspection.ProviderName + "\"," + Json(hardware) + ","
             + Json(localTpm) + "," + Json(named) + "," + Json(machine) + "," + Json(exportPolicy) + "," + Json(usage) + ","
@@ -188,17 +222,16 @@ internal sealed class PlatformHostKey
         catch (Exception) { return false; }
     }
 
-    private static byte[] ReadPublicBlob(StorageHandle key, string fingerprint)
+    private static HostSignerKeyMatch ReadPublicBlob(StorageHandle key, string fingerprint, out byte[] blob)
     {
-        byte[] blob = new byte[PublicBlobLength];
+        blob = new byte[PublicBlobLength];
         int written;
         int status = NCryptExportKey(key, IntPtr.Zero, PublicBlob, IntPtr.Zero, blob, blob.Length, out written, Silent);
-        Require(status == 0 && written == blob.Length, HostSignerRefusal.PublicKey);
+        if (status != 0 || written != blob.Length) return HostSignerKeyMatch.Unconfirmed;
         string actual;
         try { actual = HyperVHostKeyInspection.FingerprintFromBlob(blob); }
-        catch (ArgumentException) { throw new HostSignerRefusedException(HostSignerRefusal.PublicKey); }
-        Require(string.Equals(actual, fingerprint, StringComparison.Ordinal), HostSignerRefusal.PublicKey);
-        return blob;
+        catch (ArgumentException) { return HostSignerKeyMatch.Unconfirmed; }
+        return string.Equals(actual, fingerprint, StringComparison.Ordinal) ? HostSignerKeyMatch.Registered : HostSignerKeyMatch.Different;
     }
 
     public static string Encode(byte[] bytes)

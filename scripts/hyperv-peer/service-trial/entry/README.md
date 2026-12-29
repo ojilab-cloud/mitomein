@@ -8,7 +8,7 @@
 
 ## ビルド
 
-C# 5、x64 の実行ファイルとして、試験の 21 ファイル、このディレクトリ直下の 4 ファイル、`HyperVHostKeyInspection.cs` と [試験鍵の管理部品](../../machine-key-trial/README.md)直下の 4 ファイルを一緒にコンパイルします。21 ファイルの内訳は `tests/check.sh` にあります。検査では、鍵部品の代わりに代役を 1 ファイル加えます。サービス名は[試験専用の定義](../identity/TrialIdentity.cs)で固定し、本配備の `HyperVHostSetupPolicy.cs` は含めません。サービス本体も同じ定義でビルドします。検査は、両方の EXE が試験の名前を持ち、本配備の名前を持たないことを確かめます。ビルドは作業先とは別の保護された場所で行います。
+C# 5、x64 の実行ファイルとして、試験の 21 ファイル、このディレクトリ直下の 4 ファイル、`HyperVHostKeyInspection.cs` と [試験鍵の管理部品](../../machine-key-trial/README.md)直下の 4 ファイルを一緒にコンパイルします。21 ファイルの内訳は `tests/check.sh` にあります。検査では、鍵部品の代わりに代役を 1 ファイル加えます。サービス名は[試験専用の定義](../identity/TrialIdentity.cs)で固定し、本配備の `HyperVHostSetupPolicy.cs` は含めません。サービス本体も同じ定義でビルドします。検査は、両方の EXE が試験のサービス名を持ち、本配備のサービス名を持たないことを確かめます。代役を使わないビルドと鍵名は、[署名の検査](../signing/README.md#合成検査)で確かめます。ビルドは作業先とは別の保護された場所で行います。
 
 ## 起動側が用意するもの
 
@@ -49,6 +49,7 @@ ASCII の `項目=値` を一行ずつ出します。パス、アカウント名
 | `changeAttempted`、`servicePassed` | `True`、`False`、`Unknown` |
 | `exitCode`、`specificExitCode` | `0x` と 16 進 8 桁、`NotRecorded`、`Unknown` |
 | `key.outcome`、`key.mayRemain` | [`KeyTrialResult.cs`](../KeyTrialResult.cs) の `KeyOutcome` の語と、鍵が残っている可能性。報告がなければ `Unknown` |
+| `key.initialProtection` | 鍵部品の報告があれば、合否を問わず `unconfirmed`。初回の保存と保護が同時だったことは、保存前後の照合では確認できない |
 | `key.<項目>` | 鍵部品が報告した段階や状態値。鍵を使った場合だけ出す |
 | `residue.<対象>` | `TrialReport.cs` の `Residue` の語 |
 | `action.<対象>` | `TrialReport.cs` の `ManualAction` の語 |

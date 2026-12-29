@@ -14,6 +14,8 @@ internal static class SigningChecks
     private static int failures, checks;
 
     [DllImport("fake")] private static extern void fake_fail(int call);
+    [DllImport("fake")] private static extern void fake_fail_release(int number);
+    [DllImport("fake")] private static extern void fake_fail_after_export(int call);
     [DllImport("fake")] private static extern void fake_signature(int fault);
     [DllImport("fake")] private static extern int fake_opened();
     [DllImport("fake")] private static extern int fake_open_handles();
@@ -237,13 +239,12 @@ internal static class SigningChecks
         Expect("no P-256 key", "Unknown 0", Answer() + " " + fake_signatures());
         Reset();
         fake_replace_after_export();
-        Expect("the key is replaced after the first look", "Unknown 0", Answer() + " " + fake_signatures());
+        Expect("the key is replaced after the first look", "DifferentKey 0", Answer() + " " + fake_signatures());
         ExpectClean("the key is replaced after the first look");
         Dictionary<string, Action> refused = new Dictionary<string, Action> {
             { "exportable", delegate { SyntheticHostKey.Property("Export Policy", 1); } },
             { "a key of a user", delegate { SyntheticHostKey.Property("Key Type", 0); } },
             { "another use", delegate { SyntheticHostKey.Property("Key Usage", 3); } },
-            { "a software provider", delegate { SyntheticHostKey.Property("Impl Type", 2); } },
             { "a key for another account", delegate { Protect(SyntheticHostKey.Service.Value); } },
             { "no TPM name", delegate { SyntheticHostKey.Property("PCP_TPM2BNAME", new byte[34], 34, 0); } },
         };
@@ -253,7 +254,30 @@ internal static class SigningChecks
             each.Value();
             Expect(each.Key, "Refused 0", Answer() + " " + fake_signatures());
             ExpectClean(each.Key);
+
+            // Another key took the name after the first look, and more than its fingerprint is wrong.
+            string replaced = "replaced by another key: " + each.Key;
+            Reset();
+            each.Value();
+            fake_replace_after_export();
+            Expect(replaced, "DifferentKey 0", Ask(replaced) + " " + fake_signatures());
         }
+        // Refused before the key is opened again, so nobody saw whether it is still the right one.
+        Reset();
+        SyntheticHostKey.Property("Impl Type", 2);
+        Expect("a software provider", "Unknown 0", Answer() + " " + fake_signatures());
+        ExpectClean("a software provider");
+        foreach (int call in new[] { OpenProvider, OpenKey, Export })
+        {
+            string name = "CNG call " + call + " fails after the first look";
+            Reset();
+            // Also refused for a property, which must not hide that the fingerprint is unreadable.
+            SyntheticHostKey.Property("Export Policy", 1);
+            fake_fail_after_export(call);
+            Expect(name, "Unknown 0", Answer() + " " + fake_signatures());
+            ExpectClean(name);
+        }
+        CheckRelease();
         foreach (int fault in new[] { 1, 2, 3 })
         {
             Reset();
@@ -274,6 +298,35 @@ internal static class SigningChecks
         Expect("no account", StopCode.NotDedicatedAccount, TrialKeyWorker.CheckAccount(out account));
         ServiceIdentity.Result = StopCode.ForbiddenGroup;
         Expect("a refused token", StopCode.ForbiddenGroup, TrialKeyWorker.CheckAccount(out account));
+    }
+
+    // Releases 1 and 2 are those of the first look, 3 and 4 the key and the provider of the signer.
+    // The manager deletes the key after Signed and Refused, so neither may be answered here.
+    private static void CheckRelease()
+    {
+        Dictionary<string, Action> endings = new Dictionary<string, Action> {
+            { "signed", delegate { } },
+            { "refused", delegate { SyntheticHostKey.Property("Export Policy", 1); } },
+            { "another key", delegate { SyntheticHostKey.Property("Export Policy", 1); fake_replace_after_export(); } },
+        };
+        foreach (KeyValuePair<string, Action> each in endings)
+            for (int number = 1; number <= 4; number++)
+            {
+                string name = each.Key + ", release " + number + " fails";
+                Reset();
+                each.Value();
+                fake_fail_release(number);
+                Expect(name, "Unknown 1 0", Answer() + " " + fake_open_handles() + " " + fake_bad_calls());
+            }
+        Reset();
+        TrialReplyStatus status = TrialReplyStatus.Signed;
+        Expect("release fails, over the pipe: the service stops", "StartPending Running StopPending Stopped", Exchange(delegate(TrialPipeServer server)
+        {
+            server.Accept(new Process());
+            fake_fail_release(3);
+            status = TrialKeyExchange.Ask(server, fingerprint, point);
+        }));
+        Expect("release fails, over the pipe", "Unknown 1 1", status + " " + pipe_requests() + " " + fake_signatures());
     }
 
     private static void CheckFormat()

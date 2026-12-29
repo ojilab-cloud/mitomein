@@ -319,7 +319,7 @@ internal static class ManagerChecks
             + "exitCode=0x00000000 specificExitCode=0x00000000 "
             + "key.outcome=Passed key.mayRemain=False key.stage=Completed key.check=None key.status=0x00000000 key.reopen=Denied "
             + "key.reopenStatus=NotRecorded key.useStarted=True key.service=Passed key.createAttempted=True key.deleteStatus=0x00000000 "
-            + "key.absenceStatus=NotRecorded key.releaseFailed=False residue.Service=None action.Service=None residue.Directory=None "
+            + "key.absenceStatus=NotRecorded key.releaseFailed=False key.initialProtection=unconfirmed residue.Service=None action.Service=None residue.Directory=None "
             + "action.Directory=None residue.Process=None action.Process=None residue.Profile=Present action.Profile=Cleanup "
             + "residue.LogonRight=None action.LogonRight=None manualActionRequired=True output=Complete ", string.Join(" ", lines));
         Expect("healthy: code", "53CC9649 10", healthy.ExitCode.ToString("X8") + " " + healthy.Code);

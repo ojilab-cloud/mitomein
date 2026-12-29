@@ -48,14 +48,16 @@ internal static class TrialKeyWorker
         try
         {
             // Opens the key again and checks the account, provider, attributes, descriptor and
-            // fingerprint of that handle. It returns only after its handles were closed.
+            // fingerprint of that handle. It returns a signature only if its handles were released.
             return TrialExchange.Reply(TrialReplyStatus.Signed, PlatformHostKey.Sign(window, fingerprint,
                 GuestRegistrationObservation.ForTrial(account.Value, fingerprint, nonce)));
         }
         catch (HostSignerRefusedException refused)
         {
-            // The key was the right one a moment ago. If that no longer holds, nothing is known.
-            return Without(refused.Refusal == HostSignerRefusal.PublicKey ? TrialReplyStatus.Unknown : TrialReplyStatus.Refused);
+            // The first look was through another handle, so only the match of the refused one counts.
+            // Refused lets the manager delete the key.
+            if (refused.KeyMatch == HostSignerKeyMatch.Registered) return Without(TrialReplyStatus.Refused);
+            return Without(refused.KeyMatch == HostSignerKeyMatch.Different ? TrialReplyStatus.DifferentKey : TrialReplyStatus.Unknown);
         }
     }
 

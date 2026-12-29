@@ -21,7 +21,7 @@ typedef struct { char name[32]; uint8_t value[2048]; int length, status; } prope
 
 static property_t properties[8];
 static int property_count, failing, signature_fault, export_length, tpm_version, open_handles, bad_calls, signatures;
-static int opened;
+static int opened, failing_release, failing_after_export;
 static volatile int blocked; /* Released from another thread than the signing one. */
 static uint8_t blob[72], imported[72];
 static EC_KEY *registered, *other;
@@ -56,6 +56,7 @@ void fake_reset(void) {
     memcpy(blob, "ECS1\x20\0\0\0", 8);
     memcpy(blob + 8, point + 1, 64);
     property_count = failing = signature_fault = open_handles = opened = bad_calls = signatures = blocked = 0;
+    failing_release = failing_after_export = 0;
     export_length = 72;
     tpm_version = 2;
 }
@@ -69,6 +70,10 @@ void fake_property(const char *name, const uint8_t *value, int length, int statu
     p->status = status;
 }
 void fake_fail(int call) { failing = call; }
+/* The release with this number, counted from 1, fails and leaves its handle open. */
+void fake_fail_release(int number) { failing_release = number; }
+/* The call fails from the moment that the key was exported once. */
+void fake_fail_after_export(int call) { failing_after_export = call; }
 void fake_signature(int fault) { signature_fault = fault; }
 /* Another key takes the name once this one was exported. */
 static int replaced;
@@ -115,7 +120,9 @@ int NCryptExportKey(void *key, void *wrap, const uint16_t *type, void *parameter
     memcpy(out, blob, 72);
     if (replaced) blob[20] ^= 1, replaced = 0;
     *written = export_length;
-    return failing == EXPORT ? FAILED : 0;
+    int status = failing == EXPORT ? FAILED : 0;
+    if (failing_after_export) failing = failing_after_export, failing_after_export = 0;
+    return status;
 }
 int NCryptSignHash(void *key, void *padding, const uint8_t *hash, int hash_size, uint8_t *out, int size, int *written, int flags) {
     require(key == (void *)KEY && !padding && hash_size == 32 && size == 64 && flags == 0x40);
@@ -133,6 +140,7 @@ int NCryptSignHash(void *key, void *padding, const uint8_t *hash, int hash_size,
 }
 int NCryptFreeObject(void *handle) {
     require(handle == (void *)PROVIDER || handle == (void *)KEY);
+    if (failing_release && !--failing_release) return FAILED;
     open_handles--;
     return 0;
 }

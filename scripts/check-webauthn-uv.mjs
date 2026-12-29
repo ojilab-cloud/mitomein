@@ -1,74 +1,33 @@
-// Experiment (#187): can a Broker verify a browser's UV assertion with Web Crypto alone?
-// Run only as: scripts/loopback-only.sh env -i PATH=... HOME=<empty dir> node scripts/check-webauthn-uv.mjs
-// Real Chrome and its CDP virtual platform authenticator. Test-only self-registration: attestation is not
-// verified, so nothing here proves who holds the key or how it is protected. Not a product verifier.
+// Experiment (#187, #201): can a Broker verify a browser's UV assertion with Web Crypto alone, and accept it once?
+// Run only as: scripts/loopback-only.sh env -i PATH=... HOME=<empty dir> CLOUDFLARE_CF_FETCH_ENABLED=false \
+//   node scripts/check-webauthn-uv.mjs
+// Real Chrome and its CDP virtual platform authenticator -> trial Worker in local workerd -> local D1. This process
+// plays two parts: the untrusted applicant relaying assertions, and the trusted side that synthesizes the current
+// state and the registrations in D1. Test-only self-registration: attestation is not verified, so nothing here
+// proves who holds the key or how it is protected. Not a product verifier.
+// Compare signed content only as booleans: assertion errors would otherwise print it.
 import assert from 'node:assert/strict';
-import { getRandomValues, verify as nodeVerify, webcrypto } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHash, getRandomValues, verify as nodeVerify } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { base64urlDecode, base64urlEncode } from '../packages/base64url/src/base64url.ts';
+import { ecdsaDerToRaw } from './lib/ecdsa-der.mjs';
 
 assert.notEqual(process.getuid(), 0, 'must not be root');
 assert.match(readFileSync('/proc/self/status', 'utf8'), /^CapEff:\s+0+$/m, 'must have no effective capabilities');
 assert.deepEqual(readFileSync('/proc/net/dev', 'utf8').split('\n').filter(line => line.includes(':'))
   .map(line => line.split(':')[0].trim()), ['lo'], 'external interfaces must not exist');
+assert.equal(process.env.CLOUDFLARE_CF_FETCH_ENABLED, 'false', 'must be fixed before Miniflare is imported');
+const { Response: RuntimeResponse } = await import('miniflare');
+const { startWorkerd } = await import('../apps/broker/test/support/workerd.ts');
 
-const { subtle } = webcrypto;
 const RP_ID = 'localhost';
 const UP = 0x01, UV = 0x04;
-const sha256 = async bytes => new Uint8Array(await subtle.digest('SHA-256', bytes));
-
-// WebAuthn §6.5.5 signs ES256 as DER Ecdsa-Sig-Value, but Web Crypto takes only fixed-width r || s.
-function ecdsaDerToRaw(der) {
-  const raw = new Uint8Array(64);
-  if (der[0] !== 0x30 || der[1] !== der.length - 2 || der.length > 72) return undefined;
-  let at = 2;
-  for (const end of [32, 64]) {
-    const length = der[at + 1];
-    const integer = der.subarray(at + 2, at + 2 + length);
-    if (der[at] !== 0x02 || !(length > 0) || integer.length !== length || integer[0] & 0x80) return undefined;
-    const padded = integer[0] === 0 && length > 1;
-    if (padded && !(integer[1] & 0x80)) return undefined;
-    const magnitude = padded ? integer.subarray(1) : integer;
-    if (magnitude.length > 32) return undefined;
-    raw.set(magnitude, end - magnitude.length);
-    at += 2 + length;
-  }
-  return at === der.length ? raw : undefined;
-}
-
-// §6.3.3: the signature covers authenticatorData || SHA-256(clientDataJSON), over the received bytes.
-async function signatureInput({ authenticatorData, clientDataJSON }) {
-  return Buffer.concat([authenticatorData, await sha256(clientDataJSON)]);
-}
-async function signatureValid(assertion, spki) {
-  const raw = ecdsaDerToRaw(assertion.signature);
-  if (!raw) return false;
-  const key = await subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-  return subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, raw, await signatureInput(assertion));
-}
-
-// The §7.2 steps in scope; backup flags, signCount and userHandle are not. Returns the first failing step so each refusal below is attributed to its own cause.
-async function refusal(assertion, expected, pending) {
-  if (assertion.id !== expected.credential.id) return 'credential';
-  let client;
-  try { client = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(assertion.clientDataJSON)); } catch { return 'clientData'; }
-  if (client?.type !== 'webauthn.get') return 'type';
-  if (client.challenge !== expected.challenge) return 'challenge';
-  if (client.origin !== expected.origin) return 'origin';
-  if (client.crossOrigin !== false || client.topOrigin !== undefined) return 'crossOrigin';
-  // §6.1: rpIdHash(32) flags(1) signCount(4). No extension is requested here, so nothing may follow.
-  const data = assertion.authenticatorData;
-  if (data.length !== 37) return 'authenticatorData';
-  if (!Buffer.from(await sha256(Buffer.from(expected.rpId))).equals(data.subarray(0, 32))) return 'rpId';
-  const flags = data[32];
-  if (!(flags & UP)) return 'UP';
-  if (!(flags & UV)) return 'UV';
-  if (!await signatureValid(assertion, expected.credential.spki)) return 'signature';
-  // Last and synchronous: a refused assertion spends nothing, and concurrent copies cannot both succeed.
-  return pending.delete(expected.challenge) ? undefined : 'replay';
-}
+const COPIES = 8;
 
 // Conversion vectors that a handful of random signatures would rarely produce.
 const hex = value => Uint8Array.from(Buffer.from(value, 'hex'));
@@ -79,8 +38,17 @@ for (const [name, bad] of Object.entries({
   '33-byte integer': '30260221' + '01'.repeat(33) + '020101',
 })) assert.equal(ecdsaDerToRaw(hex(bad)), undefined, `DER ${name} must be refused`);
 
+// The independent oracle: OpenSSL reads the DER signature and SPKI itself and shares no code with the Worker.
+function genuine({ authenticatorData, clientDataJSON, signature }, { spki }) {
+  const input = Buffer.concat([authenticatorData, createHash('sha256').update(clientDataJSON).digest()]);
+  return nodeVerify('sha256', input, { key: Buffer.from(spki), format: 'der', type: 'spki' }, signature);
+}
+
+// Miniflare does not wait for its own removal of D1's files, so a failing check would exit and leave them behind.
+const scratch = mkdtempSync(join(tmpdir(), 'mitomein-webauthn-uv-'));
+process.env.TMPDIR = scratch;
 const servers = [];
-let browser;
+let browser, runtime;
 async function serve() {
   const server = createServer((request, response) => {
     // ?frame=<port> embeds another localhost port with the permission a cross-origin assertion needs.
@@ -95,6 +63,27 @@ async function serve() {
 }
 try {
   const origin = await serve(), otherOrigin = await serve();
+
+  // Reached only once the Worker has verified the signature, immediately before it accepts.
+  let reached = 0, beforeAccept = async () => {};
+  runtime = await startWorkerd(new URL('./lib/webauthn-uv-worker.mjs', import.meta.url), { env: {
+    DB: { type: 'd1', id: 'webauthn-uv' },
+    BEFORE_ACCEPT: { type: 'fetcher', async handler() {
+      reached++;
+      await beforeAccept();
+      return new RuntimeResponse(null, { status: 204 });
+    } },
+  } });
+  const db = await runtime.getD1Database('DB');
+  const STATE = 'human TEXT NOT NULL, host TEXT NOT NULL, logon TEXT NOT NULL, service TEXT NOT NULL, ' +
+    'purpose TEXT NOT NULL, credential TEXT NOT NULL, origin TEXT NOT NULL, rp_id TEXT NOT NULL';
+  await db.batch([
+    `CREATE TABLE registrations (credential TEXT PRIMARY KEY, human TEXT NOT NULL, spki TEXT NOT NULL) STRICT`,
+    `CREATE TABLE current_state (only_row INTEGER PRIMARY KEY CHECK (only_row = 1), ${STATE}, now INTEGER NOT NULL) STRICT`,
+    `CREATE TABLE challenges (hash TEXT PRIMARY KEY, ${STATE}, spki TEXT NOT NULL,
+      issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, accepted_at INTEGER) STRICT`,
+  ].map(sql => db.prepare(sql)));
+
   // Playwright disables Chrome's sandbox unless told otherwise.
   browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
   const context = await browser.newContext();
@@ -111,11 +100,23 @@ try {
     isUserVerified: true, automaticPresenceSimulation: true,
   } });
 
-  const pending = new Set();
-  const issue = () => { const c = base64urlEncode(getRandomValues(new Uint8Array(32))); pending.add(c); return c; };
-
-  async function register(name) {
-    const challenge = base64urlEncode(getRandomValues(new Uint8Array(32)));
+  // Applicant: the Worker's two routes and the browser.
+  async function post(path, body) {
+    const response = await runtime.dispatchFetch(`https://trial.invalid${path}`, { method: 'POST', redirect: 'manual', body });
+    assert.equal(response.status, 200, `${path}: Worker failed`);
+    return response.json();
+  }
+  async function issue() {
+    const issued = await post('/challenge');
+    assert.ok(issued.challenge, 'challenge refused');
+    return issued;
+  }
+  async function submit(assertion) {
+    const encoded = Object.entries(assertion).map(([name, value]) => [name, typeof value === 'string' ? value : base64urlEncode(value)]);
+    const { accepted, refused: reason } = await post('/assertion', JSON.stringify(Object.fromEntries(encoded)));
+    return accepted === true ? 'accepted' : reason;
+  }
+  async function register(name, challenge) {
     const created = await page.evaluate(async options => {
       const c = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) });
       const text = bytes => new Uint8Array(bytes).toBase64({ alphabet: 'base64url', omitPadding: true });
@@ -128,94 +129,186 @@ try {
     });
     const clientDataJSON = base64urlDecode(created.clientDataJSON);
     const client = JSON.parse(Buffer.from(clientDataJSON).toString());
-    assert.deepEqual([client.type, client.challenge, client.origin, client.crossOrigin], ['webauthn.create', challenge, origin, false]);
+    assert.ok(client.type === 'webauthn.create' && client.challenge === challenge && client.origin === origin
+      && client.crossOrigin === false, 'registration must answer this challenge at this origin');
     assert.deepEqual([created.algorithm, created.attachment], [-7, 'platform']);
-    return { challenge, clientDataJSON, credential: Object.freeze({ id: created.id, spki: base64urlDecode(created.spki) }) };
+    return { clientDataJSON, credential: Object.freeze({ id: created.id, spki: base64urlDecode(created.spki) }) };
   }
-  async function authenticate(challenge, { credential, frame = page.mainFrame(), userVerification = 'required' }) {
+  async function authenticate({ challenge, credential }, { frame = page.mainFrame(), userVerification = 'required' } = {}) {
     const json = await frame.evaluate(async options => {
       const c = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) });
       return c.toJSON();
-    }, { challenge, rpId: RP_ID, userVerification, timeout: 10_000, allowCredentials: [{ type: 'public-key', id: credential.id }] });
+    }, { challenge, rpId: RP_ID, userVerification, timeout: 10_000, allowCredentials: [{ type: 'public-key', id: credential }] });
     const { authenticatorData, clientDataJSON, signature } = json.response;
     return Object.freeze({ id: json.id, authenticatorData: base64urlDecode(authenticatorData),
       clientDataJSON: base64urlDecode(clientDataJSON), signature: base64urlDecode(signature) });
   }
 
-  const registration = await register('first'), { credential } = registration;
-  const { credential: second } = await register('second');
-  const expect = (challenge, overrides = {}) => ({ rpId: RP_ID, origin, credential, challenge, ...overrides });
-  let refusals = 0;
-  async function refused(reason, assertion, expected) {
-    assert.equal(await refusal(assertion, expected, pending), reason);
+  // Trusted side: writes D1 directly, which no request can do.
+  const random = () => base64urlEncode(getRandomValues(new Uint8Array(32)));
+  const enroll = ({ id, spki }) => db.prepare('INSERT INTO registrations VALUES (?, ?, ?)').bind(id, 'human-1', base64urlEncode(spki)).run();
+  const { credential } = await register('first', random());
+  await enroll(credential);
+  const now = 1_800_000_000;
+  const initial = {
+    state: { human: 'human-1', host: 'host-1', logon: 'logon-1', service: 'service-1', purpose: 'ordinary-uv',
+      credential: credential.id, origin, rp_id: RP_ID, now },
+    registration: { human: 'human-1', spki: base64urlEncode(credential.spki) },
+  };
+  await db.prepare(`INSERT INTO current_state (only_row, ${Object.keys(initial.state)})
+    VALUES (1, ${Object.keys(initial.state).map(() => '?')})`).bind(...Object.values(initial.state)).run();
+  const assign = values => Object.keys(values).map(column => `${column} = ?`).join(', ');
+  async function change({ state, registration }) {
+    await db.batch([
+      ...state ? [db.prepare(`UPDATE current_state SET ${assign(state)}`).bind(...Object.values(state))] : [],
+      ...registration ? [db.prepare(`UPDATE registrations SET ${assign(registration)} WHERE credential = ?`)
+        .bind(...Object.values(registration), credential.id)] : [],
+    ]);
+  }
+  const spent = () => db.prepare('SELECT count(accepted_at) AS n FROM challenges').first('n');
+
+  let refusals = 0, acceptances = 0;
+  async function refused(reason, assertion) {
+    const before = { spent: await spent(), reached };
+    assert.equal(await submit(assertion), reason);
+    assert.equal(await spent(), before.spent, `${reason}: a refusal must spend nothing`);
+    assert.equal(reached - before.reached, reason === 'notCurrent' ? 1 : 0, `${reason}: only a verified signature may get as far as D1's decision`);
     refusals++;
   }
   // The authenticator really signed these, so only the named step can be what refuses them.
-  async function refusedDespiteSignature(reason, assertion, expected) {
-    assert.equal(await signatureValid(assertion, expected.credential.spki), true, `${reason}: signature must be genuine`);
-    await refused(reason, assertion, expected);
+  async function refusedDespiteSignature(reason, assertion, signer = credential) {
+    assert.equal(genuine(assertion, signer), true, `${reason}: signature must be genuine`);
+    await refused(reason, assertion);
+  }
+  async function accepted(assertion) {
+    assert.equal(await submit(assertion), 'accepted');
+    acceptances++;
   }
   const flip = (bytes, index, mask = 1) => { const copy = Uint8Array.from(bytes); copy[index] ^= mask; return copy; };
-  const rewrite = (bytes, change) => Uint8Array.from(Buffer.from(JSON.stringify(change(JSON.parse(Buffer.from(bytes).toString())))));
+  const rewrite = (bytes, edit) => Uint8Array.from(Buffer.from(JSON.stringify(edit(JSON.parse(Buffer.from(bytes).toString())))));
 
-  const challenge = issue(), good = await authenticate(challenge, { credential }), expected = expect(challenge);
+  const issued = await issue(), good = await authenticate(issued);
+  assert.ok(issued.expiresAt > now && issued.expiresAt <= now + 300, 'challenge must be short-lived');
   assert.equal(good.authenticatorData[32] & (UP | UV), UP | UV);
-  // An independent DER-aware implementation agrees with the converted Web Crypto path.
-  assert.equal(nodeVerify('sha256', await signatureInput(good), { key: Buffer.from(credential.spki), format: 'der', type: 'spki' }, good.signature), true);
+  assert.equal(genuine(good, credential), true);
+
+  // The applicant cannot name any state, and a challenge needs a registration of the current human.
+  assert.equal((await post('/challenge', JSON.stringify({ logon: 'logon-1' }))).refused, 'request');
+  // The value decodes like the others, so only the extra field can be at fault.
+  await refused('request', { ...good, logon: 'AAAA' });
+  await change({ registration: { human: 'human-2' } });
+  assert.equal((await post('/challenge')).refused, 'registration');
+  await change(initial);
 
   // Genuine signatures in the wrong context.
-  await refusedDespiteSignature('challenge', good, expect(issue()));
-  await refusedDespiteSignature('rpId', good, expect(challenge, { rpId: 'other.localhost' }));
-  const bySecond = await authenticate(challenge, { credential: second });
-  await refused('credential', bySecond, expected);
-  await refused('signature', { ...bySecond, id: credential.id }, expected);
-  await refused('type', { ...good, clientDataJSON: registration.clientDataJSON }, expect(registration.challenge));
+  await refusedDespiteSignature('challenge', await authenticate({ ...issued, challenge: random() }));
+  const registering = await issue(), registration = await register('second', registering.challenge), second = registration.credential;
+  await enroll(second);
+  await refused('type', { ...good, clientDataJSON: registration.clientDataJSON });
+  const bySecond = await authenticate({ ...issued, credential: second.id });
+  await refusedDespiteSignature('credential', bySecond, second);
+  await refused('signature', { ...bySecond, id: credential.id });
+  // Replacing the registered key after issue lets neither key answer: not the new one, though it really signed this
+  // challenge, nor the original while it is not the registered one. The original is accepted below, once restored.
+  await change({ registration: { spki: base64urlEncode(second.spki) } });
+  await refusedDespiteSignature('signature', { ...bySecond, id: credential.id }, second);
+  await refusedDespiteSignature('notCurrent', good);
+  await change(initial);
+  await change({ state: { rp_id: 'other.localhost' } });
+  await refusedDespiteSignature('rpId', await authenticate(await issue()));
+  await change(initial);
 
   // Altered after signing.
-  await refused('signature', { ...good, authenticatorData: flip(good.authenticatorData, 36) }, expected);
-  await refused('signature', { ...good, clientDataJSON: rewrite(good.clientDataJSON, c => ({ ...c, added: true })) }, expected);
-  await refused('signature', { ...good, signature: flip(good.signature, good.signature.length - 1) }, expected);
-  await refused('signature', { ...good, signature: ecdsaDerToRaw(good.signature) }, expected);
-  await refused('clientData', { ...good, clientDataJSON: Uint8Array.of(0xff) }, expected);
-  await refused('authenticatorData', { ...good, authenticatorData: Buffer.concat([good.authenticatorData, Buffer.alloc(1)]) }, expected);
+  await refused('signature', { ...good, authenticatorData: flip(good.authenticatorData, 36) });
+  await refused('signature', { ...good, clientDataJSON: rewrite(good.clientDataJSON, c => ({ ...c, added: true })) });
+  await refused('signature', { ...good, signature: flip(good.signature, good.signature.length - 1) });
+  await refused('signature', { ...good, signature: ecdsaDerToRaw(good.signature) });
+  // The same r and s in encodings that a lenient DER reader would accept.
+  const [sequence, length, tag, rLength, ...rest] = good.signature;
+  await refused('signature', { ...good, signature: Uint8Array.of(sequence, length + 1, tag, rLength + 1, 0, ...rest) });
+  await refused('signature', { ...good, signature: Uint8Array.of(sequence, length + 1, tag, rLength, ...rest, 0) });
+  await refused('clientData', { ...good, clientDataJSON: Uint8Array.of(0xff) });
+  await refused('authenticatorData', { ...good, authenticatorData: Buffer.concat([good.authenticatorData, Buffer.alloc(1)]) });
 
   // The authenticator itself signs without UV, then without UP.
   await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
-  const withoutUv = await authenticate(challenge, { credential, userVerification: 'discouraged' });
+  const withoutUv = await authenticate(issued, { userVerification: 'discouraged' });
   assert.equal(withoutUv.authenticatorData[32] & (UP | UV), UP);
-  await refusedDespiteSignature('UV', withoutUv, expected);
-  await refused('signature', { ...withoutUv, authenticatorData: flip(withoutUv.authenticatorData, 32, UV) }, expected);
+  await refusedDespiteSignature('UV', withoutUv);
+  await refused('signature', { ...withoutUv, authenticatorData: flip(withoutUv.authenticatorData, 32, UV) });
   await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
   await cdp.send('WebAuthn.setResponseOverrideBits', { authenticatorId, isBadUP: true });
-  const withoutUp = await authenticate(challenge, { credential });
+  const withoutUp = await authenticate(issued);
   assert.equal(withoutUp.authenticatorData[32] & (UP | UV), UV);
-  await refusedDespiteSignature('UP', withoutUp, expected);
+  await refusedDespiteSignature('UP', withoutUp);
   await cdp.send('WebAuthn.setResponseOverrideBits', { authenticatorId, isBadUP: false });
 
   // Another port shares the RP ID and can use the credential, so only the signed origin tells them apart.
   await page.goto(otherOrigin);
-  const elsewhere = await authenticate(challenge, { credential });
-  await refusedDespiteSignature('origin', elsewhere, expected);
-  await refused('signature', { ...elsewhere, clientDataJSON: rewrite(elsewhere.clientDataJSON, c => ({ ...c, origin })) }, expected);
+  const elsewhere = await authenticate(issued);
+  await refusedDespiteSignature('origin', elsewhere);
+  await refused('signature', { ...elsewhere, clientDataJSON: rewrite(elsewhere.clientDataJSON, c => ({ ...c, origin })) });
   // The expected origin, but embedded by another one.
   await page.goto(`${otherOrigin}/?frame=${new URL(origin).port}`);
   const frame = page.frames().find(f => f.parentFrame() === page.mainFrame() && f.url() === `${origin}/`);
   assert.ok(frame, 'the cross-origin test must run inside the expected iframe');
-  const embedded = await authenticate(challenge, { credential, frame });
-  await refusedDespiteSignature('crossOrigin', embedded, expected);
-
-  // No refusal above spent the challenge. Of eight concurrent copies one succeeds, and none later.
-  const results = await Promise.all(Array.from({ length: 8 }, () => refusal(good, expected, pending)));
-  assert.deepEqual(results.sort(), [...Array(7).fill('replay'), undefined]);
-  await refusedDespiteSignature('replay', good, expected);
-  // Reuse is also refused for a fresh signature over the spent challenge; a new challenge works.
+  await refusedDespiteSignature('crossOrigin', await authenticate(issued, { frame }));
   await page.goto(origin);
-  await refusedDespiteSignature('replay', await authenticate(challenge, { credential }), expected);
-  const next = issue();
-  assert.equal(await refusal(await authenticate(next, { credential }), expect(next), pending), undefined);
-  console.log(`PASS WebAuthn UV: Chrome ${browser.version()} virtual platform authenticator, ES256 through Web Crypto, ` +
-    `2 accepted, ${refusals} refused by cause, 1 of 8 concurrent copies accepted; ${process.version}.`);
+
+  // Each change lands after the signature was verified, so only a decision on the state of that instant refuses it.
+  // Undoing it is purely synthetic: the acceptance below then shows that this one change was the whole cause.
+  const changes = {
+    human: { state: { human: 'human-2' } },
+    host: { state: { host: 'host-2' } },
+    'logon generation': { state: { logon: 'logon-2' } },
+    'service generation': { state: { service: 'service-2' } },
+    purpose: { state: { purpose: 'other' } },
+    credential: { state: { credential: second.id } },
+    origin: { state: { origin: otherOrigin } },
+    'RP ID': { state: { rp_id: 'other.localhost' } },
+    'registered human': { registration: { human: 'human-2' } },
+    'registered key': { registration: { spki: base64urlEncode(second.spki) } },
+    expiry: { state: { now: issued.expiresAt } },
+    'clock rollback': { state: { now: now - 1 } },
+  };
+  for (const changed of Object.values(changes)) {
+    beforeAccept = () => change(changed);
+    await refusedDespiteSignature('notCurrent', good);
+    await change(initial);
+  }
+
+  // No refusal above spent the challenge. In its last valid second, copies that have all been verified compete.
+  await change({ state: { now: issued.expiresAt - 1 } });
+  const arrived = reached, everyone = Promise.withResolvers();
+  beforeAccept = async () => {
+    if (reached - arrived === COPIES) everyone.resolve();
+    await Promise.race([everyone.promise, delay(10_000, undefined, { ref: false }).then(() => { throw new Error('copies did not meet'); })]);
+  };
+  const results = await Promise.all(Array.from({ length: COPIES }, () => submit(good)));
+  assert.deepEqual(results.sort(), ['accepted', ...Array(COPIES - 1).fill('notCurrent')]);
+  assert.equal(await spent(), 1);
+  acceptances++;
+  beforeAccept = async () => {};
+  await refusedDespiteSignature('notCurrent', good);
+  // Reuse is also refused for a fresh signature over the spent challenge; a new challenge works.
+  await refusedDespiteSignature('notCurrent', await authenticate(issued));
+  await accepted(await authenticate(await issue()));
+
+  // A new generation strands an unspent challenge of the old one, and serves its own.
+  for (const state of [{ logon: 'logon-2' }, { service: 'service-2' }]) {
+    const old = await authenticate(await issue());
+    await change({ state });
+    await refusedDespiteSignature('notCurrent', old);
+    await accepted(await authenticate(await issue()));
+  }
+  assert.equal(await spent(), acceptances);
+  console.log(`PASS WebAuthn UV: Chrome ${browser.version()} virtual platform authenticator, ES256 through workerd Web Crypto ` +
+    `and local D1, ${acceptances} accepted, ${refusals} refused by cause, 1 of ${COPIES} concurrent copies accepted; ${process.version}.`);
 } finally {
-  await browser?.close();
-  for (const server of servers) { server.closeAllConnections(); server.close(); }
+  try { await browser?.close(); } finally {
+    try { await runtime?.dispose(); } finally {
+      for (const server of servers) { server.closeAllConnections(); server.close(); }
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
 }

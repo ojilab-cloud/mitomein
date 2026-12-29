@@ -1,3 +1,4 @@
+mod git;
 mod standard;
 use mitomein::{
     broker::{

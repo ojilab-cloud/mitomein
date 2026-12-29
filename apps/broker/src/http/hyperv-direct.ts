@@ -8,16 +8,11 @@ import { createInstallationToken, revokeInstallationToken, type IssuanceDependen
 import type { GithubScopeResolver } from '../github/resolver.js';
 import { prepareInstallationTokenRequest, verifyInstallationTokenScope, type ResolvedScope } from '../github/scope.js';
 import { HypervDirectStore } from '../store/hyperv-direct.js';
-import { verifyHypervRequest, type HypervRequestTrust } from './hyperv-request.js';
+import { verifyHypervRequest } from './hyperv-request.js';
 
 type Observation = Extract<Awaited<ReturnType<typeof verifyHypervRequest>>, { status: 'verified' }>['value'];
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0 && Number.isSafeInteger(n + 3660);
-export interface HypervDirectTrust extends HypervRequestTrust {
-  /** Authenticated challenge authority fixes the permission, not an unsigned selector. */
-  readonly permitId: string;
-  readonly challengeUntil: number;
-}
 type EnvironmentObservation = Pick<EnvironmentIssueInput, 'current' | 'selection'> & {
   readonly evidence: Evidence<Omit<EnvironmentEvidence, 'attestation'>>;
 };
@@ -39,9 +34,9 @@ export type HypervDirectResult =
  * residual access is accepted only here. No product router/configuration enables
  * this path; tests supply the isolated schema and authenticated authorities. */
 export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
-  return async (request: Request, hostEvidence: HypervHostEvidence,
-    inputTrust: Evidence<HypervDirectTrust>): Promise<HypervDirectResult> => {
-    const trust = structuredClone(inputTrust);
+  /** `challenge` is an untrusted lookup key; the issued row, not the caller,
+   * fixes the permission and registrations that the guest must have signed. */
+  return async (request: Request, hostEvidence: HypervHostEvidence, challenge: string): Promise<HypervDirectResult> => {
     let token: ProviderToken | undefined, issuanceId: string | undefined;
     let revocationAttempted = false;
     const revoke = async () => {
@@ -54,12 +49,11 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
     try {
       const started = deps.provider.now();
       if (!time(started)) return { status: 'unavailable' };
-      if (trust.status !== 'verified' || !time(trust.value.challengeUntil) || trust.value.challengeUntil <= started) return { status: 'rejected' };
-      const basis = await deps.store.basis(trust.value.permitId, started);
-      if (!basis) return { status: 'rejected' };
-      const p = basis.permit;
-      if (trust.value.humanId !== p.humanId || trust.value.host !== p.host || trust.value.guest !== p.guest) return { status: 'rejected' };
-      const observation = await verifyHypervRequest(deps.database, request, hostEvidence, trust, deps.signatureConfiguration, started);
+      const challenged = await deps.store.challenged(challenge, started);
+      if (!challenged) return { status: 'rejected' };
+      const { basis, until: challengeUntil } = challenged, p = basis.permit;
+      const observation = await verifyHypervRequest(deps.database, request, hostEvidence,
+        verified({ humanId: p.humanId, host: p.host, guest: p.guest, challenge }), deps.signatureConfiguration, started);
       if (observation.status !== 'verified') return { status: 'rejected' };
       const o = observation.value, operation = o.request.operation;
       const scope: ResolvedScope = { organizationId: p.organizationId, installationId: p.installationId,
@@ -99,7 +93,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       const claimAt = deps.provider.now();
       if (!time(claimAt) || claimAt < evaluatedAt) return { status: 'unavailable' };
       issuanceId = crypto.randomUUID();
-      const authorizedUntil = Math.min(authorization.delegation.expiresAt, o.signatureUntil, trust.value.challengeUntil);
+      const authorizedUntil = Math.min(authorization.delegation.expiresAt, o.signatureUntil, challengeUntil);
       if (!await deps.store.claim(issuanceId, basis, { id: operation.context.request, digest: o.request.requestDigest,
         challenge: o.request.challenge }, authorizedUntil, claimAt)) return { status: 'rejected' };
       const result = await createInstallationToken(prepared.request, { ...deps.provider, jwt: async () => {

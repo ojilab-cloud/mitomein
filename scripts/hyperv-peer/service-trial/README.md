@@ -4,7 +4,7 @@
 
 試験用の入口を持つ[サービス本体](signing/README.md)を、登録、制限、起動、一回の署名、停止、削除まで一続きで試すための判断と順序です。試験専用で、[配備を段階ごとに承認する契約](../HOST-SETUP.md#実配備時に本人へ依頼する承認)は変えません。
 
-**Windows では実行しないでください。** Windows を操作する[事前照会](preflight/README.md)、[配置](placement/README.md)、[SCM アダプター](scm/README.md)は[結合済み](join/README.md)で、`TrialHost.Run` を呼ぶと実際にファイルとサービスを作成します。[試験専用の管理 EXE](entry/README.md) が呼び出し元です。実機での検査はまだ行っていません。この文書は実機操作の許可ではありません。
+**Windows では実行しないでください。** Windows を操作する[事前照会](preflight/README.md)、[配置](placement/README.md)、[SCM アダプター](scm/README.md)は[結合済み](join/README.md)で、`TrialHost.Run` を呼ぶと実際にファイルとサービスを作成します。[試験専用の管理 EXE](entry/README.md) が呼び出し元です。[実機試験](entry/README.md#試験鍵を使う版の実機結果)ではサービスは正常停止しましたが、鍵の処理に合格せず、登録と配置先が残りました。この文書は実機操作の許可ではありません。
 
 ## 順序
 

@@ -349,6 +349,14 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       for (const change of changes) await update(key, change);
       return key;
     };
+    // Revocation means the issuer obtained an IAT. A late contradictory result
+    // must not strand the row before the revocation outcome can be saved.
+    const revoking = await row("revocation = 'requested'");
+    const contradictory = ['unknown', 'failed'].map(state => `state = '${state}', result_at = ${now}`);
+    await refuse(revoking, contradictory);
+    await update(revoking, "revocation = 'confirmed'");
+    await refuse(revoking, contradictory);
+    await refuse(await row(issue), ["state = 'delivered'"]);
     // Moving either unique key onto another row must not replace that row.
     const occupied = await row();
     await refuse(done, ['expires_at = expires_at - 1', 'expires_at = expires_at + 1', 'expires_at = NULL', 'result_at = result_at + 1',

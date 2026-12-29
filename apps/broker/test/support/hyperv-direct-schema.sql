@@ -157,6 +157,10 @@ CREATE TRIGGER hyperv_direct_claim_result BEFORE UPDATE ON hyperv_direct_issuanc
       AND (OLD.state = 'claimed' AND NEW.state IN ('issued', 'unknown', 'failed')) IS NOT TRUE)
     OR (OLD.state = 'claimed' AND NEW.state IN ('issued', 'unknown', 'failed')
       AND (NEW.result_at IS NULL OR (NEW.state = 'issued') IS NOT (NEW.expires_at IS NOT NULL)));
+  -- Revocation is recorded only after an IAT was received. 'unknown' or 'failed'
+  -- would contradict that and close the row before the revocation result is saved.
+  SELECT RAISE(ABORT, 'direct result contradicts recorded revocation') WHERE OLD.state = 'claimed'
+    AND NEW.state IN ('unknown', 'failed') AND OLD.revocation IS NOT 'not_requested';
 END;
 CREATE TRIGGER hyperv_direct_claim_delivery BEFORE UPDATE ON hyperv_direct_issuances BEGIN
   SELECT RAISE(ABORT, 'direct delivery is not permitted') WHERE

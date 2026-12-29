@@ -2,6 +2,7 @@ import { base64urlDecode, base64urlEncode } from '@mitomein/base64url';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { hypervChallengeTrial, verifyHypervChallengeRequest } from '../src/http/hyperv-challenge.js';
+import type { CurrentEnvironment, EnvironmentEvidence } from '../src/domain/environment-authentication.js';
 import { createConsoleHypervPermitHandlers } from '../src/http/console-hyperv-permits.js';
 import { createHypervDirectIssuer } from '../src/http/hyperv-direct.js';
 import type { StoreDatabase } from '../src/store/index.js';
@@ -17,6 +18,16 @@ const signatureConfigurationFor = (loopback?: string) => {
   if (loopback !== undefined && !/^https:\/\/localhost:\d+$/.test(loopback)) throw new Error('Loopback origin required');
   return { publicOrigin: loopback ?? 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
 };
+/** Synthetic host/UV answers before the claim and after the provider replied.
+ * `current: null` is an unverified answer; `at` moves the clock with the latter. */
+export interface EnvironmentTimeline {
+  readonly before?: EnvironmentChange;
+  readonly after?: EnvironmentChange & { readonly at?: number; readonly uvRegistrationId?: string };
+}
+interface EnvironmentChange {
+  readonly current?: Partial<CurrentEnvironment> | null;
+  readonly uv?: Partial<Pick<EnvironmentEvidence['uv'], 'observedAt'>>;
+}
 /** Test-only authorities. These commands, header inputs and synthetic UV are not
  * imported by any production entry and must never be used as real verification. */
 export default {
@@ -82,6 +93,7 @@ export default {
     let clock = now;
     let observations = 0;
     const scenario = request.headers.get('x-test-environment');
+    const { before, after } = JSON.parse(request.headers.get('x-test-timeline') ?? '{}') as EnvironmentTimeline;
     const key = await importGithubAppKey(env.APP_PEM);
     const provider = { fetch: globalThis.fetch, now: () => clock, jwt: () => githubAppJwt(key, 'synthetic-client', clock) };
     const resolveGithubScope = createGithubScopeResolver({ app: { key, clientId: 'synthetic-client' },
@@ -96,23 +108,27 @@ export default {
         if (scenario === 'signature-expiry-before-claim' || (scenario === 'signature-expiry-during-provider' && observations > 1)) clock = now + 31;
         if (scenario === 'challenge-expiry-before-claim') clock = now + 31;
         if (scenario === 'challenge-expiry-during-provider' && observations > 1) clock = now + 11;
+        if (observations > 1) clock = after?.at ?? clock;
+        const change = { ...before, ...(observations > 1 ? after : {}) };
         if (scenario === 'refresh-attestation') {
           // An untrusted mutation of this port's independent copy cannot refresh
           // the verified observation retained by the issuance owner.
           Object.assign(o.attestation, { observedAt: now, validUntil: now + 300 });
         }
         const c = o.request.operation.context;
-        return { selection: null, current: verified({ human: 'owner', host: 'host', loginGeneration: 'login-1',
+        return { selection: null, current: change.current === null ? { status: 'unavailable', reason: 'Unverified fixture state' } : verified({ human: 'owner', host: 'host', loginGeneration: 'login-1',
           vm: 'vm-1', runGeneration: scenario === 'run-mismatch' ? 'run-2' : 'run-1', workload: 'workload',
           presenterKeyRef: o.guest.presenterKeyRef, guestRegistrationId: o.guest.id, login: 'active' as const,
           running: scenario !== 'stopped' && !(scenario === 'stop-during-provider' && observations > 1),
-          revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600 }),
-          // Repeats the caller's ID without looking it up, so only the issuing
-          // statements can notice a removed registration.
-          evidence: verified({ uvRegistrationId: request.headers.get('x-test-uv-registration') ?? '', authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
+          revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600, ...change.current }),
+          // Do not look up the ID here: the issuing statements must detect removal
+          // even if this port continues to report the original registration.
+          evidence: verified({ uvRegistrationId: (observations > 1 ? after?.uvRegistrationId : undefined)
+              ?? request.headers.get('x-test-uv-registration') ?? '',
+            authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
             attestation: o.attestation, uv: { kind: 'uv' as const, mode: 'reusable' as const, observedAt: now - 1,
               validUntil: scenario === 'uv-expired' ? now : now + 600, human: 'owner', host: 'host',
-              loginGeneration: scenario === 'login-mismatch' ? 'login-2' : 'login-1' } }) };
+              loginGeneration: scenario === 'login-mismatch' ? 'login-2' : 'login-1', ...change.uv } }) };
       } });
     const result = await issue(request, {
       payload: base64urlDecode(request.headers.get('x-trial-host-payload') ?? ''),

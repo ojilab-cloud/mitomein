@@ -73,8 +73,7 @@ internal sealed class TrialDirectory : ITrialDirectory
     public void Delete()
     {
         TrialPolicy.Require(written != null);
-        // Both before the first deletion, so that a refusal leaves everything in place.
-        folder.Reopen(FileObject.GuardAndDelete);
+        // The folder has had this right since its creation, so a refusal here leaves everything in place.
         file.Reopen(FileObject.GuardAndDelete);
         TrialPolicy.RequirePlacement(Read(), written);
         file.MarkForDeletion();

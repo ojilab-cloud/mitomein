@@ -85,7 +85,9 @@ internal static class PlacementChecks
                 && directory.ExecutablePath == @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe");
             Check("a reader cannot observe a partial executable", fake_reader_seen() == 0);
             Check("a reader and the image loader can open the file",
-                Opens(1, ReadData, ShareRead) && Opens(1, Execute | ReadData, ShareReadDelete) && Opens(0, ReadData, ShareRead));
+                Opens(1, ReadData, ShareRead) && Opens(1, Execute | ReadData, ShareReadDelete));
+            Check("the directory can be listed only by those who share its deletion",
+                Opens(0, ReadData, ShareReadDelete) && !Opens(0, ReadData, ShareRead));
             Check("nobody can open the file for writing, or either for deletion",
                 !Opens(1, WriteData, ShareAll) && !Opens(1, DeleteRight, ShareAll) && !Opens(0, DeleteRight, ShareAll));
             Check("a second write is refused", Refuses(delegate { directory.WriteNewExecutable(Content); }));
@@ -243,6 +245,8 @@ internal static class PlacementChecks
                 bool succeeded = Run();
                 int left = fake_left();
                 passed &= left >= 0 && Clean() && (!succeeded || left == 0);
+                // Our handle keeps the directory in its place from its creation to its deletion.
+                if (action == MoveFolder) passed &= (left & Foreign) == 0;
             }
             Check("outside action " + action + " at any call has nothing foreign or altered deleted, nor success claimed over a residue", passed);
         }

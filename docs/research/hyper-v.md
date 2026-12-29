@@ -48,6 +48,16 @@ Windows 11 Pro の Hyper-V 上で、Linux ゲストの鍵を使った申請と�
 - **未確認**：上の試験では鍵を完成させずにハンドルを解放した。初回の永続化と同時に保護が成立するか、再オープン後に SD が維持されるか、未完成の名前や資源が残ったかは不明。ハンドル解放と鍵削除は別操作である。[鍵作成](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey)・[プロパティの指定](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty)・[ハンドル解放](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfreeobject)
 - **未確認**：専用仮想アカウントから PCP を開けるか、読み取り権限だけで属性の取得と署名ができるか、対話ユーザーからの利用を拒否できるかは未測定。一般ユーザーや管理者での成功を専用サービスの成功に読み替えない。[初回セットアップの条件](../../scripts/hyperv-peer/HOST-SETUP.md)
 
+### 名前付き鍵が使えるようになる時点と、保護が適用される時点
+
+[NCryptCreatePersistedKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey) は鍵を作成してプロバイダーに保存する。作成後にプロパティを設定でき、[NCryptFinalizeKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfinalizekey) を呼ぶまでは鍵を使えない。この順序だけでは、名前や保護情報が別のプロセスから見える時点は決まらない。鍵を使えないことと、別の主体が鍵を開いたり設定を変えたりできないことは別の条件である。
+
+- [鍵のプロパティ一覧](https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers)によると、`Security Descr Support` の 1 はプロバイダーが鍵の SD に対応することを示す。`Security Descr` の対象は永続鍵だけである。無名の一時鍵での署名成功は、名前付き鍵の保護を確認したことにはならない。
+- [未完成鍵の試験](../../scripts/hyperv-peer/PreFinalizeProbe.cs)では、UI を抑止し、所有者、グループ、DACL を指定して設定と読戻しを行った。`NCRYPT_PERSIST_FLAG` は指定していない。[NCryptSetProperty](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty) はこのフラグを鍵とともにプロパティを保存する指定と説明しているが、初回の保存と SD の適用を不可分にするとは記載していない。組込み値を上書きしない `NCRYPT_PERSIST_ONLY_FLAG` は SD には使用できない。
+- [NCryptFreeObject](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfreeobject) はハンドルを解放する。[NCryptDeleteKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptdeletekey) は鍵を削除し、成功時にはハンドルも解放する。前者の成功から、未完成鍵の名前や資源の不在は判断できない。
+
+したがって、同一ハンドルでの読戻しを根拠に、運用鍵を完成させてから SD を修正する方法は採らない。作成プロセスの終了後に専用サービスが同じ公開鍵を確認して署名できること、対話ユーザーが署名できないこと、初回の保存時から保護が成立することを別々に確認する必要がある。完成後の検査だけでは、初回の保存時にほかの主体にアクセスを許した時間がなかったとは言えない。
+
 ## Windows のログオンと本人確認
 
 - **実機**：一般権限のプロセスで `.NET` の `WindowsIdentity.Groups` にログオン SID は見えなかった。同じ条件で `GetTokenInformation` の `TokenLogonSid` は一件を返し、`TokenStatistics` の `AuthenticationId` は非ゼロだった。

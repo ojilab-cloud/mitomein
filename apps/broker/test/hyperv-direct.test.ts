@@ -302,6 +302,83 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
         .toEqual({ state: 'issued', delivered_at: null, withheld_reason: 'basis-changed', revocation: 'confirmed' });
       expect((await send(await signed())).status).toBe('delivered');
     }
+    // If the result cannot be saved, the IAT is still revoked once and the claimed
+    // row keeps that outcome, even when the 'requested' write fails as well.
+    const recorded = (challenge: string) => db.prepare('SELECT * FROM hyperv_direct_issuances WHERE challenge = ?')
+      .bind(challenge).first<{ id: string; state: string; expires_at: number | null; revocation: string }>();
+    const unsaved: string[] = [];
+    for (const fault of ["NEW.state != OLD.state", "NEW.state != OLD.state OR NEW.revocation = 'requested'"]) {
+      const before = revoked, request = await signed(), challenge = request.headers.get('x-test-challenge')!;
+      onMint = async () => { await db.prepare(`CREATE TRIGGER test_fault BEFORE UPDATE ON hyperv_direct_issuances
+        WHEN ${fault} BEGIN SELECT RAISE(ABORT, 'injected storage failure'); END`).run(); };
+      expect(await send(request)).toEqual({ status: 'unavailable' });
+      await db.prepare('DROP TRIGGER test_fault').run();
+      expect(revoked).toBe(before + 1);
+      expect(await recorded(challenge)).toMatchObject({ state: 'claimed', expires_at: null, revocation: 'confirmed' });
+      unsaved.push(challenge);
+    }
+    // The schema, not only the store's WHERE clauses, keeps recorded facts final.
+    const ledger = async () => (await db.prepare('SELECT * FROM hyperv_direct_issuances ORDER BY id').all()).results;
+    const refused = async (challenge: string, statements: string[]) => {
+      const before = await ledger();
+      for (const sql of statements) await expect(db.prepare(sql).bind(challenge).run(), sql).rejects.toThrow(guarded);
+      expect(await ledger()).toEqual(before);
+    };
+    const conflicts = ['', 'OR REPLACE', 'OR IGNORE'];
+    const refuse = (challenge: string, changes: string[], modes = conflicts) => refused(challenge, modes.flatMap(or =>
+      changes.map(change => `UPDATE ${or} hyperv_direct_issuances SET ${change} WHERE challenge = ?`)));
+    const update = (challenge: string, change: string) =>
+      db.prepare(`UPDATE hyperv_direct_issuances SET ${change} WHERE challenge = ?`).bind(challenge).run();
+    const issue = `state = 'issued', result_at = ${now}, expires_at = ${now + 3600}`;
+    const deliver = `state = 'delivered', delivered_at = ${now}`;
+    const claimOnly = unsaved[0]!;
+    await refuse(claimOnly, ["state = 'issued'", `state = 'issued', result_at = ${now}`, `state = 'issued', expires_at = ${now}`,
+      `state = 'unknown', result_at = ${now}, expires_at = ${now}`, `result_at = ${now}`, deliver, "withheld_reason = 'x'"]);
+    // A late result may still be recorded as evidence, but never delivered.
+    await update(claimOnly, issue);
+    await refuse(claimOnly, [deliver]);
+    const delivered = await signed(), done = delivered.headers.get('x-test-challenge')!;
+    expect((await send(delivered)).status).toBe('delivered');
+    const columns = 'permit_id, request_digest, binding_id, github_user_id, unlink_count, valid_until, claimed_at';
+    const insert = (or: string, keys: string, extra: string, values: string, tail = '') => `INSERT ${or} INTO hyperv_direct_issuances
+      (id, request_id, challenge, ${columns}, ${extra}) SELECT ${keys}, ${columns}, ${values} FROM hyperv_direct_issuances WHERE challenge = ? ${tail}`;
+    let rows = 0;
+    const row = async (...changes: string[]) => {
+      const key = `row-${rows++}`;
+      await db.prepare(insert('', `'${key}', '${key}', '${key}'`, 'state', "'claimed'")).bind(done).run();
+      for (const change of changes) await update(key, change);
+      return key;
+    };
+    // Moving either unique key onto another row must not replace that row.
+    const occupied = await row();
+    await refuse(done, ['expires_at = expires_at - 1', 'expires_at = expires_at + 1', 'expires_at = NULL', 'result_at = result_at + 1',
+      'valid_until = valid_until + 1', 'delivered_at = delivered_at + 1', 'delivered_at = NULL', "withheld_reason = 'x'",
+      `challenge = '${occupied}'`, `id = '${occupied}'`]);
+    // OR REPLACE turns NULL into the column default only after BEFORE triggers ran,
+    // so a guard that evaluates to NULL would let revocation fall back to it.
+    const outcomes = ['confirmed', 'failed', 'unknown'];
+    for (const base of [[], [issue], [issue, deliver]]) for (const current of ['not_requested', 'requested', ...outcomes]) {
+      const target = await row(...base, ...(current === 'not_requested' ? [] : ["revocation = 'requested'"]),
+        ...(outcomes.includes(current) ? [`revocation = '${current}'`] : []));
+      const changes = ['revocation = NULL', 'state = NULL', 'state = NULL, revocation = NULL', `${issue}, revocation = NULL`,
+        `${deliver}, revocation = NULL`, `state = 'unknown', result_at = ${now}, revocation = NULL`, "withheld_reason = 'x', revocation = NULL"];
+      if (current !== 'not_requested') changes.push(deliver.concat(", revocation = 'not_requested'"), "revocation = 'not_requested'",
+        ...(base.length === 1 ? [deliver] : []));
+      if (outcomes.includes(current)) changes.push(...['requested', ...outcomes].filter(value => value !== current).map(value => `revocation = '${value}'`));
+      await refuse(target, changes, ['OR REPLACE']);
+    }
+    const held = await row(issue, "withheld_reason = 'basis-changed'");
+    await refuse(held, ["withheld_reason = 'x'", 'withheld_reason = NULL', deliver, `${deliver}, withheld_reason = NULL`]);
+    // INSERT can neither replace a row nor start one that already has results.
+    await refused(done, [
+      ...conflicts.flatMap(or => ['id, request_id, challenge', "'fresh', request_id, 'fresh'", "'fresh', 'fresh', challenge"]
+        .map(keys => insert(or, keys, 'state', "'claimed'"))),
+      ...([['state', "'issued'"], ['state', 'NULL'], ['state, expires_at', "'claimed', 1"], ['state, result_at', "'claimed', 1"],
+        ['state, delivered_at', "'claimed', 1"], ['state, withheld_reason', "'claimed', 'x'"], ['state, revocation', "'claimed', 'confirmed'"],
+        ['state, revocation', "'claimed', NULL"]] as const).map(([extra, values]) => insert('OR REPLACE', "'fresh', 'fresh', 'fresh'", extra, values)),
+      insert('', 'id, request_id, challenge', 'state', "'claimed'", 'ON CONFLICT (id) DO UPDATE SET expires_at = 1'),
+      'DELETE FROM hyperv_direct_issuances WHERE challenge = ?',
+    ]);
     // Registration removal also wins against delivery after a confirmed claim.
     const beforeRemoval = await signed(), retarget = await signed({ guest: 'guest-new' });
     onMint = async () => { await db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'guest'").bind(now).run(); };

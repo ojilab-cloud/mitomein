@@ -5,6 +5,9 @@ import { render } from "solid-js/web";
 import { createHostsApi, inspectPacket, type Challenge } from "../src/hyperv/api.js";
 import { HostsPage } from "../src/hyperv/view.js";
 import { strings as t } from "../src/hyperv/strings.js";
+import { createGuestsApi } from "../src/hyperv/guests-api.js";
+import { GuestsPage } from "../src/hyperv/guests-view.js";
+import { guestStrings as g } from "../src/hyperv/guests-strings.js";
 import { webcrypto } from "node:crypto";
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 const challenge: Challenge = { challenge: "a".repeat(43), brokerOrigin: location.origin, issuedAt: Math.floor(Date.now() / 1000), expiresAt: Math.floor(Date.now() / 1000) + 300 };
@@ -67,6 +70,38 @@ it("requires explicit removal consent for the full ID and handles conflicts with
   await vi.waitFor(() => expect(root.textContent).toContain(t.uncertain));
   expect(transport.mock.calls.filter(call => call[1]?.method === "POST")).toHaveLength(1);
   expect(JSON.parse(transport.mock.calls.find(call => call[1]?.method === "POST")![1]!.body as string)).toEqual({ id: host.id, confirmed: true });
+});
+it("registers exactly the guest target the Human fixed, saw in full, and confirmed", async () => {
+  const parent = { ...host, id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", fingerprint: "b".repeat(64) };
+  const target = { host: parent.id, vm: "synthetic-vm", uid: 1001, workload: "synthetic-workload", thumbprint: encode(new Uint8Array(32).fill(7)) };
+  // Synthetic packets: only the Broker verifies signatures.
+  const pop = { payload: encode(new Uint8Array(8)), signature: encode(new Uint8Array(3309)), uid: target.uid, thumbprint: target.thumbprint };
+  const observation = { payload: encode(new Uint8Array(8)), signature: encode(new Uint8Array(64)) };
+  const issued = { ...challenge, challenge: encode(new Uint8Array(32)) };
+  const posts: { url: string; body: unknown }[] = [];
+  const transport = async (url: unknown, init?: RequestInit) => {
+    if (init?.method !== "POST") return Response.json(String(url).endsWith("/hosts") ? { hosts: [host, parent] } : { guests: [] });
+    posts.push({ url: String(url), body: JSON.parse(init.body as string) });
+    return Response.json(String(url).endsWith("/challenges") ? issued : { id: "cccccccc-cccc-cccc-cccc-cccccccccccc" }, { status: 201 });
+  };
+  root = document.createElement("div"); document.body.append(root);
+  dispose = render(() => <GuestsPage api={createGuestsApi(transport)} hostsApi={createHostsApi(transport)} onLoggedOut={() => {}} />, root);
+  await vi.waitFor(() => expect(root.textContent).toContain(g.empty)); click(g.add);
+  const drawer = root.querySelector("mitomein-drawer")!, select = drawer.querySelector("select")!;
+  select.value = target.host; select.dispatchEvent(new Event("change", { bubbles: true }));
+  [target.vm, String(target.uid), target.workload, target.thumbprint].forEach((value, index) => input(drawer.querySelectorAll("input")[index]!, value));
+  click(g.prepare, drawer);
+  await vi.waitFor(() => expect(drawer.querySelector("section")).not.toBeNull());
+  expect(Array.from(drawer.querySelectorAll("section code"), code => code.textContent)).toEqual([target.host, parent.fingerprint, target.vm, String(target.uid), target.workload, target.thumbprint]);
+  input(drawer.querySelectorAll("textarea")[1]!, JSON.stringify(pop)); input(drawer.querySelectorAll("textarea")[2]!, JSON.stringify(observation));
+  expect(click(g.add, drawer).disabled).toBe(true); expect(posts).toHaveLength(1);
+  (drawer.querySelector('[type="checkbox"]') as HTMLInputElement).click(); click(g.add, drawer);
+  await vi.waitFor(() => expect(root.textContent).toContain(g.registered));
+  const { challenge: nonce, issuedAt, expiresAt } = issued;
+  expect(posts).toEqual([
+    { url: "/v1/console/hyperv/guests/challenges", body: target },
+    { url: "/v1/console/hyperv/guests", body: { target, challenge: nonce, issuedAt, expiresAt, pop, observation, confirmed: true } },
+  ]);
 });
 it("rejects malformed lists and mismatched removal responses and returns to login on 401", async () => {
   await expect(createHostsApi(async () => Response.json({ hosts: [host, host] })).read()).rejects.toThrow();

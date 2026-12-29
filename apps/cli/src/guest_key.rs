@@ -61,6 +61,24 @@ impl GuestKeyRecord {
     }
 }
 
+fn load(path: &Path) -> Result<GuestKeyRecord, Error> {
+    let store = RuntimeStore::open_guest(path).map_err(|_| Error)?;
+    let snapshot = store.read(NAME).map_err(|_| Error)?.ok_or(Error)?;
+    GuestKeyRecord::decode(snapshot.as_bytes())
+}
+
+/// Canonical unpadded Base64url of exactly 32 bytes; length bounds the decode.
+pub(crate) fn is_challenge(value: &str) -> bool {
+    value.len() == 43
+        && BASE64_URL_SAFE_NO_PAD
+            .decode(value)
+            .is_ok_and(|bytes| bytes.len() == 32)
+}
+
+pub(crate) fn is_identifier(value: &str) -> bool {
+    (1..=256).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// Initialize only when absent. A failed durable write may have committed;
 /// use show to inspect it, never infer absence or automatically generate again.
 pub fn initialize(path: &Path) -> Result<serde_json::Value, Error> {
@@ -106,10 +124,7 @@ pub fn registration_pop(path: &Path, input: &[u8], now: u64) -> Result<serde_jso
     let text = |field: &str| object[field].as_str().ok_or(Error);
     let origin = BrokerOrigin::parse(text("brokerOrigin")?).map_err(|_| Error)?;
     let challenge = text("challenge")?;
-    let decoded = BASE64_URL_SAFE_NO_PAD
-        .decode(challenge)
-        .map_err(|_| Error)?;
-    if decoded.len() != 32 || BASE64_URL_SAFE_NO_PAD.encode(decoded) != challenge {
+    if !is_challenge(challenge) {
         return Err(Error);
     }
     let issued = object["issuedAt"].as_u64().ok_or(Error)?;
@@ -125,14 +140,10 @@ pub fn registration_pop(path: &Path, input: &[u8], now: u64) -> Result<serde_jso
     let host = text("host")?;
     let vm = text("vm")?;
     let workload = text("workload")?;
-    for id in [host, vm, workload] {
-        if id.is_empty() || id.len() > 256 || !id.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-            return Err(Error);
-        }
+    if ![host, vm, workload].into_iter().all(is_identifier) {
+        return Err(Error);
     }
-    let store = RuntimeStore::open_guest(path).map_err(|_| Error)?;
-    let snapshot = store.read(NAME).map_err(|_| Error)?.ok_or(Error)?;
-    let record = GuestKeyRecord::decode(snapshot.as_bytes())?;
+    let record = load(path)?;
     let key = SessionKey::from_seed(*record.seed);
     // Fixed-position scalars avoid object-key interpretation differences across runtimes.
     let payload = serde_json::to_vec(&json!([
@@ -157,9 +168,17 @@ pub fn registration_pop(path: &Path, input: &[u8], now: u64) -> Result<serde_jso
     }))
 }
 
+/// Crate-private so that only purpose-specific builders, never callers with
+/// arbitrary bytes, can sign with the guest identity.
+pub(crate) fn signing_key(path: &Path) -> Result<SessionKey, Error> {
+    if rustix::process::getuid() != rustix::process::geteuid() {
+        return Err(Error);
+    }
+    let record = load(path)?;
+    Ok(SessionKey::from_seed(*record.seed))
+}
+
 /// Read only existing identity material; never create or repair a key.
 pub fn show(path: &Path) -> Result<serde_json::Value, Error> {
-    let store = RuntimeStore::open_guest(path).map_err(|_| Error)?;
-    let snapshot = store.read(NAME).map_err(|_| Error)?.ok_or(Error)?;
-    Ok(GuestKeyRecord::decode(snapshot.as_bytes())?.public_information())
+    Ok(load(path)?.public_information())
 }

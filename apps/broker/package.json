@@ -20,7 +20,7 @@
     "vite": "8.3.5"
   },
   "scripts": {
-    "dev": "cf dev",
+    "dev": "CLOUDFLARE_CF_FETCH_ENABLED=false cf dev",
     "build": "cf build",
     "check:deploy": "cf deploy --prebuilt --dry-run"
   }

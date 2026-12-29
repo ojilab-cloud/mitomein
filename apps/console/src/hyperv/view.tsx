@@ -3,6 +3,8 @@ import { Drawer } from "../components/drawer/index.js";
 import { ApiError } from "../requests/api.js";
 import { inspectPacket, type Challenge, type Host, type HostsApi } from "./api.js";
 import { strings as t } from "./strings.js";
+import { guestStrings } from "./guests-strings.js";
+import { paths } from "../routes.js";
 
 export function HostsPage(props: { api: HostsApi; onLoggedOut(): void }) {
   const [hosts, setHosts] = createSignal<readonly Host[]>([]);
@@ -59,7 +61,7 @@ export function HostsPage(props: { api: HostsApi; onLoggedOut(): void }) {
   }
   onMount(() => void read());
   const date = (seconds: number) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" }).format(new Date(seconds * 1000));
-  return <section><div class="toolbar"><h1>{t.title}</h1><button on:click={() => void begin()} disabled={busy()}>{t.add}</button></div>
+  return <section><div class="toolbar"><h1>{t.title}</h1><a href={paths["hyperv-guests"]}>{guestStrings.title}</a><button on:click={() => void begin()} disabled={busy()}>{t.add}</button></div>
     <Show when={message()}><p role="status">{message()}</p></Show>
     <Show when={state() === "loading"}><p role="status">{t.loading}</p></Show>
     <Show when={state() === "failed"}><p role="alert">{t.failed}</p><button on:click={() => void read()} disabled={busy()}>{t.retry}</button></Show>

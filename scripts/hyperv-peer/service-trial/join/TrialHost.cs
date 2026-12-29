@@ -22,9 +22,10 @@ internal sealed class TrialHost : ITrialHost, IDisposable
     /// <summary>Runs the one trial. The only way to get a host, so that the parent directory
     /// stays open until the flow has released the directory and looked for what is left.</summary>
     /// <param name="expectedSha256">Must come from the approval, not from the artifact's source.</param>
-    public static TrialReport Run(byte[] content, byte[] expectedSha256)
+    /// <param name="expectedPath">Must come from the approval too, never from TrialPolicy or this host.</param>
+    public static TrialReport Run(byte[] content, byte[] expectedSha256, string expectedPath)
     {
-        using (TrialHost host = new TrialHost()) return ServiceTrial.Run(host, content, expectedSha256);
+        using (TrialHost host = new TrialHost()) return ServiceTrial.Run(host, content, expectedSha256, expectedPath);
     }
 
     public TimeSpan Elapsed

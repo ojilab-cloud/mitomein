@@ -19,6 +19,7 @@ internal sealed class ServiceTrial
 
     private readonly ITrialHost host;
     private readonly byte[] content, expectedSha256;
+    private readonly string expectedPath;
 
     private TrialStage stage = TrialStage.Artifact;
     private bool changeAttempted, startAttempted, started, stopAttempted, unattributed, passed;
@@ -29,17 +30,20 @@ internal sealed class ServiceTrial
     private ITrialProcess process;
     private Ownership directoryOwner, serviceOwner;
 
-    private ServiceTrial(ITrialHost host, byte[] content, byte[] expectedSha256)
+    private ServiceTrial(ITrialHost host, byte[] content, byte[] expectedSha256, string expectedPath)
     {
         this.host = host;
         this.content = (byte[])content.Clone();
         this.expectedSha256 = (byte[])expectedSha256.Clone();
+        this.expectedPath = expectedPath;
     }
 
     /// <param name="expectedSha256">Must come from the approval, not from the artifact's source.</param>
-    public static TrialReport Run(ITrialHost host, byte[] content, byte[] expectedSha256)
+    /// <param name="expectedPath">The absolute path of the executable, without quotes. Must come from
+    /// the approval as well, never from TrialPolicy or the host: both are compared with it.</param>
+    public static TrialReport Run(ITrialHost host, byte[] content, byte[] expectedSha256, string expectedPath)
     {
-        return new ServiceTrial(host, content, expectedSha256).Run();
+        return new ServiceTrial(host, content, expectedSha256, expectedPath).Run();
     }
 
     private TrialReport Run()
@@ -77,6 +81,7 @@ internal sealed class ServiceTrial
     private void Check()
     {
         TrialPolicy.RequireArtifact(content, expectedSha256);
+        TrialPolicy.RequireExecutablePath(expectedPath);
         stage = TrialStage.Preflight;
         TrialPolicy.Require(host.FindService() == Presence.Absent && host.FindDirectory() == Presence.Absent
             && host.FindProfile() == Presence.Absent);
@@ -94,6 +99,7 @@ internal sealed class ServiceTrial
         directoryOwner = Owner(host.CreateDirectory(out directory), directory);
         TrialPolicy.Require(directoryOwner == Ownership.Ours);
         directoryOwner = Ownership.Changed;
+        TrialPolicy.Require(directory.ExecutablePath == expectedPath);
         directory.WriteNewExecutable((byte[])content.Clone());
         ConfirmPlacement();
     }
@@ -101,6 +107,7 @@ internal sealed class ServiceTrial
     private void ConfirmPlacement()
     {
         directoryOwner = Ownership.Changed; // Holds if the call throws.
+        TrialPolicy.Require(directory.ExecutablePath == expectedPath);
         TrialPolicy.RequirePlacement(directory.Read(), content);
         directoryOwner = Ownership.Ours;
     }
@@ -108,7 +115,7 @@ internal sealed class ServiceTrial
     private void Register()
     {
         stage = TrialStage.Register;
-        string imagePath = TrialPolicy.ImagePath(directory.ExecutablePath);
+        string imagePath = TrialPolicy.ImagePath(expectedPath);
         serviceOwner = Ownership.Uncertain;
         serviceOwner = Owner(host.CreateDisabledService(imagePath, out service), service);
         TrialPolicy.Require(serviceOwner == Ownership.Ours);

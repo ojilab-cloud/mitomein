@@ -14,6 +14,7 @@ internal static class TrialChecks
         "CreateDirectory", "WriteFile", "CreateService", "SetSid", "SetPrivileges", "SetDemandStart",
         "Start", "RequestStop", "DeleteService", "DeleteDirectory",
     };
+    private const string Approved = @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
     private static int failures, checks;
 
     private static void Expect(string name, object expected, object actual)
@@ -26,7 +27,7 @@ internal static class TrialChecks
 
     private static byte[] Hash(byte[] content) { using (SHA256 sha = SHA256.Create()) return sha.ComputeHash(content); }
 
-    private static TrialReport Run(FakeHost host) { return ServiceTrial.Run(host, Artifact, Hash(Artifact)); }
+    private static TrialReport Run(FakeHost host) { return ServiceTrial.Run(host, Artifact, Hash(Artifact), Approved); }
 
     private static ItemReport Item(TrialReport report, TrialItem item)
     {
@@ -103,8 +104,22 @@ internal static class TrialChecks
     private static void CheckPreflight()
     {
         FakeHost untouched = new FakeHost();
-        Expect("wrong artifact", "Artifact not-passed", Text(ServiceTrial.Run(untouched, Artifact, Hash(new byte[1]))));
+        Expect("wrong artifact", "Artifact not-passed", Text(ServiceTrial.Run(untouched, Artifact, Hash(new byte[1]), Approved)));
         Expect("wrong artifact is not placed", false, untouched.Calls.Contains("CreateDirectory"));
+
+        const string Elsewhere = @"D:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
+        foreach (string path in new[] { null, "\"" + Approved + "\"", Approved.ToLowerInvariant(), Elsewhere })
+        {
+            // The host agrees with the approval, so only the fixed policy can refuse.
+            FakeHost agreeing = new FakeHost { ProgramPath = path };
+            Expect("approved path " + path, "Artifact not-passed", Text(ServiceTrial.Run(agreeing, Artifact, Hash(Artifact), path)));
+            Expect("approved path " + path + ": no change", 0, agreeing.Calls.FindAll(delegate(string call) { return Array.IndexOf(Changing, call) >= 0; }).Count);
+        }
+        FakeHost other = new FakeHost { ProgramPath = Elsewhere };
+        Expect("placed elsewhere", "Place not-passed Directory:Present:Investigate", Text(Run(other)));
+        Expect("placed elsewhere: nothing is written", 0, other.Count("WriteFile"));
+        FakeHost moved = new FakeHost { FaultAt = HealthyCalls().IndexOf("SetDemandStart"), Interfere = delegate(FakeHost h) { h.ProgramPath = Elsewhere; } };
+        Expect("elsewhere before the start", "Enable not-passed Service:Present:Cleanup Directory:Present:Investigate", Text(Run(moved)));
 
         Check("service exists", "Preflight not-passed Service:Present:Investigate",
             delegate(FakeHost h) { h.ServiceThere = h.ServiceForeign = true; });

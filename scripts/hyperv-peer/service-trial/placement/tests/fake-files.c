@@ -25,6 +25,14 @@ static object_t objects[OBJECTS];
 static handle_t handles[HANDLES];
 static int calls, fault_at, action_at, action, violations, short_io;
 static const char *known_folder;
+static int deny_relative, missing_ids, reader_seen;
+void fake_deny_relative(void) { deny_relative = 1; }
+/* After it was opened: 0 becomes a reparse point, 1 moves elsewhere. */
+void fake_redirect_parent(int moved) {
+    if (moved) strcpy(objects[0].name, "Moved");
+    else objects[0].attributes |= 0x400;
+}
+int fake_reader_seen(void) { return reader_seen; }
 int fake_act(int which);
 
 static int fail(int error) { errno = error; return 0; }
@@ -80,7 +88,8 @@ static int broken(void) {
 
 void fake_reset(const uint8_t *security, int size, const char *folder_path) {
     memset(objects, 0, sizeof objects); memset(handles, 0, sizeof handles);
-    known_folder = !strcmp(folder_path, "junction") ? "C:\\Link" : "C:\\Program Files";
+    known_folder = !strcmp(folder_path, "junction") ? "C:\\Link" : !strcmp(folder_path, "elsewhere") ? "D:\\Program Files" : "C:\\Program Files";
+    deny_relative = missing_ids = reader_seen = 0;
     calls = violations = short_io = 0; fault_at = action_at = -1;
     int root = add(-1, "Program Files", 1, 1);
     memcpy(objects[root].security, security, size); objects[root].security_size = size;
@@ -144,6 +153,16 @@ int fake_act(int which) {
             if (!memcmp(objects[0].security + i, "\xa9\x00\x12", 4)) memcpy(objects[0].security + i, "\xbf\x01\x13", 4);
         break;
     case 12: objects[f].running = 1; break;
+    case 13: objects[f].size++; break;
+    case 14: objects[f].security[3] &= ~0x10; break; /* clear SE_DACL_PROTECTED */
+    case 15: {
+        uint32_t owner;
+        memcpy(&owner, objects[f].security + 4, 4);
+        /* SYSTEM: also an acceptable owner, but not the one that was set. Same DACL. */
+        memcpy(objects[f].security + owner, "\1\1\0\0\0\0\0\5\x12\0\0\0", 12);
+        break;
+    }
+    case 16: missing_ids = 1; break;
     }
     if (h) CloseHandle(h);
     return h || (which != 2 && which != 3 && which != 9 && which != 10);
@@ -182,6 +201,7 @@ uint32_t NtCreateFile(intptr_t *out, uint32_t access, const target_t *target, in
         || allocation || extended || extended_length || attributes != 0x80 || !(access & SYNCHRONIZE)
         || (options & 0x200020) != 0x200020 || target->name->length > 126 || (disposition == 2) != !!target->security) return 0xC000000D;
     for (int i = 0; i < target->name->length / 2; i++) name[i] = (char)target->name->text[i];
+    if (deny_relative) return 0xC0000022;
     int object = find(root->object, name);
     if (disposition == 1) {
         if (object < 0) return 0xC0000034;
@@ -217,6 +237,7 @@ int GetFileInformationByHandle(intptr_t value, uint32_t *out) {
     object_t *o = &objects[h->object];
     memset(out, 0, 52);
     out[0] = o->attributes; out[9] = o->size; out[10] = o->links; out[11] = 7; out[12] = 100 + h->object;
+    if (missing_ids) out[11] = out[12] = 0;
     return 1;
 }
 int GetFileInformationByHandleEx(intptr_t value, int kind, uint8_t *out, int capacity) {
@@ -232,7 +253,7 @@ int GetFileInformationByHandleEx(intptr_t value, int kind, uint8_t *out, int cap
         if (i >= 0 && (!objects[i].used || objects[i].parent != h->object)) continue;
         const char *name = i == -2 ? "." : i == -1 ? ".." : objects[i].name;
         uint32_t bytes = 2 * strlen(name);
-        uint64_t id = i < 0 ? 1 : (uint64_t)7 << 32 | (100 + i);
+        uint64_t id = missing_ids ? 0 : i < 0 ? 1 : (uint64_t)7 << 32 | (100 + i);
         if (previous) *previous = (uint8_t *)(out + offset) - (uint8_t *)previous;
         previous = (uint32_t *)(out + offset);
         *previous = 0;
@@ -253,7 +274,7 @@ uint32_t GetFinalPathNameByHandleW(intptr_t value, uint16_t *out, uint32_t capac
         if (snprintf(path, sizeof path, "\\%s%s", objects[i].name, tail) >= (int)sizeof path) abort();
     }
     char full[300];
-    uint32_t length = snprintf(full, sizeof full, "\\\\?\\C:%s", path);
+    uint32_t length = snprintf(full, sizeof full, "\\\\?\\%c:%s", known_folder[0], path);
     if (length >= capacity) return length + 1;
     widen(full, out);
     return length;
@@ -270,6 +291,8 @@ int WriteFile(intptr_t value, const uint8_t *data, int length, int *written, con
     if (broken()) return fail(ACCESS_DENIED);
     handle_t *h = get(value, WRITE);
     if (!h || start[2] || length > 64) return 0;
+    intptr_t reader = fake_outsider(1, READ, 7);
+    if (reader) { reader_seen = 1; CloseHandle(reader); }
     *written = short_io ? length - 1 : length;
     memcpy(objects[h->object].data, data, *written); objects[h->object].size = *written;
     return 1;

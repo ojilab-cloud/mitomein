@@ -26,13 +26,14 @@ enum { RESTART = 1, RECONFIGURE, REPLACE_PROCESS, SET_RESET_PERIOD, RUN_BRIEFLY 
 static plan_t plan;
 static struct {
     int32_t exists, marked, start, sid, recovery, state, pid, exit, age, process_alive, other_alive;
+    int32_t type, flags, refuses_control;
     int32_t manager_open, service_open, process_open, access, opened_pid;
     wide path[300], account[100], display[100], privileges[100];
     uint8_t descriptor[512];
     int32_t descriptor_size;
 } now;
 static char calls[16384];
-static int32_t count, unexpected, unreadable, ran_briefly;
+static int32_t count, unexpected, unreadable, ran_briefly, opening_race;
 
 static size_t length(const wide *s) { size_t n = 0; while (s[n]) n++; return n; }
 static void copy(wide *to, const wide *from) { memcpy(to, from, 2 * (length(from) + 1)); }
@@ -44,9 +45,9 @@ static int is(const wide *w, const char *s) {
 
 void fake_reset(const plan_t *p, const uint8_t *descriptor, int32_t size, int32_t exists) {
     memset(&now, 0, sizeof now);
-    plan = *p; calls[0] = 0; count = unexpected = unreadable = ran_briefly = 0;
+    plan = *p; calls[0] = 0; count = unexpected = unreadable = ran_briefly = opening_race = 0;
     memcpy(now.descriptor, descriptor, (size_t)size);
-    now.descriptor_size = size; now.exists = exists; now.state = STOPPED;
+    now.descriptor_size = size; now.exists = exists; now.state = STOPPED; now.type = 0x10;
 }
 const char *fake_calls(void) { return calls; }
 /* 0 service exists, 1 another process alive, 2 open handles, 3 unexpected use, 4 access of the creation,
@@ -56,6 +57,20 @@ int32_t fake_get(int32_t what) {
     return values[what];
 }
 void fake_unreadable(int32_t on) { unreadable = on; }
+/* Changes one fact at once, so that no other fact can explain a refusal. */
+enum { OTHER_NUMBER = 1, PROCESS_ENDS, STOPS_BY_ITSELF, OTHER_TYPE, SYSTEM_PROCESS, REFUSES_CONTROL };
+void fake_change(int32_t which) {
+    switch (which) {
+    case OTHER_NUMBER: now.pid = OTHER_PID; now.other_alive = 1; break;
+    case PROCESS_ENDS: now.process_alive = 0; break;
+    case STOPS_BY_ITSELF: now.state = STOPPED; now.pid = now.exit = now.process_alive = 0; break;
+    case OTHER_TYPE: now.type = 0x20; break;
+    case SYSTEM_PROCESS: now.flags = 1; break;
+    case REFUSES_CONTROL: now.refuses_control = 1; break;
+    }
+}
+/* The same change, but while the process is being opened. */
+void fake_opening_race(int32_t which) { opening_race = which; }
 void fake_pass(int32_t ms) {
     now.age += ms;
     if (now.age < 1000) return;
@@ -149,6 +164,7 @@ int32_t ControlService(void *service, int32_t control, status_t *status) {
     if (enter("Stop") || !usable(service)) return 0;
     need(control == 1);
     if (now.state != RUNNING) return fail(1062);
+    if (now.refuses_control) return fail(1053);
     now.state = STOPPING; now.age = 0;
     memset(status, 0, sizeof *status);
     return leave();
@@ -173,7 +189,7 @@ int32_t QueryServiceStatusEx(void *service, int32_t level, void *buffer, int32_t
     *needed = (int32_t)sizeof(process_status_t);
     if (room < *needed) return fail(122);
     if (enter("Status")) return 0; /* First, so that this answer already shows an interference. */
-    process_status_t s = { { 0x10, now.state, 0, (uint32_t)now.exit, 0, 0, 0 }, now.pid, 0 };
+    process_status_t s = { { now.type, now.state, 0, (uint32_t)now.exit, 0, 0, 0 }, now.pid, now.flags };
     memcpy(buffer, &s, sizeof s);
     return leave();
 }
@@ -221,6 +237,8 @@ void *OpenProcess(int32_t access, int32_t inherit, int32_t pid) {
     if (!leave()) return NULL;
     now.process_open++;
     now.opened_pid = plan.open_as_other ? OTHER_PID : pid;
+    fake_change(opening_race);
+    opening_race = 0;
     if (plan.open_as_other) now.other_alive = 1;
     return PROCESS;
 }

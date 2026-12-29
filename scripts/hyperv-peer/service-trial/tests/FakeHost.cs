@@ -23,6 +23,7 @@ internal sealed class FakeHost : ITrialHost
     // What a check may change before the run.
     public LogonRightFacts Right = new LogonRightFacts { Granted = new[] { "S-1-5-80-0", "S-1-5-20" }, Denied = new string[0] };
     public string ParentSddl = FolderSddl;
+    public string ProgramPath = Folder + @"\ServiceHost.exe";
     public byte[] ParentBytes; // Instead of ParentSddl, for entries that SDDL cannot express here.
     public Presence? ServiceAnswer, FolderAnswer, ProfileAnswer;
     public Action<PlacementFacts> AlterPlacement = delegate { };
@@ -173,7 +174,7 @@ internal sealed class FakeHost : ITrialHost
     private sealed class FakeDirectory : Handle, ITrialDirectory
     {
         public FakeDirectory(FakeHost host) : base(host) { }
-        public string ExecutablePath { get { return Folder + @"\ServiceHost.exe"; } }
+        public string ExecutablePath { get { return Host.ProgramPath; } }
         public void WriteNewExecutable(byte[] content)
         {
             Host.Call("WriteFile", delegate { Need(Host.file == null); Host.file = content; });

@@ -25,6 +25,8 @@ internal sealed class ScmHost : ITrialHost
     [DllImport("fake")] private static extern int fake_get(int what);
     [DllImport("fake")] public static extern void fake_unreadable(int on);
     [DllImport("fake")] public static extern void fake_pass(int milliseconds);
+    [DllImport("fake")] public static extern void fake_opening_race(int which);
+    [DllImport("fake")] public static extern void fake_change(int which);
 
     private bool folder;
     private double now;
@@ -88,7 +90,10 @@ internal static class ScmChecks
     private static readonly byte[] Artifact = { 77, 90, 1 };
     private static readonly string Image = "\"" + ScmHost.Program + "\"";
     private const int AccessDenied = 5, CallFailed = 1726;
+    // What fake_change changes.
+    private const int OtherNumber = 1, ProcessEnds = 2, StopsByItself = 3, OtherType = 4, SystemProcess = 5, RefusesControl = 6;
     private static int failures, checks;
+    private static double waited; // Seconds of the last flow.
 
     private static void Expect(string name, object expected, object actual)
     {
@@ -111,7 +116,9 @@ internal static class ScmChecks
     private static TrialReport Flow(string name, string expected, Plan plan, bool exists = false)
     {
         TrialReport report;
-        using (SHA256 sha = SHA256.Create()) report = ServiceTrial.Run(new ScmHost(plan, exists), Artifact, sha.ComputeHash(Artifact));
+        ScmHost host = new ScmHost(plan, exists);
+        using (SHA256 sha = SHA256.Create()) report = ServiceTrial.Run(host, Artifact, sha.ComputeHash(Artifact), ScmHost.Program);
+        waited = host.Elapsed.TotalSeconds;
         if (expected != null) Expect(name, expected, Text(report));
         Expect(name + ": open handles, unexpected uses", "0 0", ScmHost.OpenHandles + " " + ScmHost.UnexpectedUses);
         Expect(name + ": at most one start, stop and deletion", true, Count("Start") <= 1 && Count("Stop") <= 1 && Count("Delete") <= 1);
@@ -171,6 +178,12 @@ internal static class ScmChecks
                 Expect("fault " + fault + at + ": completed", i > delete, report.Stage == TrialStage.Completed);
                 Expect("fault " + fault + at + ": deletions", i >= delete ? 1 : 0, Count("Delete"));
                 if (i < start) Expect("fault " + fault + at + ": not started", 0, Count("Start"));
+                // The two queries right before the request. The flow does not ask again, but still waits for an end.
+                if (i == stop - 2 || i == stop - 1)
+                {
+                    Expect("fault " + fault + at + ": left running without a request", "Stop failed Present:Investigate Present 0", Text(report) + " " + Count("Stop"));
+                    Expect("fault " + fault + at + ": waits about 66 seconds", true, Math.Abs(waited - 66) <= 2);
+                }
                 if (i == create)
                     Expect("unknown creation " + fault, "Register failed " + (fault == 1 ? "None:None None" : "Present:Investigate Unknown"), Text(report));
             }
@@ -258,14 +271,18 @@ internal static class ScmChecks
             ScmHost.fake_unreadable(0);
             service.Start();
             Expect("second start", true, Throws(service.Start));
+            Expect("SID cannot change after startup", true, Throws(service.SetUnrestrictedSid));
             Expect("change after the start", true, Throws(service.SetDemandStart));
             using (service.OpenProcess())
             {
                 ScmHost.fake_pass(1000);
                 Expect("delete while running", true, Throws(service.Delete));
-                service.RequestStop();
+                // Still running after the failure, so only the first attempt can explain the refusal.
+                ScmHost.fake_change(RefusesControl);
+                Expect("failed stop", true, Throws(service.RequestStop));
                 Expect("second stop", true, Throws(service.RequestStop));
-                ScmHost.fake_pass(1000);
+                Expect("only one control request reached SCM", 1, Count("Stop"));
+                ScmHost.fake_change(StopsByItself);
                 ScmHost.fake_unreadable(1);
                 Expect("delete with an unreadable configuration", true, Throws(service.Delete));
                 Expect("no deletion so far", 0, Count("Delete"));
@@ -288,6 +305,29 @@ internal static class ScmChecks
                 Expect("not deleted while it remains", 0, Count("Delete"));
             }
         }
+        foreach (int change in new[] { OtherNumber, ProcessEnds, OtherType, SystemProcess })
+        using (ITrialService service = Ready(Healthy))
+        {
+            service.SetDemandStart();
+            service.Start();
+            using (ITrialProcess process = service.OpenProcess())
+            {
+                ScmHost.fake_pass(1000);
+                ScmHost.fake_change(change);
+                Expect("change " + change + " of a known process: stop refused", true, process != null && Throws(service.RequestStop));
+                Expect("change " + change + " of a known process: no stop requested", 0, Count("Stop"));
+            }
+        }
+        foreach (int race in new[] { OtherNumber, ProcessEnds })
+        using (ITrialService service = Ready(Healthy))
+        {
+            service.SetDemandStart();
+            service.Start();
+            ScmHost.fake_opening_race(race);
+            Expect("PID or liveness changed during open", null, service.OpenProcess());
+            Expect("unverified process cannot be stopped", true, Throws(service.RequestStop));
+            Expect("no stop requested", 0, Count("Stop"));
+        }
         Plan other = Healthy; other.OpenAsOther = 1;
         using (ITrialService service = Ready(other))
         {
@@ -295,9 +335,10 @@ internal static class ScmChecks
             service.Start();
             Expect("unproven process", null, service.OpenProcess());
             ScmHost.fake_pass(1000);
-            service.RequestStop();
-            ScmHost.fake_pass(1000);
-            Expect("stopped, but its process was never known", true, Throws(service.Delete));
+            Expect("no control over an unproven process", true, Throws(service.RequestStop));
+            Expect("no stop requested", 0, Count("Stop"));
+            ScmHost.fake_change(StopsByItself);
+            Expect("stopped, but its process was never known", true, service.Inspect(ServiceTrialStage.Removal).Matches && Throws(service.Delete));
             Expect("not deleted", 0, Count("Delete"));
         }
         Expect("handles after refusals", 0, ScmHost.OpenHandles);

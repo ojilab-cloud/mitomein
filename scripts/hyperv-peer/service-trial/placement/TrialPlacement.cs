@@ -5,8 +5,6 @@ using System;
 // Must outlive the directory that it creates.
 internal sealed class TrialPlacement : IDisposable
 {
-    public const string DirectoryName = "MitomeinHyperVServiceTrial";
-
     private readonly FileObject parent;
     private readonly string path;
 
@@ -19,6 +17,8 @@ internal sealed class TrialPlacement : IDisposable
             path = parent.ReadPath();
             // A difference means that a link or a substituted drive leads somewhere else.
             TrialPolicy.Require(string.Equals(path, expected, StringComparison.OrdinalIgnoreCase));
+            // Here, so that a host with another location is refused before anything is created.
+            TrialPolicy.Require(path == TrialPolicy.ParentPath);
             RequireSameParent();
         }
         catch (Exception)
@@ -28,12 +28,12 @@ internal sealed class TrialPlacement : IDisposable
         }
     }
 
-    public string DirectoryPath { get { return path + "\\" + DirectoryName; } }
+    public string DirectoryPath { get { return path + "\\" + TrialPolicy.DirectoryName; } }
 
     public Presence FindDirectory()
     {
         RequireSameParent();
-        return parent.Find(DirectoryName);
+        return parent.Find(TrialPolicy.DirectoryName);
     }
 
     public byte[] ReadParentDescriptor()
@@ -48,7 +48,7 @@ internal sealed class TrialPlacement : IDisposable
         try { RequireProtectedParent(); }
         catch (Exception) { return Creation.Refused; }
         FileObject created;
-        Creation result = parent.CreateDirectory(DirectoryName, TrialDirectory.CreateDescriptor(), out created);
+        Creation result = parent.CreateDirectory(TrialPolicy.DirectoryName, TrialDirectory.CreateDescriptor(), out created);
         // No check from here on: a failure would lose the proof that the directory is ours.
         if (created != null) directory = new TrialDirectory(this, created);
         return result;

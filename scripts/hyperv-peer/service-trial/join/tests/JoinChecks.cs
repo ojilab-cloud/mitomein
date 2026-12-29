@@ -69,7 +69,8 @@ internal static class JoinChecks
     {
         TrialReport report;
         runs++;
-        using (SHA256 sha = SHA256.Create()) report = TrialHost.Run(Artifact, sha.ComputeHash(Artifact));
+        using (SHA256 sha = SHA256.Create()) report = TrialHost.Run(Artifact, sha.ComputeHash(Artifact),
+            @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe");
         if (expected != null) Expect(name, expected, Text(report));
         bool service = fake_get(0) != 0, folder = (fake_left() & (OurFolder | OurFile)) != 0;
         Expect(name + ": open handles", 0, join_open_handles());

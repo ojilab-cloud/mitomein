@@ -1,9 +1,10 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)] [string] $SourceDirectory,
+    # All three are required, but not marked so: Windows PowerShell would wait for them to be typed.
+    [string] $SourceDirectory,
     # Both must come from the approval, never from the source directory or its build output.
-    [Parameter(Mandatory = $true)] [string] $ManagerSha256,
-    [Parameter(Mandatory = $true)] [string] $PayloadSha256
+    [string] $ManagerSha256,
+    [string] $PayloadSha256
 )
 
 # Places the two approved files in a new protected directory and starts the manager once.
@@ -20,19 +21,51 @@ $Stage = $Parent + '\' + $StageName
 $ManagerPath = $Stage + '\TrialManager.exe'
 $PayloadPath = $Stage + '\TrialPayload.exe'
 $StageSddl = 'O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
-$TimeLimitMilliseconds = 150000
+$TimeLimitMilliseconds = 240000
 $Administrators = @('S-1-5-18', 'S-1-5-32-544',
     'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') # The last is TrustedInstaller.
 $OwnerAndAccess = [System.Security.AccessControl.AccessControlSections] 'Owner, Access'
+# The steps before the start. The exit code carries the position, counted from 1.
+$PreparationSteps = @('Host', 'Protection', 'Artifacts', 'Place', 'Recheck')
 
-# The exit codes of the manager, used for this script as well.
-$ManualAction = 10
-$NotRun = 20
-$Unknown = 40
-$Reported = @(0, $ManualAction, $NotRun, 30)
+# The two functions with a param block decide the exit code. They use their parameters only and call
+# nothing, so that tests/check-exit-codes.ps1 can run them without running this script.
+
+# True only for a result that the manager may report. See README.md for the bits.
+function Test-ManagerExitCode {
+    param([int] $Code)
+    if (($Code -shr 24) -ne 0x53) { return $false }
+    $stage = ($Code -shr 20) -band 0xF
+    $refusal = ($Code -shr 15) -band 7
+    if ($stage -eq 13) { return ($refusal -ne 0 -and ($Code -band 0xC7FFF) -eq 0) }
+    if ($stage -gt 13 -or $refusal -ne 0) { return $false }
+    foreach ($shift in @(0, 3, 6, 9, 12)) {
+        if ((($Code -shr $shift) -band 7) -gt 3) { return $false }
+    }
+    return $true
+}
+
+function Get-LaunchExitCode {
+    param([bool] $StartAttempted, [bool] $Reported, [int] $ManagerExitCode, [string] $StageState, [int] $Step, [int] $Line)
+    if ($StartAttempted) {
+        if (-not $Reported) { return 40 }
+        if ($StageState -ceq 'Removed') { return $ManagerExitCode }
+        return (0x54000000 -bor ($ManagerExitCode -band 0xFFFFFF))
+    }
+    $remains = 3
+    if ($StageState -ceq 'NotCreated') { $remains = 0 }
+    if ($StageState -ceq 'Removed') { $remains = 1 }
+    if ($StageState -ceq 'Left') { $remains = 2 }
+    if ($Line -lt 0 -or $Line -gt 0xFFFF) { $Line = 0 }
+    return (0x55000000 -bor ($Step -shl 20) -bor ($remains -shl 18) -bor $Line)
+}
 
 function Assert([bool] $Condition) {
-    if (-not $Condition) { throw 'A launch condition is not met.' }
+    if ($Condition) { return }
+    $failure = [System.InvalidOperationException]::new('A launch condition is not met.')
+    # The line of the condition. The error record would only name the throw below.
+    $failure.Data['Line'] = $MyInvocation.ScriptLineNumber
+    throw $failure
 }
 
 function Read-Descriptor([string] $Path) {
@@ -139,8 +172,9 @@ $files = @(
 $step = 'Host'
 $stageState = 'NotCreated'
 $managerState = 'NotStarted'
-$managerExitCode = 'None'
-$result = $NotRun
+$managerExitCode = 0
+$reported = $false
+$line = 0
 
 try {
     try {
@@ -151,8 +185,15 @@ try {
         $principal = [System.Security.Principal.WindowsPrincipal]::new(
             [System.Security.Principal.WindowsIdentity]::GetCurrent())
         Assert ($principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator))
+        # The console host only, and -File without -NoExit: otherwise the caller gets no exit code.
+        Assert ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName -eq
+            'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe')
+        $arguments = [Environment]::GetCommandLineArgs()
+        Assert ($arguments -contains '-File' -and $arguments -notcontains '-NoExit')
+        # The manager inherits these, and its report belongs on the console only.
+        Assert (-not [Console]::IsOutputRedirected -and -not [Console]::IsErrorRedirected)
         # These two only reveal a mistake: code that got in this way has already run.
-        Assert ([Environment]::GetCommandLineArgs() -contains '-NoProfile')
+        Assert ($arguments -contains '-NoProfile')
         foreach ($name in [Environment]::GetEnvironmentVariables().Keys) {
             Assert ($name -notmatch '^(COR_|COMPLUS_|APPDOMAIN_MANAGER_|DEVPATH$)')
         }
@@ -199,7 +240,7 @@ try {
         $start.Arguments = $PayloadSha256
         $start.WorkingDirectory = $Stage
         # Shares this console instead of a pipe: if this script ended first, a broken pipe could
-        # disturb the manager while it stops the service. A person reads the report.
+        # disturb the manager while it stops the service. Its exit code carries the result.
         $start.UseShellExecute = $false
         $start.EnvironmentVariables.Clear()
         $start.EnvironmentVariables.Add('SystemRoot', $windows)
@@ -215,22 +256,32 @@ try {
         # From here on an exception does not tell whether the manager ran.
         $step = 'Start'
         $managerState = 'Unknown'
-        $result = $Unknown
         $process = [System.Diagnostics.Process]::Start($start)
         $managerState = 'Running'
 
         $step = 'Watch'
-        Assert ($process.WaitForExit($TimeLimitMilliseconds))
-        $managerState = 'Exited'
+        if (-not $process.WaitForExit($TimeLimitMilliseconds)) {
+            # Never let closing this console cut short the manager's stop sequence.
+            # The outer observer can report a timeout without killing either process.
+            $step = 'TimedOut'
+            try { [Console]::Out.WriteLine('launch.timeout=True') } catch { }
+            $process.WaitForExit()
+            throw 'Manager exceeded the observation deadline.'
+        }
         $managerExitCode = $process.ExitCode
-        Assert ($Reported -contains $managerExitCode)
-        $result = $managerExitCode
+        $managerState = 'Exited'
+        $reported = Test-ManagerExitCode $managerExitCode
+        Assert $reported
         $step = 'Completed'
     }
-    catch { } # The step says where it ended. The message may contain paths.
+    catch {
+        # The step and the line say where it ended. The message may contain paths.
+        if ($_.Exception.Data.Contains('Line')) { $line = $_.Exception.Data['Line'] }
+        elseif ($null -ne $_.InvocationInfo) { $line = $_.InvocationInfo.ScriptLineNumber }
+    }
 
     # An unknown result leaves everything in place: the manager may still run, or needs a look.
-    if ($stageState -ceq 'Left' -and $result -ne $Unknown) {
+    if ($stageState -ceq 'Left' -and ($managerState -ceq 'NotStarted' -or $reported)) {
         try {
             Assert-Stage
             foreach ($file in $files) { $file.Held.Dispose() }
@@ -247,12 +298,18 @@ finally {
     foreach ($file in $files) { if ($null -ne $file.Held) { $file.Held.Dispose() } }
 }
 
-if ($result -eq 0 -and $stageState -cne 'Removed') { $result = $ManualAction }
-[Console]::Out.WriteLine('launch.step=' + $step)
-[Console]::Out.WriteLine('launch.manager=' + $managerState)
-[Console]::Out.WriteLine('launch.managerExitCode=' + $managerExitCode)
-[Console]::Out.WriteLine('launch.stage=' + $stageState)
-[Console]::Out.WriteLine('launch.exitCode=' + $result)
-# Never a verdict: without the complete report of the manager above, even 0 is not a success.
-[Console]::Out.WriteLine('launch.verdict=NeedsVisualCheck')
-exit $result
+$exitCode = Get-LaunchExitCode -StartAttempted ($managerState -cne 'NotStarted') -Reported $reported `
+    -ManagerExitCode $managerExitCode -StageState $stageState `
+    -Step ([Array]::IndexOf($PreparationSteps, $step) + 1) -Line $line
+try {
+    [Console]::Out.WriteLine('launch.step=' + $step)
+    [Console]::Out.WriteLine('launch.line=' + $line)
+    [Console]::Out.WriteLine('launch.manager=' + $managerState)
+    if ($managerState -ceq 'Exited') {
+        [Console]::Out.WriteLine('launch.managerExitCode=0x' + $managerExitCode.ToString('X8'))
+    }
+    [Console]::Out.WriteLine('launch.stage=' + $stageState)
+    [Console]::Out.WriteLine('launch.exitCode=0x' + $exitCode.ToString('X8'))
+}
+catch { } # Only a display. An uncaught error would replace the exit code.
+exit $exitCode

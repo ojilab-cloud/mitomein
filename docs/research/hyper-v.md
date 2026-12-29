@@ -64,7 +64,16 @@ Windows 11 Pro build 26300 で、専用仮想アカウントのサービスを�
 2. `ReOpenFile` では、新たに求めるアクセス権と既存ハンドルの共有条件、逆に新しい共有条件と既存ハンドルのアクセス権の両方が整合しなければならない。サービスが停止しても、ほかのハンドルの有無や共有条件までは分からない。
 3. [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle) の `FileDispositionInfo` はクラス 4 で、削除を指定するには `DELETE` 権限が必要になる。[FILE_DISPOSITION_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info) の唯一のメンバーは `BOOL` ではなく [`BOOLEAN`（`BYTE`）](https://learn.microsoft.com/en-us/windows/win32/winprog/windows-data-types) である。試作が渡す 1 バイトはこの定義と一致する。戻り値の `BOOL` と混同して 4 バイトに変える根拠はない。
 
-次の検査では、サービスを起動せず、一般権限で新しく作った試験用のファイルだけを使う。各 API が失敗した直後に[エラー番号](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror)を取得し、処理段階とともに記録する。別工程での削除成功を、元のハンドルによる削除の成功とはみなさない。
+### 非昇格での比較結果
+
+サービスを起動せず、新しい一時ディレクトリと非実行ファイル 1 件を毎回作って、処理段階と [Win32 エラー番号](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror)を調べた。Windows 11 Pro build 26300 で各方式を 1 回ずつ実行した。
+
+| ディレクトリの扱い | 結果 |
+| --- | --- |
+| [清掃時に開き直す](https://github.com/ojilab-cloud/mitomein/pull/195) | ファイルの書込みと読取用への切替え、配置の照合は成功。ディレクトリを開き直す段階でアクセス拒否（5）。削除指定には進まず、配置先が残った |
+| [新規作成時に削除権を得て同じハンドルを保持する](https://github.com/ojilab-cloud/mitomein/pull/197) | ファイルを削除権付きで開き直し、両方を再照合して削除を指定し、配置先の不在まで確認した |
+
+初回の失敗後もハンドルから保護を読み取れたため、属性照会用のハンドルを得る最初の `ReOpenFile` で失敗したと推定する。削除権を要求するのはその次なので、エラー 5 だけから削除権不足とは判断できない。変更版は開き直しを省いてこの失敗を避けたが、削除を共有しないプログラムがディレクトリ自体を開けなくなる。実サービスの起動や実行済みのファイルの削除はこの比較では確認していない。
 
 ## Windows のログオンと本人確認
 

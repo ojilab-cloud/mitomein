@@ -62,12 +62,16 @@ payload の bytes、digest、受信済みの要求を渡して、この型を作
 
 依存関係を導入したリポジトリのルートで、`node scripts/hyperv-peer/service-binding/tests/check.mjs --mono-root <Mono の展開先>` を実行します。Linux と展開済みの Mono 6.8 が必要です。CI と `pnpm run check` には含めていません。
 
-[検査専用のドライバー](tests/SyntheticBinding.cs)が合成の VM、接続、世代、時計から payload を作り、一時的な P-256 鍵で署名します。それを、一時的な ML-DSA-65 鍵で署名した要求とともに、Broker の実際の検証器と SQLite 上の登録で照合します。payload の一致と受理、期限の上限、別の本文や challenge への流用の拒否、不正な入力を拒否する段階を確認します。
+[検査専用のドライバー](tests/SyntheticBinding.cs)が合成の VM、接続、世代、時計から payload を作り、[検査スクリプト](tests/check.mjs)が一時的な P-256 鍵で署名します。それを、一時的な ML-DSA-65 鍵で署名した要求とともに、Broker の実際の検証器と SQLite 上の登録で照合します。payload の一致と受理、期限の上限、別の本文や challenge への流用の拒否、不正な入力を拒否する段階を確認します。
 
 再起動は、受信の前後を含む各手順の直後に起こして、すべて拒否することを確認します。以前の listener に届いていた接続は、新しい listener では受信されないものとして模擬しています。この動作は Windows の実物では確認していません。
 
 2026-12-29 に `66f63d1` へ追加した変更を Linux x64、Node.js 24.24.0、Mono 6.8 で検査し、成功しました。
 
-## 未確認の範囲
+## Windows での確認と限界
 
-Windows でのコンパイルと実行、listener を作り直したときに以前の接続が残らないこと、実際の accept と管理情報からの入力、TPM 鍵による署名、時計のずれは未確認です。Mono での成功は Windows の動作の証拠ではありません。
+Windows 11 Pro で本体と検査ドライバーのソースを照合し、標準の C# コンパイラーで DLL と EXE をビルドしました。非昇格の一つのプロセスに、Windows 側で独立に用意した合成入力32件を渡しました。正常2件は payload 全体と期限、拒否30件は拒否理由が期待どおりで、全件で処理順も一致しました。拒否例には6か所での世代変更、旧接続の待ち行列、稼働照会の失敗を含みます。Linux 側の Broker 結合検査を Windows で実行したわけではありません。
+
+[VM Generation ID](https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/virtual-machine-generation-identifier) は、ゲストから復元などによる時間の巻き戻りを検出するための値です。[稼働時間や最終状態変更時刻](https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem)も含め、毎回の起動・復元・移行で値が再利用されず、接続前にホストから新しい値を取得できるという保証は確認できませんでした。
+
+実際の listener の作り直しで旧接続が残らないこと、実際の accept と管理情報からの入力、TPM 鍵による署名、時計のずれは未確認です。

@@ -48,7 +48,7 @@ internal static class ManagerChecks
     [DllImport("fake")] private static extern int pipe_calls();
     [DllImport("fake")] private static extern void key_reset(int plan);
     [DllImport("fake")] private static extern int key_left();
-    [DllImport("fake")] private static extern int fake_left();
+    [DllImport("fake", EntryPoint = "manager_left")] private static extern int fake_left();
     [DllImport("fake")] private static extern int fake_get(int what);
     [DllImport("fake")] private static extern IntPtr fake_calls();
     [DllImport("fake")] private static extern void run_reset(byte[] security, int size, byte[] content, int length);
@@ -75,8 +75,8 @@ internal static class ManagerChecks
     private sealed class Outcome
     {
         // Code is what a starter makes of the exit code: 0, 10, 20, 30 or 40.
-        public int ExitCode, Code;
-        public string Text;
+        public int ExitCode, Code, FileCalls;
+        public string Text, Receipt;
         public readonly Dictionary<string, string> Values = new Dictionary<string, string>();
         public string this[string name] { get { string value; return Values.TryGetValue(name, out value) ? value : "(missing)"; } }
     }
@@ -89,7 +89,7 @@ internal static class ManagerChecks
         public override void WriteLine(string value) { Write(value + NewLine); }
     }
 
-    private static void Expect(string name, object expected, object actual)
+    public static void Expect(string name, object expected, object actual)
     {
         if (Equals(expected, actual)) return;
         failures++;
@@ -146,6 +146,8 @@ internal static class ManagerChecks
         Expect(name + ": open handles", 0, join_open_handles() + start_open());
         Expect(name + ": violations", 0, join_violations());
         Expect(name + ": its own directory is untouched", 1, run_intact());
+        outcome.FileCalls = join_file_calls(); // The reader makes more.
+        outcome.Receipt = ReceiptChecks.CheckRun(name, outcome.ExitCode, outcome.Values);
         return outcome;
     }
 
@@ -190,6 +192,15 @@ internal static class ManagerChecks
         Expect(name + ": not begun", false, outcome.Values.ContainsKey("run"));
         Expect(name + ": the service manager was not asked", 0, ServiceCalls);
         ExpectAllUnknown(name, outcome);
+        if (reason != "Output") Expect(name + ": no receipt was made", -1, ReceiptChecks.Size);
+    }
+
+    // The key part fails after it has asked for a key, which may remain.
+    public static int FailedRun()
+    {
+        Reset();
+        key_reset(2);
+        return Start("a failed key").ExitCode;
     }
 
     private static void CheckArguments()
@@ -318,14 +329,28 @@ internal static class ManagerChecks
         Expect("healthy", "run=Starting result=Reported refused=None stage=Completed changeAttempted=True servicePassed=True "
             + "exitCode=0x00000000 specificExitCode=0x00000000 "
             + "key.outcome=Passed key.mayRemain=False key.stage=Completed key.check=None key.status=0x00000000 key.reopen=Denied "
-            + "key.reopenStatus=NotRecorded key.useStarted=True key.service=Passed key.createAttempted=True key.deleteStatus=0x00000000 "
-            + "key.absenceStatus=NotRecorded key.releaseFailed=False key.initialProtection=unconfirmed residue.Service=None action.Service=None residue.Directory=None "
+            + "key.reopenStatus=NotRecorded key.useStarted=True key.service=Passed key.createAttempted=True key.finalize=Succeeded key.deleteStatus=0x00000000 "
+            + "key.absenceStatus=0x80090016 key.releaseFailed=False key.initialProtection=unconfirmed residue.Service=None action.Service=None residue.Directory=None "
             + "action.Directory=None residue.Process=None action.Process=None residue.Profile=Present action.Profile=Cleanup "
             + "residue.LogonRight=None action.LogonRight=None manualActionRequired=True output=Complete ", string.Join(" ", lines));
         Expect("healthy: code", "53CC9649 10", healthy.ExitCode.ToString("X8") + " " + healthy.Code);
         string[] calls = Marshal.PtrToStringAnsi(fake_calls()).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
         Expect("healthy: created once", 1, Array.FindAll(calls, delegate(string call) { return call == "CreateService"; }).Length);
-        int files = join_file_calls(), queries = start_count();
+        int files = healthy.FileCalls, queries = start_count(), lost = 0;
+        Expect("healthy: receipt", "Recovered 0", healthy.Receipt);
+        string original = ReceiptChecks.Content;
+        foreach (string field in new[] { "deleteStatus=0x00000000", "absenceStatus=0x80090016" })
+        {
+            ReceiptChecks.Content = original.Replace(field, field.Split('=')[0] + "=0x80090010");
+            Expect("contradictory success: " + field, "Invalid 33", ReceiptChecks.Read(healthy.ExitCode));
+        }
+        ReceiptChecks.Content = original.Replace("0x53CC9649", "0x53F89649");
+        Expect("key stage cannot be passed", "Invalid 33", ReceiptChecks.Read(0x53F89649));
+
+        Reset();
+        ReceiptChecks.Content = "earlier";
+        ExpectRefused("an earlier receipt", "Output");
+        Expect("an earlier receipt: kept", "earlier", ReceiptChecks.Content);
 
         Reset(exists: true);
         Outcome existing = Start("same service");
@@ -348,13 +373,16 @@ internal static class ManagerChecks
         start_fail(queries - 1);
         Outcome gone = Start("the console is gone at the end");
         Expect("the console is gone at the end", "40 run=Starting", gone.ExitCode + " " + gone.Text.Trim());
+        Expect("the console is gone at the end: receipt", "Unbound 10", gone.Receipt);
         Expect("the console is gone at the end: the trial was finished", "0 0", fake_get(0) + " " + (fake_left() & 3));
         for (int at = 0; at < files; at++)
         {
             Reset();
             join_plan_files(at, -1, 0);
-            CheckHonest("file call " + at);
+            if (CheckHonest("file call " + at).Receipt == "Incomplete 31") lost++;
         }
+        // The write itself. The trial and its exit code are the same without the receipt.
+        Expect("file calls that cost the receipt", 1, lost);
         for (int at = 0; at < calls.Length; at++)
         {
             for (int fault = 1; fault <= 2; fault++)
@@ -396,7 +424,7 @@ internal static class ManagerChecks
         }
     }
 
-    private static void CheckHonest(string name)
+    private static Outcome CheckHonest(string name)
     {
         Outcome outcome = Start(name);
         bool service = fake_get(0) != 0, folder = (fake_left() & 3) != 0, running = fake_get(1) != 0 || fake_get(6) != 0;
@@ -416,6 +444,7 @@ internal static class ManagerChecks
         bool finished = outcome["stage"] == "Completed" && outcome["servicePassed"] == "True";
         Expect(name + ": code", outcome["result"] == "NotRun" ? 20 : !finished ? 30 : manual ? 10 : 0, outcome.Code);
         if (outcome["result"] == "NotRun") Expect(name + ": nothing was made", "0 False", ServiceCalls + " " + folder);
+        return outcome;
     }
 
     private static void CheckLostOutput()
@@ -424,12 +453,15 @@ internal static class ManagerChecks
         start_console(0);
         Outcome silent = Start("no console");
         Expect("no console", "40  0 0", silent.ExitCode + " " + silent.Text + " " + ServiceCalls + " " + (fake_left() & 3));
+        Expect("no console: receipt", "Absent 30", silent.Receipt);
         Reset();
         Outcome early = Start("no output at all", new BrokenWriter(0), Hash);
         Expect("no output at all", "40 0 0", early.Code + " " + ServiceCalls + " " + (fake_left() & 3));
+        Expect("no output at all: receipt", "Incomplete 31", early.Receipt);
         Reset();
         Outcome late = Start("the report is lost", new BrokenWriter(1), Hash);
         Expect("the report is lost", "40 run=Starting", late.Code + " " + late.Text.Trim());
+        Expect("the report is lost: receipt", "Unbound 10", late.Receipt);
     }
 
     // What the trial cannot be made to report here, given to the encoder directly. Null if it refuses.
@@ -486,6 +518,7 @@ internal static class ManagerChecks
     public static int Main(string[] args)
     {
         entry = Assembly.LoadFrom(args[0]).EntryPoint;
+        ReceiptChecks.Reader = Assembly.LoadFrom(args[1]).EntryPoint;
         CheckArguments();
         CheckStart();
         CheckDirectory();
@@ -493,6 +526,7 @@ internal static class ManagerChecks
         CheckReports();
         CheckKey();
         CheckLostOutput();
+        ReceiptChecks.CheckReader();
         CheckEncoder();
         Console.WriteLine(failures == 0 ? "manager-checks-passed ({0} runs)" : "{1} failures in {0} runs", runs, failures);
         return failures == 0 ? 0 : 1;

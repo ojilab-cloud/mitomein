@@ -39,7 +39,7 @@ internal sealed class MachineKeyTrialReport
         MayRemain = mayRemain;
         ReopenStatus = null;
         DeleteStatus = deleteStatus;
-        AbsenceStatus = null;
+        AbsenceStatus = deleteStatus == 0 ? unchecked((int)0x80090016) : (int?)null;
         RefusedDescriptor = "O:S-1-5-21-1-2-3-500";
         ReleaseFailed = false;
     }

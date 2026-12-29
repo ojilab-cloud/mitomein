@@ -15,7 +15,7 @@ typedef struct {
     int used, parent, directory, foreign, altered, pending, running, links;
     uint32_t attributes, size, security_size;
     char name[64];
-    uint8_t data[64], security[512];
+    uint8_t data[1024], security[512];
 } object_t;
 typedef struct { int used, object, listed; uint32_t access, share; } handle_t;
 typedef struct { uint16_t length, capacity; const uint16_t *text; } string_t;
@@ -101,11 +101,12 @@ int fake_calls(void) { return calls; }
 int fake_violations(void) { return violations; }
 int fake_open_handles(void) { int n = 0; for (int i = 0; i < HANDLES; i++) n += handles[i].used; return n; }
 /* 1: our folder, 2: our file, 4: any foreign entry besides the neighbour. */
-int fake_left(void) {
+static int left_except(int excluded) {
     int left = 0;
-    for (int i = 1; i < OBJECTS; i++) if (objects[i].used) left |= objects[i].foreign ? (i == 1 ? 0 : 4) : objects[i].directory ? 1 : 2;
+    for (int i = 1; i < OBJECTS; i++) if (objects[i].used && i != excluded) left |= objects[i].foreign ? (i == 1 ? 0 : 4) : objects[i].directory ? 1 : 2;
     return objects[1].used ? left : -1;
 }
+int fake_left(void) { return left_except(-1); }
 /* An outsider with every right. Returns the handle, or 0 if the share check refuses it. */
 intptr_t fake_outsider(int which, uint32_t access, uint32_t share) {
     intptr_t opened = open_object(which ? file() : folder(), access, share);
@@ -298,9 +299,9 @@ int WriteFile(intptr_t value, const uint8_t *data, int length, int *written, con
     if (pipe_owns && pipe_owns(value)) return pipe_WriteFile(value, data, length, written, start);
     if (broken()) return fail(ACCESS_DENIED);
     handle_t *h = get(value, WRITE);
-    if (!h || start[2] || length > 64) return 0;
-    intptr_t reader = fake_outsider(1, READ, 7);
-    if (reader) { reader_seen = 1; CloseHandle(reader); }
+    if (!h || start[2] || length > (int)sizeof objects[0].data) return 0;
+    intptr_t reader = open_object(h->object, READ, 7);
+    if (reader > 0) { reader_seen = 1; CloseHandle(reader); }
     *written = short_io ? length - 1 : length;
     memcpy(objects[h->object].data, data, *written); objects[h->object].size = *written;
     return 1;

@@ -8,7 +8,8 @@ using System.Text;
 
 // The entry of the one trial. Started by hand from an elevated process; never elevates itself.
 // Confirms how it was started, reads the approved artifact and runs the trial at most once.
-// Writes fixed words and exit codes only: no path, account, SID or exception text.
+// Writes fixed words and exit codes only, to the console and to the receipt: no path, account, SID
+// or exception text.
 internal static class TrialManager
 {
     private enum Result { NotRun, Reported, Unknown }
@@ -24,6 +25,7 @@ internal static class TrialManager
     public static int Main(string[] args)
     {
         byte[] content, expectedSha256;
+        ReceiptFile receipt = null;
         Refusal checking = Refusal.Argument;
         try
         {
@@ -47,17 +49,27 @@ internal static class TrialManager
             // The console is shared with whoever started this. An interruption during the trial
             // would skip stopping and removing the service; the flow has its own time limits.
             Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; };
+            receipt = ReceiptFile.Create();
             Console.Out.WriteLine("run=Starting");
             Console.Out.Flush();
         }
-        catch (Exception) { return Write(Result.NotRun, checking, null) ? ResultCode.Of(checking) : Unknown; }
+        catch (Exception)
+        {
+            if (receipt != null) receipt.Dispose(); // Stays empty, which the reader refuses.
+            return Write(Result.NotRun, checking, null) ? ResultCode.Of(checking) : Unknown;
+        }
 
         TrialReport report;
         int code;
         try
         {
-            report = TrialHost.Run(content, expectedSha256, ApprovedPath);
-            code = ResultCode.Of(report);
+            using (receipt)
+            {
+                report = TrialHost.Run(content, expectedSha256, ApprovedPath);
+                code = ResultCode.Of(report);
+                // Before the console, whose writes a selection of text can block.
+                receipt.TryWrite(code, report.Key);
+            }
         }
         catch (Exception)
         {

@@ -40,9 +40,12 @@ fake() {
 set -- "$trial/identity/TrialIdentity.cs" "$peer"/service-trial-inspection/*.cs "$trial"/*.cs \
     "$trial"/preflight/*.cs "$trial"/placement/*.cs "$trial"/scm/*.cs "$trial"/join/*.cs \
     "$trial"/signing/shared/*.cs "$trial"/signing/manager/*.cs "$trial/signing/tests/SyntheticKeyTrial.cs"
-[ $# -eq 22 ] || { echo "expected the 22 sources of the trial, found $#" >&2; exit 1; }
+[ $# -eq 23 ] || { echo "expected the 23 sources of the trial, found $#" >&2; exit 1; }
 compile -target:exe -out:"$work/TrialManager.exe" "$@" "$entry"/*.cs
-compile -target:exe -out:"$work/Checks.exe" "$entry/tests/ManagerChecks.cs"
+compile -target:exe -out:"$work/Checks.exe" "$entry/tests/ManagerChecks.cs" "$entry/tests/ReceiptChecks.cs"
+# The reader for the ordinary caller: none of the parts that change the host or use a key.
+compile -target:exe -out:"$work/ReceiptReader.exe" "$trial/receipt-reader/ReceiptReader.cs" "$trial/TrialReceipt.cs" "$trial/KeyTrialResult.cs" \
+    "$trial/TrialPolicy.cs" "$trial/ITrialHost.cs" "$trial/placement/FileObject.cs" "$peer/service-trial-inspection/ServiceTrialVerdict.cs"
 # The payload has to name the same service as the manager, and neither may name the real one.
 compile -target:exe -main:TrialServiceHost -out:"$work/TrialPayload.exe" "$trial/identity/TrialIdentity.cs" "$peer"/service-runtime/*.cs \
     "$peer/service-signer/PlatformHostKey.cs" "$trial"/signing/shared/*.cs "$trial"/signing/service/*.cs "$trial/signing/tests/SyntheticKeyTrial.cs"
@@ -66,4 +69,5 @@ gcc -shared -Wl,-Bsymbolic -o "$work/libfake.so" "$work"/*.o -lcrypto
     echo '</configuration>'
 } > "$work/Checks.exe.config"
 cp "$work/Checks.exe.config" "$work/TrialManager.exe.config"
-timeout 300 "$mono" "$work/Checks.exe" "$work/TrialManager.exe"
+cp "$work/Checks.exe.config" "$work/ReceiptReader.exe.config"
+timeout 300 "$mono" "$work/Checks.exe" "$work/TrialManager.exe" "$work/ReceiptReader.exe"

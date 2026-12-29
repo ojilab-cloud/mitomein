@@ -26,7 +26,7 @@ has() { grep -aqF "$2" "$work/$1.text"; }
 set -- "$trial/identity/TrialIdentity.cs" "$peer"/service-trial-inspection/*.cs "$trial"/*.cs "$trial"/preflight/*.cs \
     "$trial"/placement/*.cs "$trial"/scm/*.cs "$trial"/join/*.cs "$signing"/shared/*.cs "$signing"/manager/*.cs \
     "$trial"/entry/*.cs "$peer/HyperVHostKeyInspection.cs" "$key"/*.cs
-[ $# -eq 30 ] || fail "expected the 30 sources of the manager, found $#"
+[ $# -eq 32 ] || fail "expected the 32 sources of the manager, found $#"
 compile -out:"$work/TrialManager.exe" "$@"
 # HyperVHostKeyInspection.cs brings the name of the operational key into the manager, in a reader
 # that the trial never calls. No other source may name that key or use the reader.
@@ -51,7 +51,7 @@ has TrialManager NCryptDeleteKey || fail "the manager lacks the key part"
 for name in NCryptCreatePersistedKey NCryptFinalizeKey NCryptSetProperty NCryptDeleteKey; do
     ! has TrialPayload $name || fail "the service can call $name"
 done
-echo "compiled manager=30 service=16"
+echo "compiled manager=32 service=16"
 
 # Replaced are the native calls, the check for elevation, and what asks Windows about the service:
 # its account and its lifecycle reports. TrialKeyTypes.cs stands for HyperVHostKeyInspection.cs on

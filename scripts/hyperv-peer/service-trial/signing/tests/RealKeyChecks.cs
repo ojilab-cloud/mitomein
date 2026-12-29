@@ -95,6 +95,14 @@ internal static class RealKeyChecks
         Dictionary<string, string> report = new Dictionary<string, string> {
             { "outcome", result.Outcome.ToString() }, { "mayRemain", result.MayRemain.ToString() } };
         foreach (KeyValuePair<string, string> fact in result.Facts) report.Add(fact.Key, fact.Value);
+        // Every report of the real key part fits into the receipt, and names what was refused.
+        int code = (result.Outcome == KeyOutcome.Passed ? 0x53CC1649 : 0x53FC165B) | Array.IndexOf(new[] { "NotAttempted", "Passed", "Failed", "FailedMayRemain", "SignedMayRemain", "Unknown" },
+            report["outcome"]) << 15, written;
+        IList<string> receipt = TrialReceipt.Read(TrialReceipt.Write(code, result), out written);
+        Expect(name + ": receipt", code + " " + (report.Count + 1), written + " " + receipt.Count);
+        foreach (KeyValuePair<string, string> fact in report)
+            Expect(name + ": receipt has " + fact.Key, true, receipt.Contains("key." + fact.Key + "=" + fact.Value));
+        Expect(name + ": the check has a name", false, report["check"] == "Other");
         Expect(name + ": the service is healthy and stops", "StartPending Running StopPending Stopped", states);
         Expect(name + ": violations", "0 0 0 ", fake_bad_calls() + " " + cng_fake_bad_calls() + " " + pipe_violations() + " "
             + Marshal.PtrToStringAnsi(fake_bad()));
@@ -139,7 +147,7 @@ internal static class RealKeyChecks
         StringBuilder text = new StringBuilder();
         foreach (KeyValuePair<string, string> fact in report) text.Append(fact.Key).Append('=').Append(fact.Value).Append(' ');
         Expect("healthy", "outcome=Passed mayRemain=False stage=Completed check=None status=0x00000000 reopen=Same reopenStatus=0x00000000 "
-            + "useStarted=True service=Passed createAttempted=True deleteStatus=0x00000000 absenceStatus=0x80090016 releaseFailed=False "
+            + "useStarted=True service=Passed createAttempted=True finalize=Succeeded deleteStatus=0x00000000 absenceStatus=0x80090016 releaseFailed=False "
             + "initialProtection=unconfirmed ", text.ToString());
 
         // The descriptor allows only the service, so Windows may deny the manager. The service is then

@@ -42,10 +42,11 @@ internal sealed class TrialKeyChannel : ITrialKeyChannel
             : report.Service == ServiceKeyVerdict.Passed ? KeyOutcome.SignedMayRemain : KeyOutcome.FailedMayRemain;
         // RefusedDescriptor is left out because it names accounts.
         return new KeyTrialResult(outcome,
-            Fact("stage", report.Stage), Fact("check", Word(report.Check)), Fact("status", Code(report.Status)),
+            Fact("stage", report.Stage), Fact("check", TrialReceipt.CheckWord(report.Check)), Fact("status", Code(report.Status)),
             Fact("reopen", report.Reopen), Fact("reopenStatus", Code(report.ReopenStatus)),
             Fact("useStarted", report.UseStarted), Fact("service", report.Service),
-            Fact("createAttempted", report.CreateAttempted), Fact("deleteStatus", Code(report.DeleteStatus)),
+            Fact("createAttempted", report.CreateAttempted), Fact("finalize", Finalization(report.Stage)),
+            Fact("deleteStatus", Code(report.DeleteStatus)),
             Fact("absenceStatus", Code(report.AbsenceStatus)), Fact("releaseFailed", report.ReleaseFailed),
             Fact("initialProtection", "unconfirmed"));
     }
@@ -68,12 +69,9 @@ internal sealed class TrialKeyChannel : ITrialKeyChannel
 
     private static string Code(int? status) { return status.HasValue ? "0x" + status.Value.ToString("X8") : "NotRecorded"; }
 
-    // The output promises fixed words. Anything else must not reach the console.
-    private static string Word(string text)
+    // The stage is that of the first failure, and nothing after this call runs unless it succeeded.
+    private static string Finalization(KeyTrialStage stage)
     {
-        if (string.IsNullOrEmpty(text)) return "None";
-        if (text.Length > 64) return "Other";
-        foreach (char c in text) if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9')) return "Other";
-        return text;
+        return stage < KeyTrialStage.Finalize ? "NotReached" : stage == KeyTrialStage.Finalize ? "Failed" : "Succeeded";
     }
 }

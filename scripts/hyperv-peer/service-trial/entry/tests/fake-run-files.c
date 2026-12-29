@@ -40,6 +40,37 @@ int run_intact(void) {
         && !objects[run].pending && !objects[manager].pending && !objects[payload].pending;
 }
 
+/* The receipt, as an administrator could change it. -1: there is none. */
+static intptr_t receipt_handle;
+static int receipt(void) { return find(0, "MitomeinHyperVTrialReceipt418dc0f1.txt"); }
+/* Only the manager deliberately leaves a receipt. ReceiptChecks reads it separately. */
+int manager_left(void) {
+    int id = receipt();
+    return left_except(id > 0 && !objects[id].foreign && !objects[id].directory ? id : -1);
+}
+int receipt_size(void) { return receipt() < 0 ? -1 : (int)objects[receipt()].size; }
+void receipt_get(uint8_t *out) { memcpy(out, objects[receipt()].data, objects[receipt()].size); }
+void receipt_put(const uint8_t *content, int length) {
+    int object = receipt();
+    if (object < 0) object = add(0, "MitomeinHyperVTrialReceipt418dc0f1.txt", 0, 1);
+    memcpy(objects[object].data, content, length); objects[object].size = length;
+}
+void receipt_protect(const uint8_t *security, int size) { protect(receipt(), security, size); }
+void receipt_change(int which) {
+    object_t *o = &objects[receipt()];
+    if (which == 0) o->used = 0;
+    else if (which == 1) o->links = 2;
+    else if (which == 2) o->attributes |= 0x400;
+    else if (which == 3) o->attributes = 0x10;
+    else if (which == 4) o->size = 1025;
+    else if (which == 5) objects[0].attributes |= 0x400;
+    else if (which == 6) fake_act(11);
+    else abort();
+}
+/* As the manager holds it while the trial runs. */
+void receipt_hold(void) { receipt_handle = open_object(receipt(), 0x0012008B, 0); }
+void receipt_release(void) { CloseHandle(receipt_handle); }
+
 /* A file above the limit must not even be read. */
 int ReadFile(intptr_t value, uint8_t *out, int length, int *read, const uint64_t *start) {
     if (length < 0 || length > 1024 * 1024) { violations++; return fail(INVALID_PARAMETER); }

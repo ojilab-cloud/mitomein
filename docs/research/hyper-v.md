@@ -48,6 +48,24 @@ Windows 11 Pro の Hyper-V 上で、Linux ゲストの鍵を使った申請と�
 - **未確認**：上の試験では鍵を完成させずにハンドルを解放した。初回の永続化と同時に保護が成立するか、再オープン後に SD が維持されるか、未完成の名前や資源が残ったかは不明。ハンドル解放と鍵削除は別操作である。[鍵作成](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey)・[プロパティの指定](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty)・[ハンドル解放](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfreeobject)
 - **未確認**：専用仮想アカウントから PCP を開けるか、読み取り権限だけで属性の取得と署名ができるか、対話ユーザーからの利用を拒否できるかは未測定。一般ユーザーや管理者での成功を専用サービスの成功に読み替えない。[初回セットアップの条件](../../scripts/hyperv-peer/HOST-SETUP.md)
 
+## 鍵を使わない一時サービスの起動と清掃
+
+Windows 11 Pro build 26300 で、専用仮想アカウントのサービスを手動起動し、35 秒間の稼働と正常停止を確認した。試験したのは、サービスの実行主体と特権、鍵を使わずに PCP を開いて実装の種類を確認できることまでである。サービスからの署名や WMI の照会、VM との通信は試していない。
+
+- **実機での拒否**：最初は、PowerShell 5.1 が親ディレクトリの ACL を調べる段階で `InvalidCastException` になった。`AceFlags` に対するビット演算は合成した 4 例すべてで同じ例外になった。ACL の許可条件を変えずに `HasFlag` で判定すると、4 例とも継承専用フラグの有無を区別できた。
+- **実機での結果回収**：終了コードの合成検査 49 件を通した後、承認済みの管理プログラムとサービス本体を照合し、本人の UAC 承認後に一度起動した。終了値 `0x53BC1659` はサービスの停止と登録の削除までは成功し、サービス用のファイルを取り除く段階で止まったことを示す。別の非昇格照会でもサービス登録はなく、配置先には試験時のハッシュと一致する実行ファイルだけが残っていた。
+- **別工程の清掃**：対象の同一性と保護を再確認し、別の UAC 承認後にそのファイルと空の専用ディレクトリだけを削除した。非昇格の親から両方の不在を確認した。プロファイルは削除していない。[fsutil file](https://learn.microsoft.com/ja-jp/windows-server/administration/windows-commands/fsutil-file) は `queryfileid` の用途を定めているが、出力の末尾が ID であるとは定めていない。日本語の出力を末尾だけで判定すると照合に失敗した。これは別工程の判定で、元の清掃が失敗した理由ではない。
+
+### ファイル削除のどこを切り分けるか
+
+終了値だけでは、配置の再照合、削除権限での再オープン、削除の指定のどこで失敗したかは分からない。[配置部品](../../scripts/hyperv-peer/service-trial/placement/TrialDirectory.cs) と Microsoft の API 仕様を突き合わせると、次の違いがある。
+
+1. [ReOpenFile](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-reopenfile) は元の対象を `CreateFile` で作ることを前提としている。試作は親を `CreateFileW` で開くが、その下の対象は親ハンドルを基準に [NtCreateFile](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile) で作る。この組み合わせの動作を `ReOpenFile` の記載だけでは保証できない。
+2. `ReOpenFile` では、新たに求めるアクセス権と既存ハンドルの共有条件、逆に新しい共有条件と既存ハンドルのアクセス権の両方が整合しなければならない。サービスが停止しても、ほかのハンドルの有無や共有条件までは分からない。
+3. [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle) の `FileDispositionInfo` はクラス 4 で、削除を指定するには `DELETE` 権限が必要になる。[FILE_DISPOSITION_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info) の唯一のメンバーは `BOOL` ではなく [`BOOLEAN`（`BYTE`）](https://learn.microsoft.com/en-us/windows/win32/winprog/windows-data-types) である。試作が渡す 1 バイトはこの定義と一致する。戻り値の `BOOL` と混同して 4 バイトに変える根拠はない。
+
+次の検査では、サービスを起動せず、一般権限で新しく作った試験用のファイルだけを使う。各 API が失敗した直後に[エラー番号](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror)を取得し、処理段階とともに記録する。別工程での削除成功を、元のハンドルによる削除の成功とはみなさない。
+
 ## Windows のログオンと本人確認
 
 - **実機**：一般権限のプロセスで `.NET` の `WindowsIdentity.Groups` にログオン SID は見えなかった。同じ条件で `GetTokenInformation` の `TokenLogonSid` は一件を返し、`TokenStatistics` の `AuthenticationId` は非ゼロだった。

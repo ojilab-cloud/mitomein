@@ -2,7 +2,7 @@
 
 [今後の拡張](README.md) · [Attestation と UV](authentication-freshness.md) · [保存の責務](../design/storage.md)
 
-#191 の[内部 store](../../apps/broker/src/store/webauthn-registration.ts)は、WebAuthn の公開鍵の登録、解除、現在の鍵解決を扱います。製品の router、UI、発行には接続していません。[schema](../../apps/broker/test/support/webauthn-registration-schema.sql)は検査用で、製品 migration には追加していません。登録は鍵の識別情報であり、UV、委譲、IAT 発行のいずれも成立させません。
+#191 の[内部 store](../../apps/broker/src/store/webauthn-registration.ts)は、WebAuthn の公開鍵の登録、解除、現在の鍵解決を扱います。製品の router、UI には接続していません。発行については、[直接 IAT 発行の内部試作](hyperv-direct-iat.md)が登録の現在性だけを照合します。[schema](../../apps/broker/test/support/webauthn-registration-schema.sql)は検査用で、製品 migration には追加していません。登録は鍵の識別情報であり、UV、委譲、IAT 発行のいずれも成立させません。
 
 ## 保証の範囲
 
@@ -52,7 +52,7 @@ challenge の原文と認証器の応答は保存しません。
 
 ## 利用時に必要な再照合
 
-鍵解決の結果は、読んだ時点の状態です。その後に解除が確定する可能性があるため、結果だけを根拠に発行しません。接続する側は証拠を登録 ID に固定し、発行を確定する SQL 文の中で、その ID が現在有効であることを現在の登録を表す view で再照合します。公開鍵や credential ID の一致では、再登録の前後を区別できません。この再照合は未実装で、発行と解除の競合は検証していません。
+鍵解決の結果は、読んだ時点の状態です。その後に解除が確定する可能性があるため、結果だけを根拠に発行しません。接続する側は証拠を登録 ID に固定し、発行を確定する SQL 文の中で、その ID が現在有効であることを現在の登録を表す view で再照合します。公開鍵や credential ID の一致では、再登録の前後を区別できません。[直接 IAT 発行の内部試作](hyperv-direct-iat.md)は、claim と delivery の各 SQL 文でこの再照合を行い、ローカル D1 で解除との競合を検査しています。この試作の UV は合成で、鍵解決の結果を使った署名の検証とは接続していません。
 
 ## 検証と未決事項
 

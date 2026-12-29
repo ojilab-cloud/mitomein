@@ -9,6 +9,7 @@ import type { StoreDatabase } from '../src/store/index.js';
 import { HypervDirectStore, type HypervDirectAuthority, type HypervDirectChallengeTarget, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
+import webauthnRegistrationTrial from './webauthn-registration-worker.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 1_800_000_000;
@@ -21,7 +22,7 @@ const signatureConfigurationFor = (loopback?: string) => {
  * `current: null` is an unverified answer; `at` moves the clock with the latter. */
 export interface EnvironmentTimeline {
   readonly before?: EnvironmentChange;
-  readonly after?: EnvironmentChange & { readonly at?: number };
+  readonly after?: EnvironmentChange & { readonly at?: number; readonly uvRegistrationId?: string };
 }
 interface EnvironmentChange {
   readonly current?: Partial<CurrentEnvironment> | null;
@@ -53,6 +54,8 @@ export default {
           nonceHash: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
     } });
     const path = new URL(request.url).pathname;
+    // The real registration store; only its verification port is synthetic.
+    if (path === '/test/webauthn') return webauthnRegistrationTrial.fetch(request, env);
     // The real guest signature verifier; only the clock and one pause are controlled.
     if (path === hypervChallengeTrial.path) {
       const skew = Number(request.headers.get('x-test-skew') ?? 0);
@@ -118,7 +121,11 @@ export default {
           presenterKeyRef: o.guest.presenterKeyRef, guestRegistrationId: o.guest.id, login: 'active' as const,
           running: scenario !== 'stopped' && !(scenario === 'stop-during-provider' && observations > 1),
           revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600, ...change.current }),
-          evidence: verified({ authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
+          // Do not look up the ID here: the issuing statements must detect removal
+          // even if this port continues to report the original registration.
+          evidence: verified({ uvRegistrationId: (observations > 1 ? after?.uvRegistrationId : undefined)
+              ?? request.headers.get('x-test-uv-registration') ?? '',
+            authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
             attestation: o.attestation, uv: { kind: 'uv' as const, mode: 'reusable' as const, observedAt: now - 1,
               validUntil: scenario === 'uv-expired' ? now : now + 600, human: 'owner', host: 'host',
               loginGeneration: scenario === 'login-mismatch' ? 'login-2' : 'login-1', ...change.uv } }) };

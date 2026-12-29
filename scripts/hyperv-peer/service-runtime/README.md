@@ -1,6 +1,6 @@
 # Windows 常駐ホストサービスの最小ライフサイクル（試作）
 
-[初回セットアップ条件](../HOST-SETUP.md) · [ホスト鍵の登録準備](../HOST-KEY.md) · [実行基盤の信頼範囲](../../../docs/extensions/workload-identity.md)
+[初回セットアップ条件](../HOST-SETUP.md) · [ホスト鍵の登録準備](../HOST-KEY.md) · [実行基盤の信頼範囲](../../../docs/extensions/workload-identity.md) · [一回限りの試験フロー](../service-trial/README.md)
 
 固定サービスとして SCM から起動し、自分の実行主体を確認した後、鍵を使わずに Microsoft Platform Crypto Provider（PCP）へ到達できるかを一度だけ調べる試作です。製品の実装言語は決めていません。既存の Windows 側の試作に合わせて C# 5 と .NET Framework を使います。
 
@@ -77,7 +77,9 @@ Linux で `tests/check.sh` に Mono 6.8 を展開したディレクトリを渡�
 
 ## Windows 標準コンパイラでの確認
 
-Windows 11 Pro で、`676530f` のサービス本体5ファイルと [HyperVHostSetupPolicy.cs](../HyperVHostSetupPolicy.cs) の SHA-256 を照合し、一般権限で .NET Framework 付属の x64 版 csc を実行しました。C# 5、x64、警告をエラーとして扱う設定で終了値は 0、実行ファイルの生成を確認しました。生成物は実行せず、試験用のコピーとともに削除しました。サービスの登録・起動や PCP の呼び出しは行っていません。
+署名の時間制限を加える前の版の記録です。Windows 11 Pro で、`676530f` のサービス本体5ファイルと [HyperVHostSetupPolicy.cs](../HyperVHostSetupPolicy.cs) の SHA-256 を照合し、一般権限で .NET Framework 付属の x64 版 csc を実行しました。C# 5、x64、警告をエラーとして扱う設定で終了値は 0、実行ファイルの生成を確認しました。生成物は実行せず、試験用のコピーとともに削除しました。サービスの登録・起動や PCP の呼び出しは行っていません。
+
+署名の時間制限と起動時の検査の強化を含む版は、`08c261c` で別に確認しました。Windows 11 Pro build 26300 で、この直下の6ファイルと HyperVHostSetupPolicy.cs の SHA-256 がすべて一致し、Framework64 の標準 csc による C# 5、x64、警告をエラーとして扱うコンパイルが終了値 0 で実行ファイルを生成しました。Windows 側の実施者からの報告による記録です。生成物は実行も読み込みもせず、ソース、実行ファイル、専用の作業先の削除を確認しています。
 
 ## 未確認の範囲
 

@@ -59,8 +59,9 @@ function Assert-AdministratorsOnly([string] $Path) {
             $ace.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessAllowed)
         $sid = $ace.SecurityIdentifier.Value
         # CREATOR OWNER only shapes entries of future children, whose owner is an administrator.
+        # AceFlags has a byte underlying type. Avoid PowerShell 5.1's enum bitwise conversion.
         $futureOwner = $sid -ceq 'S-1-3-0' -and
-            ($ace.AceFlags -band [System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0
+            $ace.AceFlags.HasFlag([System.Security.AccessControl.AceFlags]::InheritOnly)
         Assert ($Administrators -ccontains $sid -or $futureOwner -or
             ($ace.AccessMask -band (-bnot $readAndExecute)) -eq 0)
     }
@@ -80,8 +81,7 @@ function Assert-StageDescriptor([string] $Path) {
     $security.SetSecurityDescriptorSddlForm($StageSddl)
     $expected = [System.Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(), 0)
     Assert ($null -ne $actual.Owner -and $actual.Owner.Value -ceq $expected.Owner.Value)
-    Assert (($actual.ControlFlags -band
-        [System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -ne 0)
+    Assert ($actual.ControlFlags.HasFlag([System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected))
     Assert ($null -ne $actual.DiscretionaryAcl)
     Assert ((ConvertTo-AclText $actual) -ceq (ConvertTo-AclText $expected))
 }

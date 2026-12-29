@@ -406,6 +406,13 @@ fn errors_are_categories_and_never_echo_secrets() {
     let mut v = delivered();
     v["token"] = json!("a\0b");
     bads.push(v);
+    // An unusable expiry does not excuse any other defect.
+    for mut value in bads.clone() {
+        if let Some(object) = value.as_object_mut() {
+            object.remove("expiresAt");
+            bads.push(value);
+        }
+    }
     for value in bads {
         let (mut c, _) = client(&key, vec![response(201, value)]);
         assert_eq!(
@@ -970,6 +977,43 @@ fn login_201_strict_shapes_types_ids_and_safe_expiry() {
             Error::InvalidResponse
         );
         assert!(c.into_key().is_none());
+    }
+}
+#[test]
+fn received_token_with_unusable_expiry_is_kept_only_for_revocation() {
+    let key = SessionKey::from_seed([7; 32]);
+    let mut missing = delivered();
+    missing.as_object_mut().unwrap().remove("expiresAt");
+    let mut cases = vec![(missing, None)];
+    for (expires_at, usable_until) in [
+        (json!(null), None),
+        (json!("200"), None),
+        (json!(-1), None),
+        (json!(200.5), None),
+        (json!(9_007_199_254_740_992u64), None),
+        (json!(99), None),
+        (json!(100), None),
+        (json!(101), Some(101)),
+    ] {
+        let mut value = delivered();
+        value["expiresAt"] = expires_at;
+        cases.push((value, usable_until));
+    }
+    for (value, usable_until) in cases {
+        let (mut c, o) = client(&key, vec![response(201, value)]);
+        let Acquisition::Delivered {
+            issuance_id,
+            acquired,
+        } = c
+            .acquire(&id(), &AcquisitionId::parse("acquisition").unwrap())
+            .unwrap()
+        else {
+            panic!("a received token must not be dropped");
+        };
+        assert_eq!(issuance_id, id());
+        assert_eq!(acquired.usable_until(), usable_until);
+        assert!(!format!("{acquired:?}").contains("synthetic-token-private"));
+        assert_eq!(o.borrow().paths.len(), 1);
     }
 }
 #[test]

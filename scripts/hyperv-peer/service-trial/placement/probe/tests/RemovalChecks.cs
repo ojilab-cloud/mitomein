@@ -92,8 +92,8 @@ internal static class RemovalChecks
         }
         Check("a directory without a usable ID gets no file", passed);
 
-        // Two calls each for reading only, for the directory and for the file.
-        string[] expected = { "stage=5 detail=1", "stage=5 detail=2", "stage=7 detail=1", "stage=7 detail=2", "stage=8 detail=1", "stage=8 detail=2" };
+        // Two calls each, for reading only and for deletion. Only the file is reopened.
+        string[] expected = { "stage=5 detail=1", "stage=5 detail=2", "stage=8 detail=1", "stage=8 detail=2" };
         passed = true;
         for (int at = 0; at < expected.Length; at++)
         {

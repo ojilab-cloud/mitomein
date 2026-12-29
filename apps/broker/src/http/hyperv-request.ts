@@ -36,6 +36,32 @@ function operation(value: unknown): DaIssueRequest | null {
     ttl: value.ttl, redelegates: value.redelegates, parentId: null, approvalId: value.approvalId };
 }
 
+/** A bounded copy of a POST to one trial URL, decoupled from the incoming stream. */
+export async function trialSnapshot(request: Request, url: string): Promise<{ readonly snapshot: Request; readonly body: Uint8Array<ArrayBuffer> } | null> {
+  const incoming = request.clone();
+  if (incoming.method !== 'POST' || incoming.url !== url || incoming.body === null) return null;
+  const buffer = new Uint8Array(16384), reader = incoming.body.getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > buffer.length) { void reader.cancel().catch(() => {}); return null; }
+      buffer.set(value, size); size += value.length;
+    }
+  } finally { reader.releaseLock(); }
+  const body = buffer.slice(0, size);
+  return { body, snapshot: new Request(incoming.url, { method: 'POST', headers: incoming.headers, body }) };
+}
+
+/** Canonical-only trial JSON rejects duplicate names without another JSON parser. */
+export function trialDocument(body: Uint8Array, purpose: string, keys: readonly string[]): Record<string, unknown> | null {
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
+  const decoded: unknown = JSON.parse(text);
+  return canonicalJson(decoded) === text && isObject(decoded) && exactKeys(decoded, ['purpose', ...keys])
+    && decoded.purpose === purpose ? decoded : null;
+}
+
 interface RegisteredObservation {
   readonly guest: CurrentHypervGuest;
   readonly request: HypervDaRequestBinding;
@@ -53,35 +79,21 @@ export async function verifyHypervRequest(db: D1Database, request: Request, host
   try {
     const config = signatureConfig(configuration);
     if (!config || trust.status !== 'verified') return unavailable();
-    const t = structuredClone(trust.value), incoming = request.clone();
+    const t = structuredClone(trust.value);
     if (hostEvidence.signature.length !== 64 || hostEvidence.payload.length > 2048) return unavailable();
     const receipt = { signature: new Uint8Array(hostEvidence.signature), payload: new Uint8Array(hostEvidence.payload) };
-    if (![t.humanId, t.host, t.guest, t.challenge].every(daString) || incoming.method !== 'POST'
-      || incoming.url !== config.publicOrigin + hypervRequestTrial.path || incoming.body === null) return unavailable();
-    // A bounded copy also decouples later verification from the incoming stream.
-    const buffer = new Uint8Array(16384), reader = incoming.body.getReader();
-    let size = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (size + value.length > buffer.length) { void reader.cancel().catch(() => {}); return unavailable(); }
-        buffer.set(value, size); size += value.length;
-      }
-    } finally { reader.releaseLock(); }
-    const body = buffer.slice(0, size);
-    const snapshot = new Request(incoming.url, { method: 'POST', headers: incoming.headers, body });
+    if (![t.humanId, t.host, t.guest, t.challenge].every(daString)) return unavailable();
+    const received = await trialSnapshot(request, config.publicOrigin + hypervRequestTrial.path);
+    if (!received) return unavailable();
+    const { snapshot, body } = received;
     const profile = verifyProfile(snapshot, config, now);
     if (!profile.ok) return unavailable();
     const pair = await HypervRegistry.resolvePair(db, t.humanId, t.host, t.guest);
     if (pair.status !== 'verified') return unavailable();
     const { guest, host } = pair.value;
     if (guest.presenterKeyRef !== profile.selected.keyId || !(await verifyWithKey(snapshot, profile.selected, guest.publicJwk)).ok) return unavailable();
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
-    const decoded: unknown = JSON.parse(text);
-    // Canonical-only trial JSON rejects duplicate names without another JSON parser.
-    if (canonicalJson(decoded) !== text || !isObject(decoded) || !exactKeys(decoded, ['purpose', 'host', 'guest', 'challenge', 'operation'])
-      || decoded.purpose !== hypervRequestTrial.purpose || decoded.challenge !== t.challenge
+    const decoded = trialDocument(body, hypervRequestTrial.purpose, ['host', 'guest', 'challenge', 'operation']);
+    if (!decoded || decoded.challenge !== t.challenge
       || decoded.host !== host.host || decoded.guest !== guest.id) return unavailable();
     const parsed = operation(decoded.operation);
     if (!parsed || parsed.context.delegatee !== guest.workload || parsed.context.delegator.id !== guest.humanId) return unavailable();

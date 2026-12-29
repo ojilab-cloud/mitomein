@@ -9,11 +9,16 @@ import { GitHubInstallationStore } from '../src/store/github-installations.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 1_800_000_000;
-const signatureConfiguration = { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
+/** A TLS harness signs for its own loopback listener; no other origin can be named. */
+const signatureConfigurationFor = (loopback?: string) => {
+  if (loopback !== undefined && !/^https:\/\/localhost:\d+$/.test(loopback)) throw new Error('Loopback origin required');
+  return { publicOrigin: loopback ?? 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
+};
 /** Test-only authorities. These commands, header inputs and synthetic UV are not
  * imported by any production entry and must never be used as real verification. */
 export default {
-  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string }): Promise<Response> {
+  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string; LOOPBACK_ORIGIN?: string }): Promise<Response> {
+    const signatureConfiguration = signatureConfigurationFor(env.LOOPBACK_ORIGIN);
     const human: Pick<HypervDirectAuthority, 'confirm' | 'withdraw'> = {
       async confirm(candidate) {
         if (typeof candidate !== 'string') return { status: 'unavailable', reason: 'Missing fixture confirmation' };

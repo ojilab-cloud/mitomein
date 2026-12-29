@@ -1,42 +1,55 @@
 //! Shared by the test-only guest drivers. The harness names a synthetic target.
-use base64::{Engine, prelude::BASE64_STANDARD};
 use mitomein::{
     broker::BrokerOrigin,
     broker::transport::HttpRequest,
-    guest_fetch::{FetchTarget, signed_request},
+    guest_fetch::{ChallengeTarget, FetchTarget, signed_challenge_request, signed_request},
 };
-use serde_json::{Value, json};
-use std::path::PathBuf;
+use serde_json::Value;
 
-/// The signed request for the harness pipe, or None if the target is refused.
-pub fn signed(input: &Value) -> Option<Value> {
-    let text = |name: &str| input[name].as_str().expect("harness text");
-    let number = |name: &str| input[name].as_u64().expect("harness number");
-    let origin = BrokerOrigin::parse(text("origin")).ok()?;
-    let signed = signed_request(
-        &PathBuf::from(text("storeDir")),
-        &FetchTarget {
-            origin: &origin,
-            human: text("human"),
-            host: text("host"),
-            guest: text("guest"),
-            workload: text("workload"),
-            repository_id: number("repositoryId"),
-            ttl_seconds: number("ttl"),
-            challenge: text("challenge"),
-            challenge_expires_at: number("challengeExpiresAt"),
-        },
-        number("now"),
-    )
-    .ok()?;
-    Some(piped(signed))
+fn text<'a>(input: &'a Value, name: &str) -> &'a str {
+    input[name].as_str().expect("harness text")
 }
 
-pub fn piped(signed: HttpRequest) -> Value {
-    json!({
-        "method": signed.method.as_str(),
-        "url": signed.url,
-        "headers": signed.headers,
-        "body": BASE64_STANDARD.encode(signed.body.expect("POST body")),
-    })
+fn number(input: &Value, name: &str) -> u64 {
+    input[name].as_u64().expect("harness number")
+}
+
+/// The signed challenge request, or None if the target is refused.
+pub fn challenge_request(input: &Value) -> Option<HttpRequest> {
+    signed_challenge_request(
+        text(input, "storeDir").as_ref(),
+        &ChallengeTarget {
+            origin: &BrokerOrigin::parse(text(input, "origin")).ok()?,
+            permit: text(input, "permit"),
+            human: text(input, "human"),
+            host: text(input, "host"),
+            guest: text(input, "guest"),
+        },
+        number(input, "now"),
+    )
+    .ok()
+}
+
+/// The signed fetch request, or None if the target is refused.
+pub fn fetch_request(
+    input: &Value,
+    challenge: &str,
+    challenge_expires_at: u64,
+) -> Option<HttpRequest> {
+    signed_request(
+        text(input, "storeDir").as_ref(),
+        &FetchTarget {
+            origin: &BrokerOrigin::parse(text(input, "origin")).ok()?,
+            human: text(input, "human"),
+            host: text(input, "host"),
+            guest: text(input, "guest"),
+            workload: text(input, "workload"),
+            repository_id: number(input, "repositoryId"),
+            ttl_seconds: number(input, "ttl"),
+            challenge,
+            challenge_expires_at,
+        },
+        number(input, "now"),
+    )
+    .ok()
 }

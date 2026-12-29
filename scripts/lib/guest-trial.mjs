@@ -21,8 +21,10 @@ export const parse = (text, source) => {
 };
 
 /** The current Broker trial in local workerd/D1 with real CLI guest keys. Host key,
- * UV, GitHub and Human decision are synthetic. `token` names each minted value. */
-export async function createGuestTrial({ example, token }) {
+ * UV, GitHub and Human decision are synthetic. `token` names each minted value;
+ * `loopbackOrigin` is the TLS listener whose URL the guest signs, if there is one. */
+export async function createGuestTrial({ example, token, loopbackOrigin }) {
+  const brokerOrigin = loopbackOrigin ?? origin;
   const built = spawnSync('cargo', ['build', '--locked', '--offline', '-p', 'mitomein', '--bin', 'mitomein',
     '--example', 'guest-fetch-driver', '--example', example], { cwd: root, encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
@@ -52,7 +54,8 @@ export async function createGuestTrial({ example, token }) {
     const minted = [];
     runtime = await startWorkerd(new URL('../../apps/broker/test/hyperv-direct-worker.ts', import.meta.url), {
       env: { DB: { type: 'd1', id: 'guest-fetch-request' },
-        APP_PEM: { type: 'text', value: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() } },
+        APP_PEM: { type: 'text', value: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() },
+        ...(loopbackOrigin ? { LOOPBACK_ORIGIN: { type: 'text', value: loopbackOrigin } } : {}) },
       outboundService: { type: 'fetcher', async handler(request) {
         const url = new URL(request.url);
         assert.equal(url.origin, 'https://api.github.com', 'external access forbidden');
@@ -84,7 +87,7 @@ export async function createGuestTrial({ example, token }) {
       db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now),
       db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
     ]);
-    const command = async (path, body) => parse(await (await runtime.dispatchFetch(`${origin}/test/${path}`,
+    const command = async (path, body) => parse(await (await runtime.dispatchFetch(`${brokerOrigin}/test/${path}`,
       { method: 'POST', body: JSON.stringify(body) })).text(), path);
     assert.equal(await command('confirm', 'permit'), true);
     const received = ({ method, url, headers, body }) =>
@@ -96,7 +99,7 @@ export async function createGuestTrial({ example, token }) {
       assert(output.stderr === '', 'driver wrote to stderr');
       return received(parse(output.stdout, 'driver'));
     };
-    const signChallenge = (changes = {}) => sign({ storeDir: guest.directory, origin, permit: 'permit', human: 'owner', host: 'host', guest: 'guest', now, ...changes });
+    const signChallenge = (changes = {}) => sign({ storeDir: guest.directory, origin: brokerOrigin, permit: 'permit', human: 'owner', host: 'host', guest: 'guest', now, ...changes });
     const sendChallenge = async ({ url, method, headers, body }) => parse(await (await runtime.dispatchFetch(url,
       { method, headers, body, redirect: 'manual' })).text(), 'challenge');
     const issueChallenge = async () => {
@@ -117,9 +120,9 @@ export async function createGuestTrial({ example, token }) {
     };
 
     // Every claim a well-formed request makes; callers override one at a time.
-    const claims = (issued, changes = {}) => ({ storeDir: guest.directory, origin, human: 'owner', host: 'host', guest: 'guest',
+    const claims = (issued, changes = {}) => ({ storeDir: guest.directory, origin: brokerOrigin, human: 'owner', host: 'host', guest: 'guest',
       workload: 'workload', repositoryId: 31, ttl: 20, challenge: issued.challenge, challengeExpiresAt: issued.expiresAt, now, ...changes });
-    return { guest, other, db, minted, sign, signChallenge, sendChallenge, issueChallenge, claims, received, send, close };
+    return { guest, other, db, minted, sign, signChallenge, sendChallenge, issueChallenge, claims, send, close };
   } catch (error) {
     await close();
     throw error;

@@ -10,6 +10,7 @@ import { createSigner } from './support/signer.js';
 import { fakeGithub } from './support/fake-github.js';
 import { githubOwnerResponse } from './support/github-owner.js';
 import { applyD1Migrations, splitSql } from './support/migrations.js';
+import { uvRegistrations } from './support/uv-registration.js';
 import { startWorkerd } from './support/workerd.js';
 
 const now = 1_800_000_000;
@@ -64,8 +65,10 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
   try {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
-    const schema = await readFile(new URL('./support/hyperv-direct-schema.sql', import.meta.url), 'utf8');
-    await db.batch(splitSql(schema).map(sql => db.prepare(sql)));
+    for (const name of ['webauthn-registration', 'hyperv-direct']) {
+      const schema = await readFile(new URL(`./support/${name}-schema.sql`, import.meta.url), 'utf8');
+      await db.batch(splitSql(schema).map(sql => db.prepare(sql)));
+    }
     await db.batch([
       db.prepare("INSERT INTO humans VALUES ('owner', 'issuer', 'subject')"),
       db.prepare("INSERT INTO hyperv_hosts VALUES ('host', 'owner', ?, ?, NULL)")
@@ -76,6 +79,8 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now),
       db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
     ]);
+    const registrations = uvRegistrations(runtime, 'https://broker.example', 'console');
+    let uv = await registrations.register(now - 60);
     const command = async (path: string, body: unknown = permit) => (await runtime.dispatchFetch('https://broker.example/test/' + path,
       { method: 'POST', body: JSON.stringify(body) })).json();
     const target = (changes: object = {}) => ({ permitId: permit, humanId: 'owner', host: 'host', guest: 'guest', ...changes });
@@ -99,6 +104,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       request.headers.set('x-trial-host-payload', base64urlEncode(payload));
       request.headers.set('x-trial-host-signature', base64urlEncode(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload))));
       request.headers.set('x-test-challenge', challenge);
+      request.headers.set('x-test-uv-registration', uv.id);
       if (scenario) request.headers.set('x-test-environment', scenario);
       return request;
     };
@@ -302,6 +308,61 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
         .toEqual({ state: 'issued', delivered_at: null, withheld_reason: 'basis-changed', revocation: 'confirmed' });
       expect((await send(await signed())).status).toBe('delivered');
     }
+    // The UV holds only while its own registration is current. The environment port
+    // keeps repeating the old ID, so these refusals come from the two statements.
+    const reregister = async () => {
+      const old = uv;
+      expect(await registrations.remove(old.id, now)).toBe(true);
+      uv = await registrations.register(now, old.publicKey);
+      expect(uv.id).not.toBe(old.id);
+    };
+    // One Human per instance makes a foreign registration unreachable through the
+    // stores. Only a substituted view shows that both statements compare the Human.
+    const current = 'webauthn_current_registrations';
+    const view = (await db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').bind(current).first<string>('sql'))!;
+    const replaceView = (sql: string) => db.batch([db.prepare(`DROP VIEW ${current}`), db.prepare(sql)]);
+    const disown = async () => { await replaceView(`CREATE VIEW ${current} AS SELECT id, 'other' AS human_id FROM webauthn_registrations WHERE revoked_at IS NULL`); };
+    const issuance = (request: Request) => db.prepare(`SELECT uv_registration_id, state, delivered_at, withheld_reason, revocation
+      FROM hyperv_direct_issuances WHERE challenge = ?`).bind(request.headers.get('x-test-challenge')).first();
+    for (const [change, restore] of [[reregister, async () => {}], [disown, () => replaceView(view)]] as const) {
+      // Before the claim nothing is requested, and the signed request stays unused.
+      const counts = [minted, revoked], early = await signed({}, 'change-before-claim');
+      beforeClaim = change;
+      expect((await send(early.clone())).status).toBe('rejected');
+      expect(beforeClaim).toBeUndefined();
+      expect(await issuance(early)).toBeNull();
+      expect([minted, revoked]).toEqual(counts);
+      await restore();
+      early.headers.delete('x-test-environment');
+      early.headers.set('x-test-uv-registration', uv.id);
+      expect((await send(early)).status).toBe('delivered');
+      // After it, parallel copies still cause one IAT, withheld and revoked once.
+      const before = [minted, revoked], claimed = await signed(), claimedUv = uv.id;
+      onMint = change;
+      const results = await Promise.all(Array.from({ length: 8 }, () => send(claimed.clone())));
+      expect(onMint).toBeUndefined();
+      await restore();
+      expect(results.map(result => result.status).sort()).toEqual([...Array(7).fill('rejected'), 'withheld']);
+      expect(results.some(result => result.token)).toBe(false);
+      expect(await issuance(claimed)).toEqual({ uv_registration_id: claimedUv, state: 'issued', delivered_at: null,
+        withheld_reason: 'basis-changed', revocation: 'confirmed' });
+      claimed.headers.set('x-test-uv-registration', uv.id);
+      expect((await send(claimed)).status).toBe('rejected');
+      expect([minted, revoked]).toEqual(before.map(count => count + 1));
+      expect((await send(await signed())).status).toBe('delivered');
+    }
+    // Evidence that names no registration, or only its key, is not enough.
+    const beforeUnnamed = minted, unnamed = await signed();
+    for (const id of ['', uv.publicKey]) {
+      unnamed.headers.set('x-test-uv-registration', id);
+      expect((await send(unnamed.clone())).status).toBe('rejected');
+    }
+    // An empty ID stays refused by the issuer itself, even if the view offered one.
+    await replaceView(`CREATE VIEW ${current} AS SELECT '' AS id, 'owner' AS human_id`);
+    unnamed.headers.set('x-test-uv-registration', '');
+    expect((await send(unnamed)).status).toBe('rejected');
+    await replaceView(view);
+    expect(minted).toBe(beforeUnnamed);
     // If the result cannot be saved, the IAT is still revoked once and the claimed
     // row keeps that outcome, even when the 'requested' write fails as well.
     const recorded = (challenge: string) => db.prepare('SELECT * FROM hyperv_direct_issuances WHERE challenge = ?')
@@ -339,7 +400,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     await refuse(claimOnly, [deliver]);
     const delivered = await signed(), done = delivered.headers.get('x-test-challenge')!;
     expect((await send(delivered)).status).toBe('delivered');
-    const columns = 'permit_id, request_digest, binding_id, github_user_id, unlink_count, valid_until, claimed_at';
+    const columns = 'permit_id, request_digest, binding_id, github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at';
     const insert = (or: string, keys: string, extra: string, values: string, tail = '') => `INSERT ${or} INTO hyperv_direct_issuances
       (id, request_id, challenge, ${columns}, ${extra}) SELECT ${keys}, ${columns}, ${values} FROM hyperv_direct_issuances WHERE challenge = ? ${tail}`;
     let rows = 0;
@@ -361,7 +422,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const occupied = await row();
     await refuse(done, ['expires_at = expires_at - 1', 'expires_at = expires_at + 1', 'expires_at = NULL', 'result_at = result_at + 1',
       'valid_until = valid_until + 1', 'delivered_at = delivered_at + 1', 'delivered_at = NULL', "withheld_reason = 'x'",
-      `challenge = '${occupied}'`, `id = '${occupied}'`]);
+      `uv_registration_id = '${uv.id}-other'`, `challenge = '${occupied}'`, `id = '${occupied}'`]);
     // OR REPLACE turns NULL into the column default only after BEFORE triggers ran,
     // so a guard that evaluates to NULL would let revocation fall back to it.
     const outcomes = ['confirmed', 'failed', 'unknown'];

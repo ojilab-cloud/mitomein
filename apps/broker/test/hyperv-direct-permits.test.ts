@@ -10,6 +10,7 @@ import { fakeGithub } from './support/fake-github.js';
 import { githubOwnerResponse } from './support/github-owner.js';
 import { applyD1Migrations, splitSql } from './support/migrations.js';
 import { createSigner } from './support/signer.js';
+import { uvRegistrations } from './support/uv-registration.js';
 import { startWorkerd } from './support/workerd.js';
 
 const now = 1_800_000_000, origin = 'https://broker.example';
@@ -54,7 +55,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
   try {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
-    for (const file of ['hyperv-direct-schema.sql', 'hyperv-direct-permit-actions.sql']) {
+    for (const file of ['webauthn-registration-schema.sql', 'hyperv-direct-schema.sql', 'hyperv-direct-permit-actions.sql']) {
       await db.batch(splitSql(await readFile(new URL(`./support/${file}`, import.meta.url), 'utf8')).map(sql => db.prepare(sql)));
     }
     const token = (name: string) => name.padEnd(43, '_');
@@ -78,6 +79,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
       db.prepare(`INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
         VALUES ('elsewhere', 18, 30, 'owner', 'fixture', 1)`),
     ]);
+    const uv = await uvRegistrations(runtime, origin, 'console').register(now - 60);
     const command = async (path: string, body: unknown) => (await runtime.dispatchFetch(`${origin}/test/${path}`,
       { method: 'POST', body: JSON.stringify(body) })).json();
     const state = async () => (await db.batch<Record<string, unknown>>(['hyperv_direct_permit_actions', 'hyperv_direct_permits', 'audit_events']
@@ -115,7 +117,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
       const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload));
       return (await (await runtime.dispatchFetch(url, { method: 'POST', body, redirect: 'manual', headers: { ...Object.fromEntries(request.headers),
         'x-trial-host-payload': base64urlEncode(payload), 'x-trial-host-signature': base64urlEncode(signature),
-        'x-test-challenge': challenge, ...(scenario ? { 'x-test-environment': scenario } : {}) } })).json() as { status: string }).status;
+        'x-test-challenge': challenge, 'x-test-uv-registration': uv.id, ...(scenario ? { 'x-test-environment': scenario } : {}) } })).json() as { status: string }).status;
     };
 
     // Refusals at the boundary and in the commit leave no trace.

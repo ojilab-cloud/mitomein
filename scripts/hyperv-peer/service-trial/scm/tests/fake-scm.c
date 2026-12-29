@@ -50,9 +50,9 @@ void fake_reset(const plan_t *p, const uint8_t *descriptor, int32_t size, int32_
 }
 const char *fake_calls(void) { return calls; }
 /* 0 service exists, 1 another process alive, 2 open handles, 3 unexpected use, 4 access of the creation,
- * 5 someone else's run came and went */
+ * 5 someone else's run came and went, 6 our process alive */
 int32_t fake_get(int32_t what) {
-    int32_t values[] = { now.exists, now.other_alive, now.manager_open + now.service_open + now.process_open, unexpected, now.access, ran_briefly };
+    int32_t values[] = { now.exists, now.other_alive, now.manager_open + now.service_open + now.process_open, unexpected, now.access, ran_briefly, now.process_alive };
     return values[what];
 }
 void fake_unreadable(int32_t on) { unreadable = on; }

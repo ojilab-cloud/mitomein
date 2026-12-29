@@ -62,7 +62,6 @@ CI と `pnpm run check` には組み込んでいません。
 
 偽のファイルシステムは、Windows の仕様についての理解を写したもので、実際の挙動の証拠にはなりません。次の項目は公式資料との照合と、別に承認を得た実機での確認が必要です。
 
-- Windows 標準コンパイラでのビルド
 - NtCreateFile による相対作成と、作成時の記述子の適用
 - ディレクトリを含む ReOpenFile の動作と、属性だけのハンドルが共有条件に影響しないこと
 - 保持中の ServiceHost.exe を SCM、.NET Framework、Defender が開けること

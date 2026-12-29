@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 
 // Offline checks over invented SCM answers. Never evidence about Windows or a real service.
@@ -36,7 +37,7 @@ internal static class InspectionChecks
         public string Reboot = null, Command = null, Privileges = "SeChangeNotifyPrivilege\0";
         public string Sddl = "O:SYD:" + Defaults;
         public int[] State = { 0x10, 1, 0, 1077, 0, 0, 0, 0, 0 };
-        public bool NoEntries = false; // Mono cannot parse an empty list from text.
+        public bool NoEntries = false, Conditional = false; // Mono cannot parse either from text.
         // What is wrong with one answer, if anything.
         public int Odd = -1, SizeError = 122, ReadError = 0, Raw = 0, Length = -1;
         public Func<byte[], byte[]> Alter = bytes => bytes;
@@ -91,6 +92,8 @@ internal static class InspectionChecks
             Put(Status, Numbers(State));
             RawSecurityDescriptor security = new RawSecurityDescriptor(Sddl);
             if (NoEntries) security.DiscretionaryAcl = new RawAcl(GenericAcl.AclRevision, 0);
+            if (Conditional) security.DiscretionaryAcl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, 0x4,
+                new SecurityIdentifier("S-1-5-4"), true, new byte[4]));
             byte[] descriptor = new byte[security.BinaryLength];
             security.GetBinaryForm(descriptor, 0);
             Put(Security, descriptor);
@@ -189,6 +192,7 @@ internal static class InspectionChecks
     private static void CheckAccess()
     {
         Case("empty access list", "Access", a => a.NoEntries = true);
+        Case("conditional entry", "Access", a => a.Conditional = true);
         Case("administrators as owner", "None", a => a.Sddl = "O:BAD:" + Defaults);
         foreach (string sddl in new[] {
             "D:" + Defaults, "O:IUD:" + Defaults, "O:SY",

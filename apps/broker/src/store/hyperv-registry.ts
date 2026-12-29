@@ -4,6 +4,7 @@ import type { RegisteredHypervHost } from '../domain/hyperv-host-evidence.js';
 import type { Evidence } from '../domain/policy.js';
 import type { StoreDatabase } from './index.js';
 import { HypervEnrollmentStore, type HypervConfirmation, type HypervRemovalConfirmation } from './hyperv-enrollment.js';
+import { HypervGuestEnrollmentStore, type HypervGuestConfirmation, type HypervGuestRemovalConfirmation } from './hyperv-guest-enrollment.js';
 
 export interface HypervHostEnrollment {
   readonly humanId: string;
@@ -13,7 +14,7 @@ export interface HypervHostEnrollment {
   /** Authenticated by the trusted Console verifier. */
   readonly confirmation: HypervConfirmation;
 }
-export interface HypervGuestEnrollment {
+export interface HypervGuestIdentity {
   readonly humanId: string;
   readonly host: string;
   readonly vm: string;
@@ -23,9 +24,12 @@ export interface HypervGuestEnrollment {
   readonly workload: string;
   readonly publicJwk: Readonly<{ kty: 'AKP'; alg: 'ML-DSA-65'; pub: string }>;
 }
+export interface HypervGuestEnrollment extends HypervGuestIdentity {
+  readonly confirmation: HypervGuestConfirmation;
+}
 export type HypervRemoval = Readonly<{ humanId: string; id: string }> & (
   | Readonly<{ kind: 'host'; confirmation: HypervRemovalConfirmation }>
-  | Readonly<{ kind: 'guest' }>
+  | Readonly<{ kind: 'guest'; confirmation: HypervGuestRemovalConfirmation }>
 );
 /** Trusted authority, not an input parser. Host success requires the registered
  * Human's explicit approval and physical TPM protection of this exact key.
@@ -42,7 +46,7 @@ export interface HypervRegistrationVerifier {
 export interface CurrentHypervHost extends RegisteredHypervHost {
   readonly humanId: string;
 }
-export interface CurrentHypervGuest extends HypervGuestEnrollment {
+export interface CurrentHypervGuest extends HypervGuestIdentity {
   readonly id: string;
   readonly presenterKeyRef: string;
 }
@@ -57,9 +61,9 @@ export class HypervRegistry {
   constructor(private readonly db: StoreDatabase, private readonly verifier: HypervRegistrationVerifier,
     private readonly confirmationClock?: () => number) {}
 
-  static fromD1(db: D1Database, verifier: HypervRegistrationVerifier): HypervRegistry {
+  static fromD1(db: D1Database, verifier: HypervRegistrationVerifier, confirmationClock?: () => number): HypervRegistry {
     // D1Database (without withSession) routes every operation to the primary.
-    return new HypervRegistry(db, verifier);
+    return new HypervRegistry(db, verifier, confirmationClock);
   }
 
   async registerHost(candidate: unknown, now: number): Promise<string | null> {
@@ -92,15 +96,14 @@ export class HypervRegistry {
       const jwk = { kty: g.publicJwk.kty, alg: g.publicJwk.alg, pub: g.publicJwk.pub };
       const thumbprint = await jwkThumbprint(jwk);
       await crypto.subtle.importKey('jwk', jwk, 'ML-DSA-65', false, ['verify']);
+      // Guest confirmations require a fresh commit clock, never the caller's
+      // pre-crypto timestamp. The SQL action checks proof/session/parent atomically.
+      if (!this.confirmationClock) return null;
+      now = this.confirmationClock();
+      if (!time(now) || !g.confirmation || now < g.confirmation.checkedAt || now >= g.confirmation.validUntil) return null;
       const id = crypto.randomUUID();
-      const result = await this.db.prepare(`INSERT INTO hyperv_guests
-        (id, host_id, vm_id, os_user, workload, public_jwk, thumbprint, created_at)
-        SELECT ?, h.id, ?, ?, ?, ?, ?, ? FROM hyperv_hosts h
-        WHERE h.id = ? AND h.human_id = ? AND h.revoked_at IS NULL AND h.created_at <= ?
-          AND (SELECT count(*) FROM humans) = 1
-        ON CONFLICT DO NOTHING RETURNING id`).bind(id, g.vm, g.osUser, g.workload, JSON.stringify(jwk), thumbprint,
-        now, g.host, g.humanId, now).all<{ id: string }>();
-      return result.results[0]?.id ?? null;
+      await new HypervGuestEnrollmentStore(this.db).register(id, { ...g, publicJwk: jwk }, thumbprint, g.confirmation, now);
+      return id;
     } catch { return null; }
   }
 
@@ -117,12 +120,11 @@ export class HypervRegistry {
         await new HypervEnrollmentStore(this.db).remove(r.id, r.humanId, r.confirmation, now);
         return true;
       }
-      if (r.kind !== 'guest') return false;
-      const result = await this.db.prepare(`UPDATE hyperv_guests SET revoked_at = ?
-        WHERE id = ? AND revoked_at IS NULL AND created_at <= ?
-          AND EXISTS (SELECT 1 FROM hyperv_hosts h WHERE h.id = hyperv_guests.host_id AND h.human_id = ?)
-          AND (SELECT count(*) FROM humans) = 1 RETURNING id`).bind(now, r.id, now, r.humanId).all();
-      return result.results.length === 1;
+      if (r.kind !== 'guest' || !this.confirmationClock) return false;
+      now = this.confirmationClock();
+      if (!time(now) || !r.confirmation || now < r.confirmation.checkedAt || now >= r.confirmation.validUntil) return false;
+      await new HypervGuestEnrollmentStore(this.db).remove(r.id, r.humanId, r.confirmation, now);
+      return true;
     } catch { return false; }
   }
 
@@ -154,7 +156,7 @@ export class HypervRegistry {
         .all<{ public_key: string; vm_id: string; os_user: string; workload: string; public_jwk: string; thumbprint: string }>();
       const row = result.results[0];
       if (!row) return unavailable();
-      const publicJwk = JSON.parse(row.public_jwk) as HypervGuestEnrollment['publicJwk'];
+      const publicJwk = JSON.parse(row.public_jwk) as HypervGuestIdentity['publicJwk'];
       return { status: 'verified', value: {
         host: { humanId, host, publicKey: base64urlDecode(row.public_key) },
         guest: Object.freeze({ id, humanId, host, vm: row.vm_id, osUser: row.os_user,

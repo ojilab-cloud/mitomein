@@ -29,8 +29,11 @@ END;
 CREATE TRIGGER hyperv_direct_permit_delete BEFORE DELETE ON hyperv_direct_permits BEGIN
   SELECT RAISE(ABORT, 'direct permit cannot be deleted');
 END;
+-- Unlink rows are immutable and undeletable (0010), so their count strictly grows
+-- at each unlink. Reconfirming the same identity only updates its timestamp.
 CREATE VIEW hyperv_direct_live AS
-SELECT p.*, b.id AS binding_id, a.linked_github_user_id AS github_user_id, a.linked_at
+SELECT p.*, b.id AS binding_id, a.linked_github_user_id AS github_user_id,
+  (SELECT count(*) FROM github_identity_unlinks u WHERE u.human_id = p.human_id) AS unlink_count
 FROM hyperv_direct_permits p
 JOIN hyperv_guests g ON g.id = p.guest_id AND g.host_id = p.host_id AND g.revoked_at IS NULL
 JOIN hyperv_hosts h ON h.id = p.host_id AND h.human_id = p.human_id AND h.revoked_at IS NULL
@@ -38,6 +41,72 @@ JOIN github_installation_bindings b ON b.installation_id = p.installation_id
   AND b.organization_id = p.organization_id AND b.bound_by = p.human_id AND b.unbound_at IS NULL
 JOIN github_accounts a ON a.human_id = p.human_id AND a.linked_github_user_id = a.expected_github_user_id
 WHERE p.revoked_at IS NULL AND (SELECT count(*) FROM humans) = 1;
+-- The immutable permit fixes the Human and registration pair. The GitHub link is
+-- not derivable from it, so a later relink must not inherit this challenge.
+CREATE TABLE hyperv_direct_challenges (
+  challenge TEXT PRIMARY KEY CHECK (length(challenge) = 43),
+  permit_id TEXT NOT NULL REFERENCES hyperv_direct_permits(id),
+  binding_id TEXT NOT NULL REFERENCES github_installation_bindings(id),
+  github_user_id INTEGER NOT NULL,
+  unlink_count INTEGER NOT NULL,
+  issued_at INTEGER NOT NULL CHECK (issued_at >= 0),
+  expires_at INTEGER NOT NULL CHECK (expires_at > issued_at AND expires_at <= issued_at + 60),
+  request_nonce TEXT NOT NULL CHECK (length(request_nonce) = 43),
+  request_until INTEGER NOT NULL CHECK (request_until > issued_at)
+) STRICT, WITHOUT ROWID;
+-- Nonces outlive the challenge: a claim or its expiry must not free a signature
+-- that is still acceptable. accepted_at never goes back, and only nonces expired
+-- by then are removed, so a rolled-back clock cannot accept a removed one again.
+CREATE TABLE hyperv_direct_challenge_clocks (
+  permit_id TEXT PRIMARY KEY REFERENCES hyperv_direct_permits(id),
+  accepted_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TABLE hyperv_direct_challenge_nonces (
+  permit_id TEXT NOT NULL REFERENCES hyperv_direct_permits(id),
+  nonce_hash TEXT NOT NULL,
+  accept_until INTEGER NOT NULL,
+  PRIMARY KEY (permit_id, nonce_hash)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER hyperv_direct_challenge_insert BEFORE INSERT ON hyperv_direct_challenges BEGIN
+  SELECT RAISE(ABORT, 'direct challenge cannot be replaced') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenges WHERE challenge = NEW.challenge);
+  SELECT RAISE(ABORT, 'direct challenge request cannot be reused') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_nonces WHERE permit_id = NEW.permit_id AND nonce_hash = NEW.request_nonce)
+    OR EXISTS (SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = NEW.permit_id AND accepted_at > NEW.issued_at);
+END;
+CREATE TRIGGER hyperv_direct_challenge_accept AFTER INSERT ON hyperv_direct_challenges BEGIN
+  INSERT INTO hyperv_direct_challenge_clocks SELECT NEW.permit_id, NEW.issued_at WHERE NOT EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = NEW.permit_id);
+  UPDATE hyperv_direct_challenge_clocks SET accepted_at = NEW.issued_at WHERE permit_id = NEW.permit_id;
+  INSERT INTO hyperv_direct_challenge_nonces VALUES (NEW.permit_id, NEW.request_nonce, NEW.request_until);
+  DELETE FROM hyperv_direct_challenge_nonces WHERE permit_id = NEW.permit_id AND accept_until <= NEW.issued_at;
+END;
+-- REPLACE can bypass both UPDATE and DELETE guards in SQLite.
+CREATE TRIGGER hyperv_direct_challenge_clock_insert BEFORE INSERT ON hyperv_direct_challenge_clocks BEGIN
+  SELECT RAISE(ABORT, 'direct challenge clock cannot be replaced') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = NEW.permit_id);
+END;
+CREATE TRIGGER hyperv_direct_challenge_nonce_insert BEFORE INSERT ON hyperv_direct_challenge_nonces BEGIN
+  SELECT RAISE(ABORT, 'direct challenge nonce cannot be replaced') WHERE EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_nonces WHERE permit_id = NEW.permit_id AND nonce_hash = NEW.nonce_hash);
+END;
+CREATE TRIGGER hyperv_direct_challenge_clock_update BEFORE UPDATE ON hyperv_direct_challenge_clocks BEGIN
+  SELECT RAISE(ABORT, 'direct challenge clock cannot go back') WHERE
+    NEW.permit_id IS NOT OLD.permit_id OR NEW.accepted_at < OLD.accepted_at;
+END;
+CREATE TRIGGER hyperv_direct_challenge_clock_delete BEFORE DELETE ON hyperv_direct_challenge_clocks BEGIN
+  SELECT RAISE(ABORT, 'direct challenge clock cannot be deleted');
+END;
+CREATE TRIGGER hyperv_direct_challenge_nonce_update BEFORE UPDATE ON hyperv_direct_challenge_nonces BEGIN
+  SELECT RAISE(ABORT, 'direct challenge nonce is immutable');
+END;
+CREATE TRIGGER hyperv_direct_challenge_nonce_delete BEFORE DELETE ON hyperv_direct_challenge_nonces BEGIN
+  SELECT RAISE(ABORT, 'direct challenge nonce is still acceptable') WHERE NOT EXISTS (
+    SELECT 1 FROM hyperv_direct_challenge_clocks WHERE permit_id = OLD.permit_id AND accepted_at >= OLD.accept_until);
+END;
+CREATE TRIGGER hyperv_direct_challenge_update BEFORE UPDATE ON hyperv_direct_challenges BEGIN
+  SELECT RAISE(ABORT, 'direct challenge cannot be rebound or extended');
+END;
 CREATE TABLE hyperv_direct_issuances (
   id TEXT PRIMARY KEY,
   permit_id TEXT NOT NULL REFERENCES hyperv_direct_permits(id),
@@ -46,7 +115,7 @@ CREATE TABLE hyperv_direct_issuances (
   challenge TEXT NOT NULL UNIQUE,
   binding_id TEXT NOT NULL REFERENCES github_installation_bindings(id),
   github_user_id INTEGER NOT NULL,
-  linked_at INTEGER NOT NULL,
+  unlink_count INTEGER NOT NULL,
   valid_until INTEGER NOT NULL,
   claimed_at INTEGER NOT NULL CHECK (claimed_at < valid_until),
   state TEXT NOT NULL CHECK (state IN ('claimed', 'issued', 'unknown', 'failed', 'delivered')),
@@ -62,12 +131,16 @@ CREATE TRIGGER hyperv_direct_claim_replace BEFORE INSERT ON hyperv_direct_issuan
     SELECT 1 FROM hyperv_direct_issuances WHERE id = NEW.id OR challenge = NEW.challenge
       OR (permit_id = NEW.permit_id AND request_id = NEW.request_id));
 END;
+-- Retention only: UNIQUE(challenge) on the claim remains the one-time guarantee.
+CREATE TRIGGER hyperv_direct_claim_challenge AFTER INSERT ON hyperv_direct_issuances BEGIN
+  DELETE FROM hyperv_direct_challenges WHERE challenge = NEW.challenge;
+END;
 CREATE TRIGGER hyperv_direct_claim_update BEFORE UPDATE ON hyperv_direct_issuances BEGIN
   SELECT RAISE(ABORT, 'direct claim cannot be released or rebound') WHERE
     NEW.id IS NOT OLD.id OR NEW.permit_id IS NOT OLD.permit_id OR NEW.request_id IS NOT OLD.request_id
     OR NEW.request_digest IS NOT OLD.request_digest OR NEW.challenge IS NOT OLD.challenge
     OR NEW.binding_id IS NOT OLD.binding_id OR NEW.github_user_id IS NOT OLD.github_user_id
-    OR NEW.linked_at IS NOT OLD.linked_at OR NEW.valid_until IS NOT OLD.valid_until OR NEW.claimed_at IS NOT OLD.claimed_at
+    OR NEW.unlink_count IS NOT OLD.unlink_count OR NEW.valid_until IS NOT OLD.valid_until OR NEW.claimed_at IS NOT OLD.claimed_at
     OR (NEW.state IS NOT OLD.state AND NOT ((OLD.state = 'claimed' AND NEW.state IN ('issued', 'unknown', 'failed'))
       OR (OLD.state = 'issued' AND NEW.state = 'delivered')));
 END;

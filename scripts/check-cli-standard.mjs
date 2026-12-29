@@ -99,10 +99,12 @@ assert.equal(args.join(' ').includes(process.env.GH_TOKEN), false, 'credential m
 if (tool === 'git') {
   const settings = [];
   while (args[0] === '-c') { settings.push(...args.splice(0, 2)); }
+  // This is the actual child reached through the CLI adapter, not the isolated unit fixture.
+  assert.equal(process.env.GIT_ALLOW_PROTOCOL, 'https');
   assert.ok(settings.includes('credential.helper='));
   for (const setting of ['credential.useHttpPath=true', 'http.extraHeader=', 'http.followRedirects=false',
     'core.askPass=', 'submodule.recurse=false', 'fetch.recurseSubmodules=false', 'push.recurseSubmodules=no',
-    'core.hooksPath=/dev/null', 'protocol.allow=never', 'protocol.https.allow=always']) assert.ok(settings.includes(setting));
+    'core.hooksPath=/dev/null']) assert.ok(settings.includes(setting));
   function credential(operation, path, extra = '') {
     return spawnSync(${JSON.stringify(realGit)}, [...settings, 'credential', operation], {
       env: process.env, input: 'protocol=https\\nhost=github.com\\npath=' + path + '\\n' + extra + '\\n', encoding: 'utf8', timeout: 5000,

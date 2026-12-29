@@ -6,7 +6,9 @@
 
 ## Windows ホストで確認した範囲
 
-Windows 11 Pro build 26300 では、一般権限で `webauthn.dll`（10.0.26100.9949）の存在を確認した。今回の照会はファイルのメタデータに限った。[プラットフォーム認証器の利用可否を返す API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthnisuserverifyingplatformauthenticatoravailable) は呼んでいない。DLL の存在や別の API での本人確認成功から、このホストで WebAuthn の本人確認が利用可能とは判断できない。
+Windows 11 Pro build 26300 で、一般権限で `webauthn.dll`（10.0.26100.9949）の存在を確認した。続く非昇格の照会では WebAuthn API の版は 9 で、[プラットフォーム認証器の利用可否を返す API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthnisuserverifyingplatformauthenticatoravailable) が `S_OK` と `TRUE` を返した。ローカルの対話セッションはアクティブでロックされておらず、[自プロセスのログオンの照合](../../scripts/hyperv-peer/service-uv/OwnLogonProbe.cs)にも成功した。
+
+この照会で分かったのは、Windows が本人確認に対応するプラットフォーム認証器を利用可能と報告したことまでである。ブラウザーは起動していない。対象の RP ID での資格情報登録、署名、確認画面の表示は試していない。
 
 ## 接続相手の確認と本人確認を分ける
 

@@ -14,7 +14,7 @@ MVP では、CLI でログインした人と、そのセッションから届く
 | [Attestation と UV の独立した鮮度判定](authentication-freshness.md) | 承認済みの既定期間・VM 間 UV 再利用・失効方針、現在状態と単一 Policy の Hyper-V 対象照合、都度 UV の一回消費の内部実証、観測ごとに独立した証明と実ホスト接続の境界 |
 | [Hyper-V の登録情報と現在の鍵解決](hyperv-registration.md) | ホストとゲストの本人確認画面・Cookie API、用途別の短命 challenge と原子的な actor 監査、登録・解除・現在鍵解決と権限付与の分離 |
 | [ゲスト登録専用の鍵所持証明](hyperv-guest-registration-pop.md) | 既存ゲスト鍵の ML-DSA-65 署名、現在の親登録鍵による登録専用 VM 観測との照合、本人 Console・公開 API・原子的保存への接続と、未実装の Windows サービスとの境界 |
-| [登録 VM への直接 IAT 発行の内部試作](hyperv-direct-iat.md) | 単一登録 ID・単一 repo read の本人確定許可、ゲスト署名による challenge 取得と再送防止、申請とホスト証言・UV、D1 の一回発行と解除競合、固定1時間の限定例外、製品移行の前提 |
+| [登録 VM への直接 IAT 発行の内部試作](hyperv-direct-iat.md) | 単一登録 ID・単一 repo read の本人確定許可、Console セッションによる確定・撤回と監査、ゲスト署名による challenge 取得と再送防止、申請とホスト証言・UV、D1 の一回発行と解除競合、固定1時間の限定例外、製品移行の前提 |
 | [Hyper-V Socket の接続元 VM を確認するローカル試作](../../scripts/hyperv-peer/README.md) | 本人が一時実行する Windows/Linux 両端、通信層の VM ID と Running の照合、手動登録の権限と復旧、署名付き実通信の結果と限界 |
 | [Windows ホスト鍵の登録準備](../../scripts/hyperv-peer/HOST-KEY.md) | 試験鍵と分離した machine key の公開鍵・属性観測、service SID の前提、所持証明・TPM 鍵証明・登録の区別 |
 | [実行基盤と Workload Identity の連携](workload-identity.md) | Windows ホストの TPM 保護鍵と Linux ユーザーの信頼範囲、Federation、Attestation、WIMSE による身元と要求鍵の束縛 |

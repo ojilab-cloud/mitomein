@@ -1,0 +1,278 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { base64urlEncode } from '@mitomein/base64url';
+import { Response as MiniflareResponse } from 'miniflare';
+import { expect, it } from 'vitest';
+import { canonicalJson } from '../src/domain/request-content.js';
+import { hypervChallengeTrial } from '../src/http/hyperv-challenge.js';
+import { hypervRequestTrial } from '../src/http/hyperv-request.js';
+import { fakeGithub } from './support/fake-github.js';
+import { githubOwnerResponse } from './support/github-owner.js';
+import { applyD1Migrations, splitSql } from './support/migrations.js';
+import { createSigner } from './support/signer.js';
+import { startWorkerd } from './support/workerd.js';
+
+const now = 1_800_000_000, origin = 'https://broker.example';
+const permissions = { contents: 'read' as const, metadata: 'read' as const };
+
+it('records Console permit decisions atomically with their audit, and orders withdrawal against issuance', async () => {
+  const guest = await createSigner();
+  const host = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const fake = fakeGithub({ installationId: 17, body: { repository_ids: [31], permissions } }, now, 'synthetic-client', 29);
+  let minted = 0, revoked = 0;
+  let paused: (() => Promise<unknown>) | undefined, onMint: (() => Promise<unknown>) | undefined;
+  const runtime = await startWorkerd(new URL('./hyperv-direct-worker.ts', import.meta.url), {
+    env: { DB: { type: 'd1', id: 'isolated-hyperv-permits' }, APP_PEM: { type: 'text', value: fake.pem } },
+    outboundService: { type: 'fetcher', async handler(request) {
+      const url = new URL(request.url);
+      if (url.origin !== 'https://api.github.com') throw new Error('External access forbidden');
+      if (url.pathname === '/__test/before-claim') {
+        const action = paused!;
+        paused = undefined;
+        await action();
+        return new MiniflareResponse(null, { status: 204 });
+      }
+      if (url.pathname === '/app/installations/17' && request.method === 'GET') return MiniflareResponse.json({ id: 17,
+        account: { id: 29, type: 'Organization' }, suspended_at: null, permissions: { ...permissions, members: 'read' } });
+      const body = request.method === 'POST' ? await request.text() : null;
+      const init = { method: request.method, headers: Object.fromEntries(request.headers), body, redirect: 'manual' as const };
+      const issuing = body !== null && (JSON.parse(body) as { permissions: { members?: string } }).permissions.members !== 'read';
+      const revoking = request.method === 'DELETE' && request.headers.get('authorization') === `Bearer ${fake.token}`;
+      if (issuing) {
+        minted++;
+        const action = onMint;
+        onMint = undefined;
+        await action?.();
+      } else if (revoking) revoked++;
+      const response = issuing || revoking ? await fake.fetch(request.url, init)
+        : githubOwnerResponse(request.url, init, { installationId: 17, organizationId: 29, repositoryIds: [31], userId: 7 });
+      if (!response) throw new Error('Unexpected GitHub request');
+      return new MiniflareResponse(response.status === 204 ? null : await response.text(),
+        { status: response.status, headers: Object.fromEntries(response.headers) });
+    } },
+  });
+  try {
+    const db = await runtime.getD1Database('DB');
+    await applyD1Migrations(db);
+    for (const file of ['hyperv-direct-schema.sql', 'hyperv-direct-permit-actions.sql']) {
+      await db.batch(splitSql(await readFile(new URL(`./support/${file}`, import.meta.url), 'utf8')).map(sql => db.prepare(sql)));
+    }
+    const token = (name: string) => name.padEnd(43, '_');
+    const session = (id: string, expiresAt = now + 600) => db.prepare(`INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash)
+      VALUES (?, 'owner', 'console', ?, ?)`).bind(id, expiresAt, createHash('sha256').update(token(id)).digest('hex'));
+    const register = (id: string, workload = id, createdAt = now - 60) => db.prepare("INSERT INTO hyperv_guests VALUES (?, 'host', 'vm-1', '1000', ?, ?, ?, ?, NULL)")
+      .bind(id, workload, JSON.stringify(guest.publicJwk), id === 'guest' ? guest.keyId : id.padEnd(43, '_'), createdAt);
+    const bind = (id: string) => db.prepare(`INSERT INTO github_installation_bindings
+      (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES (?, 17, 29, 'owner', 'fixture', 1)`).bind(id);
+    const unbind = (id: string) => db.prepare("UPDATE github_installation_bindings SET unbound_by = 'owner', unbound_at = ? WHERE id = ?").bind(now, id);
+    const unlink = () => db.prepare("INSERT INTO github_identity_unlinks (human_id, github_user_id, human_session_id, unlinked_at) VALUES ('owner', 7, 'console', ?)").bind(now);
+    await db.batch([
+      db.prepare("INSERT INTO humans VALUES ('owner', 'issuer', 'subject')"),
+      db.prepare("INSERT INTO hyperv_hosts VALUES ('host', 'owner', ?, ?, NULL)")
+        .bind(base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey))), now - 60),
+      register('guest', 'workload'), register('retired'), register('future', 'future', now + 1),
+      db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'retired'").bind(now),
+      session('console'), session('second'), session('third'), session('expired', now),
+      db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'owner', 'cli', ?)").bind(now + 600),
+      db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now), bind('binding'),
+      db.prepare(`INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+        VALUES ('elsewhere', 18, 30, 'owner', 'fixture', 1)`),
+    ]);
+    const command = async (path: string, body: unknown) => (await runtime.dispatchFetch(`${origin}/test/${path}`,
+      { method: 'POST', body: JSON.stringify(body) })).json();
+    const state = async () => (await db.batch(['hyperv_direct_permit_actions', 'hyperv_direct_permits', 'audit_events']
+      .map(name => db.prepare(`SELECT * FROM ${name}`)))).map(r => r.results);
+    let serial = 0, bindingId = 'binding';
+    const permitId = () => `permit-${++serial}`.padEnd(43, '_');
+    const decision = (changes: object = {}) => ({ confirmation: 'explicit-direct-read-permit-v1', permitId: permitId(), host: 'host', guest: 'guest',
+      organizationId: 29, installationId: 17, repositoryId: 31, bindingId, githubUserId: 7, validUntil: now + 600, maxTtl: 300, ...changes });
+    type Options = { as?: string; headers?: Record<string, string>; method?: string; query?: string };
+    const decide = async (kind: 'confirm' | 'withdraw', body: object, { as = 'console', headers = {}, method = 'POST', query = '' }: Options = {}) => {
+      const response = await runtime.dispatchFetch(`${origin}/test/console/${kind}${query}`, { method, body: JSON.stringify(body),
+        headers: { Cookie: `__Host-mitomein-session=${token(as)}`, Origin: origin, 'Content-Type': 'application/json', ...headers } });
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      return { status: response.status, body: await response.json() };
+    };
+    const confirm = async (options?: Options, changes?: object) => {
+      const target = decision(changes);
+      expect(await decide('confirm', target, options)).toEqual({ status: 201, body: { id: target.permitId, validFrom: now, validUntil: target.validUntil } });
+      return target.permitId;
+    };
+    const withdrawal = (id: string) => ({ confirmation: 'explicit-direct-permit-withdrawal-v1', permitId: id });
+    const withdraw = async (id: string, options?: Options) => expect(await decide('withdraw', withdrawal(id), options))
+      .toEqual({ status: 200, body: { id, revoked: true, tokenRevocation: 'unconfirmed' } });
+    const challengeFor = async (id: string) => await command('challenge',
+      { target: { permitId: id, humanId: 'owner', host: 'host', guest: 'guest' }, at: now }) as { challenge: string } | null;
+    const issue = async (challenge: string, scenario?: string) => {
+      const url = origin + hypervRequestTrial.path;
+      const body = canonicalJson({ purpose: hypervRequestTrial.purpose, host: 'host', guest: 'guest', challenge, operation: {
+        context: { request: `request-${++serial}`, delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload', recipient: 'workload', useMode: 'direct' },
+        permissions: ['contents', 'metadata'].map(name => ({ resource: 'github:repository:31', operation: `github:${name}:read` })),
+        ttl: 20, redelegates: false, parentId: null, approvalId: null } });
+      const request = await guest.sign(now, { method: 'POST', url, body, nonce: `nonce-${serial}` });
+      const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
+        createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', 'workload', guest.keyId, now, now + 300]));
+      const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload));
+      return (await (await runtime.dispatchFetch(url, { method: 'POST', body, redirect: 'manual', headers: { ...Object.fromEntries(request.headers),
+        'x-trial-host-payload': base64urlEncode(payload), 'x-trial-host-signature': base64urlEncode(signature),
+        'x-test-challenge': challenge, ...(scenario ? { 'x-test-environment': scenario } : {}) } })).json() as { status: string }).status;
+    };
+
+    // Refusals at the boundary and in the commit leave no trace.
+    const refusals = async (cases: [string, number, object, Options?][], kind: 'confirm' | 'withdraw' = 'confirm') => {
+      const before = await state();
+      for (const [name, status, body, options] of cases) expect((await decide(kind, body, options)).status, name).toBe(status);
+      expect(await state()).toEqual(before);
+    };
+    const { maxTtl: _, ...incomplete } = decision();
+    await refusals([
+      ['no session', 401, decision(), { as: 'missing' }],
+      ['expired session', 401, decision(), { as: 'expired' }],
+      ['other origin', 403, decision(), { headers: { Origin: 'https://other.example' } }],
+      ['form post', 403, decision(), { headers: { 'Content-Type': 'text/plain' } }],
+      ['method', 405, decision(), { method: 'PUT' }],
+      ['query', 400, decision(), { query: '?a=1' }],
+      ['missing member', 400, incomplete],
+      ['write scope', 400, decision({ permissions: { contents: 'write' } })],
+      ['other confirmation', 400, decision({ confirmation: 'explicit-direct-permit-withdrawal-v1' })],
+      ['already ended', 400, decision({ validUntil: now })],
+      ['unlimited', 400, decision({ validUntil: null })],
+      ['ttl', 400, decision({ maxTtl: 3601 })],
+      ['removed guest', 409, decision({ guest: 'retired' })],
+      ['guest registered later', 409, decision({ guest: 'future' })],
+      ['other host', 409, decision({ host: 'other' })],
+      ['other organization', 409, decision({ organizationId: 30 })],
+      ['other installation', 409, decision({ installationId: 18 })],
+      ['missing binding', 409, decision({ bindingId: 'missing' })],
+      ['live binding of another organization', 409, decision({ bindingId: 'elsewhere' })],
+      ['other GitHub user', 409, decision({ githubUserId: 8 })],
+      ['clock went back', 503, decision(), { headers: { 'x-test-clock': `${now},${now - 1}` } }],
+      ['slow request', 409, decision(), { headers: { 'x-test-clock': `${now},${now + 60}` } }],
+      ['session ended meanwhile', 403, decision({ validUntil: now + 900 }), { headers: { 'x-test-clock': `${now + 599},${now + 600}` } }],
+    ]);
+    await db.prepare("INSERT INTO humans VALUES ('another', 'issuer', 'another')").run();
+    await refusals([['second Human', 401, decision()]]);
+    await db.prepare("DELETE FROM humans WHERE id = 'another'").run();
+
+    // A basis withdrawn after authentication and before commit wins.
+    const pause = { headers: { 'x-test-pause': '1' } };
+    const refusedAfter = async (status: number, change: () => Promise<unknown>, options: Options = {}, changes: object = {}) => {
+      const permits = (await state()).slice(0, 2);
+      paused = change;
+      expect((await decide('confirm', decision(changes), { ...options, ...pause })).status).toBe(status);
+      expect(paused).toBeUndefined();
+      expect((await state()).slice(0, 2)).toEqual(permits);
+    };
+    await refusedAfter(403, () => db.prepare("UPDATE human_sessions SET revoked_at = ? WHERE id = 'second'").bind(now).run(), { as: 'second' });
+    await register('leaving').run();
+    await refusedAfter(409, () => db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'leaving'").bind(now).run(), {}, { guest: 'leaving' });
+    await refusedAfter(409, () => unlink().run());
+    expect(await command('reconfirm', now)).toBe('linked');
+    // The same organization bound again is not the binding that was confirmed.
+    await refusedAfter(409, () => db.batch([unbind('binding'), bind('binding-2')]));
+    bindingId = 'binding-2';
+
+    // Neither decision survives a failure to audit it.
+    const kept = await confirm();
+    await db.prepare("CREATE TRIGGER test_fault BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END").run();
+    await refusals([['confirm without audit', 503, decision()]]);
+    await refusals([['withdraw without audit', 503, withdrawal(kept)]], 'withdraw');
+    await db.prepare('DROP TRIGGER test_fault').run();
+    expect(await challengeFor(kept)).not.toBeNull();
+
+    // One decision per permit, also in parallel, and a withdrawn ID never returns.
+    const contested = decision();
+    const statuses = async (send: () => Promise<{ status: number }>) => (await Promise.all(Array.from({ length: 4 }, send))).map(r => r.status).sort();
+    expect(await statuses(() => decide('confirm', contested))).toEqual([201, 409, 409, 409]);
+    expect(await statuses(() => decide('withdraw', withdrawal(contested.permitId)))).toEqual([200, 409, 409, 409]);
+    await refusals([['revival', 409, contested]]);
+    await refusals([
+      ['unknown permit', 409, withdrawal(permitId())],
+      ['no session', 401, withdrawal(kept), { as: 'missing' }],
+      ['other confirmation', 400, { ...withdrawal(kept), confirmation: 'explicit-direct-read-permit-v1' }],
+      ['other origin', 403, withdrawal(kept), { headers: { Origin: 'https://other.example' } }],
+    ], 'withdraw');
+
+    // Records name the decision only: no credential, target or request content.
+    const [actions, , events] = await state();
+    expect(Object.keys(actions![0]!).sort()).toEqual(['confirmation_version', 'human_session_id', 'id', 'kind', 'occurred_at', 'permit_id']);
+    const recorded = actions!.filter(a => a.permit_id === contested.permitId);
+    expect(events!.filter(e => recorded.some(a => a.id === e.entity_id)).map(({ event, occurred_at }) => [event, occurred_at]))
+      .toEqual([['hyperv_direct_permit_confirm', now], ['hyperv_direct_permit_withdraw', now]]);
+    expect(JSON.stringify([actions, events])).not.toContain(token('console'));
+
+    // No other path creates, withdraws or rewrites. The synthetic trial path has no record.
+    const settled = await state();
+    for (const [path, body] of [['confirm', 'unaudited'], ['withdraw', kept]] as const) {
+      expect((await runtime.dispatchFetch(`${origin}/test/${path}`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.ok, () => false))).toBe(false);
+    }
+    const act = (values: string, verb = 'INSERT') => `${verb} INTO hyperv_direct_permit_actions VALUES (${values})`;
+    const version = "'explicit-direct-read-permit-v1'", withdrawn = "'explicit-direct-permit-withdrawal-v1'";
+    for (const [sql, code] of [
+      [act(`'x', '${kept}', 'cli', 'withdraw', ${now}, ${withdrawn}`), 'forbidden actor'],
+      [act(`'x', '${contested.permitId}', 'console', 'withdraw', ${now}, ${withdrawn}`, 'INSERT OR REPLACE'), 'target conflict'],
+      [act(`'x', '${kept}', 'console', 'confirm', ${now}, ${version}`, 'INSERT OR REPLACE'), 'target conflict'],
+      ["UPDATE hyperv_direct_permit_actions SET human_session_id = 'third'", 'immutable'],
+      ['DELETE FROM hyperv_direct_permit_actions', 'immutable'],
+      [`UPDATE hyperv_direct_permits SET revoked_at = ${now} WHERE id = '${kept}'`, 'missing withdrawal'],
+      [`INSERT INTO hyperv_direct_permits SELECT 'copy', human_id, host_id, guest_id, organization_id, installation_id, repository_id,
+        valid_from, valid_until, max_ttl, authority_reference, NULL FROM hyperv_direct_permits WHERE id = '${kept}'`, 'missing confirmation'],
+      // Refused at commit by the deferred key, which workerd reports as internal.
+      [act(`'orphan', 'missing', 'console', 'confirm', ${now}, ${version}`), 'internal error'],
+    ] as const) await expect(db.prepare(sql).run(), sql).rejects.toThrow(code);
+    // The schema refuses an unlinked installation without relying on the store.
+    await expect(db.batch([db.prepare(act(`'direct', 'direct', 'console', 'confirm', ${now}, ${version}`)),
+      db.prepare(`INSERT INTO hyperv_direct_permits VALUES ('direct', 'owner', 'host', 'guest', 29, 19, 31, ${now}, ${now + 1}, 1, 'direct', NULL)`)]))
+      .rejects.toThrow('target conflict');
+    expect(await state()).toEqual(settled);
+
+    // The Session only authenticates the decision. Its end does not withdraw the
+    // permit, and neither it nor the permit replaces the guest or environment proof.
+    const lasting = await confirm({ as: 'third' });
+    const cookieOnly = await runtime.dispatchFetch(origin + hypervChallengeTrial.path, { method: 'POST',
+      headers: { Cookie: `__Host-mitomein-session=${token('third')}`, Origin: origin, 'Content-Type': 'application/json' },
+      body: canonicalJson({ purpose: hypervChallengeTrial.purpose, permitId: lasting, humanId: 'owner', host: 'host', guest: 'guest' }) });
+    expect(await cookieOnly.json()).toBeNull();
+    const reserved = (await challengeFor(lasting))!.challenge;
+    for (const scenario of ['login-mismatch', 'uv-expired', 'stopped']) expect(await issue(reserved, scenario), scenario).toBe('rejected');
+    expect(minted).toBe(0);
+    await db.prepare("UPDATE human_sessions SET revoked_at = ? WHERE id = 'third'").bind(now).run();
+    await refusals([['ended session', 401, withdrawal(lasting), { as: 'third' }]], 'withdraw');
+    expect(await issue(reserved)).toBe('delivered');
+    expect([minted, revoked]).toEqual([1, 0]);
+
+    // After delivery, withdrawal stops new issuance only; it does not recall the IAT.
+    const unused = (await challengeFor(lasting))!.challenge;
+    await withdraw(lasting);
+    expect(await issue(unused)).toBe('rejected');
+    expect(await challengeFor(lasting)).toBeNull();
+    expect([minted, revoked]).toEqual([1, 0]);
+    // Before the claim, nothing is requested from GitHub.
+    const early = await confirm(), earlyChallenge = (await challengeFor(early))!.challenge;
+    paused = () => withdraw(early);
+    expect(await issue(earlyChallenge, 'change-before-claim')).toBe('rejected');
+    expect(paused).toBeUndefined();
+    expect([minted, revoked]).toEqual([1, 0]);
+    // Between claim and delivery, the IAT is withheld and its revocation requested.
+    const during = await confirm(), duringChallenge = (await challengeFor(during))!.challenge;
+    onMint = () => withdraw(during);
+    expect(await issue(duringChallenge)).toBe('withheld');
+    expect([minted, revoked]).toEqual([2, 1]);
+    // A withdrawal that could not be audited did not happen: issuance continues.
+    const failing = await confirm(), failingChallenge = (await challengeFor(failing))!.challenge;
+    onMint = async () => {
+      await db.prepare("CREATE TRIGGER test_fault BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END").run();
+      expect((await decide('withdraw', withdrawal(failing))).status).toBe(503);
+      await db.prepare('DROP TRIGGER test_fault').run();
+    };
+    expect(await issue(failingChallenge)).toBe('delivered');
+    expect(onMint).toBeUndefined();
+
+    // Withdrawal needs neither a live link or registration nor a clock past the start.
+    await db.batch([unlink(), unbind('binding-2'), db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'guest'").bind(now),
+      db.prepare("UPDATE hyperv_hosts SET revoked_at = ? WHERE id = 'host'").bind(now)]);
+    await withdraw(kept);
+    await withdraw(failing, { headers: { 'x-test-clock': String(now - 1) } });
+    expect(await db.prepare('SELECT count(*) AS n FROM hyperv_direct_permits WHERE revoked_at IS NULL').first('n')).toBe(0);
+  } finally { await runtime.dispose(); }
+}, 60_000);

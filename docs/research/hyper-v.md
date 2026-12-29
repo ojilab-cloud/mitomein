@@ -37,6 +37,10 @@ Windows 11 Pro の Hyper-V 上で、Linux ゲストの鍵を使った申請と�
 - **権限の範囲**：照会条件で VM ID を一件に絞っても、呼び出し主体がほかの VM を読めないことは保証できない。Windows Server の[グループの説明](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups)では Hyper-V Administrators は Hyper-V の全機能を利用できる。読み取り専用のグループではない。
 - **未採用の案**：管理権限が必要なら、署名鍵にアクセスできない照会専用サービスに管理操作を分離する案がある。ただしそのサービスの侵害で VM を操作される危険は残る。署名側が照会元を認証し、照会結果を今回の接続と対応付ける必要もある。
 
+### 非昇格での VM 照会の比較
+
+Windows 11 Pro build 26300 の対話ユーザーから対象 VM を調べた。WMI v2 は 0 件を返し、HCS はアクセスを拒否した（`0x8037011B`）。Hyper-V Worker と VMMS の管理イベントログも両方ともアクセスを拒否した。0 件を停止の証拠にしたり、ログを読めないことを世代が変わらなかった根拠にしたりはできない。専用サービスのトークンでの可視性とは区別する。
+
 ## TPM 保護鍵、署名形式、サービスの権限
 
 - **実機**：Microsoft Platform Crypto Provider（PCP）で ECDSA P-256 の無名一時鍵を作り、署名と検証に成功した。プロバイダーの一覧表示に失敗した場合も、CNG の API から直接利用できた。
@@ -47,6 +51,14 @@ Windows 11 Pro の Hyper-V 上で、Linux ゲストの鍵を使った申請と�
 - **実機**：PCP が SD 対応を報告し、昇格したプロセスから未完成の名前付きマシン鍵に候補 SD を指定できた。同じハンドルで読み戻した内容は一致した。所有者とグループは SYSTEM とし、専用サービス SID 一件だけに `GENERIC_READ` を指定した。
 - **未確認**：上の試験では鍵を完成させずにハンドルを解放した。初回の永続化と同時に保護が成立するか、再オープン後に SD が維持されるか、未完成の名前や資源が残ったかは不明。ハンドル解放と鍵削除は別操作である。[鍵作成](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey)・[プロパティの指定](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty)・[ハンドル解放](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfreeobject)
 - **未確認**：専用仮想アカウントから PCP を開けるか、読み取り権限だけで属性の取得と署名ができるか、対話ユーザーからの利用を拒否できるかは未測定。一般ユーザーや管理者での成功を専用サービスの成功に読み替えない。[初回セットアップの条件](../../scripts/hyperv-peer/HOST-SETUP.md)
+
+### マシン鍵の保存先候補で観測した継承条件
+
+Windows 11 Pro build 26300 で、一般権限から PCP プロバイダーを開くと、ハードウェア実装を示す値 1 と SD 対応を示す値 1 が返った。TBS は TPM 2.0 を報告した。この照会では個別の鍵を作成、列挙、オープンしていない。
+
+マシン鍵の保存先候補である `PCPKSP` ディレクトリの所有者は SYSTEM だった。DACL は継承を許し、4 件すべてが継承した許可で、ファイルとディレクトリへの継承フラグが付いていた。SYSTEM と Administrators はそれぞれ `0x001F01FF`、Users と Everyone はそれぞれ `0x001200A9` だった。一般ユーザーに変更権はなかったが、子ファイルが読み取りと実行の許可を継承する可能性がある。
+
+[Microsoft Q&A の第三者による観測](https://learn.microsoft.com/en-us/answers/questions/6041604/microsoft-platform-crypto-provider-protected-dacl)では、別のビルドのユーザー鍵で、SD を指定しても継承した許可が残った。今回のディレクトリが実際のマシン鍵の保存先だとは確認できていない。ファイルの読取権も、PCP 経由での署名権を直接示すものではない。親ディレクトリの保護だけを根拠に、専用サービスだけが署名できるとは判断できない。
 
 ### 名前付き鍵が使えるようになる時点と、保護が適用される時点
 

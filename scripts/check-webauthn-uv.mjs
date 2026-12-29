@@ -4,8 +4,9 @@
 //   node scripts/check-webauthn-uv.mjs
 // Real Chrome and its CDP virtual platform authenticator -> trial Worker in local workerd -> local D1. This process
 // plays two parts: the untrusted applicant relaying assertions, and the trusted side that synthesizes the current
-// state and the registrations in D1. Test-only self-registration: attestation is not verified, so nothing here
-// proves who holds the key or how it is protected. Not a product verifier.
+// state in D1 and has the #191 store register and remove keys. The store and its schema are the real ones, but its
+// authority is synthetic: the Console session, the Human's consent and the attestation are assumed, not verified, so
+// nothing here proves who holds the key or how it is protected. Not a product verifier.
 // Compare signed content only as booleans: assertion errors would otherwise print it.
 import assert from 'node:assert/strict';
 import { createHash, getRandomValues, verify as nodeVerify } from 'node:crypto';
@@ -25,10 +26,12 @@ assert.deepEqual(readFileSync('/proc/net/dev', 'utf8').split('\n').filter(line =
 assert.equal(process.env.CLOUDFLARE_CF_FETCH_ENABLED, 'false', 'must be fixed before Miniflare is imported');
 const { Response: RuntimeResponse } = await import('miniflare');
 const { startWorkerd } = await import('../apps/broker/test/support/workerd.ts');
+const { readMigrations, splitSql } = await import('../apps/broker/test/support/migrations.ts');
 
 const RP_ID = 'localhost';
 const UP = 0x01, UV = 0x04;
 const COPIES = 8;
+const DAY = 24 * 60 * 60, TTL = 60;
 
 // Conversion vectors that a handful of random signatures would rarely produce.
 const hex = value => Uint8Array.from(Buffer.from(value, 'hex'));
@@ -38,6 +41,13 @@ for (const [name, bad] of Object.entries({
   'non-minimal': '300702020001020101', 'zero length': '30050200020101', truncated: '3006020101020201', tag: '3006030101020101',
   '33-byte integer': '30260221' + '01'.repeat(33) + '020101',
 })) assert.equal(ecdsaDerToRaw(hex(bad)), undefined, `DER ${name} must be refused`);
+
+// SPKI of an uncompressed P-256 point: a fixed header, then the 65 bytes that the store keeps.
+function p256Point(spki) {
+  assert.equal(spki.length, 91);
+  assert.equal(Buffer.from(spki.subarray(0, 27)).toString('hex'), '3059301306072a8648ce3d020106082a8648ce3d03010703420004');
+  return spki.subarray(26);
+}
 
 // The independent oracle: OpenSSL reads the DER signature and SPKI itself and shares no code with the Worker.
 function genuine({ authenticatorData, clientDataJSON, signature }, { spki }) {
@@ -84,12 +94,13 @@ try {
   const db = await runtime.getD1Database('DB');
   // session is what the trusted side last knew: active, locked, logged-out, disconnected, stopped or unknown.
   const STATE = 'human TEXT NOT NULL, host TEXT NOT NULL, logon TEXT NOT NULL, service TEXT NOT NULL, ' +
-    'purpose TEXT NOT NULL, credential TEXT NOT NULL, origin TEXT NOT NULL, rp_id TEXT NOT NULL';
+    'purpose TEXT NOT NULL, registration TEXT NOT NULL, origin TEXT NOT NULL, rp_id TEXT NOT NULL';
+  const registrationSchema = readFileSync(new URL('../apps/broker/test/support/webauthn-registration-schema.sql', import.meta.url), 'utf8');
+  for (const source of [...readMigrations(), registrationSchema]) await db.batch(splitSql(source).map(sql => db.prepare(sql)));
   await db.batch([
-    `CREATE TABLE registrations (credential TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, human TEXT NOT NULL, spki TEXT NOT NULL) STRICT`,
     `CREATE TABLE current_state (only_row INTEGER PRIMARY KEY CHECK (only_row = 1), ${STATE},
       session TEXT NOT NULL, now INTEGER NOT NULL) STRICT`,
-    `CREATE TABLE challenges (hash TEXT PRIMARY KEY, ${STATE}, registration TEXT NOT NULL, spki TEXT NOT NULL,
+    `CREATE TABLE challenges (hash TEXT PRIMARY KEY, ${STATE},
       issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, accepted_at INTEGER) STRICT`,
     // At most one UV is held for the one logon that current_state describes. It names its challenge, which has the rest.
     `CREATE TABLE held (only_row INTEGER PRIMARY KEY CHECK (only_row = 1),
@@ -160,28 +171,58 @@ try {
       clientDataJSON: base64urlDecode(clientDataJSON), signature: base64urlDecode(signature) });
   }
 
-  // Trusted side: writes D1 directly, which no request can do.
+  // Trusted side: writes the current state into D1 directly, which no request can do, and registers through the store.
   const random = () => base64urlEncode(getRandomValues(new Uint8Array(32)));
-  const enroll = ({ id, spki }, registration) => db.prepare('INSERT INTO registrations (credential, id, human, spki) VALUES (?, ?, ?, ?)')
-    .bind(id, registration, 'human-1', base64urlEncode(spki)).run();
-  const { credential } = await register('first', random());
-  await enroll(credential, 'registration-1');
   const now = 1_800_000_000;
-  const initial = {
+  // registration is the one that the trusted side has selected for this logon.
+  let initial = {
     state: { human: 'human-1', host: 'host-1', logon: 'logon-1', service: 'service-1', purpose: 'ordinary-uv',
-      credential: credential.id, origin, rp_id: RP_ID, session: 'active', now },
-    registration: { id: 'registration-1', human: 'human-1', spki: base64urlEncode(credential.spki) },
+      registration: 'none', origin, rp_id: RP_ID, session: 'active', now },
+    act: () => db.prepare("DELETE FROM humans WHERE id = 'human-2'").run(),
   };
-  await db.prepare(`INSERT INTO current_state (only_row, ${Object.keys(initial.state)})
-    VALUES (1, ${Object.keys(initial.state).map(() => '?')})`).bind(...Object.values(initial.state)).run();
-  const assign = values => Object.keys(values).map(column => `${column} = ?`).join(', ');
-  async function change({ state, registration }) {
-    await db.batch([
-      ...state ? [db.prepare(`UPDATE current_state SET ${assign(state)}`).bind(...Object.values(state))] : [],
-      ...registration ? [db.prepare(`UPDATE registrations SET ${assign(registration)} WHERE credential = ?`)
-        .bind(...Object.values(registration), credential.id)] : [],
-    ]);
+  await db.batch([
+    db.prepare("INSERT INTO humans VALUES ('human-1', 'https://op.test', 'subject-1')"),
+    db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('console-1', 'human-1', 'console', ?)").bind(now + 7 * DAY),
+    db.prepare(`INSERT INTO current_state (only_row, ${Object.keys(initial.state)})
+      VALUES (1, ${Object.keys(initial.state).map(() => '?')})`).bind(...Object.values(initial.state)),
+  ]);
+  async function change({ state, act }) {
+    await act?.();
+    if (state) await db.prepare(`UPDATE current_state SET ${Object.keys(state).map(column => `${column} = ?`).join(', ')}`)
+      .bind(...Object.values(state)).run();
   }
+  async function store(operation, value) {
+    const at = await db.prepare('SELECT now FROM current_state').first('now');
+    return post('/registration', JSON.stringify({ operation, at, value: { humanId: 'human-1', sessionId: 'console-1', ...value } }));
+  }
+  const registrationChallenge = async () => (await store('challenge')).challenge;
+  const enroll = ({ id, spki }, challenge) =>
+    store('register', { challenge, credentialId: id, publicKey: base64urlEncode(p256Point(spki)) });
+  async function enrollNew(name) {
+    const challenge = await registrationChallenge(), { credential } = await register(name, challenge);
+    const registration = await enroll(credential, challenge);
+    assert.ok(registration, 'registration refused');
+    return { credential, registration };
+  }
+  // The first key under a new credential ID. create() never repeats a key, so the authenticator is given a copy and
+  // the store's synthetic authority vouches for it.
+  async function enrollSameKey() {
+    const id = random(), base64 = value => Buffer.from(value, 'base64url').toString('base64');
+    const { credential: copy } = await cdp.send('WebAuthn.getCredential', { authenticatorId, credentialId: base64(credential.id) });
+    await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: { ...copy, credentialId: base64(id), isResidentCredential: false } });
+    const registration = await enroll({ id, spki: credential.spki }, await registrationChallenge());
+    assert.ok(registration, 'a removed key must be registrable under a new ID');
+    return registration;
+  }
+  const remove = async () => assert.equal(await store('remove', { registrationId: initial.state.registration }), true);
+  // From here on, restoring the initial state means this registration.
+  async function select(registration) {
+    initial = { ...initial, state: { ...initial.state, registration } };
+    await change(initial);
+  }
+  assert.equal((await post('/challenge')).refused, 'notCurrent');
+  const { credential, registration: firstRegistration } = await enrollNew('first');
+  await select(firstRegistration);
   const spent = () => db.prepare('SELECT count(accepted_at) AS n FROM challenges').first('n');
 
   let refusals = 0, acceptances = 0;
@@ -213,24 +254,32 @@ try {
   assert.equal((await post('/challenge', JSON.stringify({ logon: 'logon-1' }))).refused, 'request');
   // The value decodes like the others, so only the extra field can be at fault.
   await refused('request', { ...good, logon: 'AAAA' });
-  await change({ registration: { human: 'human-2' } });
+  await change({ state: { human: 'human-2' } });
   assert.equal((await post('/challenge')).refused, 'notCurrent');
   await change(initial);
 
   // Genuine signatures in the wrong context.
   await refusedDespiteSignature('challenge', await authenticate({ ...issued, challenge: random() }));
-  const registering = await issue(), registration = await register('second', registering.challenge), second = registration.credential;
-  await enroll(second, 'registration-2');
-  await refused('type', { ...good, clientDataJSON: registration.clientDataJSON });
+  await refused('type', { ...good, clientDataJSON: (await register('misused', (await issue()).challenge)).clientDataJSON });
+  const { credential: second, registration: secondRegistration } = await enrollNew('second');
   const bySecond = await authenticate({ ...issued, credential: second.id });
   await refusedDespiteSignature('credential', bySecond, second);
   await refused('signature', { ...bySecond, id: credential.id });
-  // Replacing the registered key after issue lets neither key answer: not the new one, though it really signed this
-  // challenge, nor the original while it is not the registered one. The original is accepted below, once restored.
-  await change({ registration: { spki: base64urlEncode(second.spki) } });
+  // Selecting another registration after issue lets neither key answer: not the new one, though it really signed this
+  // challenge, nor the original while it is not the selected one. The original is accepted below, once restored.
+  await change({ state: { registration: secondRegistration } });
+  await refusedDespiteSignature('credential', bySecond, second);
   await refusedDespiteSignature('signature', { ...bySecond, id: credential.id }, second);
   await refusedDespiteSignature('notCurrent', good);
   await change(initial);
+  // What a registration ID means cannot be changed underneath a challenge or a UV that names it: the store refuses, so
+  // there is no such state left for the Worker to refuse.
+  for (const [column, value] of Object.entries({ id: 'other', human_id: 'human-2', credential_id: second.id,
+    public_key: base64urlEncode(p256Point(second.spki)) })) {
+    await assert.rejects(db.prepare(`UPDATE webauthn_registrations SET ${column} = ? WHERE id = ?`).bind(value, firstRegistration).run(),
+      /webauthn: only one removal is permitted/);
+  }
+  assert.equal(await enroll(credential, await registrationChallenge()), null, 'a current credential must not be registered again');
   await change({ state: { rp_id: 'other.localhost' } });
   await refusedDespiteSignature('rpId', await authenticate(await issue()));
   await change(initial);
@@ -280,13 +329,12 @@ try {
     'logon generation': { state: { logon: 'logon-2' } },
     'service generation': { state: { service: 'service-2' } },
     purpose: { state: { purpose: 'other' } },
-    credential: { state: { credential: second.id } },
+    'selected registration': { state: { registration: secondRegistration } },
     origin: { state: { origin: otherOrigin } },
     'RP ID': { state: { rp_id: 'other.localhost' } },
     'locked screen': { state: { session: 'locked' } },
-    're-registration of the same key': { registration: { id: 'registration-1b' } },
-    'registered human': { registration: { human: 'human-2' } },
-    'registered key': { registration: { spki: base64urlEncode(second.spki) } },
+    // The store then regards no registration as current.
+    'second Human': { act: () => db.prepare("INSERT INTO humans VALUES ('human-2', 'https://op.test', 'subject-2')").run() },
     expiry: { state: { now: issued.expiresAt } },
     'clock rollback': { state: { now: now - 1 } },
   };
@@ -320,10 +368,40 @@ try {
     await refusedDespiteSignature('notCurrent', old);
     await accepted(await authenticate(await issue()));
   }
+  await change(initial);
+
+  // Removal cannot be undone, so each of these ends the initial registration and leaves its successor, if any, here.
+  let successor;
+  const removals = {
+    removed: { act: async () => { await remove(); successor = undefined; } },
+    // The selection still names the removed ID, so only the store's current registrations can tell.
+    'same key registered again': { act: async () => { await remove(); successor = await enrollSameKey(); } },
+    'same key registered again and selected': { act: async () => {
+      await remove();
+      successor = await enrollSameKey();
+      await change({ state: { registration: successor } });
+    } },
+  };
+  const selectSuccessor = async () => select(successor ?? await enrollSameKey());
+  // Each lands after the signature was verified. The acceptance just before shows that nothing else was in the way.
+  for (const removal of Object.values(removals)) {
+    await accepted(await authenticate(await issue()));
+    const answer = await authenticate(await issue());
+    beforeAccept = () => change(removal);
+    await refusedDespiteSignature('notCurrent', answer);
+    beforeAccept = async () => {};
+    if (removal === removals.removed) {
+      assert.equal((await post('/challenge')).refused, 'notCurrent');
+      // Only here has the original credential just been removed with no active copy of its key.
+      assert.equal(await enroll(credential, await registrationChallenge()), null, 'the original credential must not return');
+    }
+    await selectSuccessor();
+    await refusedDespiteSignature('registration', answer);
+  }
+  await accepted(await authenticate(await issue()));
   assert.equal(await spent(), acceptances);
 
   // The accepted UV as the ordinary UV of the existing policy. Its deadline counts from the issue of the challenge.
-  const DAY = 24 * 60 * 60, TTL = 60;
   const at = time => change({ state: { now: time } });
   const confirm = async () => accepted(await authenticate(await issue()));
   let uses = 0, ended = 0;
@@ -380,14 +458,17 @@ try {
 
   // Registered again and confirmed again within the same second: the new UV holds, and ending it uncovers no old one.
   await confirm();
-  await change({ registration: { id: 'registration-1b' } });
+  await change(removals['same key registered again']);
+  await selectSuccessor();
   await confirm();
   await usable(now + TTL);
-  await endedBy(initial);
+  await endedBy(removals.removed);
+  await selectSuccessor();
 
   // A new UV accepted while the old one is being refused survives that refusal, with the deadline of its own challenge.
   await confirm();
-  await change({ registration: { id: 'registration-1b' } });
+  await change(removals['same key registered again']);
+  await selectSuccessor();
   const meanwhile = await authenticate(await issue());
   beforeDiscard = async () => { await at(now + 1); await accepted(meanwhile); };
   await unusable('notCurrent');
@@ -395,7 +476,8 @@ try {
   await usable(now + 1 + TTL);
   await at(now + DAY - 1);
   await usable(now + DAY);
-  await endedBy(initial);
+  await endedBy(removals.removed);
+  await selectSuccessor();
 
   // A slow answer to an older challenge neither shortens the later UV nor takes its place when that one ends.
   const slow = await authenticate(await issue());
@@ -437,6 +519,13 @@ try {
     await usable(now + TTL);
     await endedBy(changed);
   }
+  for (const removal of Object.values(removals)) {
+    await confirm();
+    await usable(now + TTL);
+    await endedBy(removal);
+    await selectSuccessor();
+    await unusable('absent');
+  }
   for (const session of ['logged-out', 'disconnected', 'stopped', 'unknown']) {
     await confirm();
     await usable(now + TTL);
@@ -456,7 +545,7 @@ try {
   await confirm();
   await usable(now + TTL);
   console.log(`PASS WebAuthn UV: Chrome ${browser.version()} virtual platform authenticator, ES256 through workerd Web Crypto ` +
-    `and local D1, ${acceptances} accepted, ${refusals} refused by cause, 1 of ${COPIES} concurrent copies accepted; ` +
+    `and local D1 with the #191 registration store, ${acceptances} accepted, ${refusals} refused by cause, 1 of ${COPIES} concurrent copies accepted; ` +
     `ordinary UV used ${uses} times, ended for good ${ended} times; ${process.version}.`);
 } finally {
   try { await browser?.close(); } finally {

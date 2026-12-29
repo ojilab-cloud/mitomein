@@ -1,9 +1,13 @@
 // Trial Worker of scripts/check-webauthn-uv.mjs: verifies a UV assertion with Web Crypto, accepts it once in D1, and
 // lets the existing policy decide how long and for which logon the accepted UV may be reused.
-// Not a product verifier. The trusted side writes current_state and registrations straight into D1; no request can.
+// Not a product verifier. The trusted side writes current_state straight into D1; no request can. Registrations belong
+// to the #208 store: its own trial Worker handles POST /registration, which stands for the trusted side's requests and
+// verifies nothing.
 import { base64urlDecode, base64urlEncode } from '../../packages/base64url/src/base64url.ts';
 import { createDaIssuanceState } from '../../apps/broker/src/domain/da-issuance.ts';
 import { defaultEnvironmentFreshness, EnvironmentDaIssuer } from '../../apps/broker/src/domain/environment-authentication.ts';
+
+import registrationTrial from '../../apps/broker/test/webauthn-registration-worker.ts';
 import { ecdsaDerToRaw } from './ecdsa-der.mjs';
 
 const UP = 0x01, UV = 0x04;
@@ -14,22 +18,30 @@ const utf8 = text => new TextEncoder().encode(text);
 const equal = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 // The hash is enough to find a challenge again, so D1 never holds the value that gets signed.
 const challengeHash = async challenge => base64urlEncode(await sha256(utf8(challenge)));
-// The bindings that the existing UV policy does not know. A registration has its own ID, so registering the same
-// credential again is a different one.
-const sameRegistration = c => `(${c}.purpose, ${c}.credential, ${c}.origin, ${c}.rp_id) = (s.purpose, s.credential, s.origin, s.rp_id)
-  AND EXISTS (SELECT 1 FROM registrations r
-    WHERE (r.id, r.credential, r.human, r.spki) = (${c}.registration, ${c}.credential, ${c}.human, ${c}.spki))`;
+// The bindings that the existing UV policy does not know. The store never changes the credential ID or key under a
+// registration ID and never brings a removed ID back, so a current ID also means the same key. The key alone would not
+// do: it can be registered again under another ID.
+const sameRegistration = c => `(${c}.purpose, ${c}.registration, ${c}.origin, ${c}.rp_id) = (s.purpose, s.registration, s.origin, s.rp_id)
+  AND EXISTS (SELECT 1 FROM webauthn_current_registrations r WHERE (r.id, r.human_id) = (${c}.registration, ${c}.human))`;
 const matchesState = c => `(${c}.human, ${c}.host, ${c}.logon, ${c}.service) = (s.human, s.host, s.logon, s.service)
   AND ${c}.issued_at <= s.now AND ${sameRegistration(c)}`;
+
+// The registration test fixture also has a SQL fault injector. Never forward that field from this test's requests.
+function registration(env, { operation, at, value }) {
+  return registrationTrial.fetch(new Request('https://registration.invalid/', {
+    method: 'POST', body: JSON.stringify({ operation, at, value }),
+  }), env);
+}
 
 async function issue(db) {
   const challenge = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
   const bound = await db.prepare(`INSERT INTO challenges
-      (hash, human, host, logon, service, purpose, credential, origin, rp_id, registration, spki, issued_at, expires_at)
-    SELECT ?, s.human, s.host, s.logon, s.service, s.purpose, s.credential, s.origin, s.rp_id, r.id, r.spki, s.now, s.now + ?
-    FROM current_state s JOIN registrations r ON r.credential = s.credential AND r.human = s.human
+      (hash, human, host, logon, service, purpose, registration, origin, rp_id, issued_at, expires_at)
+    SELECT ?, s.human, s.host, s.logon, s.service, s.purpose, r.id, s.origin, s.rp_id, s.now, s.now + ?
+    FROM current_state s JOIN webauthn_current_registrations r ON r.id = s.registration AND r.human_id = s.human
     WHERE s.session = 'active'
-    RETURNING credential, rp_id AS rpId, expires_at AS expiresAt`)
+    RETURNING (SELECT r.credential_id FROM webauthn_current_registrations r WHERE r.id = challenges.registration) AS credential,
+      rp_id AS rpId, expires_at AS expiresAt`)
     .bind(await challengeHash(challenge), LIFETIME_SECONDS).first();
   return bound ? { challenge, ...bound } : { refused: 'notCurrent' };
 }
@@ -51,11 +63,18 @@ async function verify(assertion, env) {
   if (client?.type !== 'webauthn.get') return 'type';
   if (typeof client.challenge !== 'string') return 'challenge';
   const hash = await challengeHash(client.challenge);
-  // The key is the one registered at issue: one registered later under the same credential ID must not answer.
-  const expected = await env.DB.prepare('SELECT credential, origin, rp_id AS rpId, spki FROM challenges WHERE hash = ?')
+  const expected = await env.DB.prepare('SELECT human, registration, origin, rp_id AS rpId FROM challenges WHERE hash = ?')
     .bind(hash).first();
   if (!expected) return 'challenge';
-  if (assertion.id !== expected.credential) return 'credential';
+  // Only the registration named at issue may answer. Resolve it through the same store as enrollment.
+  const response = await registration(env, { operation: 'resolve', value: {
+    humanId: expected.human, registrationId: expected.registration,
+  } });
+  if (!response.ok) throw new Error('registration lookup failed');
+  const registered = await response.json();
+  if (!registered) return 'registration';
+  if (assertion.id !== registered.credentialId) return 'credential';
+  const publicKey = base64urlDecode(registered.publicKey);
   if (client.origin !== expected.origin) return 'origin';
   if (client.crossOrigin !== false || client.topOrigin !== undefined) return 'crossOrigin';
   // §6.1: rpIdHash(32) flags(1) signCount(4). No extension is requested here, so nothing may follow.
@@ -69,13 +88,13 @@ async function verify(assertion, env) {
   const raw = ecdsaDerToRaw(assertion.signature);
   if (!raw) return 'signature';
   const input = new Uint8Array([...data, ...await sha256(assertion.clientDataJSON)]);
-  const key = await crypto.subtle.importKey('spki', base64urlDecode(expected.spki), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  const key = await crypto.subtle.importKey('raw', publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
   if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, raw, input)) return 'signature';
 
   // Lets the check change the current state here, where a decision made from earlier reads would be stale.
   if (!(await env.BEFORE_ACCEPT.fetch('http://check.invalid/', { method: 'POST' })).ok) throw new Error('check failed');
-  // Everything bound at issue is compared with the state and clock of this instant. A refusal spends nothing, and
-  // concurrent copies cannot both succeed. Nobody can answer on a locked desktop, so only 'active' will do here.
+  // Everything bound at issue is compared with the state, registrations and clock of this instant. A refusal spends
+  // nothing, and concurrent copies cannot both succeed. Nobody can answer on a locked desktop, so only 'active' will do.
   const acceptable = `c.hash = ? AND c.accepted_at IS NULL AND s.now < c.expires_at AND s.session = 'active' AND ${matchesState('c')}`;
   // One transaction, so both statements judge the same state: the answer replaces the held UV and spends its challenge,
   // or does neither. A slow answer to an older challenge is spent too, but must not shorten a later UV that still holds.
@@ -155,6 +174,11 @@ export default {
         }
         case 'POST /use':
           return Response.json(text === '' ? await use(env) : { refused: 'request' });
+        case 'POST /registration': {
+          const command = JSON.parse(text);
+          if (!['challenge', 'register', 'remove'].includes(command?.operation)) return Response.json({ refused: 'request' });
+          return registration(env, command);
+        }
         default: return new Response(null, { status: 404 });
       }
     } catch {

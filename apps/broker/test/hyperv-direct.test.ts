@@ -149,12 +149,16 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     }
     expect(minted).toBe(beforeClock);
     // Both statements preserve the lifetime. Neither may move the validity window.
-    const fixed = (await challengeFor())!.challenge;
+    // The error code tells a schema guard from a statement that became invalid.
+    const fixed = (await challengeFor())!.challenge, guarded = 'SQLITE_CONSTRAINT_TRIGGER';
     await expect(db.prepare(`UPDATE hyperv_direct_challenges SET issued_at = issued_at + 1,
-      expires_at = expires_at + 1 WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow();
-    await expect(db.prepare(`INSERT OR REPLACE INTO hyperv_direct_challenges
-      SELECT challenge, permit_id, binding_id, github_user_id, unlink_count, issued_at + 1, expires_at + 1
-      FROM hyperv_direct_challenges WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow();
+      expires_at = expires_at + 1 WHERE challenge = ?`).bind(fixed).run()).rejects.toThrow(guarded);
+    const copyFixedAs = (key: string) => db.prepare(`INSERT OR REPLACE INTO hyperv_direct_challenges
+      (challenge, permit_id, binding_id, github_user_id, unlink_count, issued_at, expires_at)
+      SELECT ?, permit_id, binding_id, github_user_id, unlink_count, issued_at + 1, expires_at + 1
+      FROM hyperv_direct_challenges WHERE challenge = ?`).bind(key, fixed).run();
+    expect((await copyFixedAs('B'.repeat(43))).meta.changes).toBe(1); // Control: only the existing key is refused.
+    await expect(copyFixedAs(fixed)).rejects.toThrow(guarded);
     // Issuing again removes expired rows without touching live ones.
     const live = (await challengeFor())!.challenge, stale = (await challengeFor({}, now - 60))!.challenge;
     await challengeFor();
@@ -244,10 +248,27 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       await relink(linkedAt);
       expect(await account()).toEqual(before);
     };
-    // Confirming the link again without an unlink still changes its time.
-    const uninterrupted = await signed();
-    await db.prepare("UPDATE github_accounts SET linked_at = ? WHERE human_id = 'owner'").bind(++linkedAt).run();
-    expect((await send(uninterrupted)).status).toBe('delivered');
+    // Reconfirming the link without an unlink changes only its time. It does not
+    // stop a challenge before the lookup, before the claim or before delivery.
+    const reconfirm = async () => { expect(await command('reconfirm', ++linkedAt)).toBe('linked'); };
+    for (const [scenario, arrange] of [
+      [undefined, reconfirm],
+      ['change-before-claim', async () => { beforeClaim = reconfirm; }],
+      [undefined, async () => { onMint = reconfirm; }],
+    ] as const) {
+      const request = await signed({}, scenario);
+      await arrange();
+      expect((await send(request)).status).toBe('delivered');
+      expect([beforeClaim, onMint]).toEqual([undefined, undefined]);
+    }
+    // The shared resolver compares the link time around its GitHub reads, so this
+    // attempt fails without a retry. Nothing was claimed: the caller may resend.
+    const interrupted = await signed(), beforeInterrupted = minted;
+    onResolved = reconfirm;
+    expect((await send(interrupted.clone())).status).toBe('rejected');
+    expect(onResolved).toBeUndefined();
+    expect(minted).toBe(beforeInterrupted);
+    expect((await send(interrupted)).status).toBe('delivered');
     // A challenge issued before unlink cannot use the relinked same target, both
     // before the lookup and between the lookup and the claim.
     for (const change of [rebind, () => relink(), relinkSameSecond]) {

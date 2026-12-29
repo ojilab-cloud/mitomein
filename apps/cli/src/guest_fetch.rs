@@ -17,7 +17,7 @@ const MAX_SIGNATURE_SECONDS: u64 = 60;
 const MAX_TTL_SECONDS: u64 = 3600;
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// Everything a caller may choose. Scope beyond one repository's contents:read,
+/// Request parameters. Scope beyond one repository's contents:read,
 /// other recipients, proxy use, and redelegation have no representation here.
 /// These are claims to be checked by the Broker, not evidence of registration.
 pub struct FetchTarget<'a> {
@@ -40,7 +40,8 @@ fn random_id() -> Result<String, Error> {
 }
 
 /// Sign one direct read request with the existing guest key, never creating one.
-/// The result authorizes nothing by itself and must not be logged or persisted.
+/// The caller supplies the guest store and clock. The Broker independently checks
+/// the signed interval and challenge. Never log or persist the signed request.
 pub fn signed_request(
     store_dir: &Path,
     target: &FetchTarget<'_>,

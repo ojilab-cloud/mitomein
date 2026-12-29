@@ -1,32 +1,67 @@
-import { base64urlDecode } from '@mitomein/base64url';
+import { base64urlDecode, base64urlEncode } from '@mitomein/base64url';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
+import { hypervChallengeTrial, verifyHypervChallengeRequest } from '../src/http/hyperv-challenge.js';
 import { createHypervDirectIssuer } from '../src/http/hyperv-direct.js';
-import { HypervDirectStore, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
+import { HypervDirectStore, type HypervDirectAuthority, type HypervDirectChallengeTarget, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 1_800_000_000;
+/** A TLS harness signs for its own loopback listener; no other origin can be named. */
+const signatureConfigurationFor = (loopback?: string) => {
+  if (loopback !== undefined && !/^https:\/\/localhost:\d+$/.test(loopback)) throw new Error('Loopback origin required');
+  return { publicOrigin: loopback ?? 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
+};
 /** Test-only authorities. These commands, header inputs and synthetic UV are not
  * imported by any production entry and must never be used as real verification. */
 export default {
-  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string }): Promise<Response> {
-    const store = new HypervDirectStore(env.DB, {
+  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string; LOOPBACK_ORIGIN?: string }): Promise<Response> {
+    const signatureConfiguration = signatureConfigurationFor(env.LOOPBACK_ORIGIN);
+    const human: Pick<HypervDirectAuthority, 'confirm' | 'withdraw'> = {
       async confirm(candidate) {
         if (typeof candidate !== 'string') return { status: 'unavailable', reason: 'Missing fixture confirmation' };
         return verified({ id: candidate, humanId: 'owner', host: 'host', guest: candidate === 'permit-reregistered' ? 'guest-new' : 'guest', organizationId: 29,
-          installationId: 17, repositoryId: 31, validFrom: candidate === 'scheduled' ? now + 1 : candidate === 'permit-reregistered' ? now : now - 1, validUntil: now + 600,
+          installationId: 17, repositoryId: 31, validFrom: candidate === 'scheduled' ? now + 1 : candidate === 'permit-reregistered' ? now : now - 60,
+          validUntil: candidate === 'short' ? now + 5 : now + 600,
           maxTtl: 300, authorityReference: 'explicit-synthetic-human-decision' } satisfies HypervDirectPermit);
       },
       async withdraw(candidate) {
         return typeof candidate === 'string' ? verified({ humanId: 'owner', permitId: candidate })
           : { status: 'unavailable', reason: 'Missing fixture withdrawal' };
       },
-    });
+    };
+    // Stand-in for tests of later steps: selection is not authenticated, but every
+    // request still passes the store's nonce and clock checks as a distinct one.
+    const store = new HypervDirectStore(env.DB, { ...human, async challenge(candidate, at) {
+      return candidate === null ? { status: 'unavailable', reason: 'Missing fixture selection' }
+        : verified({ ...candidate as HypervDirectChallengeTarget, signatureUntil: at + 60, nonceUntil: at + 90,
+          nonceHash: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
+    } });
     const path = new URL(request.url).pathname;
+    // The real guest signature verifier; only the clock and one pause are controlled.
+    if (path === hypervChallengeTrial.path) {
+      const skew = Number(request.headers.get('x-test-skew') ?? 0);
+      const clocks = (request.headers.get('x-test-clock') ?? String(now)).split(',').map(Number);
+      const signed = new HypervDirectStore(env.DB, { ...human, async challenge(candidate, at) {
+        const result = await verifyHypervChallengeRequest(env.DB, candidate as Request, { ...signatureConfiguration, clockSkewSeconds: skew }, at);
+        if (request.headers.has('x-test-pause')) await fetch('https://api.github.com/__test/before-claim');
+        return result;
+      } });
+      return Response.json(await signed.challenge(request, () => clocks.length > 1 ? clocks.shift()! : clocks[0]!));
+    }
     if (path === '/test/confirm') return Response.json(await store.confirm(await request.json()));
     if (path === '/test/withdraw') return Response.json(await store.withdraw(await request.json(), now));
+    if (path === '/test/relink' || path === '/test/reconfirm') {
+      const at = await request.json<number>(), identity = new GithubIdentityStore(env.DB);
+      const link = () => identity.link('owner', { userId: 7, login: 'synthetic-user' }, at);
+      return Response.json(path === '/test/reconfirm' ? await link() : [await identity.unlink('owner', 'console', at), await link()]);
+    }
+    if (path === '/test/challenge') {
+      const { target, at } = await request.json<{ target: unknown; at: number }>();
+      return Response.json(await store.challenge(target, () => at));
+    }
     let clock = now;
     let observations = 0;
     const scenario = request.headers.get('x-test-environment');
@@ -35,11 +70,13 @@ export default {
     const resolveGithubScope = createGithubScopeResolver({ app: { key, clientId: 'synthetic-client' },
       store: new GitHubInstallationStore(env.DB), identityStore: new GithubIdentityStore(env.DB), ...provider });
     const issue = createHypervDirectIssuer({ database: env.DB, store, provider, resolveGithubScope,
-      signatureConfiguration: { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 },
+      signatureConfiguration,
       async environment(o) {
         observations++;
+        // Scope resolution is complete here, so only the claim can see this change.
+        if (scenario === 'change-before-claim' && observations === 1) await fetch('https://api.github.com/__test/before-claim');
         if (scenario === 'expiry-during-provider' && observations > 1) clock = now + 301;
-        if (scenario === 'signature-expiry-before-claim' || (scenario === 'signature-expiry-during-provider' && observations > 1)) clock = now + 61;
+        if (scenario === 'signature-expiry-before-claim' || (scenario === 'signature-expiry-during-provider' && observations > 1)) clock = now + 31;
         if (scenario === 'challenge-expiry-before-claim') clock = now + 31;
         if (scenario === 'challenge-expiry-during-provider' && observations > 1) clock = now + 11;
         if (scenario === 'refresh-attestation') {
@@ -61,9 +98,7 @@ export default {
     const result = await issue(request, {
       payload: base64urlDecode(request.headers.get('x-trial-host-payload') ?? ''),
       signature: base64urlDecode(request.headers.get('x-trial-host-signature') ?? ''),
-    }, verified({ humanId: 'owner', host: 'host', guest: request.headers.get('x-test-challenge-guest')!, challenge: request.headers.get('x-test-challenge')!,
-      permitId: request.headers.get('x-test-challenge-permit')!,
-      challengeUntil: now + (scenario === 'challenge-expiry-during-provider' ? 10 : scenario === 'challenge-expiry-before-claim' ? 30 : 600) }));
+    }, request.headers.get('x-test-challenge')!);
     return Response.json(result.status === 'delivered' ? { ...result, token: result.token.reveal() } : result);
   },
 };

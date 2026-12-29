@@ -130,7 +130,7 @@ it('issues at most one challenge per guest signature, across claim, cleanup, clo
     // Another permit has its own clock.
     await confirm();
     expect(await send(await signed())).not.toBeNull();
-    for (const sql of ['UPDATE hyperv_direct_challenge_clocks SET accepted_at = accepted_at - 1', 'DELETE FROM hyperv_direct_challenge_clocks',
+    for (const sql of ['UPDATE hyperv_direct_challenge_clocks SET accepted_at = accepted_at - 1', 'UPDATE OR REPLACE hyperv_direct_challenge_clocks SET accepted_at = NULL', 'DELETE FROM hyperv_direct_challenge_clocks',
       'UPDATE hyperv_direct_challenge_nonces SET accept_until = 0', 'DELETE FROM hyperv_direct_challenge_nonces',
       'INSERT OR REPLACE INTO hyperv_direct_challenge_clocks SELECT permit_id, 0 FROM hyperv_direct_challenge_clocks LIMIT 1',
       'INSERT OR REPLACE INTO hyperv_direct_challenge_nonces SELECT permit_id, nonce_hash, 0 FROM hyperv_direct_challenge_nonces LIMIT 1']) {

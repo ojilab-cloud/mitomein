@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ホスト鍵 inspector の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の契約</a></nav>
+  <main>
+<h1>ホスト鍵 inspector の契約</h1>
+<p>運用鍵の公開鍵とローカル属性を読む inspector の対象、モード、出力の意味を定める。inspector は登録機能でも署名機能でもない。鍵の保護の要件は<a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">候補の鍵 owner と DACL</a>が定める。</p>
+<article id="inspector-target" data-kind="contract" data-status="draft">
+<h2>inspector の固定対象と実行主体</h2>
+<p>適用範囲：内部試作。</p>
+<h3>試験鍵と運用鍵の分離</h3>
+<p>登録準備用の HyperVHostKeyInspection は、Microsoft Platform Crypto Provider と鍵名 Mitomein.HyperV.HostEvidence.v1 に固定する。任意の鍵名、別の provider、current-user scope、外部ハンドルを受け取れない。生成、Finalize、属性変更、削除、秘密鍵 export、署名の API 宣言も持たない。公開点の符号化と SHA-256 は Windows 標準 API を使い、新しい暗号実装や Rust unsafe を追加しない。</p>
+<h3>実行主体と権限</h3>
+<p>実際の読み取りは、呼び出し元のトークンで有効な専用 service SID を明示しない限り拒否する。SID は S-1-5-80 配下のサービス SID に限定し、その SID が WindowsPrincipal.IsInRole で確認できた場合だけ固定鍵を開く。管理者、対話ユーザー、無効・deny-only の SID を代用しない。この検査だけでは、service SID の設定、ACL 全体の安全性、サービス実行ファイルの真正性を証明できない。</p>
+</article>
+<article id="inspector-modes" data-kind="contract" data-status="draft">
+<h2>鍵を開かない確認と実際の読み取り</h2>
+<p>適用範囲：内部試作。</p>
+<p>Windows PowerShell 5.1 x64 の Add-Type と標準 .NET Framework だけを使い、SDK のインストールは不要である。SDK の ncrypt.h と tbs.h の ABI に対応する P/Invoke 宣言を C# に限定している。WDAC、Constrained Language Mode、実行ポリシーで拒否された場合は止める。</p>
+<ul>
+<li>powershell.exe -NoProfile -File .\scripts\hyperv-peer\inspect-host-key.ps1 -CompileOnly はコンパイルだけを行う。引数なしでもこの動作である。CNG、TBS、鍵、管理 API、ソケットにはアクセスしない。</li>
+<li>同じスクリプトの -TestPublicData は、公開済みの P-256 基点を使って ECS1 blob からの公開点変換と指紋を検査する。null、長さの過不足、magic と座標長の不正、入力と出力の非共有も検査する。鍵や署名を生成せず、ネイティブ関数も呼ばない。</li>
+<li>CompileOnly、TestPublicData、Inspect は排他的な parameter set である。実際の読み取りには -Inspect と -ExpectedServiceSid の両方が必要である。本人による別の許可なしに実行しない。これらの成功を鍵の存在や保護の確認と扱わない。</li>
+</ul>
+<p>Linux では Windows PowerShell と C# コンパイラーがないため、この2モードの実行は未確認である。Windows 側の確認には対象コミット、転送ファイルの SHA-256、Windows build、PowerShell の版・bit 数、終了コードを記録する。実鍵の読み取りとは分けて実施する。</p>
+</article>
+<article id="inspection-output" data-kind="contract" data-status="draft">
+<h2>観測する値と保証の限界</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>出力</th><th>意味と限界</th></tr></thead>
+<tbody>
+<tr><td>PublicPointBase64 / PublicPointSha256</td><td>ECS1 の72バイトから得た非圧縮 P-256 公開点65バイトと、その SHA-256 の小文字 hex。SPKI や JWK Thumbprint の指紋とは別形式。変換は blob の形式を確認するだけで、曲線上の点の検査や鍵所持確認ではない</td></tr>
+<tr><td>ProviderImplementationFlags</td><td>provider の Impl Type DWORD。hardware bit の 1 は provider の申告で、対象鍵の物理 TPM 出自の独立証明ではない</td></tr>
+<tr><td>KeyTypeFlags</td><td>Key Type DWORD。machine bit 0x20 がなければ読み取りを失敗させる</td></tr>
+<tr><td>ExportPolicyFlags / KeyUsageFlags</td><td>対象鍵の Export Policy と Key Usage の DWORD。将来の生成条件は export 不可の 0 と signing-only の 2。観測値に登録可の判定を付けない</td></tr>
+<tr><td>OwnerAndDaclSddl</td><td>同じ鍵の owner と DACL。読み取れなければ失敗し、権限を追加しない。service SID の包含や owner だけから、他主体の署名能力が排除されたとは判定しない</td></tr>
+<tr><td>PcpTpm2Name</td><td>同じ鍵ハンドルの PCP_TPM2BNAME を成功コードと base64 で記録する。未対応や取得失敗はコードと null を残す。長さ34や Name の存在だけでは TPM の出自を証明できない</td></tr>
+<tr><td>LocalTpmDeviceStatus / LocalTpmDevice</td><td>Tbsi_GetDeviceInfo のローカルな TPM version 情報。成功時の TpmVersion=2 は TPM 2.0 の申告。reserved フィールドは解釈しない。この装置情報と対象鍵の対応、物理 TPM と vTPM の区別は証明しない</td></tr>
+</tbody>
+</table>
+<p>必須属性の取得失敗や不正な長さは、属性を観測できなかったものとして非ゼロで終了する。PCP Name と TBS が成功しなかった場合は、その項目を不明として出力し、ソフトウェア鍵や別 provider へ切り替えない。PCP_TPM2B_PUBLIC は既存の一時鍵で未対応だったため、成功を前提にしない。すべての属性が取得できても、結果は local-key-attributes-observed-only にとどまる。</p>
+<p>公開鍵と属性は一つの開いた鍵ハンドルから取得し、finally で解放する。保存や通信は行わず、出力は標準出力の JSON だけである。これだけで、将来サービスが再オープンする鍵との一致や、生成後ずっと export 不可だったことは保証できない。実サービスは再起動時にも登録済み公開鍵との一致を確認する必要がある。</p>
+</article>
+  </main>
+</body>
+</html>

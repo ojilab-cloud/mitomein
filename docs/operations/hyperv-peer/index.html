@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V ホスト側試作の運用</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+<h1>Hyper-V ホスト側試作の運用</h1>
+<p>実機操作を誰がどの承認で行い、失敗時に何を残すかを定める。守る条件は<a href="../../requirements/hyperv-peer/index.html">要件</a>、部品の終了コードは<a href="../../contracts/hyperv-peer/index.html">契約</a>に置く。</p>
+<article id="executor-and-consent" data-kind="operation" data-status="accepted">
+<h2>実機操作の実行者と承認</h2>
+<p>適用範囲：内部試作。</p>
+<p>Windows 実機での操作をエージェントは実施しない。本人、または本人の承認を受けた Windows 担当が実行する。</p>
+<ul>
+<li>実機での通信、昇格、サービスや鍵の作成には、毎回、本人の個別の許可が必要である。過去の承認は次の実行に及ばない。</li>
+<li>文書、部品の存在、合成検査の成功、送信フラグの指定は、実機操作の許可や本人承認の証明にならない。</li>
+<li>試験用の部品には、Windows で呼び出すと実際にファイルやサービスを作成するものがある。本人の承認なしに呼び出さない。</li>
+<li>実行前に、対象コミットと成果物の SHA-256、変更点、復旧手順を利用者が確認する。</li>
+<li>失敗、中断、結果不明のときは再実行せず、残存物を削除せずに報告する。</li>
+</ul>
+</article>
+<article id="peer-probe-run" data-kind="operation" data-status="draft">
+<h2>接続元確認を本人が Windows で実行する手順</h2>
+<p>適用範囲：内部試作。</p>
+<p>以下の操作をエージェントは実施しない。利用者は先に変更点と復旧手順を確認し、両端のファイルを自分で用意する。コマンドはリポジトリのルートから実行する。Windows の通常の PowerShell と、既存の管理権限を持つ PowerShell を区別する。</p>
+<ol>
+<li>通常の 64 bit Windows PowerShell で <code>powershell.exe -NoProfile -File .\scripts\hyperv-peer\host.ps1 -CompileOnly</code> を実行する。compiled-only とサービス GUID が出ればコンパイルだけが成功している。ソケットや管理 API は呼ばない。</li>
+<li>既存の Hyper-V 管理権限を持つ本人が <code>Get-VM | Select-Object Id, State</code> を実行し、対象 Linux VM の完全な ID と Running を確認する。名前だけでは指定しない。VM の設定変更や再起動は不要である。</li>
+<li>管理者としてレジストリエディターを開き、<code>HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices</code> の下に既定サービス GUID のキーが<strong>存在しない</strong>ことを確認する。存在する場合は変更・削除せず中止する。別 port を使うなら 49152〜65535 から選び、CompileOnly に <code>-Port</code> を付けて別の GUID を求め、両端にも同じ port を指定する。</li>
+<li>その未使用 GUID のキーだけを新規作成し、文字列値 ElementName に <code>Mitomein peer probe temporary</code> を設定する。他の値、サブキー、ACL、既存サービスには触れない。作成した完全なパスと、今回新規作成した事実を手元に控える。自動登録処理は用意していない。</li>
+<li>既存の管理権限を持つ本人が <code>powershell.exe -NoProfile -File .\scripts\hyperv-peer\host.ps1 -ExpectedVmId &lt;ホストで確認した完全なGUID&gt;</code> を実行する。山括弧部分は実際の ID に置き換える。listening-not-verified が出てから、次のゲスト送信を一度だけ行う。まだ成功ではない。</li>
+<li>Linux VM の通常ユーザーが <code>python3 scripts/hyperv-peer/guest.py</code> を実行する。ホストの待ち受け中に手動で開始する。認証情報や VM ID は渡さない。</li>
+<li>両端の終了コードと、ホストの最終 JSON を照合する。対象コミット、Windows build、PowerShell/Python/Linux kernel の版、既存の権限で実行したかどうか、peerVmId、Running の観測時刻、成功・失敗段階を記録する。秘密や VM 名は記録不要である。</li>
+<li>成否を問わず、次の復旧を行う。失敗時に自動再送や設定追加は行わない。</li>
+</ol>
+</article>
+<article id="peer-probe-recovery" data-kind="operation" data-status="draft">
+<h2>接続元確認の実行期限と復旧</h2>
+<p>適用範囲：内部試作。</p>
+<p>ホストのソケット待機は既定で開始から合計 60 秒、ゲストは接続から応答確認まで合計 15 秒である。<code>-TimeoutSeconds</code> と <code>--timeout</code> は 1〜120 秒で明示的に変更できる。ソケットは非ブロッキングで、一回の select に残り時間だけを渡す。Get-VM や Add-Type の処理時間に強制上限はない。管理 API 自体が停止した場合は別の PowerShell から当該の試作プロセスだけを終了し、未確認として記録する。</p>
+<p>通常終了・捕捉した失敗では finally でソケットを閉じ、プロセスの終了でも OS が回収する。中断時は今回起動した powershell.exe だけを終了する。ホストに常駐処理、タスク、永続鍵は作成しない。署名観測モードの無名一時鍵は終了時にハンドルを解放する。</p>
+<p>登録キーは終了時に自動削除しない。本人が管理者のレジストリエディターで、控えたパスが今回新規作成したキーであり、ElementName が<a href="#peer-probe-run">実行手順</a>で設定した値で、ほかの値・サブキーや利用者による変更がないことを確認して、そのキー一つだけを削除する。既存キーだった場合や所有が不明な場合は削除せず確認する。親の GuestCommunicationServices や他のサービスキーは削除しない。必要なら転送した試作ファイルも本人が削除する。</p>
+</article>
+<article id="concluded-trials" data-kind="operation" data-status="accepted">
+<h2>実施済みの一回限りの試験</h2>
+<p>適用範囲：内部試作。</p>
+<p>次の試験は、本人が承認した一回を実施済みである。同意は消費済みで、再実行、再接続、再試行をしない。やり直すには新しい承認と、必要なら新しい challenge が要る。</p>
+<table>
+<thead><tr><th>試験</th><th>記録</th></tr></thead>
+<tbody>
+<tr><td>port 50098 の署名付き実通信</td><td><a href="../../evidence/hyperv-peer/peer-probe.md#port-50098-の署名付き実通信">接続元確認の記録</a></td></tr>
+<tr><td>port 50099 の登録 PoP との結合</td><td><a href="../../evidence/hyperv-peer/peer-probe.md#port-50099-の登録-pop-との結合">接続元確認の記録</a></td></tr>
+<tr><td>port 50101 の登録フレーム実機試験</td><td><a href="../../evidence/hyperv-peer/frame-trial.md#実機での一回の照合">登録フレーム試験の記録</a></td></tr>
+<tr><td>ログオン、本人確認、昇格した HCS 照会</td><td><a href="../../evidence/hyperv-peer/logon.md">ログオンと本人確認の観測記録</a></td></tr>
+<tr><td>未完成の PCP 鍵へのアクセス制御設定</td><td><a href="../../evidence/hyperv-peer/pre-finalize.md">未完成鍵の観測記録</a></td></tr>
+<tr><td>専用サービスの一回限りの試験と清掃プローブ</td><td><a href="../../evidence/hyperv-peer/service-trial.md">サービス試験の記録</a></td></tr>
+<tr><td>OwnLogonProbe と本人の操作を伴う結合試験</td><td><a href="../../evidence/hyperv-peer/user-verification.md">通常 UV 試作の記録</a></td></tr>
+</tbody>
+</table>
+<p>清掃プローブの初回実測で残した試験データと、サービス試験で残ったプロファイルは削除していない。清掃には別の承認が必要である。</p>
+</article>
+<article id="pre-finalize-restrictions" data-kind="operation" data-status="accepted">
+<h2>未完成鍵の観測後の制限</h2>
+<p>適用範囲：内部試作。</p>
+<p>未完成の PCP 鍵への設定を観測した試験（<a href="../../evidence/hyperv-peer/pre-finalize.md">記録</a>）は終了した。記録にある手順は履歴で、追加実行の許可ではない。</p>
+<ul>
+<li>作成開始後は、試験名の鍵や資源の残存を否定できない。ハンドルの解放は削除ではない。</li>
+<li>鍵の再オープン、列挙、削除、Finalize、署名、登録、サービス操作、ACL の修復、TPM の初期化をしない。</li>
+<li>残存の確認と清掃は、別の承認まで保留する。衝突した対象や出自が不明な対象には触れない。</li>
+<li>特権の追加や有効化、条件の変更、再試行をしない。</li>
+</ul>
+</article>
+<article id="setup-stages" data-kind="operation" data-status="draft">
+<h2>初回セットアップの段階と実装済みの範囲</h2>
+<p>適用範囲：内部試作。</p>
+<p>初回セットアップは、サービス配備、鍵生成、サービス主体での再確認に分ける。現在実装したのは、固定サービス構成の定数と、生成時に指定する候補の鍵 owner/DACL の純粋な検査だけである。配備、鍵生成、サービス起動、登録署名は実装していない。この項目は管理者操作や実鍵の作成を許可するものではない。</p>
+<p>配備とは別に、鍵を使わないサービスを一回だけ試して取り除く<a href="../../../scripts/hyperv-peer/service-trial/README.md">試験フロー</a>がある。サービスの構成の合否は<a href="../../../scripts/hyperv-peer/service-trial-inspection/README.md">構成照合部品</a>だけが判定する。<a href="../../../scripts/hyperv-peer/service-trial/entry/README.md">試験専用の管理 EXE</a> は実際にサービスを作成する。合成検査の成功は Windows での動作や実行許可を意味しない。</p>
+</article>
+<article id="deployment-approvals" data-kind="operation" data-status="draft">
+<h2>実配備時に本人へ依頼する承認</h2>
+<p>適用範囲：将来構想。</p>
+<p>前提が解決した後も、配備と生成は一括して実行しない。実行対象のコミットと成果物ハッシュ、Windows build、PowerShell 版と bit 数、変更対象の完全なパス、実行主体、失敗時の残存物を示し、本人が各段階を明示的に承認する。</p>
+<ol>
+<li><strong>配備の承認</strong>では、固定名サービスの新規登録、専用 virtual account、own process、手動起動、service SID 設定、<a href="../../requirements/hyperv-peer/index.html#required-privileges">必要特権の制限</a>、配布先と SCM の ACL を対象にする。同名サービスや既存配置先を見つけたら上書きせず中止する。通常ユーザーに配置物の変更、サービスの構成変更・起動・制御を許可しない。SCM の回復操作は設定せず、異常終了後の自動再起動を無効のままにする。応答しない TPM に対して終了と再起動を繰り返さず、再開を本人の操作に限るためである。回復操作がないことを含めて実際の構成と ACL を読み返して照合し、サービスは未起動のまま止める。</li>
+<li><strong>生成の承認</strong>では、固定名 Mitomein.HyperV.HostEvidence.v1 の machine key を Microsoft Platform Crypto Provider に新規作成することだけを対象にする。P-256、Export Policy=0、Key Usage=2 と保護済み owner/DACL を永続化前に指定する。既存鍵は再利用・上書き・削除しない。存在確認との競合は overwrite 無指定の作成 API による NTE_EXISTS で拒否する。</li>
+<li><strong>サービス主体での再確認の承認</strong>では、専用 SID の有効なトークンで固定鍵を開き、生成時と再オープン後の公開鍵・必須属性・owner/DACL を照合する。ハードウェア属性、TPM 2.0、PCP Name、machine scope、export=0、usage=2、利用者制限が不明なら止める。物理 TPM の保護は信頼する Windows ホスト上で本人が別途確認し、これらの属性だけから物理 TPM と vTPM を区別しない。</li>
+<li><strong>登録の承認</strong>では、別経路での公開鍵指紋照合と、新鮮な登録チャレンジに対する専用の所持証明を対象にする。署名処理は後続であり、この段階の検査から呼び出せない。PCR や第三者 TPM 証明を初期条件に追加しない。</li>
+</ol>
+<p>未確認の条件が一つでも残る間は、登録完了や運用可能と表示せず、署名処理を有効にしない。ホストの登録は VM の利用許可や GitHub 権限を付与しない。</p>
+</article>
+<article id="setup-abort-recovery" data-kind="operation" data-status="draft">
+<h2>初回セットアップの中断と復旧</h2>
+<p>適用範囲：将来構想。</p>
+<p>鍵を作る前の失敗では、実鍵を作らず停止する。配備途中の状態は本人へ報告し、自動でサービスや配置先を削除しない。生成開始後の結果が不明なら、既存鍵を開き直して成功扱いにしたり、削除して再生成したりしない。未検証の鍵が残った可能性を記録し、それ以上の生成を止める。</p>
+<p>通常サービスの停止は利用を止める操作であり、鍵削除や Broker 上の登録失効とは別である。鍵紛失や交換、TPM のクリア、再インストールを初回セットアップの復旧機能に含めない。これらが必要なら本人が別途判断し、旧登録の許可を新しい鍵へ移さない。</p>
+</article>
+<article id="host-key-provisioning-steps" data-kind="operation" data-status="draft">
+<h2>本人の別途承認後に必要なホスト鍵の最小手順</h2>
+<p>適用範囲：将来構想。</p>
+<ol>
+<li>本人がサービスの所有主体、専用 service SID、配布物の保護、鍵の使用者と DACL を確定する。provisioner とサービスの権限を分け、試験プログラムには運用鍵の利用権限を与えない。共有アカウントやプロファイル鍵で代用しない。</li>
+<li>信頼する provisioner が、新規の固定名 machine key を Platform Crypto Provider に生成する。P-256、signing-only、export 不可を finalize 前に設定し、既存鍵は再利用・上書きしない。サービスが必要とする利用権限と属性・DACL の読み取り権限だけを与える。実際の SDK API 対応、権限、TPM 2.0 と物理 TPM による保護は実機で確認し、不明なら進めない。</li>
+<li>生成した同じ鍵の公開鍵と属性を provisioner が確認し、サービス主体での inspector の観測と指紋を照合する。生成直後と再オープン後の対応を確認する責務は provisioner にあり、この inspector が生成履歴を補完することはない。</li>
+<li>本人が信頼する Windows 上で確認した対象ホストと鍵の指紋を、登録要求とは独立した経路で Console の候補と照合する。指紋だけを根拠に TPM 保護済みとは扱わない。</li>
+<li>別の登録経路が、宛先・用途・ホスト・候補公開鍵・新鮮なチャレンジに束縛した所持証明を確認する。通常の観測署名や合成試験を登録チャレンジの代わりにしない。登録完了、失効、鍵交換、復旧の契約と実装はまだない。</li>
+</ol>
+<p>これは将来の実装に必要な手順であり、鍵生成や設定変更を今回承認・実施した記録ではない。現行 MVP のログイン、Policy、Credential 経路には接続せず、ホスト登録だけで VM に権限を与えない。</p>
+</article>
+<article id="service-trial-launch" data-kind="operation" data-status="draft">
+<h2>サービス試験の Windows 担当への依頼</h2>
+<p>適用範囲：内部試作。</p>
+<p>昇格（UAC）の判断と、スクリプトの置き場所 <code>C:\Program Files\MitomeinHyperVTrialControl2</code> の作成と清掃は、<a href="../../../scripts/hyperv-peer/service-trial/launch/run-service-trial.ps1">起動スクリプト</a>の外で行う。順番どおりに進め、一つでも満たせなければ止めて報告する。やり直しはしない。</p>
+<ol>
+<li><strong>承認の値を受け取る</strong>：スクリプト、TrialManager.exe、TrialPayload.exe の SHA-256 を、ビルド出力とは別の経路で承認から受け取る。</li>
+<li><strong>昇格の前に確かめる</strong>：実行ポリシーがローカルのスクリプトを許可していることと、利用者とマシンの環境変数に COR_、COMPLUS_、APPDOMAIN_MANAGER_ で始まる名前と DEVPATH がないことを確かめる。拒否される設定なら、変更も回避もせずに止める。</li>
+<li><strong>スクリプトを保護する</strong>：上の置き場所を新規作成し、スクリプトを置く。起動用の <code>MitomeinHyperVTrialLaunch</code> とサービス用の <code>MitomeinHyperVServiceTrial</code> は事前に作らない。いずれかが既存なら触れず中止する。親を含め一般ユーザーが書き換えられず、再解析ポイントがないことを確認する。既存の ACL は変更しない。置いた後の SHA-256 を承認の値と照合する。</li>
+<li><strong>一回だけ起動する</strong>：昇格した <code>C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe</code> に <code>-NoProfile</code> と <code>-File</code> を付け、スクリプトの絶対パス、二つの EXE があるローカルのディレクトリ、承認された二つの SHA-256（小文字の16進数64文字）を渡す。<code>-NoExit</code>、出力のリダイレクト、別のホストでは起動前に止まる。</li>
+<li><strong>終了コードを受け取る</strong>：起動したプロセスのハンドルから32 bit の終了コードを読み、<a href="../../contracts/hyperv-peer/service-trial.html#launch-exit-code">起動スクリプトの終了コード</a>の表で判断する。キー入力や画面の確認は不要である。表示は参考用で、ファイルには出力しない。</li>
+</ol>
+<p>終了コードが 40 か、<a href="../../contracts/hyperv-peer/service-trial.html#launch-exit-code">起動スクリプトの終了コード</a>の表にない値か、取得できない場合は不明である。再実行、強制終了、清掃をせずに報告する。<strong>監視の終了は試験の終了ではない。</strong> 管理 EXE が動いている可能性がある間は、コンソールのウィンドウを閉じない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">観測記録</a>にある。</p>
+</article>
+<article id="frame-trial-cleanup" data-kind="operation" data-status="draft">
+<h2>登録フレーム試験の一時鍵と清掃</h2>
+<p>適用範囲：内部試作。</p>
+<p>鍵の保存場所は <code>/dev/shm</code> の専用ディレクトリで、既存の鍵を指定する方法はない。成功、失敗、SIGINT、SIGTERM、SIGHUP のどれでも、子プロセスの終了を待ってから削除する。SIGKILL や電源断では残る可能性があり、<code>/dev/shm</code> の内容が swap に書かれる可能性もある。残った場合は <code>/dev/shm/mitomein-frame-trial-</code> で始まるディレクトリを削除する。</p>
+</article>
+  </main>
+</body>
+</html>

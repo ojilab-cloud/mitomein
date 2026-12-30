@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console の検証</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>Console の検証</h1>
+    <p>Console の要件と契約について、どの検査が何を判定し、何を判定しないかを定める。実行手順は <a href="../../development/console/index.html">Console の開発環境と再現手順</a>、特定の版と環境での結果は<a href="../../evidence/console/browser-verification.md">ブラウザ検証記録</a>と<a href="../../evidence/console/routing.md">配信方式の比較記録</a>にある。どの検査も合成データを使い、実サービスでの確認を代替しない。</p>
+
+    <article id="unit-and-type-checks" data-kind="verification" data-status="accepted">
+      <h2>画面の単体検査、型、依存境界</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm exec vitest run apps/console/test</code> は、直リンク、認証復帰、判断、競合と失敗、連携と解除、独立したポリシーとセット、提案の承認、同じ表示名のセッションの区別、期限なし、必須個別承認、画面離脱後の応答の無効化を検査する。</p>
+      <p><code>pnpm exec tsc -p apps/console/tsconfig.json</code> と <code>pnpm run check:boundaries</code> は、型と依存境界を確認する。</p>
+    </article>
+
+    <article id="browser-shell" data-kind="verification" data-status="accepted">
+      <h2>通常のブラウザ検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/console/test/browser-shell.mjs">browser-shell.mjs</a> は、ビルド済みのファイルと CSP をテスト用オリジンから返し、API 応答を合成する。次を検査する。</p>
+      <ul>
+        <li>直リンク、再読み込み、戻る・進む、Navigation API がない場合のページ移動。</li>
+        <li>PC と狭い画面、動きを減らす設定での操作。</li>
+        <li>合成した認証復帰、承認と拒否、外部連携、Policy と Permission Set の作成。</li>
+        <li>Drawer のキーボード操作と送信値。</li>
+      </ul>
+      <p>実 Broker、Google、GitHub、実機のタッチ操作、スクリーンリーダーは対象外である。Linux 上の WebKit の成功を、Safari 実機の確認として扱わない。内部転送と配信ヘッダーは、別に workerd で検査する。</p>
+    </article>
+
+    <article id="delivery-and-routing" data-kind="verification" data-status="accepted">
+      <h2>配信と画面遷移の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../architecture/console/routing.html">ルーティング</a>は、<a href="../../../apps/console/test/browser-shell.mjs">Chrome の検査</a>と<a href="../../../apps/console/test/headers.test.ts">配信テスト</a>で確認する。配信ヘッダーの検査範囲は<a href="../testing/local-checks.html#console-delivery-headers">配信ヘッダーの検査</a>が定める。</p>
+      <p>ローカルの結果を本番の挙動とはみなさない。ブラウザの互換性データは、Console の画面遷移を各ブラウザで確認した結果ではない。</p>
+    </article>
+
+    <article id="routing-pending-confirmations" data-kind="verification" data-status="draft">
+      <h2>本番と他のブラウザで確認する観点（未確認）</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ルーティングについて、本番と他のブラウザで次を確認する。いずれも未確認である。</p>
+      <ol>
+        <li>内部転送の定義を含むリリース成果物で、直接アクセス、再読み込み、認証用のリダイレクト、セキュリティヘッダー、API のエラー応答を確認する。</li>
+        <li>ログイン後は、検証済みの Console 内の遷移先だけに戻す。既存の申請 URL とペアリング URL を未ログインの状態で開き、対象を一度だけ復元できるか確認する。</li>
+        <li>修飾キー付きのクリック、別タブ、キーボード操作、フォーカス、スクロール位置、編集中の移動、通信中の戻る操作を確認する。判断の再送や別の申請の表示がないことを確かめる。</li>
+        <li>Firefox と Safari でも操作し、通常のページ移動に戻す場合の動作も確認する。独自に管理する処理が増える場合は、Solid Router の明示指定方式と比較し直す。</li>
+      </ol>
+    </article>
+
+    <article id="cli-session-revocation" data-kind="verification" data-status="accepted">
+      <h2>CLI セッション個別失効の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../scripts/check-console-cli-sessions.mjs">check-console-cli-sessions.mjs</a> は、Chrome、実 CLI、実 Broker と workerd、ローカル D1 を接続する限定検査である。workerd の静的アセット配信で、ビルド済みの Console と <code>_redirects</code>、<code>_headers</code> を読み込む。<a href="../../contracts/console/delegation.html#cli-session-management">CLI セッションの管理</a>について次を確認する。</p>
+      <ul>
+        <li>同名の 2 セッションから発行できる。</li>
+        <li>Drawer のキャンセルでは変更しない。</li>
+        <li>確定後は、指定したセッションだけ発行を拒否し、他方は発行を続けられる。</li>
+        <li>再読込の後も失効が反映される。</li>
+      </ul>
+      <p>続けて、<code>login --session-ttl</code> の未指定、24 時間、OIDC 復帰後の選び直し、次回の既定値への復帰を検査する。上限 3 時間での初期選択の制限と、最終承認 API による上限超過の拒否も検査する。承認した時間を、両セッションと CLI の保存記録の実期限に照合する。</p>
+      <p>OP、GitHub、TLS は合成である。実サービスと本番の秘密は使わない。横断の位置づけと実行記録は <a href="../testing/local-checks.html#console-cli-session-revocation">Console からの CLI セッション個別失効</a>にある。</p>
+    </article>
+
+    <article id="audit-history" data-kind="verification" data-status="accepted">
+      <h2>発行・判断履歴の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>関連するテストは、Broker の <a href="../../../apps/broker/test/console-overview.test.ts">console-overview.test.ts</a> と <a href="../../../apps/broker/test/audit.test.ts">audit.test.ts</a>、Console の <a href="../../../apps/console/test/audit.test.tsx">audit.test.tsx</a>、<a href="../../../apps/console/test/activity.test.tsx">activity.test.tsx</a>、<a href="../../../apps/console/test/request-pages.test.tsx">request-pages.test.tsx</a> である。AuditStore の検査は node:sqlite とローカル D1 の両方で行う。</p>
+      <p><a href="../../../scripts/check-console-audit.mjs">check-console-audit.mjs</a> は、実 Chrome、ビルド済みの Console、本物の Broker、ローカルの workerd と D1 を接続する。<a href="../../contracts/console/audit.html">履歴の読み取り API</a> と<a href="../../requirements/console/screens.html#issuance-and-decision-history">表示</a>について次を検証する。</p>
+      <ul>
+        <li>複数 Policy の当時の権限、作成者と取り消しの操作、取り消し後の履歴。</li>
+        <li>現在の別の Policy が混ざらないこと。</li>
+        <li>期限切れの発行。評価失敗、Deny、本人による拒否の区別。</li>
+        <li>未確認の発行と失効。Cookie のない閲覧の拒否。</li>
+        <li>幅 1280 px と 390 px での、キーボードによる開閉と横方向のはみ出し。</li>
+      </ul>
+      <p>実 Google Workspace と GitHub での認証、発行、失効、リモート D1、スマートフォン実機、支援技術を用いた WCAG 適合は対象外である。</p>
+    </article>
+
+    <article id="read-api" data-kind="verification" data-status="accepted">
+      <h2>概要とトークン一覧の読み取り API の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/broker/test/console-overview.test.ts">console-overview.test.ts</a> は、本番の handler を元のマイグレーションとともに node:sqlite で実行する。状態の区分、最小の期限、厳密な期限の境界、投影した申請の期限、重複・失効・期限切れの Cookie、非公開の範囲、設定の失敗、軽量な HEAD を検査する。</p>
+      <p><a href="../../../apps/broker/test/console-overview-workerd.test.ts">console-overview-workerd.test.ts</a> は、本番の handler をローカルの workerd と D1 で実行し、外向き通信を遮断する。CTE による集計と投影、CLI 失効後の Provider 寿命の境界、Cookie の拒否、HEAD の応答、読み取り中に監査行が変わらないことを検証する。</p>
+      <p>Provider の呼び出し、デプロイ、実 GitHub の Credential、リモート D1、実際の失効は含まない。対象の契約は<a href="../../contracts/console/read.html">概要とトークン一覧の読み取り API</a> である。</p>
+    </article>
+
+    <article id="request-wire" data-kind="verification" data-status="accepted">
+      <h2>申請の通信形式の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker のテストは、<a href="../../../fixtures/console-api/pending.json">fixture</a> を実際の handler の出力と、Console の厳格な解析器の両方で照合する。Console の API クライアントを handler に対して実行し、承認、古い再試行、解決済みの履歴も検査する。</p>
+      <p><a href="../../../apps/broker/test/console-wire.test.ts">console-wire.test.ts</a> は、実際の申請の生成、scope の展開、Policy の評価、永続化、Console の handler、公開した解析器と API を呼び出す。<a href="../../contracts/console/requests.html#field-constraints">フィールドの制約</a>について次を対象とする。</p>
+      <ul>
+        <li>334 件と 1,001 件のリポジトリに三つのリポジトリ権限を組み合わせた場合（capability は 1,002 件と 3,003 件）。</li>
+        <li>対応するすべての権限とレベル。組織とリポジトリの展開の違い。</li>
+        <li>自己申告の最大長、任意の有効な申告権限名、大きな識別子、安全な整数の最大の ID。</li>
+        <li>最小の期間と、Unix 時刻ゼロでの解決。</li>
+      </ul>
+      <p>解析した内容のハッシュは、生成側の元のハッシュと等しい。</p>
+      <p>Console の否定テストは、形、文字列、数値、状態の厳格な検証を維持する。加えて、capability の欠落・重複・範囲外、未対応の検証済み権限、submission の不正な長さと名前、不正な再試行キー、不正な解決時刻を検査する。</p>
+      <p>ページングのテストは、実際の Console API を通じて 1,000 件と 1,001 件の全ページを走査する。承認期限の前と期限の時点の両方で、一意性、順序、上限、元の内容のハッシュを確認する。</p>
+      <p>fixture は合成した識別子だけを含み、資格情報を含まない。HTTP の経路、ログインとセッションの設定、実 GitHub の scope 解決、デプロイ、実機での確認は、この検査の対象外である。</p>
+    </article>
+
+    <article id="hyperv-host-screen" data-kind="verification" data-status="accepted">
+      <h2>Hyper-V ホスト画面の検査</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/console/test/browser-hyperv.mjs">browser-hyperv.mjs</a> は、実 Chrome と合成 API を使う限定検査である。1280 px と 390 px で、<a href="../../requirements/console/screens.html#hyperv-host-enrollment">ホストの登録と解除</a>について次を検査する。</p>
+      <ul>
+        <li>登録、全桁の照合、既定で未選択の確認欄。</li>
+        <li>候補を変更したときの無効化、二重送信の防止。</li>
+        <li>解除のキャンセルと競合、再読込。</li>
+        <li>保存領域へパケットを出力しないこと。</li>
+      </ul>
+      <p>実ホスト、TPM、Broker の署名検証、公開 API は検証しない。</p>
+    </article>
+
+    <article id="hyperv-guest-enrollment" data-kind="verification" data-status="accepted">
+      <h2>Hyper-V ゲスト登録の結合検査</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../scripts/check-console-hyperv-guests.mjs">check-console-hyperv-guests.mjs</a> は、実 Chrome、Rust CLI、Broker と workerd、ローカル D1 を接続する。合成 OP の Cookie ログインと、正規のホスト登録から開始する。画面の challenge JSON を実 CLI が受理して署名する。合成したホスト観測と公開 API で、登録、解除、新しい ID での再登録を確認する。</p>
+      <p>固定対象と、別のホストや指紋の拒否、親解除の表示、権限を作成しないこと、packet を保存しないことも検査する。実 Windows、TPM、ホストサービス、本番は対象外である。対象の要件は<a href="../../requirements/console/screens.html#hyperv-guest-enrollment">ゲストの登録と解除</a>、Broker 側の検査は <a href="../hyperv/index.html#console-guest-integration">Hyper-V の検証</a>にある。</p>
+    </article>
+
+    <article id="accessibility-conformance" data-kind="verification" data-status="accepted">
+      <h2>アクセシビリティ適合の判定</h2>
+      <p>適用範囲：全形態。</p>
+      <p>自動検査の合格だけでは、<a href="../../requirements/console/index.html#accessibility-by-default">WCAG 2.2 Level AA</a> への適合を確認したと扱わない。role と名前の検査だけでも、適合を確認したと扱わない。</p>
+      <p>Safari 実機、iOS と macOS のキーボード・タッチ操作、スクリーンリーダーによる読み上げ、OS のアクセシビリティツリーは、記録の時点で未確認である。未確認の範囲は<a href="../../evidence/console/browser-verification.md#未確認の範囲">ブラウザ検証記録</a>にある。</p>
+    </article>
+  </main>
+</body>
+</html>

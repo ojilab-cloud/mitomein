@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>DA の発行判定と検証者の内部試作</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>DA の発行判定と検証者の内部試作</h1>
+    <p>#60 の <a href="../../contracts/delegation/authority.html">DA 契約</a>を、本番の経路と分離した TypeScript の部品で試作する。この文書は各部品の責務と、部品が保つ条件を定める。検査が確かめる範囲と未確認の範囲は<a href="../../verification/delegation-issuance/index.html">検証</a>、再実行の方法は<a href="../../development/delegation-issuance/index.html#prototype-rerun">再現手順</a>、発行確定の形式仕様は <a href="../../contracts/delegation/issuance/index.html">DA の発行モデル</a>が定める。内部試作の結果型は公開プロトコルではない。</p>
+
+    <article id="prototype-boundary" data-kind="architecture" data-status="draft">
+      <h2>試作の範囲と製品経路との分離</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>#60 の内部プロトタイプとして、<a href="../../../apps/broker/src/domain/da-issuance.ts">発行判定</a>から不変記録の保存、署名、独立した検証者での一回交換までを扱う。<a href="../../../apps/broker/test/da-issuance.test.ts">部品単位の検査</a>と<a href="../../../apps/broker/test/da-runtime.test.ts">workerd 上の垂直検証</a>を用意している。本番入口、HTTP API、製品の D1、認証器、Credential 発行には接続していない。MVP の GitHub 発行経路と、一つの個別承認済み Grant からの Credential 発行回数は変更しない。</p>
+    </article>
+
+    <article id="responsibilities-and-inputs" data-kind="architecture" data-status="draft">
+      <h2>責務と入力</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>1 インスタンスの Human は 1 人である。Workload が再委譲できるのは権限だけで、発行・署名権限は受け取らない。各発行の確定と将来の署名は、そのインスタンスの DA だけが担う。Broker / Proxy が行う Provider ごとの上限確認・交換・Credential 発行とは別の責務である。</p>
+      <p>プロトタイプは、本人が確定した Policy・個別承認のスナップショットを初期入力に取る。認証済み申請コンテキスト、申請セッション、対象条件に対応する検証者、委譲先自身の提示鍵とセッション上限、Human の現在の委譲可能範囲、Provider 必須承認の分類は、毎回の検証済み入力である。確認不能なら発行を拒否する。既存入力の真正性は<a href="../../contracts/delegation/issuance/index.html#external-assumptions">形式モデルの A-01〜04・07</a>の外部前提である。検証先と委譲先自身の鍵の真正性も外部検証に委ねるが、形式モデルでは未検証である。verified という型を認証の代わりには使わない。</p>
+      <p>DA の最大 TTL は初期設定にあり、申請とは分離している。申請者は正の TTL を希望できるが、DA の上限を超えれば拒否する。テストの数値は検証用で、製品の固定 TTL や運用値を決めるものではない。</p>
+    </article>
+
+    <article id="existing-types" data-kind="architecture" data-status="draft">
+      <h2>既存型と発行規則の対応</h2>
+      <p>適用範囲：内部試作。</p>
+      <table>
+        <thead>
+          <tr><th>既存の契約</th><th>プロトタイプでの使用</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Capability</td><td>対象と操作の完全一致。ワイルドカードや暗黙の権限を追加しない</td></tr>
+          <tr><td>Evidence</td><td>認証・現在権限・Provider 必須承認を確認不能と区別する</td></tr>
+          <tr><td>DelegationPolicy</td><td>不変 ID、本人、Permission Set、CLI 条件、Rule、期限、最大期間を再利用する</td></tr>
+          <tr><td>evaluateDelegatedCapabilities</td><td>適格な Policy を抽出した後、加算評価と権限原子ごとの採用根拠を得る</td></tr>
+          <tr><td>PolicyReference</td><td>発行時に選んだ全 Policy と、それぞれが支える具体的な権限を記録する</td></tr>
+        </tbody>
+      </table>
+      <p>再委譲の可否、委譲元・委譲先・受領者・利用方式への束縛は DA 専用の局所型である。MVP の Policy 管理 API や保存形式には追加しない。Policy の適格性には本人、期間、未撤回、主体等への束縛、セッション条件、再委譲許可を含める。加算評価の後で Provider 必須承認も適用し、必要な個別承認が同じ申請コンテキストと権限を覆うことを検査する。</p>
+    </article>
+
+    <article id="audience-and-presenter-key" data-kind="architecture" data-status="draft">
+      <h2>検証先と提示鍵の決定</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>検証先の audience は、同じ申請コンテキストと対象・操作について DA が信頼する対象条件評価の結果から決める。presenterKeyRef は、同じ申請コンテキストの委譲先自身について DA が信頼する認証器が検証した鍵参照から決める。どちらも申請者からの指定値を採用しない。評価器・認証器の選定と信頼設定は未接続のままで、テストは合成の検証済み入力を与える。verified の自己申告や文字列の形式検査だけで、宛先の適切さや鍵と主体の対応を証明したとは扱わない。</p>
+    </article>
+
+    <article id="issuance-decision" data-kind="architecture" data-status="draft">
+      <h2>初回発行と再委譲の判定</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>初回は Human から W1 へ発行する。再委譲では、W1 本人の認証を確認して、W1 を委譲元とする W2 への発行を判定する。親 ID を知っているだけでは申請できない。W1 の申請認証は W2 の提示鍵の検証根拠を兼ねない。W2 自身の鍵を検証した別の入力がなければ、親が正当に認証されていても拒否する。親が再委譲を許し、要求権限が親の範囲内でなければ拒否する。超過した要求の一部だけを発行する処理はない。</p>
+      <p>満了は、発行時刻と希望 TTL の和、申請セッションと委譲先の提示鍵セッション、採用した各 Policy の期限と最大期間、必要な個別承認、親 Delegation の満了の最小値である。有効区間は発行時刻以上、満了未満である。親や承認の期限ちょうどには発行しない。</p>
+    </article>
+
+    <article id="ancestor-evidence-and-immutability" data-kind="architecture" data-status="draft">
+      <h2>ancestorEvidence と不変の事実</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>採用規則は ancestorEvidence に固定している。親の実際の発行記録から祖先を辿り、自身と全祖先が採用した個別承認・Policy の全件を確認する。申請者から祖先一覧を受け取らない。別の Policy が同じ権限を与えていても、古い発行の根拠を置き換えない。採用しなかった Policy の撤回は、その発行を停止しない。</p>
+      <p>発行時に audience と presenterKeyRef を Delegation に保存し、同じ ID の宛先や鍵を変更しない。メモリー内の戻り値と保存状態も複製で分離する。同じ不変の個別承認から、毎回異なる ID の Delegation を発行できる。撤回は独立した事実を追加し、それに依存する子孫の新規発行を止める。撤回前の発行記録、承認内容、満了は変更しない。同じ Workload への独立した直接委譲も、撤回された根拠に依存しなければ継続できる。</p>
+      <p>メモリー内では同期の状態遷移を直列化点とし、呼び出し側は返された状態を次の操作へ渡す。同時刻の「撤回後に発行」は拒否し、「発行後に撤回」は先の発行を保持する。</p>
+    </article>
+
+    <article id="d1-persistence" data-kind="architecture" data-status="draft">
+      <h2>試験専用のローカル D1 永続化</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/store/da.ts">内部 D1 保存層</a>は上記の判定を再利用し、<a href="../../../apps/broker/test/support/da-d1/schema.sql">専用スキーマ</a>だけに保存する。製品 migration や本番の経路には追加しない。audience と presenterKeyRef も発行記録の本文に含め、既存の更新・削除禁止を適用する。初期入力は検証済みの一人の Human と不変の Policy・承認である。発行 ID は永続カウンターの代わりに UUID と主キー制約で一意にし、既存記録を上書きしない。</p>
+      <p>発行時は再帰 CTE で実親チェーンを取得し、今回の束縛に一致する Policy と、全祖先が実際に採用した Policy・個別承認を一つの SELECT で読む。親ごとの SQL 往復やインスタンス全件の取得は行わない。祖先の循環や欠落は既存判定が拒否し、D1 の実行制限や問い合わせ失敗も発行成功に変換しない。</p>
+      <p>判定後の INSERT SELECT は、自身と全祖先の採用根拠に撤回がないことを再確認してから発行を保存する。この単一 statement を発行の直列化点とする。撤回は別テーブルへの一意な INSERT で確定する。読み取り後に別クライアントが撤回を確定した場合も保存を拒否し、発行が先ならその不変記録と期限を残す。依存参照は一つの JSON パラメーターとして渡し、深さに比例して bind 数を増やさない。Epoch キャッシュは導入していない。</p>
+      <p>時刻と認証・現在権限・Provider 分類の真正性は、引き続き外部前提である。検査は呼び出し側が渡す論理時刻を使い、永続的な単調時計は持たない。初期時刻未満は拒否するが、別の発行との時刻の前後関係、待機中の実時間の経過、読み取りから確定までに起きた外部セッション終了・権限変更の直列化は保証しない。申請・検証済み入力・撤回確認は最初の await 前に複製し、処理中の呼び出し側の変更と分離する。今回実証するのは、同じ DB 内の撤回と新規発行の競合である。</p>
+    </article>
+
+    <article id="runtime-separation" data-kind="architecture" data-status="draft">
+      <h2>DA Worker と検証者 Worker の分離</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/da-runtime.test.ts">垂直検証</a>は、発行判定・不変記録の確定・記録 ID からの ML-DSA-65 署名を DA の workerd 内で実行する。別の検証者 Worker は事前設定した DA 公開鍵と<a href="../../../apps/broker/src/store/da-exchange.ts">独立した D1 交換台帳</a>だけを使い、DA の DB・秘密鍵・状態読取関数を持たない。双方の外向き通信を拒否し、製品とは異なる試験専用 entry とスキーマを使う。</p>
+      <p>保存層は Node.js と Miniflare に依存しない内部モジュールに集約している。既存の D1 検査も同じ実装を呼ぶ。製品の入口や migration には接続していない。</p>
+      <p>一回交換は、nonce の宛先・有効区間を確認する単一の INSERT SELECT と、nonce および発行者・Delegation ID の一意制約で確定する。使用済み Delegation に別 nonce を使った失敗はその nonce を消費せず、使用済み nonce に別 Delegation を提示した失敗もその Delegation を消費しない。これらは別々の書き込みに分割しない。</p>
+      <p>互換日付は 2026-10-01、フラグは webcrypto_modern_algorithms とし、鍵生成・署名・検証に workerd 標準 Web Crypto と既存の標準パッケージを使う。提示者側だけは Node.js 標準 Web Crypto で nonce と要求に署名する。交換台帳を期限内に削除・巻き戻ししないことは呼び出し側の運用前提である。</p>
+    </article>
+
+    <article id="github-adapter" data-kind="architecture" data-status="draft">
+      <h2>GitHub の既存解決処理との接続</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/github/da-scope.ts">内部アダプター</a>は、既存の GitHub 対象準備と組織内リポジトリ Policy の展開を再利用する。組織・Installation・リポジトリ ID を持つ元の scope と、展開済みの対象・操作を一緒に保持する。metadata は省略を拒否し、暗黙に追加しない。write と read も既存の完全一致の操作として扱い、新しい包含規則を加えない。本人の権限確認や DA の主体・宛先・提示鍵の認証を、このアダプターが代行することはない。</p>
+      <p>直接交換は発行前に拒否する。GitHub は発行から 1 時間の満了を固定し、要求した絶対期限を指定できないため、準備時の時刻が同じでも発行遅延を期限内に制限できない。失効要求による事後の補償は期限強制の代わりにしない。</p>
+    </article>
+
+    <article id="assertion-signing" data-kind="architecture" data-status="draft">
+      <h2>確定記録からの署名と非接続検証</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/da-offline-assertion.test.ts">独立した署名実証</a>は、発行器が確定した記録を ID で取得し、Node.js 標準 WebCrypto の ML-DSA-65 で署名する。DA の署名関数には発行者・kid・秘密鍵と信頼する記録読み取り関数を設定し、呼び出し時には Delegation ID だけを渡す。未保存の ID は署名せず、記録本文・宛先・提示鍵の上書き引数を受け取らない。Assertion 型と検証処理は <a href="../../../apps/broker/src/domain/da-assertion.ts">da-assertion.ts</a> に集約し、一回交換器からも再利用する。鍵は検査中だけ生成する合成の一時鍵で、秘密鍵を出力・保存・Workload へ配布しない。検証側は事前に信頼した DA の issuer と kid 付き公開鍵集合、期待する利用条件、時刻だけを受け取り、DA の状態やネットワークを参照しない。別の鍵・方式への後退はない。</p>
+      <p><a href="../../contracts/delegation/authority.html#signed-delegation-assertion-v1">委譲証明 v1</a> は、<a href="https://www.rfc-editor.org/rfc/rfc9964.html#section-5">RFC 9964 §5</a> に従う ML-DSA-65 限定の JWS compact である。空の context と 3309 バイトの署名を使い、署名済み compact 文字列をそのまま検証者へ渡す。既存の <code>@mitomein/jws</code> の許可方式を拡張するが、OIDC の RS256・Ed25519 制限と GitHub App の RS256 制限は維持する。JWS の既存上限 8192 文字を超える証明は受理しない。</p>
+      <p>署名対象は発行記録の全内容と、発行者・版番号および保護ヘッダーである。検証先と提示鍵参照は発行記録にだけ存在し、Assertion 外側との二重表現はない。発行記録には ID、発行・満了時刻、委譲元・委譲先・受領者・利用方式、権限、申請・親・Policy・個別承認への参照、Policy ごとの権限根拠、再委譲可否を含む。検証者は受信した protected header と payload の base64url セグメントを再直列化せずに検証し、成功後だけ payload を解析する。保護ヘッダーは alg・kid・typ の三項目に限り、事前設定した集合内の一意な kid の公開鍵と ML-DSA-65、委譲証明の typ に一致する必要がある。payload の版、必須項目とプリミティブ型、信頼する issuer、利用条件を照合し、未知の項目や入れ子を含む重複 JSON メンバーは拒否する。検証者の上限を超える場合は署名器も証明を返さず、保存済み記録を変更しない。</p>
+    </article>
+
+    <article id="verification-keyset" data-kind="architecture" data-status="draft">
+      <h2>事前設定した検証鍵集合の更新と停止</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>検証者の入力は一つの信頼済み issuer と、kid・公開鍵の組の集合である。固定 kid は持たず、署名器にも外部設定の kid を必須とする。未登録の kid、空白だけの kid、集合内で重複する kid、別 issuer、ML-DSA-65 以外や秘密鍵を含む検証設定では拒否する。Assertion から鍵や接続先を取得しない。署名用秘密鍵は同じインスタンスの DA にだけ設定し、Workload や検証者には渡さない。</p>
+      <p>検証者は構築時に issuer と鍵集合を複製する。構築元の配列や要素を書き換えても、稼働中の設定は変わらない。更新した設定から検証者を構築し直すことで、その後に開始する交換へ適用する。古い検証者ですでに進行中の交換を中断する機能や、更新の自動配布はない。</p>
+      <p>次の表は合成一時鍵を使うローカル動作例である。期間・配布方法・製品の鍵配置・信頼の起点・更新権限を決める手順ではない。</p>
+      <table>
+        <thead>
+          <tr><th>外部から適用する鍵集合</th><th>検証者の動作</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>旧鍵のみ</td><td>旧鍵の証明を検証し、未登録の新鍵は拒否する</td></tr>
+          <tr><td>旧鍵と新鍵</td><td>同じ issuer の両鍵の証明を検証する。DA が署名鍵を切り替えても委譲の内容・期限は変えない</td></tr>
+          <tr><td>新鍵のみ</td><td>旧鍵を停止し、旧鍵の未使用証明も拒否する</td></tr>
+          <tr><td>空集合</td><td>全署名鍵を停止し、未使用証明の交換を拒否する</td></tr>
+        </tbody>
+      </table>
+      <p>緊急停止が効力を持つのは、検証者がその設定更新を受け、更新済み設定で検証を開始した後だけである。非接続で古い鍵集合を持つ検証者は、停止した鍵の証明も満了まで受理し得る。DA の署名鍵の切り替え自体を、その検証者への停止通知とは扱わない。すでに交換済みの Credential や権限を停止する保証もない。設定の真正性、配布・到達確認、古い設定への巻き戻し防止はこの内部試作の外部前提で、製品の運用判断として留保する。</p>
+    </article>
+
+    <article id="nonce-and-single-exchange" data-kind="architecture" data-status="draft">
+      <h2>検証者の nonce と一回交換</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/domain/da-exchange.ts">交換器</a>は、DA に接続せず、信頼済み DA の issuer と検証鍵集合、宛先、受領者、方式、ローカル権限・期限上限、時計、交換台帳、Provider アダプターを設定して使う内部モジュールである。信頼起点や秘密の受領者を Assertion から選ばない。型付き内部値を前提にし、公開 HTTP や未検証 JSON の受付には接続しない。</p>
+      <p>検証者が生成した乱数 nonce を、宛先と有効区間に束縛して台帳へ保存する。提示者は署名も含む compact 文字列全体、nonce、交換要求全体を ML-DSA-65 で署名する。同じ JSON 値でも compact のバイト列が違えば所持証明を使い回せない。交換要求には宛先・提示先 Workload・受領者・方式・全対象と操作・要求期限を含める。提示公開鍵の RFC 9964 Thumbprint と DA が署名した提示鍵参照を照合し、その公開鍵で所持証明を検証する。DA の署名と所持証明は既存の標準パッケージで検証し、別方式へ後退しない。</p>
+      <p>要求権限は Delegation とローカル上限の双方に含まれ、要求期限は双方の期限以下である必要がある。超過を切り詰めて発行せず、要求全体を拒否する。Provider アダプターは不可逆な発行より前に全実効権限と強制できる期限を解決する。要求と異なる権限、要求より遅い期限、確認不能な結果では発行処理を呼ばない。実 Provider がその計画を強制する責任はアダプターにあり、合成アダプターの成功を実 GitHub での保証には流用しない。</p>
+      <p>検証済みの nonce と発行者・Delegation ID の組を、交換台帳で原子的に一回だけ claim してから発行を呼ぶ。台帳は nonce の宛先・未使用・有効区間も確認し、claim の応答が不明なら発行しない。非同期検証前に入力を複製し、claim 直前の時計で期限を再確認する。台帳応答後にも期限を確認し、既に期限に達した場合は claim を保持したまま発行を拒否する。</p>
+      <p>claim は Delegation 本体とは別の使用済み記録である。並行要求、再送、新しい nonce と署名での再試行も同じ Delegation を二重行使できない。発行例外は結果不明として返し、claim を解放しない。発行成功の応答を失った場合も再発行せず、再取得の仕組みは導入しない。Provider 側で発行が遅延しても計画の絶対期限を延ばさないことがアダプターの前提である。</p>
+    </article>
+
+    <article id="provider-result-reconciliation" data-kind="architecture" data-status="draft">
+      <h2>Provider 発行結果の照合と保留</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>交換器は事前計画の権限と期限を複製して固定し、発行後も信頼済みアダプターが実応答から確認した Evidence を照合する。対象は Capability の resource、実効権限は operation とその全組合せで表す。アダプターは省略や暗黙の権限も含めて確認し、要求をそのまま写した値を検証結果にしない。交換器は実対象・実効権限の集合と実満了が計画に一致する場合だけ、発行後の時計を再確認して値を返す。発行後の時刻は、claim 時刻と台帳応答後の発行直前時刻の双方以上である必要がある。より狭い権限・早い満了も計画不一致として保留する。</p>
+      <p>発行後の過大・不明・不一致は provider-result、正常な応答でも発行中の満了・時計異常は expiry として withheld を返す。値と Provider 診断は返さない。アダプターがその Credential の失効関数を提供した場合は一回要求し、Provider の確認だけを confirmed とする。失効の例外・不明応答・内部待機上限の 5 秒到達は unknown、失効先を得られない場合は not-attempted である。待機上限は内部試作の値で、Provider 処理の中断や期限内の失効を保証しない。発行自体の例外・応答喪失は outcome-unknown と not-attempted を返し、応答を受けて保留・失効要求した場合と区別する。いずれも claim を解放しない。</p>
+      <p>この照合と失効要求は、事前に期限を強制できない Provider を発行可能にするものではない。</p>
+    </article>
+  </main>
+</body>
+</html>

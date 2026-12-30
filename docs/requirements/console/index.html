@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console の要件</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Console の要件</h1>
+    <p>Console は、本人が申請と委譲の内容を確認し、判断を Broker に伝える画面である。この文書は、すべての画面に共通する表示と操作の原則を定める。</p>
+    <ul>
+      <li>画面ごとの操作と失敗時の扱いを確認するときは、<a href="screens.html">画面別要件</a>を読む。</li>
+      <li>原則を実現する技術と部品の責務を確認するときは、<a href="../../architecture/console/index.html">Console の構成</a>を読む。</li>
+      <li>Broker との入出力を確認するときは、<a href="../../contracts/console/index.html">Console と Broker の契約</a>を読む。</li>
+      <li>本人確認、個別承認、CLI ログインの確認で本人に示す内容は、<a href="../human/index.html">Human の認証と承認</a>が定める。</li>
+    </ul>
+
+    <article id="standard-browser-operations" data-kind="requirement" data-status="accepted">
+      <h2>ブラウザの標準操作で確認と判断ができる</h2>
+      <p>適用範囲：全形態。</p>
+      <p>本人は、ブラウザの標準操作で申請を確認し、委譲する権限を判断できる。Console はこの結果を優先する。</p>
+      <p>この結果を実現する設計の原則は <a href="../../architecture/console/index.html#web-standards-first">Web Standards First</a> が定める。</p>
+    </article>
+
+    <article id="internationalization-by-design" data-kind="requirement" data-status="accepted">
+      <h2>Internationalization by Design</h2>
+      <p>適用範囲：全形態。</p>
+      <p>初期リリースが日本語だけでも、言語を追加するために判断や送信のロジックを書き換えずに済む構造を保つ。</p>
+      <ul>
+        <li>文字の符号化には UTF-8 を使う。文書と各部分の言語は BCP 47 の言語タグで指定する。</li>
+        <li>利用者に表示する文字列をロジックから分離する。表示文言を API の値や処理の分岐条件に使わない。翻訳時に語順を変えられるよう、文章を単語の連結で組み立てない。</li>
+        <li>日時、数値、通貨、単位の表示には原則として <code>Intl</code> を使う。申請 ID と確認コードは照合するための文字列であり、数値として書式を変えない。</li>
+        <li>言語、タイムゾーン、通貨を独立した設定として扱う。表示言語からタイムゾーンや通貨を決めない。表示設定を変えても、承認期限が表す時点と金額の通貨は変えない。</li>
+        <li>CSS では、書字方向に応じて配置や余白を指定できる CSS Logical Properties を優先する。</li>
+      </ul>
+    </article>
+
+    <article id="accessibility-by-default" data-kind="requirement" data-status="accepted">
+      <h2>Accessibility by Default</h2>
+      <p>適用範囲：全形態。</p>
+      <p>品質目標は <a href="https://www.w3.org/TR/WCAG22/">WCAG 2.2 Level AA</a> である。自動検査に合格しただけでは、適合を確認したことにならない。適合の判定と未確認の範囲は<a href="../../verification/console/index.html#accessibility-conformance">アクセシビリティ適合の判定</a>が定める。</p>
+      <ul>
+        <li>標準 HTML 要素を最優先し、標準要素では表せない意味や状態を ARIA で補う。独自の操作に標準要素のロールを付けるだけでは、キーボード操作は実装されない。</li>
+        <li>ログイン、申請の確認と判断、連携の変更、ポリシーの編集と承認を含む主要操作は、キーボードだけで完了できる。フォーカスの位置を視認でき、画面の切り替えや開閉の後にも操作を続けられることを確認する。</li>
+        <li>見た目と支援技術に伝える状態を同じデータから導出する。選択中の画面、開閉状態、操作の可否を表示用と読み上げ用に分けて管理しない。</li>
+        <li>Shadow DOM の境界をまたいでラベル、説明、操作対象を参照する場合は、参照先が支援技術に正しく伝わることを確認する。属性に ID が書かれているだけでは、参照が成立したと判断しない。</li>
+      </ul>
+    </article>
+
+    <article id="display-density" data-kind="requirement" data-status="accepted">
+      <h2>一覧と確認時に表示する内容</h2>
+      <p>適用範囲：全形態。</p>
+      <p>一覧には、対象の識別と判断に必要な項目だけを表示する。詳細は、リンクまたは開閉要素から確認できる。</p>
+      <p>操作の説明を常設しない。判断に必要な影響は、その操作を確認するときに示す。</p>
+    </article>
+
+    <article id="human-decision-boundary" data-kind="requirement" data-status="accepted">
+      <h2>本人の判断を扱う境界</h2>
+      <p>適用範囲：全形態。</p>
+      <p>URL と DOM イベントは、表示対象と利用者の操作を伝える情報である。承認の根拠には使わない。</p>
+      <p>Console は Broker から取得した対象と内容を表示する。本人が確認した不変の Policy、集合、提案、具体的な申請に対して操作を送信する。Policy の作成を最終承認とし、版の編集や追加の承認段階を設けない。</p>
+      <p>権限と有効期限を判定するのは Broker である。</p>
+    </article>
+
+    <article id="lost-response-handling" data-kind="requirement" data-status="accepted">
+      <h2>応答の遅延と喪失で判断を再送しない</h2>
+      <p>適用範囲：全形態。</p>
+      <p>画面を切り替えた後に前の通信が完了しても、Console は新しい画面の表示と入力を置き換えない。</p>
+      <p>送信した判断の応答を受け取れなかった場合、Console は通信の中断を取り消しとみなさず、Broker の記録を読み直す。ブラウザの戻る・進む操作で判断を再送しない。</p>
+    </article>
+  </main>
+</body>
+</html>

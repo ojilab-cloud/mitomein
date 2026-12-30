@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console の画面別要件</title>
+</head>
+<body>
+  <nav><a href="index.html">Console の要件</a></nav>
+  <main>
+    <h1>Console の画面別要件</h1>
+    <p>Console の各画面で本人が行える操作、確定前に示す内容、失敗時に守る条件を定める。全画面に共通する原則は <a href="index.html">Console の要件</a>、画面とパスの対応は<a href="../../architecture/console/routing.html">ルーティング</a>、Broker の応答と状態コードは <a href="../../contracts/console/index.html">Console と Broker の契約</a>が定める。</p>
+
+    <article id="navigation-and-layout" data-kind="requirement" data-status="accepted">
+      <h2>画面の移動とレイアウト</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>各画面は固有の URL を持ち、本人はその URL を直接開ける。Navigation API がないブラウザでは通常のページ移動になる。申請と CLI ログインの確認用 URL は、フラグメントで対象を指定する。</p>
+      <p>作成、編集、連携の操作には右側の Drawer を使う。</p>
+      <p>PC のサイドバーは、ボタンでラベルを折りたためる。幅 640 px 以下では初期状態を非表示とし、同じボタンで開閉する。Escape キーで閉じたときは、開閉ボタンにフォーカスを戻す。ナビゲーションの開閉と幅の変更では、本文と入力を作り直さない。</p>
+    </article>
+
+    <article id="overview-and-tokens" data-kind="requirement" data-status="accepted">
+      <h2>概要とトークン</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>概要には、承認待ち一覧の先頭と、有効なトークンの件数を表示し、そこから各画面へ移動できる。発行結果または失効が不明なトークンは「要確認」として別に数える。トークン画面は有効と要確認を区別し、対象と権限を個別に開ける。</p>
+      <p>これらは GitHub への照会ではなく、Broker の記録に基づく表示である。承認待ちの件数と順序、有効と要確認の区分、一覧に載せる期間は<a href="../../contracts/console/read.html">概要とトークン一覧の読み取り API</a> が定める。</p>
+    </article>
+
+    <article id="cli-session-revocation" data-kind="requirement" data-status="accepted">
+      <h2>CLI セッションの個別失効</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人の有効な CLI セッションを、表示名と有効期限で一覧表示する。「詳細」で完全な Workload Session ID を確認でき、「このセッションを失効」で共通 Drawer を開く。同じ表示名のセッションも ID で区別する。Drawer で対象と影響を確認して「失効する」を押すまで、Console は変更を送信しない。</p>
+      <p>失効の対象と効果は <a href="../../contracts/console/delegation.html#cli-session-management">CLI セッションの管理</a>が定める。この操作では配信済みトークンの失効を確認できない。そのため Console は、配信済みの GitHub トークンが GitHub の定めた期限まで利用できる可能性を表示する。保証しない範囲は<a href="../../contracts/console/delegation.html#delivered-token-non-revocation">配信済みトークンを失効しない範囲</a>が定める。</p>
+      <p>応答が失われた場合、Console は成功と表示しない。変更を自動再送せず、「再取得」を提示する。</p>
+    </article>
+
+    <article id="policy-management" data-kind="requirement" data-status="accepted">
+      <h2>ポリシーの作成・複製・取り消し</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ポリシーは、名前、説明、一つの条件、一つの Permission Set、一つのルール、有効期限、最長 Grant 期間で構成する。複数のポリシーを同時に有効にできる。構成と評価の規則は <a href="../delegation/policy.html#policy-definition">Delegation Policy</a> が定める。入力値の制約は<a href="../../contracts/console/delegation.html#validation">管理 API の検証条件</a>が定める。</p>
+      <p>本人は「ポリシーを作成」で内容を入力し、「作成して承認」で最終承認する。保存後に別の版を承認する操作はない。作成済みのポリシーは変更できない。変更する場合は「複製」で新しく作成する。複製は元のポリシーを取り消さない。一覧で詳細を開くと、権限の確認と複製ができる。</p>
+      <p>不要なポリシーは、対象を確認して「取り消す」「確定する」の順に取り消す。取り消しは元に戻せない。</p>
+      <p>条件の CLI は本人の全 CLI セッションを対象とする。CLI Session は、選択した Workload Session の ID だけを対象とする。選択肢には表示名、完全な ID、有効期限を併記する。同じ表示名で再ログインしても、以前のセッションを指定したポリシーは新しいセッションに適用されない。</p>
+      <p>有効期限の空欄は期限なしを表す。期限なしでも、セッションや Grant の期限は延びない。日時は端末の現地時刻で入力し、表示には <code>Intl</code> を使う。表示言語からタイムゾーンを決めない。</p>
+      <p>ルールは Permit と ApprovalRequest から選ぶ。初期値は ApprovalRequest である。Workflow 編集や管理など、個別承認が必要な操作を含むセットには Permit を選べない。本人と GitHub App の権限、セッション、利用先の制約は、引き続き Broker が確認する。</p>
+    </article>
+
+    <article id="permission-set-management" data-kind="requirement" data-status="accepted">
+      <h2>Permission Set の作成・複製・廃止</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Permission Set は、リソースと操作の組を持つ、名前付きの変更不能な集合である。条件や効果は持たない。作成だけでは権限を委譲せず、ポリシーから参照して使う。複数のポリシーで同じセットを共有できる。定義は <a href="../permissions/index.html#permission-set-definition">Permission Set</a>、件数と形式の制約は<a href="../../contracts/console/delegation.html#validation">管理 API の検証条件</a>が定める。</p>
+      <p>本人は「Permission Set を作成」で名前と説明を入力し、「リソース」「操作」から権限を追加する。同じ権限は重複して追加できない。read と write は別の権限である。Console は、連携済みの組織から組織操作と全リポジトリのリソース候補を提示する。個別リポジトリなどの ID は直接指定できる。全リポジトリには、今後作成または移管されるリポジトリも含む。</p>
+      <p>読み取りと developer のテンプレートは入力補助である。候補として取得した権限のうち、テンプレートに該当し、個別承認が必須ではない操作を入力に追加する。内容を確認して保存するまで、セットもポリシーも作成しない。リポジトリと組織の権限は一つのセットに混在できる。MVP では GitHub だけを受け付ける。</p>
+      <p>セットを変更する場合は「複製」で新しく作成する。一覧で詳細を開くと、権限の確認と複製ができる。有効期限を過ぎておらず、取り消されてもいないポリシーから参照されているセットは廃止できない。「廃止する」「確定する」で廃止したセットは、新しいポリシーに選べず、復活もできない。</p>
+    </article>
+
+    <article id="cli-proposals" data-kind="requirement" data-status="accepted">
+      <h2>CLI からの提案の確認と承認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI からの変更は期限付きの提案として届く。本人が Console で明示的に承認するまで適用されない。提案の有効期間と受理の条件は<a href="../../contracts/console/delegation.html#changes">変更と提案</a>、<a href="../../contracts/console/delegation.html#proposal-acceptance">提案の受理</a>が定める。</p>
+      <p>本人は提案の「確認する」で、変更内容、対象セットの権限、条件、ルール、期限、提案元セッションの表示名・ID・期限を確認する。「提案を承認」では、Console は提案 ID だけを送る。Broker が提案元セッションと変更内容を再検証し、一度だけ適用する。提案または提案元セッションの期限を過ぎた場合は承認できない。</p>
+    </article>
+
+    <article id="management-failures" data-kind="requirement" data-status="accepted">
+      <h2>委譲の管理で通信が失敗したとき</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console は、管理の取得と変更、権限の候補、GitHub のリソース候補で別々の API を使う。経路は<a href="../../contracts/console/delegation.html#authentication-and-transport">管理 API の認証と通信</a>が定める。候補の取得失敗は管理一覧と分離する。管理 API が利用できなくても、申請と外部連携は引き続き利用できる。</p>
+      <p>変更が競合した場合、Console は最新状態を再取得する。不正な入力には修正を求める。送信結果が不明な場合は変更操作を止め、再取得して結果を確認するまで再送しない。画面を離れた後に届いた応答は、新しい画面に反映しない。</p>
+    </article>
+
+    <article id="sign-in-and-pairing" data-kind="requirement" data-status="accepted">
+      <h2>ログイン状態と CLI ペアリングの確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI ペアリングの直リンクは、認証後に確認画面を直接開く。確認画面に表示する内容と残余リスクは <a href="../human/index.html#cli-login-confirmation">CLI ログインの確認画面</a>が定める。</p>
+      <p>タブの非表示、フォーカスの喪失と復帰、戻る・進むキャッシュからの復元だけでは、Console は本文と入力を破棄せず、再取得も判断の再送も行わない。ログアウトと Broker の 401 応答では、未ログイン表示に切り替える。</p>
+    </article>
+
+    <article id="request-decision" data-kind="requirement" data-status="accepted">
+      <h2>申請の一覧と判断</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>承認待ちの画面では、未判断の申請から詳細を開ける。判断の履歴では、一覧の絞り込みと詳細の ID を区別する。</p>
+      <p>申請の判断画面は、Broker が確認した主体、対象と実効権限、自己申告、影響、期限と発行条件を区別して表示する。表示する情報と判断の根拠は <a href="../human/index.html#request-approval-screen">Console の個別承認画面</a>が定める。この画面は、申請と Credential の API、本人の認証手順を変更しない。</p>
+      <p>Console は一覧を 1 ページずつ表示し、次のページへ進む操作を備える。承認待ちと履歴の画面を開き直すと、最新のページから始める。古い履歴を黙って切り捨てない。ページの上限、順序、閲覧中に状態が変わる場合の扱いは<a href="../../contracts/console/requests.html#request-lists">申請の一覧</a>が定める。</p>
+    </article>
+
+    <article id="integrations" data-kind="requirement" data-status="accepted">
+      <h2>外部連携</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人は「外部連携」で、GitHub の本人連携、組織連携、それぞれの解除を操作できる。OAuth への移動とコールバックは Broker に任せる。連携と解除の条件は <a href="../../contracts/github/index.html">GitHub 連携の契約</a>が定める。</p>
+    </article>
+
+    <article id="issuance-and-decision-history" data-kind="requirement" data-status="accepted">
+      <h2>発行・判断履歴の表示</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人は、トークン詳細の「委譲根拠と発行履歴」から、元の申請、当時の評価、個別承認、Grant、対象別の Policy と Permission Set、発行・配信・失効の結果を順に開ける。個別承認の申請詳細にも同じ表示を設ける。ナビゲーションの項目は増やさない。</p>
+      <p>有効なトークン一覧とは別に、トークン画面の「過去の発行・判断の履歴」から、期限切れの発行、Policy 評価による Deny、評価失敗、本人による拒否も確認できる。詳細は開いたときだけ読み取る。一覧の順序と件数は<a href="../../contracts/console/audit.html#audit-routes">履歴の読み取り API</a> が定める。</p>
+      <p>Console は、発行処理中、発行結果不明、未配信、引き渡し保留、失効要求中、失効結果不明を成功と表示しない。受領者の失効報告と、Broker による Provider 確認を分けて表示する。Grant やセッションの終了だけから、発行済みトークンが失効したとは推定しない。各状態の意味は<a href="../../contracts/console/audit.html#audit-state-semantics">状態の意味と利用側の検証</a>が定める。</p>
+      <p>判断時点の委譲権限と承認権限の証拠は記録されていない。Console はこれを未記録と明示し、現在の権限や Policy の作成操作で補完しない。根拠は<a href="../../contracts/console/audit.html#authority-evidence">当時の権限の証拠</a>が定める。</p>
+    </article>
+
+    <article id="hyperv-host-enrollment" data-kind="requirement" data-status="accepted">
+      <h2>Hyper-V ホストの登録と解除</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>本人は「Hyper-V ホスト」から共通 Drawer で登録を開始し、取得したチャレンジ JSON を物理ホストへ手動で転送する。戻ってきた署名パケットを貼り付けると、Console は署名対象の非圧縮公開点から SHA-256 指紋を計算し、64 桁すべてを表示する。本人は、物理ホスト上で対象鍵のローカル TPM 保護報告を確認し、別経路で得た指紋を空欄へ入力して全桁を照合する。既定で未選択の確認欄を選ぶまで、Console は登録を送信しない。Agent にパケットを預ける必要はない。</p>
+      <p>Console は今回のチャレンジとオリジンを照合する。署名、登録条件、本人の最終検証は Broker が行う。ローカル報告は、Broker による独立した物理 TPM 証明ではない。パケットを変更した後は、照合の入力と確認を破棄し、変更前の非同期計算の結果も反映しない。パケットをログ、保存領域、URL に出力しない。登録だけでは、VM の利用許可も委譲権限も付与されない。</p>
+      <p>解除では、完全な登録 ID、指紋、配下ゲストの解決が停止すること、不可逆であることを表示し、既定で未選択の確認欄を選んで確定する。既発行の GitHub トークンが最長 1 時間残る可能性を表示する。操作結果が不明な場合は自動再送せず、一覧を読み直す。解除済みの登録も区別して表示する。</p>
+      <p>この画面は<a href="../hyperv/index.html#trust-anchor">登録の信頼境界</a>に従う。Broker の公開 router には、既存の Console Cookie 認証で接続している。API と確定条件は <a href="../../contracts/hyperv/index.html">Hyper-V 登録の契約</a>が定める。本番へのマイグレーション 0013・0014 の適用と配布は別途確認する。</p>
+    </article>
+
+    <article id="hyperv-guest-enrollment" data-kind="requirement" data-status="accepted">
+      <h2>Hyper-V ゲストの登録と解除</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>本人はホスト画面のリンクからゲスト画面を開き、現在有効な親ホストの登録 ID と指紋を確認する。別経路で VM とホストの対応、実 UID、ゲスト鍵の Thumbprint 全 43 文字を確認し、VM ID、数値 UID、Workload、指紋を入力する。</p>
+      <p>「対象を固定してチャレンジを発行」の後は、送信に使う固定対象と親ホスト指紋の全文を折り返して表示し、以後は対象を編集できない。発行に失敗したときは Drawer 内に通知し、入力を保って再発行できる。発行だけではゲストは登録されない。そのため 409 と通信断を区別せず、同じ案内にする。表示する JSON は、既存 CLI の登録用署名にそのまま渡せる 7 メンバーだけを含む。UID と指紋は CLI の入力に含めない。</p>
+      <p>本人は、ゲストの鍵所持証明と登録専用ホスト観測の署名 JSON を貼り付け、既定で未選択の本人確認欄を選んで確定する。対象を変更すると、challenge、packet、確認を破棄し、新たな発行が必要になる。署名検証、現在有効な親・本人 Session・固定対象・期限の再確認、単回消費、監査は Broker が行う。Windows 用の観測署名サービスは未接続であり、Console にもその制約を表示する。合成ピンや仮の認証では登録しない。</p>
+      <p>一覧には本人の登録メタデータだけを表示する。親が解除済みの登録は利用不能と表示する。解除は、完全なゲスト登録 ID を確認して確定する。親の解除後も、子の個別解除を記録できる。再登録で旧 ID や個別 Policy は復活しない。</p>
+      <p>登録と解除だけでは権限を作らず、既発行の証明や外部資格情報の即時失効も保証しない。packet を URL、ログ、ブラウザの保存領域へ出力しない。変更を自動再送しない。API と確定条件は <a href="../../contracts/hyperv/index.html">Hyper-V 登録の契約</a>が定める。本番へのマイグレーション 0015 の適用と配布は別途確認する。</p>
+    </article>
+  </main>
+</body>
+</html>

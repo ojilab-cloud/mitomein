@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console の開発環境と再現手順</title>
+</head>
+<body>
+  <nav><a href="../index.html">開発環境と再現手順</a></nav>
+  <main>
+    <h1>Console の開発環境と再現手順</h1>
+    <p>Console に固有の検査を手元で再現する手順を定める。ツールの準備と共通検査は<a href="../../../CONTRIBUTING.md">開発手順</a>、各検査が何を判定し何を判定しないかは <a href="../../verification/console/index.html">Console の検証</a>が定める。どの検査も、本番の秘密と実サービスを使わない。</p>
+
+    <article id="browser-checks" data-kind="development" data-status="accepted">
+      <h2>ブラウザ検査の準備と実行</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ブラウザ検査は、Console をビルドした後に実行する。ビルドは <code>pnpm --filter @mitomein/console run build</code> で行う。これらの検査は実ブラウザを必要とし、個別に実行する。共通検査が呼び出す範囲は <a href="../../../package.json">package.json</a> の <code>check</code> が定義する。</p>
+      <table>
+        <thead>
+          <tr><th>検査</th><th>実行</th><th>結果と画像の出力先（Git 管理外）</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><a href="../../verification/console/index.html#browser-shell">通常のブラウザ検査</a></td><td><code>node apps/console/test/browser-shell.mjs</code></td><td><code>target/console-shell-browser/&lt;engine&gt;/</code></td></tr>
+          <tr><td><a href="../../verification/console/index.html#hyperv-host-screen">Hyper-V ホスト画面の検査</a></td><td><code>node apps/console/test/browser-hyperv.mjs</code></td><td><code>target/console-hyperv-browser/</code></td></tr>
+        </tbody>
+      </table>
+      <p>既定のブラウザは Chrome である。実行ファイルは <code>CHROME_BIN</code> で指定できる。通常のブラウザ検査は、<code>BROWSER=firefox</code> または <code>BROWSER=webkit</code> で、Playwright が配布する Firefox または WebKit を選べる。必要なブラウザは <code>pnpm exec playwright-core install firefox webkit</code> で取得する。取得元は <code>https://cdn.playwright.dev/</code> である。配置先は <code>PLAYWRIGHT_BROWSERS_PATH</code> で指定できる。</p>
+      <p>結果の JSON には、エンジン、バージョン、Navigation API の有無、各シナリオの結果が入る。再実行には、Playwright が要求する OS 依存を備えた環境を使う。OS 依存を満たさない環境で WebKit を実行した例は<a href="../../evidence/console/browser-verification.md#再実行と証拠">検証記録</a>にある。</p>
+    </article>
+
+    <article id="integration-checks" data-kind="development" data-status="accepted">
+      <h2>実 Chrome とローカルの Broker を接続する検査の実行</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>次の検査は、実 Chrome、ビルド済みの Console、本物の Broker、ローカルの workerd と D1 を接続する。Chrome は <code>CHROME_BIN</code>、またはインストール済みの Chrome を使う。外向き通信を拒否し、本人、Cookie、権限、発行結果には合成データだけを使う。</p>
+      <table>
+        <thead>
+          <tr><th>検査</th><th>実行</th><th>出力先（Git 管理外）</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><a href="../../verification/console/index.html#cli-session-revocation">CLI セッション個別失効の検査</a></td><td><code>pnpm run test:console:cli-sessions</code></td><td><code>target/console-cli-sessions/</code></td></tr>
+          <tr><td><a href="../../verification/console/index.html#audit-history">発行・判断履歴の検査</a></td><td>Console のビルド後に <code>pnpm exec node scripts/check-console-audit.mjs</code></td><td><code>target/console-audit-browser</code></td></tr>
+          <tr><td><a href="../../verification/console/index.html#hyperv-guest-enrollment">Hyper-V ゲスト登録の結合検査</a></td><td><code>pnpm run test:console:hyperv-guests</code></td><td>検査スクリプトの定義に従う</td></tr>
+        </tbody>
+      </table>
+      <p>CLI セッションとゲスト登録の検査は、実 Rust CLI も接続する。</p>
+    </article>
+  </main>
+</body>
+</html>

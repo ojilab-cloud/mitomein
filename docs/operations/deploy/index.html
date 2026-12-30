@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Broker の本番設定とデプロイ</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+    <h1>Broker の本番設定とデプロイ</h1>
+    <p>Broker を本番へ反映する準備、反映、確認、復旧の手順を定める。設定とモードの定義は<a href="../../contracts/deploy/index.html">配布設定の契約</a>、組織連携だけの配布は<a href="github-org.html">GitHub 組織連携だけの配布</a>、環境値を含まない tar の反映は<a href="../release/index.html">配布アーカイブの反映</a>が定める。本番の値と秘密はこの文書に記載しない。</p>
+
+    <article id="scope-and-approval" data-kind="operation" data-status="accepted">
+      <h2>手順の位置づけと実行の承認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>この手順は本番反映の準備用である。以下のリモート操作は、Human が対象と実行時期を認めてから行う。</p>
+    </article>
+
+    <article id="roles-and-permissions" data-kind="operation" data-status="accepted">
+      <h2>ビルド担当と反映担当</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../architecture/platform/index.html#build-and-deploy-separation">技術選定</a>に従い、ビルド担当は本番の秘密を持たず、反映担当が検証済み成果物を配布する。反映担当は Human が認めた Cloudflare アカウントの D1 作成・更新、Worker 反映・Secrets 設定、採用する公開経路の設定に必要な権限だけを使う。実際の付与権限とリポジトリの保護設定を記録し、Mitomein から取得できる権限で Broker 自身や配布経路を変更できないことを確認する。</p>
+    </article>
+
+    <article id="human-decisions" data-kind="operation" data-status="accepted">
+      <h2>反映前に Human が確定する事項</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>実行前に、<a href="../../requirements/mvp/index.html#decision-ownership">Human が決める事項</a>を確定し、その決定への参照を作業記録に残す。この文書に本番の値や秘密は記載しない。</p>
+      <table>
+        <thead>
+          <tr><th>判断する対象</th><th>参照する設計・未決事項</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>唯一の Human の登録、本人による Policy の設定と承認手段</td><td><a href="../../requirements/mvp/index.html#decision-ownership">セッションの確立、委譲権限と Policy</a></td></tr>
+          <tr><td>許可する Workspace と OAuth クライアント、各期限（CLI ペアリング・CLI セッションを含む）と発行上限、署名の時刻条件</td><td><a href="../../requirements/human/index.html">Human の本人確認</a>、<a href="../../requirements/mvp/index.html#decision-ownership">有効期間と署名</a></td></tr>
+          <tr><td>D1 の対象アカウント、配置条件と作成・適用の時期</td><td><a href="../../architecture/storage/index.html#storage-responsibilities">保存の責務</a>、<a href="../../requirements/mvp/index.html#decision-ownership">運用</a></td></tr>
+          <tr><td>PUBLIC_ORIGIN のドメイン、HTTP 経路と HSTS、OAuth のリダイレクト URI、CLI の TLS 信頼の起点</td><td><a href="../../requirements/human/index.html">Console と本人確認</a>、<a href="../../contracts/cli/transport.html">CLI の HTTPS Transport</a>、<a href="../../requirements/mvp/index.html#decision-ownership">運用</a></td></tr>
+          <tr><td>GitHub App と秘密鍵、対象解決で信頼する根拠、失効の担当</td><td><a href="../../requirements/github/index.html">GitHub での委譲</a>、<a href="../../requirements/credentials/index.html">Credential の管理</a></td></tr>
+          <tr><td>監査記録・開始元 IP と国の保存期間、期限切れ CLI ログイン手続きの掃除、改変対策と復旧時の扱い</td><td><a href="../../requirements/mvp/index.html#decision-ownership">運用</a>、<a href="../../architecture/storage/index.html">保存層</a></td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="deploy-is-not-completion" data-kind="operation" data-status="accepted">
+      <h2>デプロイ完了と MVP 完了の区別</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker への CLI ペアリング経路は登録済みだが、Console ログイン設定群（<code>OIDC_*</code>、<code>CONSOLE_*_LIFETIME_SECONDS</code>）と CLI 用の 3 つの有効期間など必須設定群が揃うまでは 4 経路とも 503 を返す。CLI 側の単独 <code>mitomein login</code> と <code>$XDG_RUNTIME_DIR/mitomein</code> への seed 保存は実装・オフライン検証済みだが、同一 UID からの読み取り受け入れ可否と本番有効期間の判断、管理手段と GitHub の実環境検証には未完了の部分が残る。デプロイ完了と <a href="../../verification/mvp/index.html">MVP の完了</a>は別に判定する。試験用 Human、OP、鍵、解決器を本番へ追加して未接続部分を補わない。</p>
+    </article>
+
+    <article id="d1-create" data-kind="operation" data-status="accepted">
+      <h2>D1 の作成とバインディング</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>反映担当は承認されたアカウントを選び、リポジトリのルートで <code>pnpm exec cf d1 create --name &lt;承認された名前&gt; --read-replication-mode disabled</code> を実行する。<a href="../../architecture/storage/index.html#storage-responsibilities">保存層の設計</a>に従い、読み取りレプリカは使用しない。配置を指定する場合の <code>--jurisdiction</code> または <code>--primary-location-hint</code> は、対象環境の判断に従って指定する。配置を省略すると CLI が実行者に近い場所を選ぶため、省略の可否も先に確認する。</p>
+      <p>返された UUID とアカウントの対応を確認する。後述の <code>console-login</code>、<code>cli-pairing</code>、<code>github-link</code>、<code>github-org</code>、<code>github-issuance</code> モードでは、<code>MITOMEIN_D1_ID</code> にその UUID を渡す。それ以外の構成は <code>apps/broker/cloudflare.config.ts</code> の Worker の <code>env</code> に <code>DB</code> を D1 バインディングとして追加する。いずれも cf の <code>bindings.d1</code> の <code>id</code> に UUID を指定し、自動作成に任せない。番号付き SQL の適用先と <code>DB</code> の参照先は同じ UUID に揃える。D1 を作成しただけではスキーマも Human の権限も作られない。</p>
+      <p><code>DB</code> が欠けた認証・申請経路は 503 になる。scheduled ハンドラーも DB 欠落時は保存処理を行わず失敗する。空の DB や不一致のスキーマによる SQL 例外を、設定欠落の 503 と同一視せず、マイグレーションの適用が成功するまで公開しない。</p>
+    </article>
+
+    <article id="delegation-model-redeploy" data-kind="operation" data-status="accepted">
+      <h2>委譲モデル改訂後の配置条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>登録済み Human が本人 1 人だけであることを確認する。新しい委譲モデルは旧 Policy、版、Policy Approval、Delegation Permission と互換性を持たず、旧設定から自動承認しない。この改訂は新規配置を前提とし、本人が不変の Permission Set と独立した Policy を新たに作成する。Console での作成が最終承認である。既存環境への移行と旧環境の停止・復旧は別途合意した手順で実施し、Worker の差し戻しだけで委譲の状態が戻ると扱わない。</p>
+    </article>
+
+    <article id="d1-migrate" data-kind="operation" data-status="accepted">
+      <h2>マイグレーションの適用</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>反映担当は対象コミットと UUID を照合して、ルートから順に実行する。cf CLI は DB 名やバインディング名ではなく UUID を受け取る。</p>
+      <ol>
+        <li><code>pnpm exec cf d1 migrations list &lt;D1のUUID&gt; --dir apps/broker/src/store/migrations</code> で未適用ファイルを確認する。</li>
+        <li><code>pnpm exec cf d1 migrations apply &lt;D1のUUID&gt; --dir apps/broker/src/store/migrations</code> で確認プロンプトを読み、番号付き SQL を順に適用する。</li>
+        <li>同じ <code>migrations list</code> を再実行し、未適用がないことを確認する。失敗したら Worker の反映へ進まず、適用履歴と実スキーマを調べる。</li>
+      </ol>
+      <p>適用履歴の表は既定の <code>d1_migrations</code> を使い、ファイル名や適用済み SQL を後から変更しない。<code>migrations list</code> も履歴表を準備する処理を含むため、書き込み権限を要する操作として扱う。既存 DB への適用前には、Human が認めた復旧手段と復旧点を確認する。CLI の警告どおり、適用中に DB を利用できない可能性がある。</p>
+      <p>ローカルだけで検証するときの条件は<a href="../../verification/deploy/index.html#local-migration-check">ローカルでのマイグレーション検証</a>が定める。</p>
+    </article>
+
+    <article id="cli-pairing-enablement" data-kind="operation" data-status="accepted">
+      <h2>CLI ペアリングを有効にする前の判断</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>手続きの期限 <code>CLI_LOGIN_LIFETIME_SECONDS</code> は設計判断に沿って <code>600</code>（10 分）を指定し、<code>CLI_SESSION_LIFETIME_SECONDS</code> と <code>WORKLOAD_SESSION_LIFETIME_SECONDS</code> の本番値は Human が決める（1 起動 1 セッションの運用であれば 1 回の作業に十分な短いセッション期間で足りるが、永続セッションを採るかは別判断を要する）。開始元 IP と国を本番で保存してよいか、保存期間や期限切れ手続きを cron の掃除対象に含めるかは、有効期間を本番環境へ設定する前に決定する。なお、この文書に実際のドメインと Secrets 値は記載しない。</p>
+      <p>CLI の時間選択には <code>0012_cli_login_duration.sql</code> の適用が必要である。既存セッションの期限は移行で変更しない。上限の引き上げは本人が判断し、既存の 2 設定を上限用に書き換えない。</p>
+      <p>経路が有効になる条件は<a href="../../contracts/deploy/index.html#cli-pairing-gate">CLI ペアリング経路の有効化条件</a>が定める。</p>
+    </article>
+
+    <article id="secrets-store-registration" data-kind="operation" data-status="accepted">
+      <h2>Secrets Store への秘密の登録</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>反映担当は <code>pnpm exec cf secrets-store stores list</code> で承認済みアカウントの Store ID を確認する。Store がなければ、Human の承認後にダッシュボードの Secrets Store ページで作成する。配布と秘密の登録には Account Secrets Store Edit が必要である。この権限を持つ者は同じアカウントの秘密を変更し、別 Worker にバインドできるため、秘密の受領者の範囲と権限付与を Human が認めてから進める。</p>
+      <p>秘密は<a href="../../contracts/deploy/index.html#broker-settings">設定表</a>の固定名と <code>workers</code> scope で登録する。反映担当だけが name、value、scopes、comment を持つ JSON 配列を、チェックアウト外のメモリ上の一時ファイルに作り、<code>pnpm exec cf secrets-store secrets create &lt;Store ID&gt; --body @&lt;ファイルのパス&gt;</code> で渡す。umask 077 と終了時の削除を徹底し、秘密を argv、ビルド環境、Git、成果物、ログに転記しない。<strong>secrets create の dry run は値を平文表示するため、実秘密で実行しない。</strong> 登録後は <code>pnpm exec cf secrets-store secrets list --store-id &lt;Store ID&gt; --search MITOMEIN_</code> で名前と scope だけを確認する。</p>
+    </article>
+
+    <article id="github-app-private-key" data-kind="operation" data-status="accepted">
+      <h2>GitHub App 秘密鍵の登録形式</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../contracts/github/app-tool.html">GitHub App 開発ツール</a>の stdout を受領済みなら、<code>credentials.privateKeyPkcs8Pem</code> を <code>MITOMEIN_GITHUB_APP_PRIVATE_KEY</code> に使える。開発ツールは Store に登録せず、上記の一時 JSON の作成・登録・削除は反映担当が行う。別途 GitHub が配布する PKCS#1 鍵を使う場合は、登録前に <code>openssl pkcs8 -topk8 -nocrypt -in &lt;入力ファイル&gt; -out &lt;出力ファイル&gt;</code> で PKCS#8 に変換する。両ファイルを同じ制限付き一時領域に置き、作業後に削除する。</p>
+    </article>
+
+    <article id="environment-build" data-kind="operation" data-status="accepted">
+      <h2>環境別モードのビルドと成果物の受け渡し</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>モードごとの入力と宣言は<a href="../../contracts/deploy/index.html#build-modes">配布モードの契約</a>が定める。ビルド担当は、採用するモードの手順で成果物を作り、成果物と対象 SHA を反映担当へ渡す。<code>github-org</code> の手順は<a href="github-org.html#github-org-build">組織連携だけの配布</a>が定める。</p>
+      <h3>console-login</h3>
+      <ol>
+        <li>ルートで <code>pnpm run check</code> を成功させ、Console の静的成果物も作る。</li>
+        <li><a href="../../contracts/deploy/index.html#mode-console-login"><code>console-login</code> の環境変数</a>を渡して <code>pnpm --filter @mitomein/broker exec cf build --mode console-login</code> を実行する。</li>
+        <li><code>pnpm run check:deploy --mode console-login</code> と <code>pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode console-login</code> を実行する。実秘密や Secrets ファイルは渡さない。</li>
+        <li><code>apps/broker/.cloudflare/output/v0/config.json</code> の accountId と mode、同じ階層の <code>workers/default/worker.config.json</code> の D1 UUID、text vars、Secrets Store 宣言、cron、無効な workers.dev と preview を確認する。署名・CLI 用 vars と公開 HTTP 経路がないことも確認し、この成果物と SHA を反映担当へ渡す。</li>
+      </ol>
+      <p>その後に通常モードのビルドや <code>pnpm run check</code> を実行すると、成果物はバインディングなしのものに置き換わる。反映前に成果物を再確認する。反映担当は<a href="index.html#secrets-store-registration">Secrets Store への登録</a>の後、<a href="index.html#prebuilt-deploy">prebuilt deploy</a> に <code>--mode console-login</code> を加える。Human の登録と実 OP でのログイン成功は、このローカル検査とは別に確認する。</p>
+      <h3>cli-pairing</h3>
+      <ol>
+        <li><code>pnpm run check</code> を成功させ、Console 用と追加の環境変数を渡して <code>pnpm --filter @mitomein/broker exec cf build --mode cli-pairing</code> を実行する。</li>
+        <li><code>pnpm run check:deploy --mode cli-pairing</code> と <code>pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode cli-pairing</code> を実行する。ローカル検査は合成値だけを使い、実秘密や Secrets ファイルは渡さない。</li>
+        <li><code>console-login</code> と同じ成果物のファイルを確認する。text vars は計 12 個で、<code>DB</code>、<code>OIDC_CLIENT_SECRET_STORE</code> の宣言、cron があり、申請・発行用の <code>APPROVAL_*</code>、<code>MAX_GRANT_*</code>、<code>PERMIT_*</code>、<code>GITHUB_*</code> と公開 HTTP 経路がないことを確かめる。</li>
+      </ol>
+      <p>反映担当は<a href="index.html#prebuilt-deploy">prebuilt deploy</a> に <code>--mode cli-pairing</code> を加える。通常モードの再ビルドで成果物が置き換わる注意は <code>console-login</code> と同じである。</p>
+      <h3>github-link</h3>
+      <ol>
+        <li><code>pnpm run check</code> を成功させ、Console 用の変数と Client ID を渡して <code>pnpm --filter @mitomein/broker exec cf build --mode github-link</code> を実行する。Client secret 本体は渡さない。</li>
+        <li><code>pnpm run check:deploy --mode github-link</code> と <code>pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-link</code> を合成値だけで実行する。</li>
+        <li>成果物の text vars が計 8 個、Store 宣言が OIDC と GitHub Client secret の 2 個で、<code>DB</code> と cron があり、App 秘密鍵・Queue・公開 HTTP 経路がないことを確認する。反映担当は<a href="index.html#prebuilt-deploy">prebuilt deploy</a> に <code>--mode github-link</code> を加える。</li>
+      </ol>
+      <p>Callback URL、Client secret の登録と期待する GitHub user ID の設定は<a href="../github/app-registration.html">App 登録手順</a>に従う。実認可は本人と反映担当が別途確認し、ビルドだけで連携済みとは扱わない。</p>
+      <h3>github-issuance</h3>
+      <ol>
+        <li><code>pnpm run check</code> を成功させ、<code>cli-pairing</code> 用と <a href="../../contracts/deploy/index.html#mode-github-issuance"><code>github-issuance</code> の環境変数</a>を渡して <code>pnpm --filter @mitomein/broker exec cf build --mode github-issuance</code> を実行する。</li>
+        <li><code>pnpm run check:deploy --mode github-issuance</code> と <code>pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-issuance</code> を実行する。ローカル検査には合成値だけを使い、実秘密や Secrets ファイルは渡さない。</li>
+        <li><code>console-login</code> と同じ成果物のファイルを確認する。text vars は計 17 個、Secrets Store 宣言は <code>OIDC_CLIENT_SECRET_STORE</code>、<code>GITHUB_APP_CLIENT_SECRET_STORE</code>、<code>GITHUB_APP_PRIVATE_KEY_STORE</code>、<code>GITHUB_WEBHOOK_SECRET_STORE</code> の 4 個で、<code>DB</code>、Queue producer・consumer、cron があり、公開 HTTP 経路がないことを確かめる。秘密の値が成果物に含まれないことも確認する。</li>
+      </ol>
+      <p>秘密の値はビルド環境から読まない。反映担当だけが<a href="index.html#secrets-store-registration">Secrets Store への登録</a>と Webhook 配布手順で Store へ登録し、<a href="index.html#prebuilt-deploy">prebuilt deploy</a> に <code>--mode github-issuance</code> を加える。通常モードの再ビルドで成果物が置き換わる注意は <code>console-login</code> と同じである。</p>
+    </article>
+
+    <article id="github-targets-removal" data-kind="operation" data-status="accepted">
+      <h2>廃止した GITHUB_TARGETS の確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>GITHUB_TARGETS</code> は廃止され、ビルドにも Broker にも取り込まない。反映前に既存 Worker の vars に残っていないことを確認する。使っていた環境では、Human が同じ組織・installation の組を承認し、根拠を付けて連携表へ登録してから反映する。未解除の連携の確認と GitHub でのリアルタイム確認は Broker の責務である。</p>
+    </article>
+
+    <article id="public-origin-and-routes" data-kind="operation" data-status="accepted">
+      <h2>PUBLIC_ORIGIN と公開経路</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>反映担当は Human が選んだ HTTPS オリジンへ Console と Broker API の両方を到達させる経路を、cf の fetch trigger または別の管理元が所有する Worker のカスタムドメインとして設定する。<code>workersDev: false</code>、<code>previewUrls: false</code> は維持し、到達確認のために別の入口を開かない。Google OAuth クライアントの登録先は、同じオリジンの <code>/v1/console/callback</code> と一致させる。GitHub の 2 本の Callback URL と Setup URL は<a href="../github/app-registration.html">App 登録手順</a>に従う。CLI の送信先も同じオリジンである。</p>
+      <p><code>console-login</code>、<code>cli-pairing</code>、<code>github-link</code>、<code>github-org</code>、<code>github-issuance</code> モードには <code>domains</code> も fetch trigger も宣言しない。カスタムドメインを別のリポジトリの IaC で管理する場合は、先に Worker を反映し、同じドメインを cf 側に重複宣言しない。宣言のない既存カスタムドメインが cf deploy 後も維持されるかはローカル dry run では確認できないため、実環境で別途確認する。</p>
+      <p><code>PUBLIC_ORIGIN</code> の変数だけでは DNS、証明書、Worker の経路は作られない。選んだ経路と対象ゾーンの権限、静的アセットと API の振り分け、Cookie・Origin の条件を確認する。HSTS はドメイン全体に影響するため、Human が判断するまで追加しない。</p>
+    </article>
+
+    <article id="prebuilt-deploy" data-kind="operation" data-status="accepted">
+      <h2>ビルド済み成果物の反映</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>環境固有値なしの tar は <a href="../../contracts/release/index.html#release-tar-format">配布アーカイブ</a>の契約と反映手順を使う。以下は従来の環境別ソースビルドの手順である。ビルド担当は対象コミットで <code>pnpm run check</code> を成功させ、成果物と対象 SHA を反映担当に渡す。環境用設定を加えて作った成果物についても、同じ検査とレビューを行う。</p>
+      <p>反映担当は、成果物が承認済み UUID の <code>DB</code>、非秘密の設定、公開経路、互換性日付と <code>webcrypto_modern_algorithms</code> を含むことを確認する。<a href="../storage/index.html#scheduled-maintenance">定期メンテナンス</a>の scheduled trigger <code>*/5 * * * *</code> も含める。HTTP 経路を追加するときに scheduled trigger を置き換えて消さないようにする。</p>
+      <p>反映担当は <code>apps/broker</code> を作業ディレクトリにして、<code>pnpm exec cf deploy --prebuilt --no-provision --mode &lt;採用したモード&gt;</code> を実行する。<code>--no-provision</code> で意図しないリソースの自動作成を避け、ビルドし直さず検証済み成果物を反映する。成果物、反映された版、実行者と権限、時刻を記録し、秘密そのものは記録しない。</p>
+    </article>
+
+    <article id="worker-secret-migration" data-kind="operation" data-status="accepted">
+      <h2>旧 Worker secret からの移行</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li><a href="index.html#secrets-store-registration">Secrets Store への登録</a>に従って Store に秘密を登録する。旧 Worker secret はまだ削除しない。</li>
+        <li>配布スクリプトから Secrets ファイルの生成と <code>--secrets-file</code> を除き、<code>MITOMEIN_SECRETS_STORE_ID</code> を渡して採用モードの build と dry run を行い、検証済み成果物を反映する。Store の参照や権限の検証で deploy が失敗したら、旧版を維持して原因を確認する。</li>
+        <li><code>pnpm exec cf workers versions get latest --worker-id mitomein-broker</code> で新しい <code>*_STORE</code> バインディングが <code>secrets_store_secret</code> であることを確認する。Google への 302 だけでは秘密を使うトークン交換を検証できないため、Human が実ログインしてコールバックの成功を確認する。GitHub 発行は承認済みの範囲で別途確認する。</li>
+        <li>cf 1.0.0-beta.21 の deploy は既存の Worker secret を保持する。確認完了までは旧成果物を <code>--secrets-file</code> なしで再 deploy して戻せる。旧 secret の削除後はこの戻し方を使えない。</li>
+        <li>Human が削除時期を認めた後、<code>pnpm exec cf workers secrets delete OIDC_CLIENT_SECRET --worker mitomein-broker --force</code> で旧 secret を削除し、<code>pnpm exec cf workers secrets list --worker mitomein-broker</code> で確認する。旧 <code>GITHUB_APP_PRIVATE_KEY</code> がある環境では、その発行確認後に同様に削除する。</li>
+      </ol>
+    </article>
+
+    <article id="post-deploy-checks" data-kind="operation" data-status="accepted">
+      <h2>反映後の確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>反映担当は、承認済みの検証範囲内で次を確かめる。実認証・申請・発行の検証は、Human の判断と未接続部分の実装を終えてから行う。</p>
+      <ul>
+        <li>同じ HTTPS オリジンの <code>/</code>、<code>/manifest.webmanifest</code>、<code>/healthz</code> に到達できること。healthz の 200 だけでは設定、DB、認証の正常性は分からない。</li>
+        <li>Console の静的応答に CSP と残り 3 つの<a href="../../verification/testing/local-checks.html#console-delivery-headers">配信ヘッダー</a>が付き、意図しない公開経路がないこと。</li>
+        <li>設定欠落時（CLI 用の 3 有効期間を含む）の 503、未認証・署名不正の拒否、解決失敗時の Decision failed と Grant 非作成を、それぞれの前提を揃えて区別すること。</li>
+        <li>D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除後、GitHub App 秘密鍵の Store 宣言があれば Installation の全件同期も行う。本人連携だけの <code>github-link</code> は同期しない。</li>
+        <li><a href="../../verification/mvp/index.html">完了条件</a>に沿い、実行環境、対象 SHA、クライアントの版、権限の前提、結果と未確認範囲を残すこと。秘密、Cookie、認証ヘッダー、トークン本体は記録しない。</li>
+      </ul>
+    </article>
+
+    <article id="rollback" data-kind="operation" data-status="accepted">
+      <h2>Worker の切り戻し</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Worker のコードだけを戻しても D1、Secrets、経路、cron の設定は元に戻らない。前の成果物を再反映する場合は、現スキーマ・設定との互換性と scheduled の副作用を先に確認する。互換性を確認できなければ公開を止め、Human に復旧方法を求める。新旧コードが混在しても認可根拠を復活させないことが条件である。</p>
+    </article>
+
+    <article id="migration-recovery" data-kind="operation" data-status="accepted">
+      <h2>マイグレーション失敗時の再適用</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>マイグレーションの逆適用手順はない。正常に適用済みのファイルは履歴により再実行されないが、失敗時は履歴とスキーマを照合してから再適用する。履歴表を消して最初から実行したり、監査や取り消し記録を消して整合させたりしない。修正は新しい番号の前進マイグレーションとして検証する。</p>
+    </article>
+
+    <article id="d1-restore" data-kind="operation" data-status="accepted">
+      <h2>D1 の過去時点への復元</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>D1 の過去時点への復元は、取り消した根拠や使用済み nonce まで過去に戻すおそれがある。単なるコードの切り戻しとは分け、失効・再送防止の整合を回復する判断と手順を Human が認めるまで行わない。Secrets の交換と公開経路の戻し方も、実環境で別途確認する。</p>
+    </article>
+
+    <article id="pending-decisions" data-kind="operation" data-status="draft">
+      <h2>デプロイに関する未決の判断</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>次の事項は Human の判断または実環境での確認が済んでいない。決まるまで、各項目に記した扱いを保つ。</p>
+      <ul>
+        <li>HSTS を付けるか。ドメイン全体に影響するため、Human が判断するまで追加しない。</li>
+        <li>CLI ログインの開始元 IP と国を本番で保存してよいか。保存期間と、期限切れの手続きを cron の掃除対象に含めるかも決める。CLI の有効期間を本番環境へ設定する前に決める。</li>
+        <li><code>CLI_SESSION_LIFETIME_SECONDS</code> と <code>WORKLOAD_SESSION_LIFETIME_SECONDS</code> の本番値。永続セッションを採るかは別の判断である。</li>
+        <li>名前付きセッションの保存ファイルを同一 UID のプロセスが読める性質を受け入れるか。<a href="../../requirements/mvp/index.html#open-session-establishment">セッション確立の未決事項</a>に従う。</li>
+        <li>既存環境への移行と、旧環境の停止・復旧の手順。合意するまで、委譲モデルの改訂は新規配置を前提とする。</li>
+        <li>D1 を過去時点へ復元した後に、失効と再送防止の整合を回復する判断と手順。Human が認めるまで復元しない。</li>
+        <li>Secrets の交換と公開経路の戻し方。実環境で確認していない。</li>
+        <li>cf 側に宣言のない既存カスタムドメインが cf deploy 後も維持されるか。ローカルの dry run では確認できず、実環境で確認していない。</li>
+        <li>監査記録の保存期間、改変対策、復旧時の扱い。<a href="../../requirements/mvp/index.html#open-operations">運用の未決事項</a>に従う。</li>
+      </ul>
+    </article>
+  </main>
+</body>
+</html>

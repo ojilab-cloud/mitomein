@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>DA 発行モデルと内部試作の検証</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>DA 発行モデルと内部試作の検証</h1>
+    <p><a href="../../contracts/delegation/issuance/index.html">DA の発行モデル</a>を Lean で再検査する合格条件と、<a href="../../architecture/delegation-issuance/index.html">内部試作</a>の検査が確かめる範囲を定める。実行手順は<a href="../../development/delegation-issuance/index.html">再現手順</a>が定める。DA 契約と製品導入の境界は <a href="../delegation/index.html#da-demonstration-boundary">共通契約の実証と製品導入の境界</a>が定める。</p>
+
+    <article id="lean-pass-criteria" data-kind="verification" data-status="accepted">
+      <h2>Lean 再検証の合格条件</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>読み取り専用のソースから一時ディレクトリを作り、既存の <code>.olean</code> やホストのキャッシュを使わず、Lean のカーネルで全証明を作り直す。</p>
+      <p>成功時は Lean の版、各モジュールの検査結果、各定理の公理依存、<code>Axiom audit passed</code>、<code>Verifier self-tests passed</code> を表示し、最後に <code>PASS: clean Lean proofs, examples, axiom audit, and verifier self-tests.</code> を出して終了コード 0 になる。検査した定理数は自動生成補題も含むため固定しない。</p>
+    </article>
+
+    <article id="axiom-audit" data-kind="verification" data-status="accepted">
+      <h2>公理と検証器の検査</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>主要定理に <code>#print axioms</code> を実行する。さらに同じ Lean API <code>collectAxioms</code> で <code>DA</code> 名前空間の全定理を列挙し、例と自動生成補題を含めて推移的な依存を監査する。許可する論理公理は Lean 標準の <code>propext</code>、<code>Quot.sound</code>、<code>Classical.choice</code> だけである。業務上の仮定はこれとは別に <a href="../../contracts/delegation/issuance/index.html#external-assumptions">A-01〜08</a>で扱う。</p>
+      <p>ソースガードは <code>sorry</code>、<code>admit</code>、独自 <code>axiom</code>、<code>native_decide</code>、<code>unsafe</code> などの回避手段を拒否する。警告もエラーにする。検証器の自己テストは、実際に独自公理と不完全な証明を一時モジュールへ注入し、前者を依存監査、後者を Lean が拒否することを確認する。正常例は <code>decide</code> が生成した証明項をカーネルで検査し、ネイティブ評価の結果を公理として取り込まない。</p>
+    </article>
+
+    <article id="lean-ci-scope" data-kind="verification" data-status="accepted">
+      <h2>CI の検証範囲</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../.github/workflows/formal.yml">専用ワークフロー</a>は PR、merge group、main 更新時にローカルの再検証と同じ Docker コマンドを実行する。本番の秘密や書き込み権限は使わない。MVP の <code>pnpm run check</code> とは独立している。</p>
+    </article>
+
+    <article id="proof-structure" data-kind="verification" data-status="accepted">
+      <h2>定理と証明構造の対応</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <table>
+        <thead>
+          <tr><th>証明要素</th><th>対応する性質</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>certified</code></td><td>空の状態と各一段遷移についての帰納法で、各記録の局所条件と親の証拠を構成する</td></tr>
+          <tr><td><code>Certified.permissions</code>、<code>Certified.intervals</code></td><td>親の包含と帰納仮説を推移律で合成する。任意の深さに対する INV-02・03</td></tr>
+          <tr><td><code>issuance_witness</code></td><td>各記録が実際に発行された到達可能状態と、その発行から最終状態までの経路</td></tr>
+          <tr><td><code>policy_witness</code>、<code>approval_witness</code></td><td>根拠が Human の具体的な内容確定を経た状態と、発行までの順序</td></tr>
+          <tr><td><code>Trace</code>、<code>Provenance</code></td><td>任意に選んだ仮の状態ではなく、上記の実際の発行・確定履歴への束縛</td></tr>
+          <tr><td><code>DependsOn</code>、<code>DependsOnPolicy</code></td><td>独立に記述した「自身または構造的祖先の根拠」という性質</td></tr>
+          <tr><td><code>approval_dependencies_complete</code>、<code>policy_dependencies_complete</code></td><td>上記の構造的依存と、発行規則が再帰走査するリストの完全性・健全性の同値</td></tr>
+          <tr><td><code>Steps</code> と <code>inv05_no_issue_after_revocation</code></td><td>任意の有限な後続遷移列についての帰納法で、撤回後の新規発行を排除</td></tr>
+          <tr><td><code>record_ids_distinct</code>、<code>policy_ids_distinct</code>、<code>approval_ids_distinct</code></td><td>到達可能な全状態で ID の重複がない</td></tr>
+          <tr><td>各 <code>*_preserved_steps</code></td><td>発行記録、Policy、Approval、撤回事実を任意の後続履歴で保存</td></tr>
+        </tbody>
+      </table>
+      <p><code>Certified</code> は局所条件を蓄積する証明用の補助述語である。それ単体を Human 承認来歴とは呼ばない。履歴の帰納法で構成し、包含の推移性によって全祖先の結論を導く。公開の <code>Trace</code> と <code>Provenance</code> は別に、実際の到達可能な発行・承認履歴に束縛する。これらの結論を発行条件に戻して使う循環はない。</p>
+    </article>
+
+    <article id="named-histories" data-kind="verification" data-status="accepted">
+      <h2>名前付きの履歴例と境界</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>すべて <a href="../../contracts/delegation/issuance/Examples.lean">Examples.lean</a> の名前付き定理である。正常系は非空の権限を持ち、実際の <code>Step</code> と <code>Reachable</code> で構成する。</p>
+      <table>
+        <thead>
+          <tr><th>要求する観測</th><th>定理</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>個別承認による初回発行</td><td><code>root_reachable</code>、<code>root_allowed</code></td></tr>
+          <tr><td>事前承認による初回発行</td><td><code>preapproved_initial_issue</code></td></tr>
+          <tr><td>同一個別承認から異なる ID で複数発行</td><td><code>same_approval_multiple_issues</code></td></tr>
+          <tr><td>Human → W1 → W2 → W3、権限 3 → 2 → 1</td><td><code>multiple_redelegations_reachable</code>、<code>strict_permission_attenuation</code></td></tr>
+          <tr><td>再委譲を許可した承認から、非再委譲へ狭める</td><td><code>approved_redelegation_can_be_narrowed</code></td></tr>
+          <tr><td>承認期限の直前に発行し、期限へクランプ</td><td><code>last_moment_issuance</code></td></tr>
+          <tr><td>#80 の時刻 0 承認・1 親発行・2 撤回・3 子申請</td><td><code>revoked_prefix_reachable</code>、<code>local_counterexample_reachable</code>、<code>ancestor_interpretation_refuses_counterexample</code></td></tr>
+          <tr><td>撤回後も親の記録と満了 6 が不変</td><td><code>revoked_parent_unchanged</code></td></tr>
+          <tr><td>祖父の承認を撤回した後の孫申請</td><td><code>grandparent_revocation_reachable</code>、<code>grandparent_revocation_refused</code></td></tr>
+          <tr><td>中間祖先の個別承認を撤回した後の孫申請</td><td><code>middle_ancestor_revocation</code>、<code>middle_ancestor_revocation_refused</code></td></tr>
+          <tr><td>祖先 Permit Policy の取り消し：弱い二案は許可、強い案は拒否</td><td><code>ancestor_policy_revocation_reachable</code>、<code>ancestor_policy_revocation_comparison</code></td></tr>
+          <tr><td>同時刻の撤回 → 発行拒否と、発行 → 撤回成功</td><td><code>same_time_revoke_before_issue</code>、<code>same_time_issue_before_revoke</code></td></tr>
+          <tr><td>期限ちょうどを拒否</td><td><code>deadline_prefix_reachable</code>、<code>exact_deadline_refused</code></td></tr>
+          <tr><td>親が再委譲を禁止</td><td><code>stop_prefix_reachable</code>、<code>redelegation_forbidden_refused</code></td></tr>
+          <tr><td>親超過の権限、Human の権限喪失</td><td><code>excess_permission_refused</code>、<code>human_authority_loss_refused</code></td></tr>
+          <tr><td>個別承認不足・別申請・受領者・方式の差し替え</td><td><code>missing_individual_approval_refused</code>、各 <code>different_*_refused</code></td></tr>
+          <tr><td>本文に未確認の変更、過大 TTL、空権限</td><td><code>unconfirmed_content_refused</code>、<code>excessive_ttl_refused</code>、<code>empty_permissions_refused</code></td></tr>
+          <tr><td>主体不連続だけを拒否。他の発行条件は成立</td><td><code>other_delegator_prefix_reachable</code>、<code>discontinuous_delegator_isolated</code>、<code>discontinuous_delegator_refused</code></td></tr>
+        </tbody>
+      </table>
+      <p><code>Examples.lean</code> では、事前承認と個別承認の初回発行、同じ承認からの複数発行、非空権限の三段階の縮小、期限直前、承認撤回と Policy 取り消し、同時刻の両順序を検査する。弱い解釈で成立する履歴を強い解釈が拒否することも対照する。全件拒否するモデルではこれらの正常例が成立しない。</p>
+    </article>
+
+    <article id="completion-mapping" data-kind="verification" data-status="accepted">
+      <h2>#80 完了条件との対応</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <table>
+        <thead>
+          <tr><th>完了条件</th><th>成果物と検証</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>対象仕様、用語、読み順、クリーン実行</td><td><a href="../../contracts/delegation/issuance/index.html#model-scope">発行モデルの対象と版</a>、固定版 Docker ビルドと秘密不要の隔離実行</td></tr>
+          <tr><td>要求・定義・定理・仮定を相互参照</td><td><a href="../../contracts/delegation/issuance/index.html#invariant-scope">不変条件ごとの対応</a>、<a href="../../contracts/delegation/issuance/index.html#external-assumptions">外部の仮定</a>、この文書の証明構造</td></tr>
+          <tr><td>INV-01〜05 と実際に成立する発行履歴</td><td><code>Proofs.lean</code> の公開定理と <code>Examples.lean</code> の <code>Reachable</code> 証人</td></tr>
+          <tr><td>祖先撤回、期限、禁止・超過・不足を再現</td><td>上表の正常・拒否対照。祖先の個別承認と Policy のいずれを撤回しても拒否</td></tr>
+          <tr><td>Lean・依存固定、CI、未承認公理と不完全証明を拒否</td><td><code>lean-toolchain</code>、<code>lean-release.sha256</code>、<code>Dockerfile</code>、<code>Audit.lean</code>、<code>check.py</code>。<a href="../../../.github/workflows/formal.yml">専用 CI</a> とローカルの Docker で同じ検査を実行</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="proof-limits" data-kind="verification" data-status="accepted">
+      <h2>再検査の成功が示す範囲</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>要求の基点は #80 の INV-01〜05 と、#60 の発行契約である。対応は単一 Policy の DA 発行モデルについての対応である。#86 の複数 Policy 評価器、署名、交換、実装との一致へ証明範囲を広げない。</p>
+      <p>ローカルの Docker 検証と CI の成功は、モデルの証明項が再検査できる証拠である。自然言語との意味対応、外部の仮定が実装で満たされること、未決事項の選択まで機械的に保証するものではない。</p>
+    </article>
+
+    <article id="prototype-issuance" data-kind="verification" data-status="draft">
+      <h2>発行判定の部品検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/da-issuance.test.ts">発行判定の部品検査</a>で、同一承認からの複数発行、親子の権限・期限の縮小、祖父と中間祖先の個別承認・Policy の撤回、独立した委譲の継続、期限境界、認証・権限・必須承認の確認不能、主体・受領者・方式等の差し替え拒否を確認できる。</p>
+    </article>
+
+    <article id="model-and-prototype-gap" data-kind="verification" data-status="draft">
+      <h2>形式モデルと TypeScript 検証範囲の差</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>形式モデルは単一 Policy を抽象化し、検証先・提示鍵の束縛や独立した子の鍵セッションは扱わない。これらは今回の TypeScript の検証範囲であり、A-01 の親申請認証だけから導かない。この実装は既存の複数 Policy 評価器を使うため、Lean の証明が TypeScript 実装の正しさまで保証するとは扱わない。製品の署名形式、鍵管理、公開 API、本番 DB の直列化、実環境の認証、Provider の実効権限、期限前の利用停止は検証対象外である。</p>
+    </article>
+
+    <article id="prototype-d1" data-kind="verification" data-status="draft">
+      <h2>ローカル D1 の撤回競合と計測</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/da-d1.test.ts">D1 検査</a>は実ローカル D1 で、古い読み取り後の自身・祖父・中間祖先の Policy／承認撤回、発行先行、並行発行、一意 ID、独立した発行の継続、再起動後の保持、失敗時の非発行を検査する。深さ 1・4・12・32・64 は各 5 回計測し、発行の statement 数、D1 の rows_read・rows_written・duration、呼び出し全体の実時間を実行した worktree の <code>target/da60-d1/measurements.json</code> に出力する。別 worktree の検査と出力先を共有しない。無関係な Policy・承認・発行記録を各 256 件追加しても、スナップショットの読み取り行数が増えないことを確認する。計測対象は発行だけで、初期化と撤回は含めない。撤回は設定の SELECT と撤回保存の INSERT の二つを使う。本番の性能・課金値とは区別する。</p>
+    </article>
+
+    <article id="prototype-runtime" data-kind="verification" data-status="draft">
+      <h2>workerd と独立した D1 の垂直検証</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>同時交換 8 件で発行 callback が一回だけ動くことを D1 の合成発行記録で確認する。</p>
+      <p>受信した JSON のキー順・空白・数値表記が署名時と一致すれば検証でき、意味が同じでも署名後に payload を再直列化すると拒否する。宛先・受領者・方式・提示鍵・種別・版・issuer の不一致、曖昧な JSON、別 compact への所持証明の流用では交換台帳と合成発行記録が増えないことを確認する。</p>
+      <p>同一承認からの並行発行は異なる ID の独立した Delegation となる。撤回後の並行発行拒否、撤回前の未使用証明の満了直前の交換、満了ちょうどと満了後の拒否、承認期限直前の発行と期限到達時の新規発行拒否、所持証明の改変が台帳を消費しないことも確認する。派生する権限は合成の対象・操作・絶対期限だけで、実 GitHub トークンや秘密値は扱わない。</p>
+      <p>認証・宛先評価・現在権限は合成の検証済み入力であり、提示者の鍵の真正性や CLI Session 非依存の認証を実証するものではない。</p>
+      <p>D1 のスキーマは試験専用のままで、鍵保管、信頼設定、台帳の共有範囲・保持・巻き戻し対策、実 Provider による期限強制、実 GitHub 利用は未確認である。</p>
+    </article>
+
+    <article id="prototype-github" data-kind="verification" data-status="draft">
+      <h2>GitHub 解決処理との接続検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/da-github-runtime.test.ts">接続検査</a>は本物の workerd、製品の GitHub 解決器と連携保存層、DA のローカル D1 保存層、署名器と交換器を接続する。GitHub の応答と本人の認証・確定判断だけを合成する。実行中に GitHub の owner 確認用プローブを合成応答から取得・失効するが、Workload 用トークンの発行要求は許さない。既存の migration をローカルで適用し、新しい migration は追加しない。</p>
+      <p>検査では、リポジトリ 31 に解決して固定した Policy の範囲内で異なる ID の Delegation を発行し、別リポジトリ、read から write への拡大、metadata 欠落、Installation・組織不一致と所有者不一致を拒否する。Policy と個別承認それぞれの撤回後には新規発行を拒否し、既存記録を増やさない。この scope 固定済みの Policy は、別の申請に対して製品の組織全体 Policy を再評価する処理とは区別する。</p>
+      <p>600 秒の Delegation を使う接続検査で、撤回前の記録に基づく有効な署名と所持証明でも、交換 claim と Workload 用トークン発行がゼロになることを確認する。</p>
+      <p>製品入口は未変更で、MVP の DA 化や #60 全体の完了とは扱わない。実 GitHub の権限・暗黙の付随操作・応答互換性、実本人の現在権限、署名対象に含まれない Installation への製品の束縛方法、製品認証・受領者・期限設定は未確認または未決である。</p>
+    </article>
+
+    <article id="prototype-assertion" data-kind="verification" data-status="draft">
+      <h2>非接続の署名検証</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>正常系、署名対象の変更、別の信頼鍵、宛先・受領者・方式・提示鍵参照・権限の不一致と <code>[issuedAt, expiresAt)</code> の境界を検査する。祖父・親の Policy または個別承認を撤回した後は発行器が新規発行を拒否し、拒否結果からは署名しない。撤回前に署名した記録はオフラインで満了まで検証でき、満了ちょうどには拒否する。これは署名検証の確認であり、交換の成立や Credential の発行を意味しない。</p>
+      <p>製品の信頼設定と鍵の配布・保管、非同期署名と撤回確定のトランザクション、時刻ずれは後続で扱う。発行時の検証済み入力・発行戻り値を後から変更しても、メモリーと再起動したローカル D1 の保存済み宛先・鍵だけで署名することを検査する。本番経路、製品設定、製品 D1 と既存の GitHub 発行器は変更していない。</p>
+    </article>
+
+    <article id="prototype-keyset" data-kind="verification" data-status="draft">
+      <h2>検証鍵集合の更新と停止の検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/da-runtime.test.ts">workerd/D1 検査</a>は同じ保存済み Delegation を旧新の一時鍵で再署名する。使用済み記録のキーは kid ではなく issuer と Delegation ID の組のままなので、別鍵・別 nonce に替えても二回目は拒否する。停止済み鍵・重複 kid・別 issuer の拒否では交換台帳と合成発行を増やさず、同じ未使用 Delegation と nonce を有効な鍵の証明で提示すれば交換できる。空集合でも同様に未使用記録を消費しない。</p>
+      <p>既存の標準パッケージと Web Crypto だけを使い、秘密鍵は非抽出の合成一時鍵として DA Worker 内に保持し、出力・保存しない。本番の鍵・設定・公開経路・migration・実 GitHub には接続しない。</p>
+    </article>
+
+    <article id="prototype-provider-result" data-kind="verification" data-status="draft">
+      <h2>Provider 発行結果の照合と保留の検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>同じ workerd/D1 検査で、合成実応答の正常、対象違い、過大・欠落権限、過大・欠落期限、発行中の満了と時計巻き戻り、発行応答喪失、失効例外、失効先なし、同じ nonce と別 nonce の再送を確認する。合成の秘密用マーカーが失敗結果や D1 の claim に含まれないことも検査する。部品テストは不正な実行時型、共有計画の発行中変更、失効の実待機上限も扱う。GitHub と同じ発行時刻から 1 時間固定の期限を合成すると、委譲期限を超えるため発行と claim がゼロになることを確認する。</p>
+      <p>実 GitHub の応答解析・期限強制・失効、製品配送、秘密の受領者、信頼の起点、Proxy 採否、本番台帳への結果記録と migration は対象外である。</p>
+    </article>
+
+    <article id="prototype-exchange" data-kind="verification" data-status="draft">
+      <h2>nonce と一回交換の検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/da-exchange.test.ts">交換テスト</a>は、合成鍵・合成 Credential と <a href="../../../apps/broker/test/support/da-exchange-ledger.ts">試験専用 SQLite 台帳</a>を使う。直接利用と Proxy の受領者照合、改ざん・鍵不一致、未発行・期限切れ・別宛先 nonce、8 件並行、別 Delegation での nonce 再利用、DB 再オープン後の再送、上限超過、強制不能、入力変更、claim 前後の期限到来、発行例外・claim 応答喪失を検査する。発行後の応答照合と失効処理は<a href="../../architecture/delegation-issuance/index.html#provider-result-reconciliation">Provider 発行結果の照合と保留</a>に従う。本番台帳と保持期間、実 Credential 発行、CLI Session 非依存の実 GitHub 利用は未接続であり、この部品検証だけでは #60 全体の完了とはしない。</p>
+    </article>
+  </main>
+</body>
+</html>

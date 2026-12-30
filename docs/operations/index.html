@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>運用と障害復旧</title>
+</head>
+<body>
+  <nav><a href="../README.md">文書の索引と分割の基準</a></nav>
+  <main>
+    <h1>運用と障害復旧</h1>
+    <p>配布先の準備、反映、確認、復旧を、誰がどの権限で行うかを定める。手順の記述は実行の許可を意味しない。</p>
+    <p>話題は主な適用範囲ごとに並べる。個々の項目の<a href="../README.md#項目の適用範囲">適用範囲</a>と<a href="../README.md#項目の状態">採用状況</a>は、各項目の記載に従う。</p>
+    <section>
+      <h2>全体の前提</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="threat-model/index.html">脅威への対応</a></td><td>脅威シナリオごとに、運用で対応する事項を確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>現行 MVP</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="deploy/index.html">Broker の本番設定とデプロイ</a></td><td>Broker を配布する。D1、設定、Secrets、公開経路の準備、反映後の確認、ロールバックを行う</td></tr>
+          <tr><td><a href="release/index.html">配布アーカイブの反映と公開の復旧</a></td><td>配布アーカイブを再ビルドせずに反映する。公開に失敗したときに復旧する</td></tr>
+          <tr><td><a href="github/index.html">GitHub App の登録と運用</a></td><td>GitHub App を登録・インストールする。本人連携と組織連携を導入し、Webhook と Queue を配布する</td></tr>
+          <tr><td><a href="cli/index.html">CLI の利用手順と復旧</a></td><td>CLI を利用する。ログアウトの失敗やセッションの不整合から復旧する</td></tr>
+          <tr><td><a href="permissions/index.html">権限の審査手順</a></td><td>事前承認や Workflow 編集の承認の前に、権限の影響を審査する</td></tr>
+          <tr><td><a href="storage/index.html">保存層の定期メンテナンス</a></td><td>保存層の定期メンテナンスの対象と失敗時の扱いを確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>製品未導入の契約と内部試作</h2>
+      <p>製品の発行・交換経路には接続していない。現行 MVP の保証に含めない。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="hyperv/index.html">Hyper-V 登録の配備</a></td><td>Hyper-V 登録を配備する条件と互換性を確認する</td></tr>
+          <tr><td><a href="hyperv-peer/index.html">Hyper-V ホスト側試作の運用</a></td><td>Windows ホスト側の試作を本人が実行し、後始末と復旧を行う</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <article id="write-operations" data-kind="authoring-instruction" data-status="template">
+      <h2>作成指示：運用者が安全に状態を確認し、復旧できるようにする</h2>
+      <p>運用対象と責任者を特定する。Human が決める前提と、実行者が確認する事実を分ける。架空の配布先や復旧手順を作らない。</p>
+      <ol>
+        <li>目標状態の定義と<a href="../philosophy/system-design/declarative-and-reconciliation.md">実状態の確認先</a>を示す。利用者への影響をどう判定するか記す。</li>
+        <li>観測だけの操作と状態を変える操作を分ける。必要な権限、費用、不可逆な影響、<a href="../philosophy/approach/human-steers-ai-implements.md">人間の判断が必要な条件</a>を明記する。</li>
+        <li>処理が中断した場合、再実行の前に実施済みの範囲をどう確認するか調べる。復旧の手順と、復旧したことを確かめる操作を区別する。</li>
+        <li>障害ごとに復旧手順が分かれたら、どの手順を選ぶか判断できる症状と、安全のための共通の停止条件をこの入口の表に残す。</li>
+      </ol>
+      <p>確認のために本番の状態を無断で変更しない。秘密の値を手順や記録に残さない。発行を止められる時点と、発行済みの Credential が使えなくなる時点を区別して記す。</p>
+    </article>
+  </main>
+</body>
+</html>

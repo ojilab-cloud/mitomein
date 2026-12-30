@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Human の認証の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>Human の認証の契約</h1>
+    <p>Broker と OpenID Provider、Console と Broker の境界で確認する条件と応答を定める。実装は<a href="../../../apps/broker/src/http/oidc-rp.ts">OIDC RP</a>と<a href="../../../apps/broker/src/http/console-login.ts">Console ログイン</a>、静的アセットのヘッダーは<a href="../../../apps/console/public/_headers">配信ヘッダーの定義</a>にある。</p>
+    <article id="oidc-rp-requirements" data-kind="contract" data-status="accepted">
+      <h2>OIDC の共通要件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker を OpenID Connect の Relying Party（RP）とし、デプロイ時に信頼する発行者を選ぶ。接続先は次の条件を満たす OP である。</p>
+      <ul>
+        <li>Authorization Code Flow と PKCE の S256 を使い、認証要求と応答を同じブラウザのログイン処理に結び付ける。応答の取り違えと再利用を防ぐ。</li>
+        <li>Discovery が返す発行者を設定済みの発行者と照合する。署名検証に使う鍵はその発行者の信頼済み鍵集合から選ぶ。</li>
+        <li>ID トークンの署名、発行者、対象クライアント、有効期限、発行時刻、認証要求に結び付く nonce を検証する。許可する署名方式は接続先ごとに限定する。</li>
+        <li>共通の必須スコープは openid のみである。Google の設定済み発行者（https://accounts.google.com）には openid email を要求するが、メールアドレスの値は本人照合や認可に利用せず、保存もしない。表示名、メールアドレス、プロフィール画像を取得できない場合にも本人を識別できるようにする。</li>
+      </ul>
+      <p><a href="https://openid.net/specs/openid-connect-core-1_0.html">OpenID Connect Core</a> に従い、外部 Identity の識別には発行者（iss）と主体識別子（sub）の組を使う。異なる OP のアカウントをメールアドレスの一致だけで同じ Human に紐付けると、承認権限が別人に移り得る。OP の移行時には本人の対応を明示的に確認する。</p>
+    </article>
+    <article id="op-specific-attributes" data-kind="contract" data-status="accepted">
+      <h2>接続先に依存する属性</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>接続先</th><th>考慮する差異</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><a href="https://developers.google.com/identity/openid-connect/openid-connect">Google Workspace</a></td><td>初期接続先。組織を限定する場合は検証済み ID トークンの所属ドメイン（hd）を照合する。ログイン時のドメイン指定だけでは所属を保証できない</td></tr>
+          <tr><td><a href="https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/saas-apps/generic-oidc-saas/">Cloudflare Access for SaaS</a></td><td>OIDC の発行者として利用できる。グループ情報は上流 IdP と Access の設定に依存する</td></tr>
+          <tr><td><a href="https://github.com/ojilab-cloud/idp/blob/main/docs/design/standards-compliance.md">OJILab IdP</a></td><td>メールアドレスやグループを要求せずに利用できること、許可する署名方式が一致することを確認する</td></tr>
+        </tbody>
+      </table>
+      <p>外部属性を内部の認可判断に使う場合は、その意味と信頼する発行者を設定する。所属確認に必要な属性が欠けているときは、所属を根拠にした承認を許可しない。MVP で検証する接続先は Google Workspace である。</p>
+    </article>
+    <article id="unregistered-human-response" data-kind="contract" data-status="accepted">
+      <h2>未登録の本人への応答</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console のコールバックで ID トークンの検証（所属ドメインの照合を含む）に成功し、対応する Human が未登録の場合は、Broker が 403 の HTML 画面に検証済みの iss と sub だけを表示する。表示は、そのブラウザに結び付いた有効なログイン手続きの本人に限る。state は一度だけ消費し、自動登録、セッション作成、権限付与は行わない。管理者が本人の対応を確認し、明示的に登録するための情報である。</p>
+      <p>この応答はログイン用 Cookie だけを消去し、no-store、no-referrer、スクリプト・通信・フォーム送信・埋め込みを禁止する CSP を付ける。識別子は HTML として解釈されない形で表示し、ログには記録しない。認可コード、OP のトークン、クライアントシークレットは表示も記録もしない。その他の認証失敗は、理由を区別できない従来どおりの 401 の JSON 応答とし、iss と sub を返さない。</p>
+    </article>
+    <article id="console-session-protection" data-kind="contract" data-status="accepted">
+      <h2>Console セッションと配信ヘッダー</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console は Broker のセッションを Secure・HttpOnly 属性付き Cookie で利用する。Broker は状態を変える操作を CSRF から保護する。OP のトークンは Broker で処理する。MVP では認証のための Refresh Token を要求しない。</p>
+      <p>Console の静的アセットには CSP（同一オリジンのスクリプト・スタイル・画像・通信・マニフェストだけを許可し、埋め込み・フォーム送信・ベース URL の変更を禁止）、X-Frame-Options、nosniff、no-referrer を配信ヘッダーで設定する。</p>
+    </article>
+    <article id="console-content-retention" data-kind="contract" data-status="accepted">
+      <h2>表示内容の保持と判断の送信</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>申請内容や承認結果はオフライン用に永続化しない。通知から開いた場合は Broker から対象を取得する。タブ切り替え、非表示、フォーカス喪失・復帰、戻る・進むキャッシュからの復元、通信接続状態の変化だけでは、表示中の内容と入力を破棄せず、再取得もしない。これらを理由とする手動再取得の操作や説明も表示しない。</p>
+      <p>判断は明示操作で Broker に送信し、その時点の認証・認可と対象の一致を Broker が検証する。通信失敗時に判断を保持して後から自動送信することはない。明示ログアウトと Broker の 401 応答では表示中の内容を消し、未ログイン表示に切り替える。</p>
+    </article>
+    <article id="cli-login-confirmation-url" data-kind="contract" data-status="accepted">
+      <h2>CLI ログインの確認 URL と有効期間の初期選択</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console は CLI ログインの確認 URL に含まれる fragment で手続きを特定し、任意の <code>session-ttl</code> をその画面の有効期間の初期選択だけに使う。未ログイン時は認証後に <code>sessionStorage</code> から一度だけ引き継ぐ。開始元と期限は Broker から再取得し、CLI の希望時間は初期選択にすぎないことを明示する。運用上限外の希望は選択可能な上限までに制限し、本人が実際に承認する時間を表示する。fragment 自体に承認の効力はない。</p>
+    </article>
+    <article id="cli-pairing-route-availability" data-kind="contract" data-status="accepted">
+      <h2>CLI ペアリング経路の有効化条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>現在、Console の画面と Broker の <a href="../deploy/index.html#broker-settings">CLI ペアリング 4 経路</a>は本番入口に登録済みであり、<code>DB</code>、署名、Console ログイン、CLI 有効期間の設定がすべて有効になるまで 4 経路とも 503 を返す。手続きの期限は設計判断により 10 分（<code>CLI_LOGIN_LIFETIME_SECONDS</code> に <code>600</code> を指定）と決まっている。</p>
+    </article>
+  </main>
+</body>
+</html>

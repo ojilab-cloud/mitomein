@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CLI による委譲設定の参照と提案</title>
+</head>
+<body>
+  <nav><a href="index.html">CLI の公開コマンドと実行契約</a></nav>
+  <main>
+    <h1>CLI による委譲設定の参照と提案</h1>
+    <p>CLI が Delegation Policy と Permission Set を参照し、作成・取り消しの提案を Console に送る契約を定める。Workload セッションから委譲を確定する経路はない。Broker 側の通信形式は<a href="../console/delegation.html#changes">委譲管理 API</a> が定める。実装は <a href="../../../apps/cli/src/delegation.rs">delegation.rs</a> にある。</p>
+
+    <article id="commands" data-kind="contract" data-status="accepted">
+      <h2>コマンドと共通入力</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>すべての操作で <code>--config &lt;path&gt;</code> と <code>--session &lt;name&gt;</code> を明示する。<a href="session.html">名前付きセッション</a>の束縛、期限、保存領域の保護を使い、要求を保存済みの鍵で署名する。自動ログインは行わない。Provider のクエリーパラメーターと <code>--provider</code> は使わない。</p>
+      <table>
+        <thead>
+          <tr><th>コマンド</th><th>位置引数</th><th>結果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>mitomein permission-set list</code></td><td>なし</td><td>Permission Set を JSON 配列で出力する</td></tr>
+          <tr><td><code>mitomein permission-set show</code></td><td>ID</td><td>一つの集合を JSON で出力する</td></tr>
+          <tr><td><code>mitomein permission-set create</code></td><td>新規名</td><td>集合の作成を提案する</td></tr>
+          <tr><td><code>mitomein permission-set clone</code></td><td>元の ID、新規名</td><td>元の権限と説明を保持する新規集合を提案する</td></tr>
+          <tr><td><code>mitomein permission-set delete</code></td><td>ID</td><td>集合の廃止を提案する</td></tr>
+          <tr><td><code>mitomein policy list</code></td><td>なし</td><td>Policy を JSON 配列で出力する</td></tr>
+          <tr><td><code>mitomein policy show</code></td><td>ID</td><td>一つの Policy を JSON で出力する</td></tr>
+          <tr><td><code>mitomein policy create</code></td><td>新規名</td><td>Policy の作成を提案する</td></tr>
+          <tr><td><code>mitomein policy clone</code></td><td>元の ID、新規名</td><td>名前以外の設定を保持する新規 Policy を提案する</td></tr>
+          <tr><td><code>mitomein policy revoke</code></td><td>ID</td><td>Policy の不可逆な取り消しを提案する</td></tr>
+          <tr><td><code>mitomein permissions list</code></td><td>なし</td><td>GitHub の権限カタログを JSON 配列で出力する</td></tr>
+        </tbody>
+      </table>
+      <p>名前は前後の空白を取り除いた 1〜100 文字で、制御文字を含めない。作成時の <code>--description</code> は任意で、既定値は空文字列、上限は 500 文字である。説明にも制御文字を含めない。参照、複製、廃止、取り消しは、名前でなく Broker が発行した 43 文字の ID を指定する。</p>
+      <p>旧 <code>preset</code> と <code>update</code> は受け付けない。Policy と Permission Set に版と置き換えはなく、複製は別 ID の作成である。既存の Policy が参照する集合を複製しても、その参照先は変わらない。</p>
+    </article>
+
+    <article id="permission-set-create" data-kind="contract" data-status="accepted">
+      <h2>Permission Set の作成と廃止</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>--permission &lt;resource=operation&gt;</code> を権限ごとに繰り返す。Resource と Operation は GitHub 固有の識別文字列である。CLI は各権限に <code>provider: github</code> を付け、指定した組をそのまま送る。権限は 1〜256 個で、重複した Resource と Operation の組は拒否する。metadata の追加とレベルの統合は行わない。</p>
+      <p>集合は権限の純粋な集合であり、条件も Rule も持たない。Repository、Repositories、Organization の Resource を混在できる。対応する操作と実際の委譲可能範囲は Broker が検証する。権限カタログは選択の補助であり、委譲の根拠ではない。対象選択には既存の GitHub installations API を使う。集合の定義は <a href="../../requirements/permissions/index.html#permission-set-definition">Permission Set</a> が定める。</p>
+      <p>廃止は、集合の変更でも空集合への更新でもない。有効期限内で取り消されていない Policy が参照する集合は廃止できず、Broker が競合として拒否する。</p>
+    </article>
+
+    <article id="policy-create" data-kind="contract" data-status="accepted">
+      <h2>Policy の作成とセッション条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>作成時には <code>--permission-set &lt;id&gt;</code>、<code>--rule Permit</code> または <code>--rule ApprovalRequest</code>、および次のいずれか一つの条件を必須とする。</p>
+      <ul>
+        <li><code>--cli</code> は、この本人の認証済み CLI Workload セッション全体を対象にする。</li>
+        <li><code>--cli-session &lt;id&gt;</code> は、本人の現在有効な Workload Session ID 一つを対象にする。ラベルやローカルの保存名では指定しない。</li>
+        <li><code>--cli-session self</code> は、このコマンドが使う保存記録の実際の Workload Session ID に解決する。同じ保存名で再ログインしても、新しいセッションには適用されず、以前の Policy を引き継がない。</li>
+      </ul>
+      <p><code>--expires-at &lt;Unix 秒&gt;</code> を省略すると、Policy 自体の期限は <code>null</code> である。これは Workload セッションと Grant の期限を延長しない。<code>--max-grant-duration &lt;秒&gt;</code> は 1〜3600、既定値は 600 である。複製でも条件と期限を保持する。期限切れの設定と無効な対象セッションは、再検証で拒否する。</p>
+      <p><code>Permit</code> は、一致する具体的な権限を個別承認なしで委譲する。<code>ApprovalRequest</code> は、一致する具体的な申請に本人の判断を求める。複数の Policy は加算的に適用し、同じ権限では Permit を優先する。明示的な Deny Rule はなく、一致がなければ未委譲である。Provider が個別承認を必須とする操作を含む Permit Policy は、Broker が全体を拒否する。本人の権限、installation、セッションによる上限は変わらない。評価の定義は <a href="../../requirements/delegation/policy.html#policy-evaluation">Policy の評価</a>が定める。</p>
+    </article>
+
+    <article id="proposal" data-kind="contract" data-status="accepted">
+      <h2>提案と Console での受け入れ</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>一覧、詳細、提案の前提取得は、署名付き <code>GET /v1/delegation</code> を使う。権限カタログだけは独立した <code>GET /v1/permissions</code> を使う。カタログ取得の失敗だけで委譲一覧の取得を止めない。</p>
+      <p>作成、複製、廃止、取り消しは、署名付き <code>POST /v1/delegation</code> に Change を一回だけ送る。Broker の 202 応答には提案 ID が含まれる。CLI は標準出力に pending と ID の JSON を出力し、標準エラーに Console での受け入れ待ちである旨を表示する。終了コード 0 は提案の受け付けであり、権限の変更を意味しない。</p>
+      <p>提案は 15 分で失効する。本人が Console で提案 ID を指定して受け入れると、Broker は元の Workload セッションの有効性と入力を再検証し、一回だけ適用する。CLI による直接適用と、提案の自動承認はない。受理の契約は<a href="../console/delegation.html#proposal-acceptance">提案の受理</a>が定める。</p>
+      <p>管理コマンドは、Grant も外部サービスの認証情報も取得しない。</p>
+    </article>
+
+    <article id="failures" data-kind="contract" data-status="accepted">
+      <h2>失敗時の扱い</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>競合、拒否、503、応答喪失のいずれでも、変更を自動再送しない。失敗後は、Console で提案の有無と現在の設定を確認してから、本人が次の操作を判断する。</p>
+      <p>終了コードは<a href="session.html#exit-codes">名前付きセッションの終了コード</a>に従う。引数・設定・保存領域の不正が 2、ローカル期限切れと Broker によるセッション拒否が 3、参照・提案の失敗が 4 である。セッション拒否時は、読み出した保存内容と同じ場合だけ記録を削除し、並行した新しいログインの記録は消さない。Broker の本文と署名ヘッダーを診断に出さない。</p>
+    </article>
+  </main>
+</body>
+</html>

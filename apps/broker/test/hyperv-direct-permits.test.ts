@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { canonicalJson } from '../src/domain/request-content.js';
 import { hypervChallengeTrial } from '../src/http/hyperv-challenge.js';
 import { hypervRequestTrial } from '../src/http/hyperv-request.js';
+import { HypervDirectStore, type DirectBasis } from '../src/store/hyperv-direct.js';
 import { fakeGithub } from './support/fake-github.js';
 import { githubOwnerResponse } from './support/github-owner.js';
 import { applyD1Migrations, splitSql } from './support/migrations.js';
@@ -111,6 +112,12 @@ it('records Console permit decisions atomically with their audit, and orders wit
       expect(await decide('confirm', target, options)).toEqual({ status: 201, body: { id: target.permitId, validFrom: now, validUntil: target.validUntil } });
       return target.permitId;
     };
+    /** A trial basis, which the product router cannot create. It is withdrawn there all the same. */
+    const issuable = async (session = 'console') => {
+      const id = permitId();
+      expect(await command(`confirm?session=${session}`, id)).toBe(true);
+      return id;
+    };
     const withdrawal = (id: string) => ({ confirmation: 'explicit-direct-permit-withdrawal-v1', permitId: id });
     const withdraw = async (id: string, options?: Options) => expect(await decide('withdraw', withdrawal(id), options))
       .toEqual({ status: 200, body: { id, revoked: true, tokenRevocation: 'unconfirmed' } });
@@ -194,7 +201,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
     await failAudit();
     await refusals([['confirm without audit', 503, decision()]]);
     await restoreAudit();
-    const audited = await confirm();
+    const audited = await issuable();
     await failAudit();
     await refusals([['withdraw without audit', 503, withdrawal(audited)]], 'withdraw');
     await restoreAudit();
@@ -296,10 +303,39 @@ it('records Console permit decisions atomically with their audit, and orders wit
     }
     expect(await state()).toEqual(settled);
 
+    // A permit confirmed in the Console is a basis at no step, even if an earlier one
+    // had let it through. The same rows and calls succeed for a trial basis.
+    const fixture = await issuable();
+    const store = new HypervDirectStore(db, { challenge: async () => ({ status: 'unavailable', reason: 'Not used here' }) });
+    let basis: DirectBasis | undefined;
+    for (const [id, allowed] of [[fixture, true], [kept, false]] as const) {
+      expect(await challengeFor(id) !== null, 'challenge').toBe(allowed);
+      const challenge = id.replace('permit', 'direct');
+      await db.prepare(`INSERT INTO hyperv_direct_challenges SELECT ?, id, binding_id, github_user_id, unlink_count, ?, ?, ?, ?
+        FROM hyperv_direct_permits WHERE id = ?`).bind(challenge, now, now + 60, challenge, now + 90, id).run();
+      const found = await store.challenged(challenge, now);
+      expect(found !== null, 'lookup').toBe(allowed);
+      basis ??= found!.basis;
+      expect(await store.claim(`claim-${id}`, { ...basis, permit: { ...basis.permit, id } }, uv.id,
+        { id: 'claim', digest: 'digest', challenge }, now + 20, now), 'claim').toBe(allowed);
+      await db.prepare(`INSERT INTO hyperv_direct_issuances (id, permit_id, request_id, request_digest, challenge, binding_id,
+        github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at, state)
+        SELECT 'delivery-' || id, id, 'delivery', 'digest', 'delivery-' || id, binding_id, github_user_id, unlink_count, ?, ?, ?, 'claimed'
+        FROM hyperv_direct_permits WHERE id = ?`).bind(uv.id, now + 20, now, id).run();
+      expect(await store.result(`delivery-${id}`, 'issued', now + 3600, now)).toBe(true);
+      expect(await store.deliver(`delivery-${id}`, now), 'delivery').toBe(allowed);
+    }
+    for (const [sql, code] of [
+      ...['INSERT', 'INSERT OR REPLACE'].map(verb => [`${verb} INTO hyperv_direct_trial_permits VALUES ('${kept}')`, 'existing permit']),
+      ...['UPDATE', 'UPDATE OR REPLACE'].map(verb => [`${verb} hyperv_direct_trial_permits SET permit_id = '${kept}' WHERE permit_id = '${fixture}'`, 'existing permit']),
+      ["INSERT INTO hyperv_direct_trial_permits VALUES ('reserved')", 'internal error'],
+    ] as [string, string][]) await expect(db.prepare(sql).run(), sql).rejects.toThrow(code);
+    await withdraw(fixture);
+
     // The Session only authenticates the decision. Its end does not withdraw the
     // permit, and neither it nor the permit replaces the guest or environment proof.
     await withdraw(kept);
-    const lasting = await confirm({ as: 'third' });
+    const lasting = await issuable('third');
     const cookieOnly = await runtime.dispatchFetch(origin + hypervChallengeTrial.path, { method: 'POST',
       headers: { Cookie: `__Host-mitomein-session=${token('third')}`, Origin: origin, 'Content-Type': 'application/json' },
       body: canonicalJson({ purpose: hypervChallengeTrial.purpose, permitId: lasting, humanId: 'owner', host: 'host', guest: 'guest' }) });
@@ -319,18 +355,18 @@ it('records Console permit decisions atomically with their audit, and orders wit
     expect(await challengeFor(lasting)).toBeNull();
     expect([minted, revoked]).toEqual([1, 0]);
     // Before the claim, nothing is requested from GitHub.
-    const early = await confirm(), earlyChallenge = (await challengeFor(early))!.challenge;
+    const early = await issuable(), earlyChallenge = (await challengeFor(early))!.challenge;
     paused = () => withdraw(early);
     expect(await issue(earlyChallenge, 'change-before-claim')).toBe('rejected');
     expect(paused).toBeUndefined();
     expect([minted, revoked]).toEqual([1, 0]);
     // Between claim and delivery, the IAT is withheld and its revocation requested.
-    const during = await confirm(), duringChallenge = (await challengeFor(during))!.challenge;
+    const during = await issuable(), duringChallenge = (await challengeFor(during))!.challenge;
     onMint = () => withdraw(during);
     expect(await issue(duringChallenge)).toBe('withheld');
     expect([minted, revoked]).toEqual([2, 1]);
     // A withdrawal that could not be audited did not happen: issuance continues.
-    const failing = await confirm(), failingChallenge = (await challengeFor(failing))!.challenge;
+    const failing = await issuable(), failingChallenge = (await challengeFor(failing))!.challenge;
     onMint = async () => {
       await failAudit();
       expect((await decide('withdraw', withdrawal(failing))).status).toBe(503);
@@ -356,7 +392,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
     const later = decision();
     expect((await decide('confirm', later, { headers: { 'x-test-clock': String(now + 1) } })).status).toBe(201);
     for (const id of [lapsed, later.permitId]) await withdraw(id, { headers: { 'x-test-clock': String(now + 1) } });
-    const relinked = await confirm();
+    const relinked = await issuable();
     expect(await states(failing, relinked)).toEqual(['invalidated', 'active']);
     expect(await challengeFor(relinked)).not.toBeNull();
     // Reconfirming the link without an unlink ends nothing.

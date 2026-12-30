@@ -42,6 +42,12 @@
       </table>
       <p>確認した binding、GitHub ユーザー、本人の解除履歴の件数は、操作の記録ではなく許可の行に保存する。解除と再連携の後に、以前の許可を区別するためである。Cookie、要求本文、GitHub のログイン名、鍵、トークンも記録しない。記録から現在の許可を推定することはなく、発行は従来どおり許可の行と現在の登録・連携で判断する。記録は変更も削除もできない。</p>
     </article>
+    <article id="trial-permit-mark" data-kind="architecture" data-status="draft">
+      <h2>試験用の許可を区別する印</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>試作の発行を検査するには、発行の根拠にできる許可が要る。製品の schema が受け付ける確認 version は一つだけなので、許可と操作の記録からは、試験用の許可と Console で確定した許可を区別できない。そこで<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用 schema</a> にだけ、試験用の許可 ID を記録する表と、現在有効な試験用の許可だけを示す view を置く。</p>
+      <p>印は、許可を作る transaction の中で、許可より先に記録した場合だけ確定する。印を付けるのは検査用 worker の許可作成経路だけで、製品の router を通した確定では付かない。印は本人の同意を示すものではなく、製品へは移さない。</p>
+    </article>
     <article id="challenge-ledger" data-kind="architecture" data-status="draft">
       <h2>challenge の行が保持する事実と削除</h2>
       <p>適用範囲：内部試作。</p>

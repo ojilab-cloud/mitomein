@@ -3,7 +3,8 @@ import type { Evidence } from '../domain/policy.js';
 import type { StoreDatabase } from './index.js';
 
 /** Internal #128 issuance trial only. Its ledger schema is supplied by tests, not by
- * production migrations. Only the Human's Console decision creates a permit. */
+ * production migrations. A permit confirmed in the Console is never a basis here:
+ * every step reads hyperv_direct_trial_live, which holds only test fixtures. */
 export interface HypervDirectPermit {
   readonly id: string;
   readonly humanId: string;
@@ -73,7 +74,7 @@ export class HypervDirectStore {
     const challenge = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
     const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_challenges
       (challenge, permit_id, binding_id, github_user_id, unlink_count, issued_at, expires_at, request_nonce, request_until)
-      SELECT ?, id, binding_id, github_user_id, unlink_count, ?, min(?, valid_until), ?, ? FROM hyperv_direct_live l
+      SELECT ?, id, binding_id, github_user_id, unlink_count, ?, min(?, valid_until), ?, ? FROM hyperv_direct_trial_live l
       WHERE id = ? AND human_id = ? AND host_id = ? AND guest_id = ? AND valid_from <= ? AND valid_until > ?
         AND NOT EXISTS (SELECT 1 FROM hyperv_direct_challenge_clocks k WHERE k.permit_id = l.id AND k.accepted_at > ?)
         AND NOT EXISTS (SELECT 1 FROM hyperv_direct_challenge_nonces n WHERE n.permit_id = l.id AND n.nonce_hash = ?)
@@ -87,7 +88,7 @@ export class HypervDirectStore {
    * and deadline come from its row; the caller must still verify the signed copy. */
   async challenged(challenge: string, now: number): Promise<{ readonly basis: DirectBasis; readonly until: number } | null> {
     const { results } = await this.db.prepare(`SELECT l.*, c.expires_at AS challenge_until
-      FROM hyperv_direct_challenges c JOIN hyperv_direct_live l ON l.id = c.permit_id AND l.binding_id = c.binding_id
+      FROM hyperv_direct_challenges c JOIN hyperv_direct_trial_live l ON l.id = c.permit_id AND l.binding_id = c.binding_id
         AND l.github_user_id = c.github_user_id AND l.unlink_count = c.unlink_count
       WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at > ? AND l.valid_from <= ? AND l.valid_until > ?`)
       .bind(challenge, now, now, now, now).all<{
@@ -113,7 +114,7 @@ export class HypervDirectStore {
       (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, unlink_count,
         uv_registration_id, valid_until, claimed_at, state)
       SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.unlink_count, w.id, ?, ?, 'claimed'
-      FROM hyperv_direct_live l JOIN hyperv_direct_challenges c ON c.permit_id = l.id AND c.binding_id = l.binding_id
+      FROM hyperv_direct_trial_live l JOIN hyperv_direct_challenges c ON c.permit_id = l.id AND c.binding_id = l.binding_id
         AND c.github_user_id = l.github_user_id AND c.unlink_count = l.unlink_count
       JOIN webauthn_current_registrations w ON w.human_id = l.human_id
       WHERE w.id = ? AND c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
@@ -138,7 +139,7 @@ export class HypervDirectStore {
     const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET state = 'delivered', delivered_at = ?
       WHERE id = ? AND state = 'issued' AND withheld_reason IS NULL AND revocation = 'not_requested'
         AND expires_at > ? AND valid_until > ? AND EXISTS (
-        SELECT 1 FROM hyperv_direct_live b JOIN webauthn_current_registrations w ON w.human_id = b.human_id
+        SELECT 1 FROM hyperv_direct_trial_live b JOIN webauthn_current_registrations w ON w.human_id = b.human_id
         WHERE w.id = hyperv_direct_issuances.uv_registration_id AND b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
           AND b.binding_id = hyperv_direct_issuances.binding_id AND b.github_user_id = hyperv_direct_issuances.github_user_id
           AND b.unlink_count = hyperv_direct_issuances.unlink_count

@@ -30,6 +30,7 @@
       <h2>Console セッションによる確定と撤回の検査</h2>
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/broker/test/hyperv-direct-permits.test.ts">専用の結合検査</a>は、実 workerd とローカル D1 の製品 router を使い、確定と撤回の拒否、競合、rollback を確認する。GitHub が示さない repository の拒否、表示する名前の取得、上限の未設定と超過の拒否、並行した確定が一件だけ成立すること、解除・再連携・組織の再連携の後に以前の許可が戻らないことも対象にする。GitHub は合成応答である。</p>
+      <p>製品 router で確定した許可は、challenge の発行、challenge の検索、claim、delivery のどの段階でも根拠にならないことを、前の段階を通過した状態の行を直接作って個別に確認する。同じ手順が試験用の許可では成功することも確かめる。撤回と発行の競合は、試験用の許可を製品 router から撤回して確認する。</p>
     </article>
     <article id="guest-fetch-request-tests" data-kind="verification" data-status="draft">
       <h2>ゲスト申請の結合検査</h2>

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>境界を越える契約</title>
+</head>
+<body>
+  <nav><a href="../README.md">文書の索引と分割の基準</a></nav>
+  <main>
+    <h1>境界を越える契約</h1>
+    <p><a href="../architecture/index.html">構成要素</a>の境界で、利用側が依存してよい入出力、失敗時の状態、再試行の可否を定める。定義が型、スキーマ、SQL、Lean にある場合は、項目からその定義を直接参照する。</p>
+    <p>話題は主な適用範囲ごとに並べる。個々の項目の<a href="../README.md#項目の適用範囲">適用範囲</a>と<a href="../README.md#項目の状態">採用状況</a>は、各項目の記載に従う。</p>
+    <section>
+      <h2>全体の前提</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="system/index.html">境界の契約</a></td><td>申請から引き渡しまでの各境界で何を確認するか、競合と中断で何を保証するかを確認する</td></tr>
+          <tr><td><a href="delegation/index.html">委譲の契約</a></td><td>Policy の評価、Decision、Grant、監査記録に依存する実装を変更する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>現行 MVP</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="workload/index.html">CLI と Broker の契約</a></td><td>CLI から Broker へのセッションと署名付き要求を変更する</td></tr>
+          <tr><td><a href="human/index.html">Human の認証の契約</a></td><td>OIDC による本人確認と Console・CLI のセッションの入出力を変更する</td></tr>
+          <tr><td><a href="credentials/index.html">発行と引き渡しの契約</a></td><td>Credential の取得、引き渡し、失効報告の入出力と、結果が不明なときの扱いを確認する</td></tr>
+          <tr><td><a href="cryptography/index.html">署名方式と鍵の契約</a></td><td>署名方式、鍵の識別、検証の入出力に依存する実装を変更する</td></tr>
+          <tr><td><a href="storage/index.html">保存層の確定点と記録</a></td><td>保存層の確定点、原子操作、記録の内容に依存する実装を変更する</td></tr>
+          <tr><td><a href="console/index.html">Console と Broker の契約</a></td><td>Console が呼ぶ Broker の API（委譲の管理、個別承認、読み取り）を変更する</td></tr>
+          <tr><td><a href="cli/index.html">CLI の公開コマンドと実行契約</a></td><td>CLI の公開コマンド、終了コード、名前付きセッション、Transport、Git・gh の連携を変更する</td></tr>
+          <tr><td><a href="github/index.html">GitHub 連携の契約</a></td><td>Broker と GitHub の間の入出力、Webhook、App 管理ツールの入出力を変更する</td></tr>
+          <tr><td><a href="deploy/index.html">Broker の配布設定とモード</a></td><td>Broker の配布設定と、モードごとに有効になる経路を確認する</td></tr>
+          <tr><td><a href="release/index.html">公開物と配布アーカイブの契約</a></td><td>公開物と配布アーカイブの内容に依存する反映・検証の手順を変更する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>製品未導入の契約と内部試作</h2>
+      <p>製品の発行・交換経路には接続していない。現行 MVP の保証に含めない。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="delegation/authority.html">Delegation Authority と委譲証明の契約</a></td><td>Delegation Authority の責務、再委譲、撤回、委譲証明 v1、検証鍵の配布と停止、一回交換を確認する。契約は確定済みで、製品には未導入である</td></tr>
+          <tr><td><a href="delegation/issuance/index.html">DA の発行モデル（Lean 4）</a></td><td>発行モデルの定義、不変条件、定理、仮定を Lean のソースとともに確認する</td></tr>
+          <tr><td><a href="hyperv/index.html">Hyper-V 登録の Console API と確定条件</a></td><td>Hyper-V 登録の Console API、ゲストの鍵所持証明、直接発行の試作の入出力を確認する</td></tr>
+          <tr><td><a href="hyperv-peer/index.html">Hyper-V ホスト側試作の契約</a></td><td>Windows ホスト側の試作が扱うフレーム、観測、ホスト鍵、サービスの入出力を確認する</td></tr>
+          <tr><td><a href="webauthn/index.html">WebAuthn 登録の確定、解除、鍵解決</a></td><td>WebAuthn 登録の確定、解除、現在の鍵解決の入出力に加え、実認証器による一回限りの試験の部品と結果の項目を確認する</td></tr>
+          <tr><td><a href="authentication-freshness/index.html">鮮度判定と環境証拠の契約</a></td><td>鮮度判定に渡す環境証拠と、判定結果の入出力を確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>将来構想</h2>
+      <p>各拡張の導入順は未定である。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="wag/index.html">WAG を受け入れるときの制約</a></td><td>外部の WAG を受け入れる場合に課す制約を検討する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <article id="write-contracts" data-kind="authoring-instruction" data-status="template">
+      <h2>作成指示：利用側が依存してよい振る舞いを定める</h2>
+      <p><a href="../architecture/index.html">責務境界</a>ごとに、提供側と利用側を特定する。公開する必要のない内部処理は契約に含めない。</p>
+      <ol>
+        <li>入力と出力を規定する<a href="../philosophy/practices/types-as-design.md">型</a>、スキーマ、プロトコル定義、形式言語の定義を直接参照する。列挙値や既定値を転記しない。</li>
+        <li>定義だけでは分からない前提、失敗時の状態、副作用、再試行の可否を、利用側の判断に必要な範囲で記す。保証しないことは明示する。</li>
+        <li>契約を変更する場合は影響する利用側と互換性の条件を確認し、実際の受け渡しを確かめる<a href="../verification/index.html">検証</a>を参照する。</li>
+        <li>境界ごとに契約を独立して変更できる場合は、この入口の表に提供側と利用側が分かる読む場面を示し、各境界の詳細へ案内する。</li>
+      </ol>
+      <p>既存の定義だけで利用側が判断できる場合は説明を重ねない。契約を定めても製品の経路に接続していない場合は、適用範囲でそれを示す。互換性を破棄する権限がない場合は、移行案と影響を示して判断を求める。</p>
+    </article>
+  </main>
+</body>
+</html>

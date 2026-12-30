@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>署名方式と鍵の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>署名方式と鍵の契約</h1>
+    <article id="signature-uses" data-kind="contract" data-status="accepted">
+      <h2>署名の用途と信頼する鍵</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>用途</th><th>方式</th><th>検証側が信頼する鍵</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Workload から Broker への要求</td><td>ML-DSA-65</td><td>Broker がセッションに紐付けた公開鍵</td></tr>
+          <tr><td>Human の OIDC 認証</td><td>OP ごとに許可した方式</td><td>信頼する発行者の公開鍵集合</td></tr>
+          <tr><td>Broker から GitHub への App 認証</td><td>RS256</td><td>GitHub App に登録された鍵</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="workload-signature-standards" data-kind="contract" data-status="accepted">
+      <h2>Workload の署名規格</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>関心事</th><th>採用する規格と範囲</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>署名対象の構築</td><td><a href="https://www.rfc-editor.org/rfc/rfc9421.html">RFC 9421</a> に従う HTTP 要求署名</td></tr>
+          <tr><td>署名とパラメーターの表現</td><td><a href="https://www.rfc-editor.org/rfc/rfc9651.html">RFC 9651</a> の Structured Fields</td></tr>
+          <tr><td>本文の完全性</td><td><a href="https://www.rfc-editor.org/rfc/rfc9530.html">RFC 9530</a> の SHA-256</td></tr>
+          <tr><td>電子署名</td><td><a href="https://doi.org/10.6028/NIST.FIPS.204">FIPS 204</a> の ML-DSA-65</td></tr>
+          <tr><td>HTTP 署名への適用</td><td><a href="https://www.iana.org/assignments/http-message-signature">IANA 登録</a>に対応する <a href="https://github.com/C2SP/C2SP/blob/httpsig-pq/v1.0.1/httpsig-pq.md">C2SP httpsig-pq v1.0.1</a></td></tr>
+          <tr><td>公開鍵の表現と識別</td><td><a href="https://www.rfc-editor.org/rfc/rfc9964.html">RFC 9964</a> の AKP と <a href="https://www.rfc-editor.org/rfc/rfc7638.html">RFC 7638</a> の JWK Thumbprint</td></tr>
+        </tbody>
+      </table>
+      <p>HTTP 署名の組み立てと検証には共通の規格を利用し、何を署名対象として必須にするか、何を再送として拒否するかは Broker が決める。鍵の識別子は登録済みの鍵を選ぶために使う。MVP でセッション鍵を信頼する根拠は、<a href="../../requirements/workload/index.html">Delegator の認証と鍵の所持確認</a>にある。</p>
+    </article>
+    <article id="algorithm-agility" data-kind="contract" data-status="accepted">
+      <h2>方式の移行と停止</h2>
+      <p>適用範囲：全形態。</p>
+      <p>署名の検証側が、鍵ごとに許可した方式だけを受け付ける。要求側の指定による方式の切り替えや、検証失敗時に弱い方式を再試行する動作を防ぐ。</p>
+      <p>鍵の交換、方式の停止、影響するセッションの終了を個別に判断できるようにする。移行期間に複数の署名を要求する場合は、必要な署名の組み合わせと移行の終了条件を先に定める。</p>
+    </article>
+  </main>
+</body>
+</html>

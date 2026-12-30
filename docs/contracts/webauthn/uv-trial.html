@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>実認証器による WebAuthn の一回限りの試験</title>
+</head>
+<body>
+  <nav><a href="index.html">WebAuthn 登録の確定、解除、鍵解決</a></nav>
+  <main>
+    <h1>実認証器による WebAuthn の一回限りの試験</h1>
+    <p>#187 の試験について、部品の分担、固定値、登録の条件、期限、結果の項目を定める。Windows のブラウザーと Windows Hello で試験用の登録を一つだけ作り、その登録で一度だけ本人確認をする。Broker、D1、本番の origin には接続しない。実施前の条件、手順、後片付けは<a href="../../operations/webauthn/index.html">運用</a>、照合する内容と合成検査は<a href="../../verification/webauthn/uv-trial.html">検証</a>に置く。</p>
+    <article id="components" data-kind="contract" data-status="draft">
+      <h2>部品の分担と固定値</h2>
+      <p>適用範囲：内部試作。</p>
+      <table>
+        <thead>
+          <tr><th>場所</th><th>部品</th><th>役割</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Linux VM</td><td><a href="../../../scripts/webauthn-uv-trial/trial.mjs">trial.mjs</a></td><td>127.0.0.1 のポート 18187 だけで待ち受け、challenge の発行と検証を一回だけ行う。ファイルは書かない</td></tr>
+          <tr><td>Windows</td><td>既存の ssh.exe</td><td>Windows の 127.0.0.1:18187 を VM の同じポートに転送する</td></tr>
+          <tr><td>Windows</td><td>標準配置の Chrome</td><td>使い捨ての空プロファイルの通常ウィンドウで、画面のボタンを二回押す</td></tr>
+          <tr><td>Windows</td><td><a href="../../../scripts/webauthn-uv-trial/TrialPasskey.cs">TrialPasskey.cs</a></td><td>試験用の登録だけを一覧にし、指定した一件を削除する。標準の csc でビルドする</td></tr>
+        </tbody>
+      </table>
+      <p>origin は <code>http://mitomein-187-trial.localhost:18187</code>、RP ID は <code>mitomein-187-trial.localhost</code> である。<code>.localhost</code> の名前は、ブラウザー自身がループバックとして扱う。仕様が明記するのは <code>localhost</code> だけなので、対応しないブラウザーは登録を作る前にエラーを返す。</p>
+      <p>この RP ID はほかの用途に使わない。登録の置換は RP ID と user.id の組が一致したときに起こるが、user.id も起動ごとの乱数なので、既存のパスキーは置き換わらない。確認で候補にするのも、今回作った credential ID だけである。</p>
+    </article>
+    <article id="discoverable-registration" data-kind="contract" data-status="draft">
+      <h2>discoverable な登録を一件だけ作る</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>登録には <code>residentKey: required</code> を指定する。非 discoverable な鍵は、端末に残っていても一覧に出ない可能性があり、その場合は対象を確かめて削除できないためである。ブラウザーが <code>credProps.rk</code> を true と返さなければ、<code>notDiscoverable</code> として確認に進まず終了する。このときも鍵は作られているので、<a href="../../operations/webauthn/index.html#uv-trial-cleanup">後片付け</a>が必要である。</p>
+    </article>
+    <article id="deadlines" data-kind="contract" data-status="draft">
+      <h2>中断と期限</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>登録も確認も、画面が要求してから2分で中断する。サーバーは、残り時間が3分を切るとどちらも新しく始めない。そのため、中断と結果の送信はサーバーの期限より先に終わる。</p>
+      <p>ただし、ブラウザーの停止や Windows のスリープで中断が遅れることがあり、中断を Windows Hello がいつ処理し終えるかも分からない。そのため<a href="../../operations/webauthn/index.html#uv-trial-cleanup">後片付け</a>では、必ずブラウザーを閉じてから一覧を取る。</p>
+    </article>
+    <article id="result" data-kind="contract" data-status="draft">
+      <h2>結果の項目</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>trial.mjs は、登録を要求した時点で <code>creating user=</code>、credential ID を受け取った時点で <code>created=</code> を出力する。成功なら <code>result</code> が <code>verified</code>、終了値が 0 になる。</p>
+      <table>
+        <thead>
+          <tr><th>項目</th><th>内容</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>result</code> / <code>step</code> / <code>reason</code></td><td>結果と、止まった段階、理由。<code>verified</code> 以外は未確認として扱う</td></tr>
+          <tr><td><code>algorithm</code></td><td>-7 は ES256、-257 は RS256</td></tr>
+          <tr><td><code>flags</code> / <code>assertionFlags</code></td><td>登録時と確認時の authenticator data のフラグ。検証で UP と UV を必須にしている</td></tr>
+          <tr><td><code>aaguid</code></td><td>認証器の種類の申告。attestation を検証しないため証拠にはならない</td></tr>
+          <tr><td><code>refusals</code></td><td>拒否を確認した件数。期待値は 12</td></tr>
+          <tr><td><code>user</code></td><td>今回の登録に付けた user.id。credential ID を受け取れなかった鍵の特定にも使う</td></tr>
+          <tr><td><code>cleanup</code></td><td><code>nothing-created</code> は登録の要求をブラウザーに渡していない。<code>delete-created</code> は <code>credentialId</code> の鍵を削除する。<code>unknown</code> は要求を渡したが、鍵ができたか分からない</td></tr>
+        </tbody>
+      </table>
+      <p>登録の公開鍵は、P-256 と、2048 ビットで公開指数が3バイトの RSA だけを受け付ける。それ以外は、鍵ができた後に <code>publicKey</code> で拒否するため、<a href="../../operations/webauthn/index.html#uv-trial-cleanup">後片付け</a>が必要である。</p>
+    </article>
+  </main>
+</body>
+</html>

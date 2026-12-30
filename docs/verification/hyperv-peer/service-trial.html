@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>専用サービスの一回限りの試験の検証</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の検証</a></nav>
+  <main>
+<h1>専用サービスの一回限りの試験の検証</h1>
+<p>試験フローと Windows 用部品の検査の範囲と未確認の事項を示す。</p>
+<article id="flow-check" data-kind="verification" data-status="draft">
+<h2>試験フローの合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-trial/tests/check.sh"><code>scripts/hyperv-peer/service-trial/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。C# 5、x64、警告をエラーとして扱う設定で、フローと<a href="../../../scripts/hyperv-peer/service-trial-inspection/ServiceTrialVerdict.cs">判定結果の型</a>だけを含むライブラリと、その検査をコンパイルする。構成の各条件は、構成照合部品の検査で確かめる。</p>
+<p>検査は、正常時の全呼び出しを一つずつ、実行前と実行後の両方で失敗させる。別の管理者による構成変更、ファイル追加、再起動、同名の作成、権利の変更も、各呼び出しの直前に割り込ませる。すべての場合で、代替ホストが持つ実際の状態と報告を比べ、次を確かめる。</p>
+<ul>
+<li>失敗後に削除しないこと</li>
+<li>実際に残ったものを「なし」と報告しないこと。他者が起動したプロセスを含む</li>
+<li>他者のものと、他者のファイルが入った配置先を Cleanup としないこと。プロセスが動いている間は、どの対象も Cleanup としないこと</li>
+<li>待機が上限で終わること</li>
+</ul>
+<p>ACL は、一般ユーザーの読み取りと実行に権利を一つずつ足して、親、配置先、ファイルのそれぞれで拒否を確かめる。配置の異常は、最初の読み戻しだけでなく、起動前、サービスの削除前、ファイルの削除前にも与え、次の操作へ進まないことを確かめる。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#試験フローの合成検査">観測記録</a>にある。</p>
+</article>
+<article id="inspection-check" data-kind="verification" data-status="draft">
+<h2>構成照合の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial-inspection/tests/check.sh">scripts/hyperv-peer/service-trial-inspection/tests/check.sh</a> は、偽の SCM 応答を使って Linux 上の Mono で動く。C コンパイラが必要で、コンパイルと検査はネットワークを切り離して実行する。三つの段階の成功、各条件の不一致、照会ごとの失敗と長さの異常、範囲外のポインター、不正な入力、ハンドルを閉じないこと、読み取り以外の API を使わないことを確認する。</p>
+<p>偽の応答は、Windows の実際の応答を示す証拠にはならない。</p>
+</article>
+<article id="preflight-check" data-kind="verification" data-status="draft">
+<h2>事前照会の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>合成検査</h3>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-trial/preflight/tests/check.sh"><code>scripts/hyperv-peer/service-trial/preflight/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。gcc も必要である。<code>ITrialHost.cs</code> と <code>TrialPolicy.cs</code> は<code>scripts/hyperv-peer/service-trial/</code>から一時領域へコピーする。別の場所にある場合は、そのディレクトリを二つ目の引数で渡す。</p>
+<p>本物の P/Invoke 宣言を偽の Windows ライブラリ（<code>tests/fake-windows.c</code>）につなぎ、存在、不在、削除待ち、不明の区別、権利の許可側と拒否側、ハンドルとメモリの解放、要求するアクセス権を確認する。ビルドしたライブラリが照会用の API だけを取り込み、エントリーポイントを持たないことも調べる。</p>
+<h3>未確認の範囲</h3>
+<ul>
+<li>Windows での実際の API の戻り値、構造体の配置、必要な権限。偽の API はこちらの想定どおりに答えるだけで、Windows の動作の証拠にはならない。</li>
+<li>専用アカウントのプロファイルが、実際に作られる場所と名前。固定名で始まらないディレクトリだけが残った場合は検出できない。</li>
+<li><code>RtlCreateServiceSid</code> は ntdll の関数で、公開資料との照合はしていない。</li>
+<li>権利の一覧は照会した時点の値である。その後のグループポリシーの更新による変化は分からない。各質問の複数の照会も、同じ瞬間の状態を示すものではない。</li>
+</ul>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#事前照会の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="placement-check" data-kind="verification" data-status="draft">
+<h2>配置部品の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>合成検査</h3>
+<p>Linux で scripts/hyperv-peer/service-trial/placement/tests/check.sh に、Mono 6.8 を展開したディレクトリを渡す。ITrialHost.cs と TrialPolicy.cs が<code>scripts/hyperv-peer/service-trial/</code>にない場合は、それを置いた場所を二つ目に渡す。gcc も必要である。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial/placement/tests/fake-files.c">偽のファイルシステム</a>は、同一性、アクセス権、共有条件、最後のハンドルを閉じた時点での削除を再現する。変更していない P/Invoke 宣言をこれにつなぎ、正常な経路、既存項目、拒否条件、使用中の清掃を確かめる。さらに、全 API 呼び出しの各時点で失敗または外部からの操作を一つずつ起こし、他者のものや改変されたファイルを消さないこと、ハンドルを残さないことを確かめる。</p>
+<p>CI と <code>pnpm run check</code> には組み込んでいない。</p>
+<h3>未確認の範囲</h3>
+<p>偽のファイルシステムは、Windows の仕様についての理解を写したもので、実際の挙動の証拠にはならない。次の項目は公式資料との照合と、別に承認を得た実機での確認が必要である。</p>
+<ul>
+<li>NtCreateFile による相対作成と、作成時の記述子の適用</li>
+<li>実行済みのサービス本体でのファイルの ReOpenFile の動作と、属性だけのハンドルが共有条件に影響しないこと</li>
+<li>削除の権利を持つハンドルでディレクトリを保持する間も、専用サービスを起動できること</li>
+<li>保持中の ServiceHost.exe を SCM、.NET Framework、Defender が開けること</li>
+<li>実際の Program Files の ACL が TrialPolicy の条件を満たすこと</li>
+<li>専用アカウントが Users として実行ファイルを読めること</li>
+<li>ファイル ID が 64 bit で一意でないファイルシステムでの動作。ID が 0 または全 bit 1 の場合だけ拒否する</li>
+</ul>
+</article>
+<article id="scm-check" data-kind="verification" data-status="draft">
+<h2>SCM アダプターの合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial/scm/tests/check.sh">scripts/hyperv-peer/service-trial/scm/tests/check.sh</a> は、試験フロー、構成照合部品、SCM アダプターを C# 5、x64、警告をエラーとして扱う設定でコンパイルし、偽の SCM につないで動かす。Mono 6.8 を展開したディレクトリと C コンパイラが必要である。コンパイルと検査は、外部につながらないネットワーク名前空間で実行する。フローと照合部品を別の場所から読む場合は、そのディレクトリを続けて渡す。</p>
+<p>正常な試験のネイティブ呼び出しを一つずつ、実行前と実行後の両方で失敗させる。別の管理者による起動、起動と停止、構成変更、プロセスの入れ替わりも各呼び出しの直前に起こす。どの場合も、条件を満たさないまま起動や削除をせず、残ったサービスと動いているプロセスを「なし」と報告しないこと、プロセスが動いている間はどの対象も Cleanup としないことを確かめる。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#scm-アダプターの合成検査">観測記録</a>にある。</p>
+</article>
+<article id="join-check" data-kind="verification" data-status="draft">
+<h2>結合部の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>合成検査</h3>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-trial/join/tests/check.sh">scripts/hyperv-peer/service-trial/join/tests/check.sh</a> に、Mono 6.8 を展開したディレクトリを渡す。gcc と <code>unshare</code> も必要である。フロー、構成照合、三つの部品、結合部の製品コードをすべて変更せずにコンパイルし、<a href="../../../scripts/hyperv-peer/service-trial/join/tests/fake-host.c">一台分の偽のホスト</a>につなぐ。</p>
+<p>偽のホストは各部品の偽ライブラリを再利用し、部品をまたぐ関係だけを加える。具体的には、SCM とレジストリに同じサービスが見えること、起動時に実行ファイルを開けること、初回起動でプロファイルが現れること、時計が一つであることを再現する。</p>
+<p>正常な試験、変更前の拒否に加え、次を一つずつ起こす。</p>
+<ul>
+<li>ファイル操作と SCM の全呼び出しの失敗と、その直前に起きる他の管理者の操作</li>
+<li>事前照会のうち、SCM への接続、レジストリのキー、LSA のポリシー、プロファイル用ディレクトリの検索の失敗</li>
+</ul>
+<p>すべての場合で、サービスが存在する間はファイルを消さないこと、実際に残ったサービス、配置先、プロセスを「なし」と報告しないこと、プロセスが動いている間の対象と他者のファイルが入った配置先を Cleanup としないこと、ハンドルを残さないことを確かめる。部品ごとの詳しい拒否条件は、それぞれの検査で確かめる。</p>
+<h3>未確認の範囲</h3>
+<p>偽のホストは Windows の仕様についての想定を写したもので、実際の挙動の証拠にはならない。部品ごとの未確認事項に加え、次が残る。</p>
+<ul>
+<li>保持中の実行ファイルを、SCM、.NET Framework、Defender が実際に開けること</li>
+<li>削除したサービスの構成のキーが、待ち時間の10秒以内に消えること。消えなければ、ファイルを残して報告する</li>
+<li>二つの失敗や操作が重なった場合。検査で起こすのは一回の試験につき一つだけである</li>
+<li>手動昇格後の成果物の受け渡しと環境変数の制限は起動元に依存する。応答しない Windows API を打ち切る処理はない</li>
+</ul>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#結合部の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="manager-check" data-kind="verification" data-status="draft">
+<h2>管理 EXE の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial/entry/tests/check.sh"><code>scripts/hyperv-peer/service-trial/entry/tests/check.sh</code></a> に Mono の展開先を渡すと、製品の全ソースから <code>TrialManager.exe</code> を作り、その EXE の入口を合成環境で実行する。一般ユーザーで動かし、ループバックだけのネットワーク名前空間を使う。</p>
+<p>確認するのは、起動条件ごとの拒否、ファイル共有、出力の全文、出力の失敗である。終了コードは、すべての実行で出力の内容と照合する。さらに、起動条件の照会、ファイル操作、サービス操作を一回ずつ失敗させ、残ったものを「残存なし」と報告しないことを確かめる。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の合成検査と-windows-ビルド">観測記録</a>にある。</p>
+</article>
+<article id="launch-check" data-kind="verification" data-status="draft">
+<h2>起動スクリプトの判定の検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial/launch/tests/check-exit-codes.ps1">tests/check-exit-codes.ps1</a> は、合成した値で終了コードの判定を確かめる。一般権限の Windows PowerShell 5.1 x64 で実行する。起動スクリプトは構文解析だけを行い、実行も dot-source もしない。判定用の二つの関数に、コマンドやメソッドの呼び出しがないことを確かめてから、その本体だけを呼ぶ。起動スクリプトに検査用のモードはない。</p>
+<p>この検査は、行番号の取得、終了コードの受け渡し、配置、清掃を確かめない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#起動スクリプトの確認記録">観測記録</a>にある。</p>
+</article>
+<article id="probe-check" data-kind="verification" data-status="draft">
+<h2>清掃プローブのビルドと合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>ビルドと合成検査</h3>
+<p>ビルドの入力は、RemovalProbe.cs、FileObject.cs、ITrialHost.cs、TrialPolicy.cs と、<code>service-trial-inspection</code> の ServiceTrialVerdict.cs の 5 件である。C# 5 と .NET Framework 4 の範囲で書いている。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial/placement/probe/tests/check.sh">scripts/hyperv-peer/service-trial/placement/probe/tests/check.sh</a> に Mono の展開先を渡すと、一般ユーザーとループバックだけのネットワークで検査する。配置先の偽ファイルシステムを使い、正常な清掃、親の拒否、使えない ID、段階ごとの失敗、最後の確認の失敗、他者による追加と置換を確かめる。</p>
+<h3>未確認の範囲</h3>
+<ul>
+<li>ディレクトリを開き直す際にアクセスを拒否された理由</li>
+<li>実行済みの EXE を削除するときの挙動。対象が実行できないファイルなので、このプローブでは再現しない</li>
+<li>昇格したプロセスと Program Files での挙動</li>
+</ul>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#清掃プローブの合成検査">観測記録</a>にある。</p>
+</article>
+<article id="probe-result-reading" data-kind="verification" data-status="draft">
+<h2>清掃プローブの結果の読み方</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>結果</th><th>言えること</th></tr></thead>
+<tbody>
+<tr><td>7 または 8 で 32</td><td>共有違反。既存のアクセス権と共有条件を調べる。ハンドルを持つプロセスはエラー番号だけでは特定できない</td></tr>
+<tr><td>7 または 8 で 5 または 87</td><td>5 はアクセスの拒否、87 は引数の拒否で、共有違反とは異なる</td></tr>
+<tr><td>9 で失敗</td><td>開き直しは成立し、その後の照会か照合が失敗した</td></tr>
+<tr><td>10 で失敗</td><td>開き直しと再照合は成立し、ファイルの削除指定が拒否された</td></tr>
+<tr><td>13 で完了</td><td>この手順自体は、一般権限の <code>Temp</code> で成立する。実機での失敗は、実行済みの EXE、Program Files、昇格、他者のハンドルなど、ここにない条件を疑う</td></tr>
+</tbody>
+</table>
+<p>初回実測の段階 7 は、<code>NtCreateFile</code> で作ったディレクトリを開き直す処理である。ハンドルの作り方が原因だとは確定できない。</p>
+</article>
+  </main>
+</body>
+</html>

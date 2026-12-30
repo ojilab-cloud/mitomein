@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>委譲の検証範囲</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>委譲の検証範囲</h1>
+    <p>Policy の評価と DA の共通契約について、確認する条件と、内部試作が示す範囲を定める。発行モデルの証明と試作の検査は<a href="../delegation-issuance/index.html">発行モデルの検証</a>が定める。</p>
+    <article id="policy-verification-scope" data-kind="verification" data-status="accepted">
+      <h2>Policy の評価で確認する条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>検証では正常系だけでなく、未一致、上限縮小、提案の並行受理、元の根拠の取り消し、応答喪失も確認する。実行した証拠と未確認の範囲は、<a href="../mvp/index.html#acceptance-scope">完了条件</a>と<a href="../../../packages/base64url/README.md#来歴">検証記録</a>で区別する。</p>
+    </article>
+    <article id="da-common-verification" data-kind="verification" data-status="accepted">
+      <h2>直接利用と Proxy に共通の判定</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/broker/test/da-exchange.test.ts">交換検査</a>では、直接利用（#61）の受領者を指定 Workload、Proxy 経由（#8）の受領者を指定 Proxy として、同じ検証器を使う。次の判定は両方式に共通である。</p>
+      <table>
+        <thead>
+          <tr><th>条件</th><th>外部から確認する結果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>証明の改ざん、満了、宛先・提示鍵・受領者・方式の不一致</td><td>Provider は発行しない。正しい提示を第三者が妨害できないよう、未使用分は消費しない</td></tr>
+          <tr><td>委譲範囲またはローカル上限の超過、実効期限を強制できない場合</td><td>発行も claim もしない</td></tr>
+          <tr><td>交換済みの ID を別の nonce や更新後の鍵で再提示</td><td>二回目を発行しない</td></tr>
+          <tr><td>根拠撤回で再要求が失敗</td><td>既存記録を変更せず、派生権限も元の期限を超えない</td></tr>
+        </tbody>
+      </table>
+      <p><a href="../../../apps/broker/test/da-runtime.test.ts">独立した Worker と D1 の検査</a>では、承認を撤回して再要求を拒否した後、撤回前の未使用分を満了直前に交換し、合成 Provider が記録した満了時刻が元の期限と一致することを確認する。別の未使用分も満了時刻以降は拒否する。</p>
+    </article>
+    <article id="da-demonstration-boundary" data-kind="verification" data-status="draft">
+      <h2>共通契約の実証と製品導入の境界</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../architecture/delegation-issuance/index.html#prototype-boundary">内部プロトタイプ</a>は、発行判定、ローカル D1 での撤回競合、確定記録からの署名、非接続検証、提示鍵の所持証明と一回交換を実証している。<a href="../../contracts/delegation/issuance/index.html#external-assumptions">形式モデル</a>は外部の真正な入力を仮定した発行確定だけを扱い、複数 Policy の加算評価、提示鍵・宛先、署名・交換や製品実装との一致を証明しない。どちらも実 Provider の保証や #60 全体の完了を意味しない。</p>
+      <p><a href="../../architecture/delegation-issuance/index.html#verification-keyset">内部試作の鍵集合更新・停止</a>は、事前設定の issuer と一意な kid 付き公開鍵集合を外部入力とし、旧新の併存、旧鍵除去、空集合による全停止を実証する。一回交換の識別には、鍵ではなく issuer と Delegation ID の組を維持する。停止は更新済み設定で開始する検証だけに適用し、非接続検証者への即時反映や交換済み権限の停止を保証しない。配布ツール・到達確認の仕組み・巻き戻し防止・製品鍵配置は導入時に決める。</p>
+      <p><a href="../../architecture/delegation-issuance/index.html#provider-result-reconciliation">発行結果照合の内部試作</a>は、合成応答の不一致・確認不能・発行中満了を保留し、失効の確認済み・不明・未要求を区別する。結果不明でも使用済み記録を維持する。実 Provider の応答解析・失効や製品配送を実証するものではない。</p>
+      <p><a href="../../architecture/delegation-issuance/index.html#github-adapter">GitHub 解決処理との接続検査</a>は、既存の対象・権限準備と Policy 展開を DA のローカル workerd/D1 に接続し、範囲超過、根拠撤回後の新規発行、固定 1 時間の期限を強制できない直接交換を拒否する。GitHub 応答と認証・確定判断は合成で、製品経路や実 GitHub での実証とは区別する。</p>
+    </article>
+  </main>
+</body>
+</html>

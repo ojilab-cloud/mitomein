@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Proxy の信頼境界と処理の分担</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Proxy の信頼境界と処理の分担</h1>
+    <p><a href="../../requirements/proxy/index.html">Proxy と Phantom Token</a> の構成案を定める。Proxy の採否と配置は未決である。</p>
+
+    <article id="direct-vs-proxy" data-kind="architecture" data-status="draft">
+      <h2>直接利用と Proxy 連携の違い</h2>
+      <p>適用範囲：将来構想。</p>
+      <table>
+        <thead>
+          <tr><th>観点</th><th>直接利用</th><th>Proxy 連携</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>委譲を受ける主体</td><td>Workload</td><td>Workload</td></tr>
+          <tr><td>実 Credential の受領者</td><td>Workload</td><td>Proxy</td></tr>
+          <tr><td>Workload が保持するもの</td><td>Provider Credential</td><td>Grant に紐付く不透明なトークン</td></tr>
+          <tr><td>外部サービスに認証情報を提示する主体</td><td>Workload</td><td>Proxy</td></tr>
+          <tr><td>通信の経路</td><td>Workload から外部サービスへ</td><td>隔離環境の外向き通信を Proxy 経由に集約</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="trust-boundary" data-kind="architecture" data-status="draft">
+      <h2>信頼境界と処理の分担</h2>
+      <p>適用範囲：将来構想。</p>
+      <pre class="mermaid">
+flowchart TB
+    subgraph Isolated["隔離環境"]
+        W["Workload"]
+    end
+    subgraph Proxy["Mitomein Proxy"]
+        E["送信先と通信の検査"]
+        T["Phantom Token の照合・交換"]
+        I["実 Credential の注入"]
+        E --&gt; T --&gt; I
+    end
+    W --&gt;|"外向き通信"| E
+    T &lt;--&gt;|"Grant の確認と取得"| B["Mitomein Broker"]
+    I --&gt; S["承認された外部サービス"]
+    E --&gt;|"認証情報を伴わない許可済み通信"| N["その他の宛先"]
+      </pre>
+      <p><a href="https://curity.io/resources/learn/introspect-with-phantom-token/">Phantom Token Pattern</a> を応用し、Workload には参照として使える不透明なトークンを渡す。Proxy がその参照に対応する委譲を確認し、許可された宛先に対して実 Credential を提示する。</p>
+      <p>外向き通信の制御とトークンの交換は、それぞれの責務を分けて同一のデプロイ単位に収める方針である。取得と注入の間に実 Credential を転送するためのサービス間通信を増やさずに済む。</p>
+    </article>
+
+    <article id="open-decisions" data-kind="architecture" data-status="draft">
+      <h2>未決：導入時に決めること</h2>
+      <p>適用範囲：将来構想。</p>
+      <ul>
+        <li><strong>発行と検証</strong> — Phantom Token を誰が発行し、どの Workload、Grant、Proxy、送信先に紐付けるか。盗まれた参照の再利用をどう防ぐか。</li>
+        <li><strong>通信経路</strong> — 隔離環境からの直接通信をどこで制御するか。HTTPS の認証情報をどの信頼境界で注入し、クライアントの互換性をどう確かめるか。</li>
+        <li><strong>漏洩の防止</strong> — リダイレクトや宛先変更時の再検証、応答やログからの漏洩防止、Proxy に残る秘密情報の管理をどう行うか。</li>
+      </ul>
+      <p>障害時の振る舞いは<a href="../../requirements/proxy/index.html#failure-behavior">障害時に直接配布へ切り替えない</a>に従い、保証方法を導入時に決める。</p>
+    </article>
+  </main>
+</body>
+</html>

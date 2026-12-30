@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V 登録の配備</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+    <h1>Hyper-V 登録の配備</h1>
+    <p>Hyper-V 登録の migration を適用する順序と、本番へ反映するときの承認を定める。登録の契約は<a href="../../contracts/hyperv/index.html">Console API と確定条件</a>に置く。</p>
+    <article id="migration-order" data-kind="operation" data-status="accepted">
+      <h2>migration の適用順と互換性</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>0013 は新規テーブル・索引・トリガーの追加だけである。0001〜0012、既存の view とデータ、製品の保存形式、DB binding、デプロイ設定、公開入口は変更しない。旧 Worker は追加前と同じテーブルを使える。新しい内部登録機能を利用する環境では先に 0013 の適用が必要である。Console のホスト登録・解除の入口には 0014、Console のゲスト登録・解除の入口には 0015 も必要である。</p>
+    </article>
+    <article id="production-rollout" data-kind="operation" data-status="accepted">
+      <h2>本番への適用と配布の承認</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>router の接続と、本番への migration 適用・配布は区別し、本番反映には別途承認が必要である。Windows との実通信と本番反映は別途確認する。</p>
+    </article>
+  </main>
+</body>
+</html>

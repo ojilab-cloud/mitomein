@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CLI の HTTPS Transport</title>
+</head>
+<body>
+  <nav><a href="index.html">CLI の公開コマンドと実行契約</a></nav>
+  <main>
+    <h1>CLI の HTTPS Transport</h1>
+    <p><a href="../../../apps/cli/src/broker/https.rs">https.rs</a> が提供する同期 HTTPS 実装の契約を定める。利用側は <a href="broker-client.html">Broker プロトコルクライアント</a>と <a href="index.html#github-token-revocation">GitHub トークンの失効</a>である。依存クレートの選定は <a href="../../architecture/cli/index.html#https-dependencies">HTTPS 実装の依存</a>が定める。</p>
+
+    <article id="trust-anchors" data-kind="contract" data-status="accepted">
+      <h2>信頼の起点</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Transport は、呼び出し側が明示した信頼の起点だけを使う。<code>TrustAnchors::from_pem</code> は PEM バイト列から 1 件以上の証明書を解析する。証明書がない場合、PEM が壊れている場合、TLS ルートストアへ追加できない場合は、<code>HttpsConfigError</code>（<code>NoCertificate</code>、<code>InvalidPem</code>、<code>Tls</code>）で拒否する。</p>
+      <p>暗黙のルート証明書集合（OS 信頼ストアや <code>webpki-roots</code>）は持たない。本番環境で信頼の起点にする CA は未決であり、<a href="../../requirements/cli/index.html#open-production-trust-anchors">未決：本番の信頼の起点</a>が扱う。</p>
+    </article>
+
+    <article id="config" data-kind="contract" data-status="accepted">
+      <h2>必須の設定</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>HttpsConfig</code> には、送信先の <code>BrokerOrigin</code>、解析済みの <code>TrustAnchors</code>、<code>connect_timeout_seconds</code>、<code>request_timeout_seconds</code> が必須である。二つのタイムアウトは 1 秒以上、かつ現在時刻へ加算可能な値とする。既定値は持たない。</p>
+    </article>
+
+    <article id="send-rules" data-kind="contract" data-status="accepted">
+      <h2>送信の規則</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>HttpsTransport::send</code> は、要求 URL が設定オリジンと <code>"/"</code> の連結で始まる場合だけ HTTP/1.1 で送信する。別オリジンと <code>http://</code> は送信せず、<code>NotSent</code> を返す。</p>
+      <p>次の機能はすべて無効にする。</p>
+      <ul>
+        <li>プロキシ環境変数</li>
+        <li>Cookie</li>
+        <li>自動リダイレクト。3xx はそのまま返す</li>
+        <li>圧縮。<code>Accept-Encoding: identity</code> を送る</li>
+        <li>アイドル接続の再利用</li>
+        <li>自動再試行</li>
+      </ul>
+      <p>本文がある要求には、空の本文も含めて明示的な <code>Content-Length</code> を付ける。本文なしの要求には <code>Content-Length</code> も <code>Transfer-Encoding</code> も付けず、署名時の本文の有無を保つ。</p>
+    </article>
+
+    <article id="response-reading" data-kind="contract" data-status="accepted">
+      <h2>応答の読み取り</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>DELETE の応答本文は読まない。それ以外の応答本文は <code>MAX_RESPONSE_BYTES + 1</code> バイト（64 KiB + 1 バイト）までしか読まず、超過の判定を <code>BrokerClient</code> に渡す。</p>
+      <p><code>Retry-After</code> は、<code>9007199254740991</code> 以下の十進数字（秒数）だけを解釈する。日付形式と不正値は <code>None</code> にする。</p>
+    </article>
+
+    <article id="failure-classification" data-kind="contract" data-status="accepted">
+      <h2>失敗の分類と診断の非開示</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>名前解決、TCP 接続、TLS ハンドシェイクの失敗と、名前解決・接続の時間切れは、接続層で詳細を消去して <code>NotSent</code> とする。送信開始後の失敗と分類できない失敗は <code>Lost</code> とする。</p>
+      <p><code>HttpsTransport</code> は <code>Debug</code> を実装しない。エラーは、ヘッダー、本文、URL クエリー、TLS ライブラリの詳細を含めない。</p>
+    </article>
+
+    <article id="clock-and-sleep" data-kind="contract" data-status="accepted">
+      <h2>時計と待機の実装</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>同じモジュールが <code>SystemClock</code> と <code>ThreadSleep</code> を提供する。<code>SystemClock</code> は <code>UNIX_EPOCH</code> より前の時刻を 0 とする。</p>
+    </article>
+  </main>
+</body>
+</html>

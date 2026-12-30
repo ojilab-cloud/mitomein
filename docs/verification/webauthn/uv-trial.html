@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>実認証器による WebAuthn 試験の検証</title>
+</head>
+<body>
+  <nav><a href="index.html">WebAuthn 登録 store の検査</a></nav>
+  <main>
+    <h1>実認証器による WebAuthn 試験の検証</h1>
+    <p><a href="../../contracts/webauthn/uv-trial.html">実認証器による一回限りの試験</a>について、試験が照合する内容、合成検査が確かめる範囲、成功しても分からないことを定める。実行結果は<a href="../../evidence/webauthn/uv-trial.md">観測記録</a>に置く。</p>
+    <article id="response-checks" data-kind="verification" data-status="draft">
+      <h2>試験が照合する内容</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>応答は、<a href="../../../scripts/check-webauthn-uv.mjs">仮想認証器の検査</a>と共通の<a href="../../../scripts/lib/webauthn-assertion.mjs">検証コード</a>で確かめる。</p>
+      <p>登録では type、challenge、origin、RP ID、UP、UV、credential ID、公開鍵を照合する。確認では、本物の応答をそのまま受理できること、別の challenge、origin、RP ID、credential で拒否すること、署名後の改変を拒否すること、同じ応答が一回しか受理されないことを確かめる。UP と UV を欠く例は、本物の応答のビットを落として作る。認証器が UV なしで署名した応答ではない。</p>
+      <p>結果の読み方は<a href="../../contracts/webauthn/uv-trial.html#result">結果の項目</a>が定める。</p>
+    </article>
+    <article id="synthetic-checks" data-kind="verification" data-status="draft">
+      <h2>合成検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <ul>
+        <li><a href="../../../scripts/webauthn-uv-trial/trial.mjs">trial.mjs</a> は、<a href="../../../scripts/loopback-only.sh">scripts/loopback-only.sh</a> の中で <a href="../../../scripts/webauthn-uv-trial/tests/check.mjs">tests/check.mjs</a> を実行して検査する。実 Chrome と仮想認証器を使い、両方の署名方式、再読み込み、認証器なし、同期可能な鍵、discoverable と報告されない鍵、本人確認の失敗、別の Host・Origin・順序、時間切れを確かめる。応答待ちの登録が中断され、その後の操作でも鍵ができないことと、遅れて届いた要求では登録を始めないことも確かめる。別の RP と、同じ RP の別の利用者の鍵を先に入れておき、それらの鍵がどの場合も変わらないことを照合する。仮想認証器の中断は、Windows Hello の中断の証拠にはならない。</li>
+        <li><a href="../../../scripts/webauthn-uv-trial/TrialPasskey.cs">TrialPasskey.cs</a> は、<a href="../../../scripts/webauthn-uv-trial/tests/check-passkey.sh">tests/check-passkey.sh</a> に Mono の展開先と webauthn.h を渡して検査する。偽の webauthn.dll を Microsoft の公開ヘッダーでコンパイルし、関数の宣言と x64 の構造体の配置を C# 側と照合する。ヘッダーはリポジトリに含めず、API version 9 を定義する版の SHA-256 をスクリプトで固定している。ヘッダーから確認できた範囲と分からないことは<a href="../../knowledge/webauthn.md">外部知識</a>にある。</li>
+      </ul>
+      <p>どちらの検査も <code>pnpm run check</code> には含めていない。</p>
+    </article>
+    <article id="success-limits" data-kind="verification" data-status="draft">
+      <h2>成功しても分からないこと</h2>
+      <p>適用範囲：内部試作。</p>
+      <ul>
+        <li>鍵が TPM で保護されていること、応答した人が登録済みの Human 本人であること。</li>
+        <li>PIN、顔、指紋のどれを使ったか。</li>
+        <li>別の PC、ブラウザー、版、外付けの認証器での動作。</li>
+        <li>HTTPS の本番 origin での動作と、Broker の登録、UV、発行への接続。</li>
+      </ul>
+    </article>
+  </main>
+</body>
+</html>

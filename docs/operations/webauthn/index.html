@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>実認証器による WebAuthn 試験の運用</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+    <h1>実認証器による WebAuthn 試験の運用</h1>
+    <p><a href="../../contracts/webauthn/uv-trial.html">実認証器による一回限りの試験</a>について、実施前の条件、手順、再実行の条件、後片付けを定める。部品の分担と結果の項目は<a href="../../contracts/webauthn/uv-trial.html">契約</a>、照合する内容と成功しても分からないことは<a href="../../verification/webauthn/uv-trial.html">検証</a>に置く。</p>
+    <article id="uv-trial-hold" data-kind="operation" data-status="draft">
+      <h2>実機での登録の保留</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>実機ではまだ実行していない。確認できているのは、Linux での<a href="../../verification/webauthn/uv-trial.html#synthetic-checks">合成検査</a>だけである（<a href="../../evidence/webauthn/uv-trial.md">記録</a>）。</p>
+      <p>現在は実機での登録を保留している。<a href="https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthngetplatformcredentiallist">Windows の一覧 API</a> で作成前に空の一覧を取得できても、これから作る登録が一覧に出るか、一般権限で削除できるかは分からない。<a href="https://learn.microsoft.com/en-us/windows/win32/api/webauthn/ns-webauthn-webauthn_credential_details">削除可否の属性</a>を確認できるのは登録後である。残存しないことが必要な環境では、<a href="#uv-trial-run">手順</a>で登録を始めない。</p>
+    </article>
+    <article id="uv-trial-preconditions" data-kind="operation" data-status="draft">
+      <h2>実施前の条件</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>一つでも満たさなければ、登録を作らずに中止する。</p>
+      <ol>
+        <li>対象の Windows 利用者に、使える Windows Hello が既に設定されている。この試験のために PIN や生体情報を設定、変更しない。</li>
+        <li>一般権限のプロセスで <code>TrialPasskey.exe --list</code> が <code>count=0</code> を返す。一覧の API を呼べることは分かるが、登録がある場合の読み取りと削除は、この時点では確かめられない。</li>
+        <li>Windows のポート 18187 が、IPv4 と IPv6 のどちらでも使われていない。</li>
+        <li>既存の SSH 接続先と鍵で転送できる。SSH の設定、鍵、ファイアウォールは変えない。</li>
+        <li>試験が終わるまで VM と SSH が止まらない。</li>
+      </ol>
+      <p>実行ポリシー、WDAC などに拒否されたら、保護を緩めずに中止する。</p>
+    </article>
+    <article id="uv-trial-run" data-kind="operation" data-status="draft">
+      <h2>手順</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>VM 側は担当者、Windows 側の画面操作は本人が行う。</p>
+      <ol>
+        <li>Windows の作業用フォルダーに TrialPasskey.cs だけを置き、SHA-256 を照合する。標準の Framework64 の csc を使い、x64 向けかつ警告をエラー扱いにしてビルドし、<code>--list</code> で<a href="#uv-trial-preconditions">実施前の条件</a>の 2 を確かめる。</li>
+        <li>VM で、Node.js 24.24.0 を使い <code>node scripts/webauthn-uv-trial/trial.mjs --real-device-once</code> を一般利用者として起動する。<code>open=</code> の URL は起動ごとに変わり、10分で失効する。</li>
+        <li>Windows で <code>ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18187:127.0.0.1:18187 &lt;既存の接続先&gt;</code> を実行する。</li>
+        <li>Chrome を <code>--user-data-dir=&lt;新規の空フォルダー&gt; --no-first-run --no-default-browser-check &lt;URL&gt;</code> で起動する。シークレットウィンドウとゲストモードは使わない。InPrivate 相当の状態で作った登録が一覧に出るかを確かめられないためである。Chrome を使えなければ中止する。</li>
+        <li>ボタン 1 を押し、保存先が Windows Hello であることを見てから本人確認をする。スマートフォン、1Password、同期される保存先を求められたらキャンセルする。</li>
+        <li>ボタン 2 を押し、もう一度本人確認をする。</li>
+        <li>VM の出力を記録する。出力の時点と各項目の意味は<a href="../../contracts/webauthn/uv-trial.html#result">結果の項目</a>が定める。</li>
+        <li>成否によらず、<a href="#uv-trial-cleanup">後片付け</a>をする。</li>
+      </ol>
+    </article>
+    <article id="uv-trial-rerun" data-kind="operation" data-status="draft">
+      <h2>再実行の条件</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>途中で止まっても再実行しない。同じ起動で二つ目の登録は作れない。新しく起動し直せるのは、次のどちらかを満たし、本人が改めて同意した場合だけである。<code>count=0</code> だけを根拠に起動し直さない。</p>
+      <ul>
+        <li>前回の <code>cleanup</code> が <code>nothing-created</code> である。</li>
+        <li>前回の登録を<a href="#uv-trial-cleanup">後片付け</a>の手順で特定し、<code>trialPasskey=deleted</code> を確認した。</li>
+      </ul>
+    </article>
+    <article id="uv-trial-cleanup" data-kind="operation" data-status="draft">
+      <h2>後片付け</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>成否によらず、この順に行う。VM の出力が途中で切れた場合も、<code>creating user=</code> が出ていれば <code>cleanup</code> を <code>unknown</code> として扱う。</p>
+      <ol>
+        <li>画面に credential ID が出ていれば控える。Windows Hello の画面が残っていればキャンセルする。</li>
+        <li>今回起動した Chrome をすべて閉じ、そのプロセスと Windows Hello の画面が残っていないことを確かめる。これより前の一覧は、後片付けの根拠にしない。</li>
+        <li><code>TrialPasskey.exe --list</code> を実行する。登録が一件で、<code>user</code> が VM の <code>creating user=</code> と一致することを確かめる。credential ID が分かっていれば <code>id</code> も照合する。</li>
+        <li>すべて一致したら <code>TrialPasskey.exe --delete &lt;一覧の id&gt; &lt;作成前に控えた user&gt;</code> を実行する。user は一覧から転記しない。ツールはこの RP ID の登録を再取得し、一件だけで ID と user の両方が一致し、削除可能な場合にだけ削除する。削除後は一覧が空になったことまで確認する。</li>
+        <li>ssh を閉じ、今回作った空フォルダーと作業用フォルダーだけを削除する。</li>
+      </ol>
+      <table>
+        <thead>
+          <tr><th>状況</th><th>扱い</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>cleanup</code> が <code>delete-created</code> なのに <code>count=0</code></td><td>鍵は作られている。削除済みとは判断せず、再実行もしない。credential ID と user を控え、本人に相談する</td></tr>
+          <tr><td><code>cleanup</code> が <code>unknown</code> で <code>count=0</code></td><td>鍵がないとは断定しない。再実行せず、本人に相談する</td></tr>
+          <tr><td>二件以上、ID や user の不一致、削除の失敗</td><td>何も追加で削除しない。Windows の設定のパスキー一覧で、RP 名を本人が確認する</td></tr>
+          <tr><td>結果の <code>reason</code> が <code>synced</code></td><td>バックアップ可能またはバックアップ済みのフラグがある。別端末への同期は断定できない。追加操作を止め、表示名だけで削除対象を決めない</td></tr>
+        </tbody>
+      </table>
+      <p>certutil による鍵の削除、Windows Hello のリセット、PIN の再設定は、既存の鍵に影響するため使わない。Windows のイベントログには RP ID などの記録が残る可能性があるが、消去しない。</p>
+    </article>
+  </main>
+</body>
+</html>

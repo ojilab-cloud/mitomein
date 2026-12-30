@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>導入背景と脅威モデル</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>導入背景と脅威モデル</h1>
+    <p>開発組織が守る資産、侵害が被害に変わる経路、評価の前提を定める。個々の脅威と MVP の軽減効果は<a href="scenarios.html">脅威シナリオ</a>、導入前後の比較方法は<a href="../../verification/threat-model/index.html">導入効果の評価</a>、事故時の確認と取り消しの分担は<a href="../../operations/threat-model/index.html">脅威への対応</a>が定める。</p>
+
+    <article id="purpose" data-kind="requirement" data-status="accepted">
+      <h2>導入の目的</h2>
+      <p>適用範囲：全形態。</p>
+      <p>開発環境の一部が侵害されたとき、どの資産に、いつまで、どのような被害が及ぶかを問う。Mitomein を導入する目的は次の三つである。</p>
+      <ul>
+        <li>作業に必要な範囲に権限を絞る。</li>
+        <li>侵害が他の案件や将来の処理に及ぶのを抑える。</li>
+        <li>事故後に委譲の根拠をたどれるようにする。</li>
+      </ul>
+    </article>
+
+    <article id="three-permission-scopes" data-kind="requirement" data-status="accepted">
+      <h2>Workload ごとに区別する三つの権限</h2>
+      <p>適用範囲：全形態。</p>
+      <p>開発者が複数の案件を担当していても、依存関係を解決する工程が全案件のソースを読む必要はない。開発者向けの認証情報をその工程でも使えると、上流のパッケージの侵害が無関係なリポジトリにまで波及する。</p>
+      <p>AI エージェントが開発を担う場合も、Workload に何を任せたかを出発点にする。外部の Issue や文書がエージェントの判断を変えれば、認証情報を盗まなくても、正規のツールに依頼外の操作をさせられる可能性がある。誤操作や内部不正でも同じ権限が使われる。</p>
+      <p>このため、次の三つを別々に確認する。</p>
+      <ol>
+        <li><strong>開発者に認められた権限</strong>。自ら操作できる範囲と、他の主体に委譲できる範囲を区別する。</li>
+        <li><strong>作業に必要な権限</strong>。対象、操作、受領者、必要な期間を作業ごとに明らかにする。</li>
+        <li><strong>Workload が実際に行使できる権限</strong>。手元の認証情報、追加で取得できる権限、呼び出せる自動処理まで含める。</li>
+      </ol>
+    </article>
+
+    <article id="assets-and-harms" data-kind="requirement" data-status="accepted">
+      <h2>守る資産と避けたい被害</h2>
+      <p>適用範囲：全形態。</p>
+      <table>
+        <thead>
+          <tr><th>資産</th><th>避けたい被害</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>非公開コード、履歴、顧客情報、認証情報</td><td>作業と無関係な主体に情報が渡る。取得を認めた情報が未承認の宛先へ流出する</td></tr>
+          <tr><td>ソース、レビュー、リリース、配布物</td><td>意図しない変更が信頼された成果物として利用者に届く</td></tr>
+          <tr><td>リポジトリ、組織、本番環境へのアクセス権</td><td>別案件にも被害が広がる。より強い権限が付与される。<a href="scenarios.html#t14-privilege-persistence">作業後も別の手段でアクセスが続く（T14）</a></td></tr>
+          <tr><td>開発・配布の継続性</td><td>過剰な実行や削除で検証や復旧が滞る</td></tr>
+          <tr><td>承認・発行・操作の記録</td><td>影響を受けた資産や承認者を特定できず、広範囲の業務停止が必要になる</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="compromise-paths" data-kind="requirement" data-status="accepted">
+      <h2>侵害が被害に変わる経路</h2>
+      <p>適用範囲：全形態。</p>
+      <pre class="mermaid">
+flowchart TB
+    A["端末や依存関係の侵害"] --&gt; B["処理を操作"]
+    C["外部入力による誤誘導"] --&gt; B
+    B --&gt; D["新たな権限を申請"]
+    B --&gt; E["既存の認証情報を利用"]
+    B --&gt; F["保存済みの情報を取得"]
+    D --&gt; G{"委譲が成立するか"}
+    G --&gt;|"成立しない"| H["発行を止める"]
+    G --&gt;|"成立する"| I["外部サービスで操作"]
+    E --&gt; I
+    I --&gt; J["情報の取得・変更・削除"]
+    I --&gt; K["別の権限で自動処理が実行"]
+    I --&gt; N["鍵やメンバーを追加"]
+    N --&gt; O["元の委譲終了後もアクセス"]
+    J --&gt; L["機微情報の流出"]
+    F --&gt; L
+    K --&gt; M["本番や配布先への波及"]
+      </pre>
+      <p>経路ごとに、制御できる主体が異なる。</p>
+      <ul>
+        <li>新しい権限が必要な経路では、Broker が申請の可否と発行範囲を判断する。</li>
+        <li>既に渡した認証情報には、発行元の制約が適用される。</li>
+        <li>端末にある情報の持ち出しと、別の主体が動かすジョブには、端末や実行基盤での対策が必要である。</li>
+      </ul>
+    </article>
+
+    <article id="evaluation-boundary" data-kind="requirement" data-status="accepted">
+      <h2>想定する環境と評価の境界</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>導入前は、複数の作業で使い回せる認証情報があり、開発環境の一部から利用できる状況を想定する。GitHub CLI の標準ログインは通常、OS の資格情報ストアを使う（<a href="../../knowledge/threat-model.md">外部の事実 K-01</a>）。保存した秘密を読める場合と、ログイン済みのツールを操作できる場合を分けて評価する。</p>
+      <p>導入後は、<a href="../github/index.html">GitHub 向け MVP</a> で対象の認証経路を置き換え、CLI が対象プロセスに短命なトークンを直接渡す。Broker、承認画面、認証基盤は設計どおり機能すると仮定する。Mitomein 自身への攻撃はこの評価の対象外とする。</p>
+      <p>この前提でも、<a href="../../architecture/platform/index.html#build-and-deploy-separation">ビルドとデプロイの保護要件</a>は適用する。Workload が Mitomein 経由で得た権限を使って、Broker 自身のコードや配布経路を書き換えられないようにする。</p>
+      <p>GitHub Actions のジョブが別の権限で動く影響は評価に含める。<a href="../github-actions/index.html">ジョブ自身による権限申請</a>と <a href="../proxy/index.html">Proxy</a> は将来構想であり、その効果は MVP に含めない。</p>
+    </article>
+  </main>
+</body>
+</html>

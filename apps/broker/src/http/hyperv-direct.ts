@@ -14,8 +14,17 @@ type Observation = Extract<Awaited<ReturnType<typeof verifyHypervRequest>>, { st
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0 && Number.isSafeInteger(n + 3660);
 type EnvironmentObservation = Pick<EnvironmentIssueInput, 'current' | 'selection'> & {
-  readonly evidence: Evidence<Omit<EnvironmentEvidence, 'attestation'>>;
+  readonly evidence: Evidence<Omit<EnvironmentEvidence, 'attestation'> & {
+    /** The WebAuthn registration whose key verified this UV, not the key itself:
+     * the same key registered again is a different registration. */
+    readonly uvRegistrationId: string;
+  }>;
 };
+/** Only a verified lock state is folded: a screen lock alone does not stop normal
+ * UV, while every other difference, including a logout, must still withhold. */
+const ignoringScreenLock = (e: EnvironmentObservation): EnvironmentObservation =>
+  e.current.status === 'verified' && e.current.value.login === 'locked'
+    ? { ...e, current: { ...e.current, value: { ...e.current.value, login: 'active' } } } : e;
 export interface HypervDirectDependencies {
   readonly database: D1Database;
   readonly store: HypervDirectStore;
@@ -70,6 +79,8 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       // The initial read-only path uses normal UV only. It must not accidentally
       // expose an operation-UV success without its durable one-time consumption.
       if (environment.evidence.status !== 'verified' || environment.evidence.value.uv.mode !== 'reusable') return { status: 'rejected' };
+      const { uvRegistrationId, ...evidence } = environment.evidence.value;
+      if (!uvRegistrationId) return { status: 'rejected' };
       const evaluatedAt = deps.provider.now();
       if (!time(evaluatedAt) || evaluatedAt < started) return { status: 'unavailable' };
       const policy = { policy: { id: p.id, delegator: p.humanId, permissionSetId: p.id,
@@ -83,7 +94,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       // Reuse the existing complete environment/Policy evaluator. This candidate
       // supplies only the authorization deadline; no DA record or Assertion is emitted.
       const authorization = new EnvironmentDaIssuer(state, () => { throw new Error('Operation UV unsupported'); }).issue(evaluatedAt, {
-        ...environment, evidence: verified({ ...environment.evidence.value, attestation: structuredClone(o.attestation) }),
+        ...environment, evidence: verified({ ...evidence, attestation: structuredClone(o.attestation) }),
         request: verified(o.request), policy: verified({ policyId: p.id, limits: {}, uvMode: 'reusable' }),
         checks: { presenter: verified({ context: operation.context, presenterKeyRef: o.guest.presenterKeyRef, sessionUntil: p.validUntil }),
           verifier: verified({ context: operation.context, permissions: prepared.capabilities, audience: 'hyperv-direct-trial' }),
@@ -94,7 +105,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       if (!time(claimAt) || claimAt < evaluatedAt) return { status: 'unavailable' };
       issuanceId = crypto.randomUUID();
       const authorizedUntil = Math.min(authorization.delegation.expiresAt, o.signatureUntil, challengeUntil);
-      if (!await deps.store.claim(issuanceId, basis, { id: operation.context.request, digest: o.request.requestDigest,
+      if (!await deps.store.claim(issuanceId, basis, uvRegistrationId, { id: operation.context.request, digest: o.request.requestDigest,
         challenge: o.request.challenge }, authorizedUntil, claimAt)) return { status: 'rejected' };
       const result = await createInstallationToken(prepared.request, { ...deps.provider, jwt: async () => {
         const jwt = await deps.provider.jwt();
@@ -117,7 +128,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       const current = structuredClone(await deps.environment(structuredClone(o)));
       const deliveryAt = deps.provider.now();
       if (!time(deliveryAt) || deliveryAt < resultAt) throw new Error('Clock unavailable');
-      if (canonicalJson(current) !== canonicalJson(environment)) reason ??= 'environment-changed';
+      if (canonicalJson(ignoringScreenLock(current)) !== canonicalJson(ignoringScreenLock(environment))) reason ??= 'environment-changed';
       if (!reason && !await deps.store.deliver(issuanceId, deliveryAt)) reason = 'basis-changed';
       if (reason) {
         await deps.store.withhold(issuanceId, reason);

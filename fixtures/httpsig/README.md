@@ -1,6 +1,6 @@
 # HTTP 署名の共有フィクスチャ
 
-[検証と crate 選定](../../docs/mvp/engineering.md#rust-の-http-署名) · [暗号規格](../../docs/design/cryptography.md)
+[検証と crate 選定](../../crates/mitomein-httpsig/README.md#暗号実装の選定) · [TypeScript の検証部品](../../packages/http-message-signatures/README.md) · [暗号規格](../../docs/contracts/cryptography/index.html#workload-signature-standards)
 
 ## 要求と署名
 
@@ -28,7 +28,7 @@ keyGen は ML-DSA-65 の全 25 件を含み、公開鍵と展開済み秘密鍵�
 
 両方の検査で AKP Thumbprint、再構築した署名基底、本文の SHA-256、正常系 3 件と改変 6 件を照合します。keyid の改変とは別に、異なる ML-DSA-65 公開鍵でも署名が失敗することを確認します。本文だけの改変では、署名が有効なまま本文と digest の照合が失敗することも検査します。
 
-workerd の設定、実行結果と制約は[開発環境と検証](../../docs/mvp/engineering.md#ローカル-workerd-での-http-署名)に記録しています。実行時に ML-DSA が使えない場合は失敗し、スキップや別方式で代用しません。Node での成功を workerd の対応の証拠として扱いません。
+workerd の設定と制約は[ローカル workerd での HTTP 署名](../../docs/verification/testing/local-checks.html#httpsig-workerd)、実行結果は [2026-12-13 の記録](../../docs/evidence/workspace/2026-12-13-httpsig-workerd.md)に記録しています。実行時に ML-DSA が使えない場合は失敗し、スキップや別方式で代用しません。Node での成功を workerd の対応の証拠として扱いません。
 
 ## 未確認の範囲
 

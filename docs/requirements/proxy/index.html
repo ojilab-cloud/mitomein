@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Proxy と Phantom Token</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Proxy と Phantom Token</h1>
+    <p>隔離環境に実 Credential を渡さずに権限を行使する、任意の Mitomein Proxy の要件を定める。処理の分担と未決事項は<a href="../../architecture/proxy/index.html">構成</a>が定める。</p>
+
+    <article id="purpose" data-kind="requirement" data-status="draft">
+      <h2>隔離環境の外に Credential を保つ</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>開発端末や Software Factory 上の microVM で AI エージェントを動かすとき、外部サービスの Credential を隔離環境の外に保ちたい場合がある。そこで、外向き通信を管理する基盤に任意の Mitomein Proxy を配置する構成を検討する。</p>
+    </article>
+
+    <article id="recipient-binding" data-kind="requirement" data-status="draft">
+      <h2>実 Credential の受領者の限定</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><a href="../../architecture/proxy/index.html#direct-vs-proxy">直接利用と Proxy 連携</a>のどちらでも、Broker が<a href="../delegation/index.html#approval-and-grant">委譲の根拠</a>に基づいて Grant を管理する。Proxy を導入する場合は、Grant に記録された受領者だけが実 Credential を受け取れる必要がある。Workload が直接取得に切り替えられると、隔離の目的を果たせない。</p>
+      <p>隔離環境に外部サービスの Credential を置きたくない場合に、Proxy を検討する。Proxy の採否は、Credential を受け取る主体と通信経路の選択である。利用回数制限の有無とは独立している。</p>
+    </article>
+
+    <article id="failure-behavior" data-kind="requirement" data-status="draft">
+      <h2>障害時に直接配布へ切り替えない</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Proxy や Broker に接続できないときも、実 Credential の直接配布や無許可の通信に切り替えない。保証方法は未決であり、導入時に次の問いへ答える。</p>
+      <p>Proxy や Broker に接続できないときに、実 Credential の直接配布や無許可の通信に切り替わらないことをどう保証するか。</p>
+    </article>
+
+    <article id="provider-terms" data-kind="requirement" data-status="draft">
+      <h2>Provider の利用条件との区別</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Proxy が扱う実 Credential には引き続き Provider の仕様が適用される。Proxy を経由した通信の記録や制御と、Provider が発行するトークン自体の利用条件は区別する。</p>
+    </article>
+  </main>
+</body>
+</html>

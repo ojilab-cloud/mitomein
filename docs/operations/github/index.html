@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub App の登録と運用</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+    <h1>GitHub App の登録と運用</h1>
+    <p>GitHub App の登録、インストール、連携の導入、Webhook の配布について、誰が何を決め、何を確認し、どう復旧するかを定める。成立条件は<a href="../../contracts/github/index.html">契約</a>、判定基準は<a href="../../verification/github/index.html">検証</a>が定める。</p>
+    <section>
+      <h2>手順の詳細</h2>
+      <ul>
+        <li><a href="app-registration.html">ブラウザでの GitHub App の登録とインストール</a>：登録フォームの設定、初期の権限、インストール、秘密鍵の対応付け、接続確認を行うときに読む。</li>
+        <li><a href="app-tool.html">開発ツールによる GitHub App の登録と定義の変更</a>：manifest で登録するとき、秘密を受領・保存するとき、権限やイベントを変えるとき、失敗から復旧するときに読む。</li>
+        <li><a href="linking.html">Console の本人連携と組織連携の導入</a>：連携を実環境で有効にするとき、対象の組織が表示されないときに読む。</li>
+        <li><a href="webhook.html">Webhook と Queue の配布</a>：検出用の Queue と秘密を準備し、App の Webhook を有効にするときに読む。</li>
+      </ul>
+    </section>
+
+    <article id="registration-scope" data-kind="operation" data-status="accepted">
+      <h2>登録手順は接続確認の準備であり、記載は実施を意味しない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>この手順は <a href="https://github.com/ojilab-cloud/mitomein/issues/26">Issue #26</a> の登録準備に使う。Human が所有者、公開範囲、権限、秘密の受領者、操作の時期を認めてから、担当者がブラウザまたは manifest 対応の開発ツールで登録する。</p>
+      <p>手順の記載は、App の登録、秘密の生成と登録、インストール、配布、実通信を行ったことを意味しない。Issue #26 の接続確認と、<a href="../../verification/github/scoped-user-token.html">Issue #27 の本人権限の検証</a>の結果を混同しない。</p>
+    </article>
+
+    <article id="human-decisions" data-kind="operation" data-status="accepted">
+      <h2>Human が登録前に決める項目</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>次の値は環境ごとに Human が決める。この文書は値を定めない。</p>
+      <table>
+        <thead><tr><th>判断</th><th>決める内容と条件</th></tr></thead>
+        <tbody>
+          <tr><td>App の所有者</td><td>管理する Organization。組織の owner または App 管理権限を持つ担当者が操作する</td></tr>
+          <tr><td>最初のインストール先</td><td>管理下のテスト用 Organization。所有者と同じかを確認する</td></tr>
+          <tr><td>公開範囲</td><td><code>Only on this account</code> か <code>Any account</code>。<a href="#installability">公開範囲の条件</a>から選ぶ</td></tr>
+          <tr><td>テスト対象</td><td>選択する private repository と、選択外の比較用の private repository。秘密のない検証用データを使う</td></tr>
+          <tr><td>権限上限</td><td>検証する操作と必要な権限。最初は<a href="app-registration.html#initial-permissions">読み取り構成</a>を候補とし、追加は別に承認する</td></tr>
+          <tr><td>秘密と接続確認</td><td>鍵の生成・保管・失効の担当、Secrets Store の受領者、確認環境と実施時期</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="installability" data-kind="operation" data-status="accepted">
+      <h2>公開範囲は、将来の予定だけでは広げない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../knowledge/github.md#app-registration">GitHub の公開範囲の仕様</a>では、<code>Only on this account</code> は所有アカウントにしかインストールできない。同一 Organization 内だけの試験ならこの範囲にできる。所有者と別のテスト組織や、将来の複数の組織へ同じ App を入れるには <code>Any account</code> を要する。これは公開 App にする判断であり、将来の予定だけで自動的には選ばない。Marketplace への掲載は要らない。</p>
+      <p>公開 App を第三者がインストールしても Mitomein の許可にはならない。<a href="../../architecture/github/index.html#trust-root">Human が認めた組織 ID と installation ID の明示的な連携</a>を要する。</p>
+    </article>
+
+    <article id="deploy-modes" data-kind="operation" data-status="accepted">
+      <h2>配布モードは、有効にする機能で選ぶ</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人連携だけの配布は <a href="../../contracts/deploy/index.html#mode-github-link"><code>github-link</code></a>、CLI・申請・発行を含めない組織連携と Queue 同期は <a href="../../contracts/deploy/index.html#mode-github-org"><code>github-org</code></a>、発行を含む配布は <a href="../../contracts/deploy/index.html#mode-github-issuance"><code>github-issuance</code></a> を使う。Callback URL、秘密、期待 ID、実環境の確認は<a href="linking.html">連携の導入手順</a>に従う。</p>
+    </article>
+
+    <article id="changes-without-webhook" data-kind="operation" data-status="accepted">
+      <h2>Webhook が無効な間は、設定の変更を受信済みと扱わない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Webhook が無効な間、アンインストール、停止、リポジトリの選択と権限の変更、本人認可の取り消しを受信済みとは扱わない。Broker は申請時と発行時に<a href="../../contracts/github/index.html#target-resolution">連携と Installation を確かめ直し</a>、<a href="../../contracts/github/index.html#issuance-verification">発行応答を照合</a>する。この確認は、イベントによる同期も、Scoped User Access Token の失効の保証も提供しない。</p>
+      <p>変更を行った管理者は、利用を止める必要がある範囲を判断する。担当者はインストールの設定と D1 の連携を照合する。既存の発行済みトークンの失効の結果は、新規発行の停止とは別に確認する。</p>
+      <p>Console での組織の再連携には、新しい GitHub OAuth による本人と組織 admin の確認を要する。自分が作成した連携の解除には現在の Console セッションを使い、GitHub の再認可は行わない。名前の変更だけでは連携を変えない。移管や再インストールで ID が変わった場合は、新しい申請を要する。</p>
+      <p>Webhook を有効にするときは、<a href="webhook.html">配布手順</a>で受信経路、Queue、秘密の保管を準備してから URL と secret を設定する。追加のイベント購読は要らない。</p>
+    </article>
+
+    <article id="work-records" data-kind="operation" data-status="accepted">
+      <h2>作業記録に残す項目と、残さない値</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>作業記録には、実行環境、対象コミット、担当、Human が認めた設定、確認項目ごとの成功・拒否・未確認、後片付け、残課題を残す。</p>
+      <p>環境固有の App 名、URL、各 ID、組織名、リポジトリ名を含む記録は、アクセスを制限した保存先に置く。公開の Issue、PR、Git には一般化した結果だけを書く。</p>
+      <p>秘密鍵、JWT、Client secret、認可コード、User Access Token、Installation Access Token、refresh token、Cookie、認証ヘッダーの本体は、記録にもスクリーンショットにも残さない。</p>
+    </article>
+  </main>
+</body>
+</html>

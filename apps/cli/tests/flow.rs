@@ -49,6 +49,8 @@ struct Observed {
 #[derive(Clone, Copy)]
 enum Acquire {
     Delivered,
+    DeliveredWithoutExpiry,
+    DeliveredExpired,
     Withheld,
     Failed,
     Unknown,
@@ -140,6 +142,14 @@ impl Transport for Fake {
                     Acquire::Delivered => response(
                         201,
                         json!({"issuanceId":ID,"token":TOKEN,"expiresAt":200,"revocation":{"target":"github-installation-access-token"}}),
+                    ),
+                    Acquire::DeliveredWithoutExpiry => response(
+                        201,
+                        json!({"issuanceId":ID,"token":TOKEN,"revocation":{"target":"github-installation-access-token"}}),
+                    ),
+                    Acquire::DeliveredExpired => response(
+                        201,
+                        json!({"issuanceId":ID,"token":TOKEN,"expiresAt":100,"revocation":{"target":"github-installation-access-token"}}),
                     ),
                     Acquire::Withheld => response(409, issuance(&id, "issued", "unknown")),
                     Acquire::Failed => response(502, issuance(&id, "failed", "not_requested")),
@@ -383,6 +393,31 @@ fn acquisition_failures_and_lost_delivery_never_spawn_or_reacquire() {
             Acquire::Unknown | Acquire::Withheld | Acquire::LostThenDeliveredState
         ) {
             assert!(summarize_flow(&out).contains("200（Unix"));
+        }
+    }
+}
+#[test]
+fn unusable_expiry_never_spawns_but_revokes_and_reports_once() {
+    for acquire in [Acquire::DeliveredWithoutExpiry, Acquire::DeliveredExpired] {
+        for result in ["confirmed", "failed", "unknown"] {
+            let mut f = Fixture::new();
+            f.fake.acquire = acquire;
+            f.fake.report_result = result;
+            let (out, o, marker) = f.run(MARKER, false, config());
+            assert!(!marker.exists());
+            let execution = out.execution.as_ref().unwrap();
+            assert_eq!(execution.process, ProcessResult::UnusableExpiry);
+            assert_eq!(o.borrow().acquisitions.len(), 1);
+            assert_eq!(o.borrow().revokes, 1);
+            assert_eq!(o.borrow().reports.as_slice(), &[json!({"result":result})]);
+            assert!(matches!(out.report, Some(ReportResult::Accepted(_))));
+            let text = summarize_flow(&out);
+            assert!(!text.contains("Unix 時刻"), "no expiry may be invented");
+            assert_eq!(
+                text.contains("期限は確認できていません"),
+                result != "confirmed"
+            );
+            assert_private(&out);
         }
     }
 }

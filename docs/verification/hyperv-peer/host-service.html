@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>登録用ホストサービス試作の検証</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の検証</a></nav>
+  <main>
+<h1>登録用ホストサービス試作の検証</h1>
+<p>常駐サービス、受信処理、稼働照会、観測 payload、署名器、登録ワーカー、ゲスト側フレームの検査の範囲と未確認の事項を示す。</p>
+<article id="guest-frame-check" data-kind="verification" data-status="draft">
+<h2>ゲスト側フレームの結合検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>ローカル検査</h3>
+<p>依存関係を導入したリポジトリのルートで <code>python3 scripts/hyperv-peer/guest-frame/check.py --mono-root &lt;Mono の展開先&gt;</code> を実行する。Linux、<code>.node-version</code> の Node.js、Rust の依存 cache、C コンパイラ、展開済みの Mono 6.8 が必要である。<code>pnpm run check</code> には含めていない。</p>
+<p>検査はスクリプトの <code>main</code> をそのまま呼び、ソケットの生成と接続だけをローカルのソケットペアへ差し替える。<code>AF_VSOCK</code> のソケットは作らない。フレーム単体の検査に続けて、次の経路を1本につなぐ。</p>
+<ol>
+<li>実 CLI が一時的な合成鍵で登録専用 PoP に署名する。</li>
+<li>guest_registration.pyが PoP をフレームにして送る。</li>
+<li>実際の C# 受信処理が要求を検査し、登録専用観測を作って署名器の境界へ渡す。</li>
+<li><a href="../../../scripts/hyperv-peer/guest-frame/synthetic-broker.mjs">検査専用の補助プロセス</a>が、その payload に P-256 で署名する。</li>
+<li>guest_registration.pyが応答を受け取り、<code>unverifiedObservation</code> を出力する。</li>
+<li>同じ補助プロセスが、CLI の PoP とこの出力を実 Broker の照合部品へ渡す。</li>
+</ol>
+<p>照合部品は #148 のものである。作業ツリーにない間は <code>17aeb05</code> の内容を Git から読む。どちらを使ったかは出力に示す。registry は、全 migration を適用したメモリー上の SQLite で動く。ホストに渡す<a href="../../requirements/hyperv-peer/index.html#guest-registration-approval">許可</a>の対象、challenge、発行時刻、期限は検査の入力から渡し、要求や accept の値からは作らない。照合に使う期待値も検査の入力と <code>guest-key init</code> の指紋から作り、受信した内容からは作らない。</p>
+<p>P-256 鍵は書き出し不可の一時鍵で、補助プロセスのメモリー上だけにある。公開鍵は検査用 registry に直接登録する。署名の受け渡しは<a href="../../../scripts/hyperv-peer/service-transport/SyntheticTransport.cs">検査用ドライバー</a>だけにあり、サービス側の実装とguest_registration.pyには署名器も鍵も追加していない。</p>
+<h3>未確認の範囲</h3>
+<p>この結果は、合成した入力に対して各部品の形式と照合が一致することを示す。VM を実際に観測した証拠や、登録の許可ではない。</p>
+<ul>
+<li>要求全体をローカルソケットで受け取ってから C# に渡し、C# の応答全体をゲストへ返す。C# 側の Winsock は<a href="../../../scripts/hyperv-peer/service-transport/synthetic-winsock.c">メモリー上の代替</a>で、二つの実装が同時に同じ接続を使ったわけではない。</li>
+<li>accept の VM ID、許可、稼働状態、C# が使う時刻は検査が与えた値である。許可をサービスへ渡す認証済みの経路は未接続である。</li>
+<li>実際の <code>AF_VSOCK</code> と AF_HYPERV の間の接続、半閉鎖、切断、期限の動作、Windows での C# の実行、TPM 鍵による署名は未確認である。</li>
+<li>PoP と観測を Broker へ届ける経路、workerd と D1 での照合、本人確認、challenge の発行と単回消費は含まない。</li>
+</ul>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#guest-frame-の結合検査">観測記録</a>にある。</p>
+</article>
+<article id="runtime-check" data-kind="verification" data-status="draft">
+<h2>ライフサイクルの合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p>末尾の未確認の一覧は、実機で一度も実行していない時点の記載である。その後、専用サービスとしての起動と停止を一回観測した（<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">サービス試験の記録</a>）。</p>
+<h3>合成検査</h3>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-runtime/tests/check.sh"><code>scripts/hyperv-peer/service-runtime/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。gcc も必要である。成果物は一時ディレクトリに作り、終了時に削除する。</p>
+<p>検査では、C# 5 の警告をエラーとして扱ってサービス本体をコンパイルし、同じソースを偽の SCM と CNG（<code>tests/fake-windows.c</code>）につないで動かす。確認する内容は次のとおりである。</p>
+<ul>
+<li>RUNNING が受理される前に CNG を呼ばないこと、受理されなければ呼ばないこと</li>
+<li>失敗、時間切れ、開始直後の停止を終了コード 0 にしないこと</li>
+<li>Impl Type が hardware を示さないか、software も示す provider を拒否すること</li>
+<li>PCP を開けた場合に必ず解放し、ワーカーの終了前に STOPPED を報告しないこと</li>
+<li>署名の完了、超過、停止が競合しても、遅れた署名を返さず、次の署名も許さないこと</li>
+<li>専用アカウント以外と、許可しないグループ・特権を拒否すること。SeImpersonate と SeAssignPrimaryToken は無効な状態でも拒否すること</li>
+<li>不正な長さや範囲外のポインターを含むトークン情報を拒否すること</li>
+<li>完成した実行ファイルが、鍵や署名の API を取り込んでいないこと</li>
+</ul>
+<h3>未確認の範囲</h3>
+<p>偽の SCM と CNG は Windows の挙動を再現しない。次の項目は、別の承認を得た実機試験で確かめる必要がある。</p>
+<ul>
+<li>実際の SCM での開始・停止・シャットダウン</li>
+<li>virtual account の TokenUser、グループ、特権の実際の値と、開始処理中の SID の解決</li>
+<li>専用アカウントから PCP を開けるか、Impl Type に hardware bit が付き software bit が付かないか、所要時間が上限に収まるか</li>
+<li>時間切れで終了したときの SCM の記録と、CNG 側の資源の解放</li>
+</ul>
+<p>PCP に到達できても、物理 TPM の存在や TPM 2.0 への対応、固定鍵を開けることは分からない。OS のシャットダウン時は、20 秒を待たずに Windows がプロセスを終了することがある。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#service-runtime-の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="transport-check" data-kind="verification" data-status="draft">
+<h2>受信処理の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>ローカル検査</h3>
+<p><code>node scripts/hyperv-peer/service-transport/check.mjs --mono-root &lt;Mono の展開先&gt;</code> を実行する。Linux、C コンパイラ、展開済みの Mono 6.8 が必要である。<code>pnpm run check</code> には含めていない。</p>
+<p>検査では、受信処理の C#（<code>scripts/hyperv-peer/service-transport/</code>） と登録専用観測の実装を Mono で動かし、<code>Ws2_32.dll</code> を<a href="../../../scripts/hyperv-peer/service-transport/synthetic-winsock.c">メモリー上の代替</a>へ差し替える。ソケットは開かない。PoP は形だけを合わせた乱数、署名は<a href="../../../scripts/hyperv-peer/service-transport/SyntheticTransport.cs">検査専用の目印</a>で、どちらも暗号上の証拠ではない。</p>
+<h3>未確認の範囲</h3>
+<p>接続中断の処理を変更した版の Windows でのコンパイルと実行、実際の AF_HYPERV の accept・切断・半閉鎖、接続直後の切断や VM の強制停止で accept と select が返すエラー、サービスの停止処理との接続、低権限での管理照会、TPM 鍵の署名は未確認である。Linux 側の送受信と Broker の照合部品までの結合は、<a href="#guest-frame-check">合成検査</a>で確認した。メモリー上の代替は、この実装が前提とする Winsock の動作を再現しただけで、Windows の動作の証拠ではない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#service-transport-の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="inventory-check" data-kind="verification" data-status="draft">
+<h2>稼働照会の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>合成検査</h3>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-inventory/tests/check.sh"><code>scripts/hyperv-peer/service-inventory/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。Mono の展開先に System.Management がないため、使用するメンバーだけを再現した <code>tests/FakeSystemManagement.cs</code> に対してコンパイルし、動かす。照会先、受理条件、各拒否、制限時間、並行照会、WMI オブジェクトの解放を確認する。</p>
+<h3>未確認の範囲</h3>
+<ul>
+<li>停止や移行中の状態値と型</li>
+<li>専用サービスの権限での応答と、権限不足が例外になるか 0 件になるか</li>
+<li>専用サービスでも照会の所要時間が 5 秒に収まるか</li>
+</ul>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#service-inventory-の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="wire-check" data-kind="verification" data-status="draft">
+<h2>観測 payload の結合検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>ローカル検査</h3>
+<p>依存関係を導入したリポジトリのルートで <code>node scripts/hyperv-peer/service-wire/check.mjs --mono-root &lt;Mono の展開先&gt;</code> を実行する。Linux、Rust の依存 cache、展開済みの Mono 6.8 が必要である。不足時はスキップせず失敗する。通信や port の待ち受けは行わない。Mono の用意が必要なため、<code>pnpm run check</code> には含めていない。</p>
+<p>検査は一時領域で次の実物を結合し、終了時に一時ゲスト鍵を削除する。ホスト鍵は書き出し不可の一時 P-256 鍵で、メモリー上だけに置く。</p>
+<ol>
+<li>実 CLI が合成ゲスト鍵で登録専用 PoP に署名する。</li>
+<li>Mono で実行する C# が、<a href="../../../scripts/hyperv-peer/service-wire/SyntheticFixture.cs">合成観測</a>から payload を作る。このドライバーは検査専用で、サービスに同梱しない。</li>
+<li>Web Crypto の P-256 署名を付け、実 Broker の照合部品と、全 migration を適用した SQLite 上の registry で検証する。照合部品が作業ツリーにない間は、<code>57cd17e</code> の内容を Git から読む。出力にどちらを使ったかを示す。</li>
+</ol>
+<h3>未確認の範囲</h3>
+<p>Windows での実行、実際の accept と管理情報からの入力、低権限サービスでの管理情報の照会、TPM 鍵による署名、ホストと Broker の時計のずれ、workerd とリモート D1、本人確認と challenge の単回消費は未確認である。<a href="../../evidence/hyperv-peer/logon.md#ソケットと-vm-管理情報の権限の違い">一般権限での HCS 照会は拒否された</a>ため、サービスが稼働状態を得る方法は未解決である。</p>
+<p>Mono での成功は Windows の動作の証拠ではない。この結果だけで、登録や発行の完了条件を満たしたとは扱わない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#service-wire-の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="signer-check" data-kind="verification" data-status="draft">
+<h2>署名器の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>合成検査</h3>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-signer/tests/check.sh"><code>scripts/hyperv-peer/service-signer/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。C コンパイラと OpenSSL の開発用ファイルも必要である。偽の CNG（<code>tests/fake-cng.c</code>）は、RFC 6979 に載る公開済みの例示鍵と OpenSSL で実際に P-256 署名を作る。主体の確認は、署名器に差し替え口を作らず、検査時だけ別の <code>ServiceIdentity</code> をコンパイルして置き換える。</p>
+<p>確認する内容は次のとおりである。</p>
+<ul>
+<li>二つの署名器が、正しい条件で、それぞれの payload を検証できる署名を返すこと</li>
+<li>各条件の不一致、取得失敗、不正な長さで、二つの署名器が署名 API を呼ばずに同じ段階で拒否すること</li>
+<li>別の鍵の署名、壊れた署名、短い署名、自己検証の失敗では、署名を返さないこと</li>
+<li>成否によらずすべてのハンドルを解放し、固定した引数だけで CNG を呼ぶこと</li>
+<li>ホスト登録の報告が契約と一致し、署名の前後どちらで期限に達しても署名を返さないこと</li>
+<li>署名 API が戻らないとき、停止要求の有無によらず二つの署名器で終了を要求し、遅れた署名と次の署名を拒否すること</li>
+<li>サービスの処理が終わった後の SigningWindow や null では、鍵を開かずに拒否すること</li>
+<li>署名の入口、SigningWindow の公開メンバー、ネイティブ API の一覧が、決めたものから増えていないこと</li>
+</ul>
+<h3>未確認の範囲</h3>
+<p>Windows での実行と、実鍵・実 TPM での署名器の動作は未確認である。特に次の点は、別に承認した実機試験が必要である。</p>
+<ul>
+<li>GENERIC_READ だけの DACL で、専用サービスが属性の取得と署名の両方を行えるか</li>
+<li>永続化後の鍵から読み戻した owner、group、DACL が、候補と完全に一致するか</li>
+<li>PCP が返す Impl Type、Key Type、PCP Name が、<a href="../../contracts/hyperv-peer/host-service.html#signing-conditions">署名の条件</a>に合うか</li>
+</ul>
+<p>合わない場合、署名器は拒否し続ける。実測値を見て本人が判断するまで条件を緩めない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#service-signer-の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="enrollment-check" data-kind="verification" data-status="draft">
+<h2>初回ホスト登録の署名の結合検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>ローカル検査</h3>
+<p>鍵の条件、時刻、公開 API の一覧は、<a href="#signer-check">共通の合成 CNG 検査</a>で確認する。Broker との照合は、依存関係を導入したリポジトリのルートで <code>node scripts/hyperv-peer/service-enrollment/tests/check.mjs --mono-root &lt;Mono の展開先&gt;</code> を実行する。Linux、展開済みの Mono 6.8、C コンパイラ、OpenSSL の開発用ファイルが必要である。外部とは通信せず、ローカル D1 が loopback だけで待ち受ける。Miniflare が既定で行う接続情報の取得と保存も無効にしている。どちらも <code>pnpm run check</code> には含めていない。</p>
+<p>この検査は、偽の CNG の上で実際の署名器を動かし、返った packet をそのまま Console の packet 読み取り、Broker の router、登録検証、全 migration を適用したローカル D1 に渡す。鍵は RFC 6979 に載る公開済みの例示鍵である。</p>
+<h3>未確認の範囲</h3>
+<ul>
+<li>Windows での実行、実鍵、実 TPM での属性の取得と署名は確認していない。<a href="#signer-check">共通部品の未確認事項</a>がそのまま当てはまる。</li>
+<li>保護報告は Windows の申告である。物理 TPM と vTPM は区別できない。物理ホストでの本人確認は別に必要である。</li>
+<li>公開点が曲線上にあることは C# では明示的に検査しない。署名の自己検証と Broker での鍵の取り込みに任せる。</li>
+<li>署名には、実行中のサービスだけが渡す <a href="../../contracts/hyperv-peer/host-service.html#signing-window">SigningWindow</a> が必要である。challenge をサービスへ渡す経路と呼び出せる主体は未決で、本人の判断が必要である。</li>
+<li><a href="../../evidence/hyperv-peer/host-service.md#service-enrollment-の-windows-コンパイル">Windows でのコンパイル</a>は、SigningWindow を必須にする前のソースの結果である。変更後は Mono だけで確認した。</li>
+<li>ホストと Broker の時計のずれ、本人による転送と指紋の照合、リモート D1、本番の Broker は確認していない。ホストの時計が発行時刻より遅れている間は拒否する。</li>
+</ul>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#service-enrollment-の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="worker-check" data-kind="verification" data-status="draft">
+<h2>登録ワーカーの合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>合成検査</h3>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-host/tests/check.sh"><code>scripts/hyperv-peer/service-host/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。C コンパイラも必要である。既存の偽 SCM・PCP、偽 Winsock、偽 System.Management を共用し、C# 5、x64、<code>-unsafe</code> なし、警告をエラーとする設定で、結合した処理を動かす。</p>
+<ul>
+<li>正常な要求1件に、accept した VM の観測と署名の目印を一度だけ返し、終了コード 0 で停止すること</li>
+<li>WMI が 0 件なら署名も応答もせず、次に VM が見えれば応答できること</li>
+<li>別の VM を対象とする PoP では、照会も署名もしないこと</li>
+<li>接続待ち、照会中、署名中の停止で、応答を送らずに資源を解放すること</li>
+<li>戻らない署名器を残したまま STOPPED を報告しないこと、遅れた署名を送らないこと</li>
+<li>停止要求がなくても署名の上限で終了を要求し、停止要求で上限を延ばさないこと。接続待ちの時間は上限に数えないこと</li>
+<li>accept の 10053 では次の接続に応答し、10024（資源の不足）では E0980021 で停止すること</li>
+<li>実行主体、RUNNING の受理、PCP の確認のどれかに失敗すると、待ち受けないこと</li>
+</ul>
+<h3>未確認の範囲</h3>
+<p>Linux の結合検査で使った相手の VM、PoP の署名、ホストの署名、SCM、PCP、Winsock、WMI はすべて合成である。Windows での実行、実際の AF_HYPERV、専用サービスの権限での WMI 照会、TPM 鍵の署名、Broker との照合は、この結合では確認していない。<a href="../../evidence/hyperv-peer/host-service.md#service-inventory-の-windows-直接照会">一般権限の照会では対象が見えなかった</a>ため、専用サービスでもすべて拒否になる可能性がある。その場合も、この処理は権限を補わない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/host-service.md#service-host-の合成検査">観測記録</a>にある。</p>
+</article>
+  </main>
+</body>
+</html>

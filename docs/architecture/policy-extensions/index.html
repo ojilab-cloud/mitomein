@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>委譲証明と利用回数の責務区分</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>委譲証明と利用回数の責務区分</h1>
+    <p><a href="../../requirements/policy-extensions/index.html">Delegation Policy と委譲証明の拡張</a>のうち、どの主体が何を証明し、どの回数を制御するかを定める。</p>
+
+    <article id="proof-kinds" data-kind="architecture" data-status="accepted">
+      <h2>認証、Credential、委譲証明の区別</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>対象</th><th>証明・保証すること</th><th>MVP の扱い</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Workload の認証</td><td>どのセッションと鍵が要求を送ったか</td><td>CLI と Broker の署名付き要求で確認する</td></tr>
+          <tr><td>Broker 向けの認証情報</td><td>Broker の特定の API へ要求できること</td><td>現在のセッション認証を維持し、汎用の委譲証明とは扱わない</td></tr>
+          <tr><td>Provider 固有の Credential</td><td>GitHub などが許す対象と操作</td><td>現在の GitHub トークンを使う。効力は Provider の仕様に従う</td></tr>
+          <tr><td>Delegation Assertion</td><td>Human から Workload への委譲関係と範囲</td><td>発行・検証・受け渡しを実装しない</td></tr>
+        </tbody>
+      </table>
+      <p>Broker 向けのセッション認証情報や GitHub 固有トークンは、それぞれの用途に固有であり、汎用の委譲証明とは区別する。</p>
+    </article>
+
+    <article id="delegation-assertion" data-kind="architecture" data-status="accepted">
+      <h2>委譲の証明（Delegation Assertion）</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>#60 の用語と確定済みの責務・発行・撤回・交換契約は、<a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明</a>に定義する。Human から Workload への委譲と親から子への再委譲を、DA が別の検証者に証明する。製品には未導入である。Provider 固有の Credential や Workload の身元証明とは区別する。</p>
+      <p>発行・署名はインスタンスの DA、検証・一回交換は Broker / Proxy が担う。検証先と委譲先自身の提示鍵は発行時に固定し、所持証明とローカル上限を検証する。<a href="../../contracts/delegation/authority.html#signed-delegation-assertion-v1">委譲証明 v1</a> は ML-DSA-65 の JWS Compact とし、同じ設計文書で鍵の更新・停止、時刻と再要求の規則を定める。</p>
+      <p><a href="../delegation-issuance/index.html#prototype-boundary">DA の内部プロトタイプ</a>で、同一承認からの複数発行と祖先の根拠撤回、非接続の署名検証、提示鍵の所持証明と一回交換を独立して検証している。MVP の経路、製品の鍵管理・信頼設定、実 Provider の発行には接続していない。</p>
+    </article>
+
+    <article id="usage-count-units" data-kind="architecture" data-status="draft">
+      <h2>利用回数を数える段階と制御主体</h2>
+      <p>適用範囲：将来構想。</p>
+      <table>
+        <thead>
+          <tr><th>制限の対象</th><th>数えるもの</th><th>制御する主体</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Mitomein API 用トークン</td><td>そのトークンで受け付けた対象の要求</td><td>Mitomein</td></tr>
+          <tr><td>Grant</td><td>その委譲に基づく Credential の発行</td><td>Broker</td></tr>
+          <tr><td>Credential の受け渡し</td><td>受領者が取得できる回数</td><td>Broker</td></tr>
+          <tr><td>外部サービスのトークン</td><td>外部サービスが受け付けた API 呼び出し</td><td>外部サービス</td></tr>
+        </tbody>
+      </table>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CLI の Git HTTPS・gh adapter とゲスト鍵</title>
+</head>
+<body>
+  <nav><a href="index.html">CLI の公開コマンドと実行契約</a></nav>
+  <main>
+    <h1>CLI の Git HTTPS・gh adapter とゲスト鍵</h1>
+    <p>Linux の Bash または明示的な CLI 呼び出しから、GitHub.com のコマンドごとに一つのリポジトリの権限を申請する adapter と、ゲスト鍵のローカル操作を定める。対応する操作と申請内容の定義は <a href="../../../apps/cli/src/standard.rs">standard.rs</a>、Git 子プロセスの隔離は <a href="../../../apps/cli/src/git.rs">git.rs</a> にある。対象範囲と信頼範囲は<a href="../../requirements/cli/index.html#git-gh-scope-and-trust">要件</a>が、有効化の手順は<a href="../../operations/cli/index.html#git-gh-enable-disable">運用</a>が定める。</p>
+
+    <article id="invocation" data-kind="contract" data-status="accepted">
+      <h2>起動方法と必要な入力</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>起動方法は二つある。<code>mitomein shell</code> が出力する <code>git</code>・<code>gh</code> 関数を現在の Bash に読み込む方法と、Git のサブコマンドの前に <code>mitomein github git</code>、gh のサブコマンドの前に <code>mitomein github gh</code> を指定する方法である。どちらも次の入力を必要とする。</p>
+      <ul>
+        <li>環境変数 <code>MITOMEIN_CONFIG</code>：<a href="index.html#run-config">接続設定</a>の絶対パス。<code>providerRevocation</code> は <code>recipient</code> とする。</li>
+        <li>同じディレクトリの <code>repositories.json</code>：<code>owner</code>（所有者名）、<code>organizationId</code>、<code>installationId</code>、<code>repositories</code>（リポジトリ名から Repository ID への対応）、<code>session</code>（セッション名）を持つ。各 ID は正の整数である。対応関係は利用者が確認する。旧ランチャーの登録ファイルを引き継げる。</li>
+        <li>保存済みの<a href="session.html">名前付きセッション</a>と、それを保存した <code>XDG_RUNTIME_DIR</code>。</li>
+      </ul>
+      <p>adapter は Git のグローバル設定と gh のログイン情報を変更しない。シェルの起動設定と、Git・gh の永続設定も変更しない。別の Bash やエージェントが起動するシェルには関数を引き継がない。</p>
+    </article>
+
+    <article id="request-scope" data-kind="contract" data-status="accepted">
+      <h2>操作ごとに申請する範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>全操作で <code>metadata: read</code> を申請する。Grant の申請期間は 120 秒である。委譲の可否は Broker が決める。個別承認が必要なときは、標準エラーに表示した URL から本人が判断する。拒否、期限切れ、通信失敗時は、別の認証でやり直さない。</p>
+      <table>
+        <thead>
+          <tr><th>操作</th><th>対象と追加の権限</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>git clone、ls-remote</td><td>GitHub.com の HTTPS URL。Contents 読み取り</td></tr>
+          <tr><td>git fetch、pull</td><td>origin の単一の HTTPS URL。Contents 読み取り</td></tr>
+          <tr><td>git push</td><td>origin の単一の送信先。Contents 書き込み</td></tr>
+          <tr><td>gh issue list</td><td>Issues 読み取り</td></tr>
+          <tr><td>gh pr create</td><td>送信済みの同一リポジトリのブランチを <code>--head</code> で指定する。Pull requests 書き込み</td></tr>
+          <tr><td>gh pr merge</td><td>PR 番号を指定する。Pull requests 読み取り、Contents 書き込み</td></tr>
+          <tr><td>gh api</td><td><code>repos/OWNER/NAME</code> 以下の GET に限定する。リポジトリ本体、issues、pulls、branches、commits にそれぞれ必要な読み取りのみ</td></tr>
+        </tbody>
+      </table>
+      <p>Git はサブコマンドを先頭に置く。引数なしの fetch、pull、push は origin を指定する。gh の issue と pr は <code>-R</code> または <code>--repo</code> で対象を指定し、省略時は origin を使う。対応しないオプション、gh 拡張、任意の API は拒否する。</p>
+      <p>Workflow 書き込みは自動追加しない。必要な場合は明示的な申請を使う。起動側が操作を区別する理由は <a href="../../architecture/cli/index.html#git-helper-division">起動側と credential helper の分担</a>にある。</p>
+    </article>
+
+    <article id="isolation" data-kind="contract" data-status="accepted">
+      <h2>Git・gh 実行時の隔離と非対話での動作</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>adapter は、個人の設定とトークンを継承せず、Git の helper 一覧を実行時に置き換え、保存要求を無視する。Git フック、サブモジュールの再帰処理、自動リダイレクトは無効にする。Git の転送は HTTPS に限り、リポジトリの設定で SSH などを許可していても拒否する。</p>
+      <p>セッションと Permit が有効なら、端末と標準入力なしで実行できる。子の標準出力、標準エラー、終了コードは維持し、CLI の申請と失効の結果は標準エラーに追加する。子の終了後、CLI は<a href="index.html#github-token-revocation">トークンの失効を要求し、結果を報告する</a>。</p>
+      <p>個別承認が必要な場合は、<code>approvalWaitSeconds</code> の範囲で本人の判断を待つ。0 を指定すると、子を起動せず終了する。期限切れでは自動ログインせず、本人が再ペアリングするまで止まる。</p>
+    </article>
+
+    <article id="guest-key-commands" data-kind="contract" data-status="draft">
+      <h2>ゲスト鍵のコマンド</h2>
+      <p>適用範囲：内部試作。CLI ログインとは独立したローカル操作であり、Git・gh adapter には接続しない。登録、認証情報の発行、ネットワーク通信を行わない。</p>
+      <p><code>mitomein guest-key</code> は、<a href="../../architecture/workload-identity/index.html#hyperv-trust-scope">登録ホスト、VM、Linux ユーザー、提示鍵の対応</a>を本人が照合するための鍵を保持する。実装は <a href="../../../apps/cli/src/guest_key.rs">guest_key.rs</a> にある。登録専用の署名は <a href="../hyperv/guest-registration-pop.html">ゲスト登録専用の鍵所持証明</a>が定める。</p>
+      <ul>
+        <li>保存先は <code>--store-dir</code> に絶対パスで明示する。実効 UID が所有するモード 0700 の専用ディレクトリを要し、HOME と XDG の既定値は使わない。</li>
+        <li><code>guest-key init</code> は一度だけ初期化する。鍵は配下の <code>mitomein-guest/identity</code> にモード 0600 で保持し、既存の鍵と破損ファイルを上書きしない。</li>
+        <li><code>guest-key show</code> は、保存済み鍵の実効 UID、公開 JWK、thumbprint を JSON で再表示する。保存形式、UID、seed から導出した thumbprint の一致を検査する。欠落や破損でも鍵を再生成しない。</li>
+      </ul>
+      <p>秘密値は出力しない。所有者、モード、シンボリックリンク、ハードリンクなどの保存条件が不適切な場合、CLI は修復せず拒否する。</p>
+    </article>
+  </main>
+</body>
+</html>

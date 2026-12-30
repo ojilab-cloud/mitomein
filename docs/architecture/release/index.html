@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>リリースの責務分担</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>リリースの責務分担</h1>
+    <p>配布アーカイブの生成、来歴の署名、公開を、どのジョブと担当がどの権限で行うかを定める。公開物と tar の契約は<a href="../../contracts/release/index.html">公開物と配布アーカイブの契約</a>、検証は<a href="../../verification/release/index.html">来歴検証と検査範囲</a>、反映と復旧は<a href="../../operations/release/index.html">反映と公開の復旧</a>が定める。生成の前提は<a href="../../development/release/index.html">配布アーカイブの生成</a>が定める。</p>
+
+    <article id="bundle-responsibilities" data-kind="architecture" data-status="accepted">
+      <h2>ビルド担当と反映担当の分担</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm run release:bundle</code> は Console と Broker をビルドし、無圧縮の <code>dist/release.tar</code> を作る。ビルド担当に Cloudflare アカウント、D1、ドメイン、Secrets Store の値や秘密は不要である。反映担当は展開後の JSON に非秘密の環境設定を加え、Worker と Console を再ビルドせずに配布できる。署名・公開ワークフローはこの生成処理の対象外で、<a href="#release-pipeline-boundaries">ビルド、署名、公開の権限分離</a>で扱う。</p>
+    </article>
+
+    <article id="release-pipeline-boundaries" data-kind="architecture" data-status="accepted">
+      <h2>ビルド、署名、公開の権限分離</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>main への push を起点に、<a href="../../../.github/workflows/release.yml">release.yml</a> が同じ source SHA の検査、ビルド、来歴の生成、公開を行う。</p>
+      <p><a href="../../../.github/workflows/mitomein-build.yml">reusable builder</a> は <code>4c119304a64b60e7b5a12a02d63969ee09f98c19</code> に固定し、inputs や secrets を渡さない。build は読み取り権限だけでソースをビルドする。別の GitHub-hosted VM の attest だけが OIDC と attestations の書き込み権限を持ち、成果物を展開・実行せずにハッシュを計算する。actions/attest が SLSA provenance と Sigstore bundle を生成する。キャッシュは使わない。</p>
+      <p>publish は署名権限も checkout も持たず、attest が返す immutable artifact ID から両ファイルを取得する。</p>
+    </article>
+
+    <article id="release-trust-assumptions" data-kind="architecture" data-status="accepted">
+      <h2>信頼する基盤と表明しない保証</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>この構成は GitHub Actions のジョブ隔離、権限管理、来歴生成と Sigstore の署名基盤を信頼する。GitHub が説明する reusable workflow の L3 構成は SLSA v1.0 を対象としている。SLSA v1.2 の producer と build platform の責務、および保証範囲は公式仕様を参照する。この文書は認定を表明するものではない。</p>
+      <ul>
+        <li><a href="https://slsa.dev/spec/v1.2/build-requirements">SLSA v1.2 Build requirements</a></li>
+        <li><a href="https://slsa.dev/spec/v1.2/build-provenance">SLSA v1.2 Provenance</a></li>
+        <li><a href="https://slsa.dev/spec/v1.2/distributing-provenance">SLSA v1.2 Provenance の配布</a></li>
+        <li><a href="https://slsa.dev/spec/v1.2/verifying-artifacts">SLSA v1.2 成果物の検証</a></li>
+      </ul>
+    </article>
+  </main>
+</body>
+</html>

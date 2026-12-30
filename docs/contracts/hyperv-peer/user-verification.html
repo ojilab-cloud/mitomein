@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>通常 UV のログオン束縛試作の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の契約</a></nav>
+  <main>
+<h1>通常 UV のログオン束縛試作の契約</h1>
+<p>通常 UV を、確認したときの登録ホスト、本人、Windows ログオンに結び付けてメモリだけに保持する試作の規則と、試験プログラムの入出力を定める。鮮度と失効の要件は<a href="../../requirements/authentication-freshness/index.html">Attestation と UV の鮮度</a>が定める。</p>
+<article id="uv-binding" data-kind="contract" data-status="draft">
+<h2>通常 UV の確認と利用</h2>
+<p>適用範囲：内部試作。</p>
+<ol>
+<li>確認の前に現在のログオンを読む。登録済みのホストと本人に一致し、画面がロックされていない場合だけ、本人に確認を求める。</li>
+<li>確認の後にもう一度読み、ホスト、本人、ログオン世代を照合する。</li>
+<li>利用のたびにログオンを読み直し、保持している世代と照合する。</li>
+</ol>
+<p>確認結果を引数で受け取る入口はない。対話プロセスやゲストが申告した結果を、確認部品の戻り値に変換してはいけない。この型だけでは変換を防げないため、確認部品を実装する変更で検証方法を審査する必要がある。</p>
+<p>ログオン世代は、セッション番号、ログオン SID、AuthenticationId、ログオン時刻の組である。個々の値が再ログインや再起動をまたいで一意だとは確認できていないため、すべての一致を要求する。</p>
+</article>
+<article id="uv-change-handling" data-kind="contract" data-status="draft">
+<h2>変化ごとの通常 UV の扱い</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>変化</th><th>保持している通常 UV</th></tr></thead>
+<tbody>
+<tr><td>画面のロックと解除</td><td>期限まで維持する。期限は変えない</td></tr>
+<tr><td>ログオフ、ログオン世代の違い</td><td>破棄する。通知が届かなくても、利用時の照合で検出する</td></tr>
+<tr><td>サービスの停止要求、プロセスの終了と再起動</td><td>失われる。保存や復元の手段はない</td></tr>
+<tr><td>期限の到達</td><td>破棄する</td></tr>
+<tr><td>状態や時計を読めない、値が不明または不整合</td><td>破棄する。後で読めるようになっても復活しない</td></tr>
+<tr><td>セッションの切断、ロック以外のセッション変更通知</td><td>破棄する</td></tr>
+<tr><td>再確認の拒否や取り消し</td><td>元の期限のまま維持する</td></tr>
+</tbody>
+</table>
+<p>切断は、ログオフとも画面ロックとも区別する。ログオフが起きたとは断定しないが、切断の前後で同じログオンが続くことを確認できていないため、安全側で破棄する。リモート接続への切り替えなどでも再確認が必要である。確認中に通知を受けた場合の拒否理由も、ログオン世代の不一致とは分けている。</p>
+</article>
+<article id="uv-deadline" data-kind="contract" data-status="draft">
+<h2>通常 UV の期限</h2>
+<p>適用範囲：内部試作。</p>
+<p>上限は24時間で、短縮だけができる。観測時刻は、本人に確認を求める直前の時刻である。応答を待った時間の分だけ期限が延びることはない。Unix 時刻と単調時計のどちらか一方でも上限に達すれば拒否するため、時計を戻しても延びない。新しい期限になるのは、本人をもう一度確認できた場合だけである。</p>
+<p>返す値は通常 UV だけを表し、操作内容、要求 ID、承認の項目を持たない。都度 UV や Approval としては使えない。</p>
+</article>
+<article id="session-change-receiver" data-kind="contract" data-status="draft">
+<h2>セッション変更通知の受け口</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/SessionChangeReceiver.cs">SessionChangeReceiver.cs</a> は、サービス制御の SERVICE_CONTROL_SESSIONCHANGE を HandlerEx と同じ引数で受け取り、保持している通常 UV に伝える。サービス本体には接続していない。本体は現在もこの制御の受け付けを SCM に申告せず、受け取ると未対応として返す。</p>
+<table>
+<thead><tr><th>通知</th><th>扱い</th></tr></thead>
+<tbody>
+<tr><td>対象のセッションのロックと解除</td><td>何もしない。期限も変えない</td></tr>
+<tr><td>対象のセッションのログオフ、切断、ログオンなど、ほかの既知の変化</td><td>破棄する。確認中なら、その確認も成立させない</td></tr>
+<tr><td>別のセッションの既知の変化</td><td>何もしない</td></tr>
+<tr><td>データがない、長さが8バイトではない、セッション番号が負、種類が未知</td><td>対象を特定できないため、セッションによらず破棄する</td></tr>
+</tbody>
+</table>
+<p>通知は破棄だけに使う。通知の内容や、通知が届いていないことを、本人確認の成功や同じログオンの継続の根拠にはしない。<a href="../../evidence/hyperv-peer/logon.md">#145 の観測</a>で確かめたのは、対話プロセスでの購読と解除だけである。通知の受信や順序は未確認なので、届かない場合や遅れる場合は、利用時の読み直しで検出する。遅れて届いた古い通知は、新しい確認を破棄することがあるが、保持を延ばすことはない。</p>
+<p>受け取るのは制御の引数だけで、対話アプリの申告を受け取る入口はない。サービスとして現在のログオンを読む部品は、引き続き未実装である。</p>
+</article>
+<article id="own-logon" data-kind="contract" data-status="draft">
+<h2>自分のプロセスのログオンの読み取り</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/OwnLogon.cs">OwnLogon.cs</a> は、呼び出したプロセス自身のトークンと、自分のセッションの WTS 情報を読む。引数がなく、プロセス ID、セッション番号、利用者を指定する方法はない。トークンは TOKEN_QUERY だけで開き、特権、昇格、設定の変更は使わない。値と世代の照合規則は <a href="../../../scripts/hyperv-peer/service-uv/WindowsLogon.cs">WindowsLogon.cs</a> にまとめ、通常 UV の保持と共用する。</p>
+<p>次の条件をすべて満たす場合だけ値を返す。</p>
+<ul>
+<li>トークンが昇格しておらず、セッション番号が0ではない。</li>
+<li>ログオン SID がちょうど一つで、AuthenticationId とともに取得できる。</li>
+<li>トークンと WTS のセッション番号が一致する。</li>
+<li>トークンの利用者のアカウント名が、WTS の示すセッションの利用者と一致する。別の利用者として起動したプロセスを拒否するためである。</li>
+<li>セッションが Active で、ロック状態が既知であり、ログオン時刻が WTS の現在時刻より後ではない。ロック中も読み取れるが、その状態を区別して返す。</li>
+<li>続けて二回読み、ロック状態を含むすべての値が一致する。</li>
+</ul>
+<p>読み取った値は個人情報を含むため、ログや画面に出力しない。拒否は区分だけを返す。</p>
+<p>この結果は、対話アプリが自分について読んだ値である。サービスが受け取っても、相手や本人を認証した根拠にはならない。サービス用の読み取り interface には接続せず、サービスが相手を認証する方法は別に設計する。</p>
+</article>
+<article id="own-logon-probe" data-kind="contract" data-status="draft">
+<h2>OwnLogonProbe の入出力</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/OwnLogonProbe.cs">OwnLogonProbe.cs</a> は、<a href="#own-logon">自分のプロセスのログオンの読み取り</a>を一回だけ行う。入力、画面、設定の変更、通信はない。OwnLogon.cs、WindowsLogon.cs と合わせた三つのソースを、C# 5、x64、<code>/unsafe</code> なし、警告をエラー扱いにしてコンパイルする。参照は mscorlib と System だけである。対象本人がサインインしているデスクトップの、昇格していないプロセスから起動する。</p>
+<table>
+<thead><tr><th>出力</th><th>終了値</th><th>意味</th></tr></thead>
+<tbody>
+<tr><td><code>ownLogon=ok</code></td><td>0</td><td>すべての条件を満たした</td></tr>
+<tr><td><code>ownLogon=refused:Token</code></td><td>1</td><td>自分のトークンを読めない、または形式が想定と違う</td></tr>
+<tr><td><code>ownLogon=refused:Elevated</code></td><td>1</td><td>昇格したプロセスで起動した</td></tr>
+<tr><td><code>ownLogon=refused:Session</code></td><td>1</td><td>セッション0で起動した、WTS を読めない、または番号が一致しない</td></tr>
+<tr><td><code>ownLogon=refused:Subject</code></td><td>1</td><td>利用者の名前を解決できない、または一致しない</td></tr>
+<tr><td><code>ownLogon=refused:State</code></td><td>1</td><td>必要な値がない、Active ではない、ロック状態が不明、または時刻が矛盾する</td></tr>
+<tr><td><code>ownLogon=refused:Changed</code></td><td>1</td><td>二回の読み取りの間に値が変わった</td></tr>
+<tr><td><code>ownLogon=refused:Unavailable</code></td><td>1</td><td>x64 ではない、または想定外の失敗</td></tr>
+<tr><td><code>ownLogon=unsupported</code></td><td>2</td><td>Windows ではない、または引数を渡した</td></tr>
+</tbody>
+</table>
+<p>識別子、名前、時刻、ハッシュは出力しない。拒否された場合に、昇格や条件の緩和で成功させてはいけない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/user-verification.md#ownlogonprobe-の実測">観測記録</a>にある。</p>
+</article>
+<article id="hello-link-probe" data-kind="contract" data-status="draft">
+<h2>本人の操作を伴う結合試験の入出力</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/HelloLinkProbe.cs">HelloLinkProbe.cs</a> は、#145 の本人確認の試験と通常 UV の保持をつなぐ一回限りの試験である。</p>
+<ol>
+<li>昇格していない自分のプロセスのログオンを OwnLogon.cs で読む。試験用に、合成したホスト名とこの利用者を登録済みとみなす。</li>
+<li>#145 の試験コードを変更せずに呼び出す。表示されたウィンドウのボタンを本人が押した場合だけ、Windows の本人確認を一回要求する。</li>
+<li>確認の前後で同じログオンなら通常 UV を保持し、続けて二回利用する。本人確認を追加で要求しないことを確かめる。</li>
+<li>保持を破棄し、利用できなくなったことを確かめて終了する。</li>
+</ol>
+<p>拒否、取り消し、不明な結果では、再要求せずに終了する。ウィンドウのボタンは一度しか使えない。ウィンドウを開いてから600秒を過ぎた確認は受け付けない。引数は <code>--hello-link-once</code> の一つである。</p>
+<p>必要なソースは、ConsentInteropProbe.cs と、<code>scripts/hyperv-peer/service-uv/</code> の HelloLinkProbe.cs、OwnLogon.cs、SessionUserVerification.cs、WindowsLogon.cs の五つである。C# 5、x64、<code>/unsafe</code> なし、警告をエラー扱いにし、エントリーポイントに HelloLinkProbe を指定する。参照は mscorlib、System、System.Windows.Forms、System.Drawing である。</p>
+<p>出力は固定の語だけの1行である。#145 の試験コードが書く生の状態値は捨てる。成功時は次の値になり、終了値は 0 である。それ以外は 1、引数の誤りか Windows 以外では <code>helloLink=unsupported</code> と 2 を返す。</p>
+<table>
+<thead><tr><th>項目</th><th>成功時の値</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>helloLink</code></td><td><code>ok</code></td><td>すべての条件を満たした</td></tr>
+<tr><td><code>logon</code></td><td><code>None</code></td><td>最後に読んだログオンの拒否区分</td></tr>
+<tr><td><code>question</code></td><td><code>Verified</code></td><td>本人確認の結果。取り消しや拒否は <code>Declined</code>、結果を得る前に閉じた場合は <code>NoResult</code></td></tr>
+<tr><td><code>confirm</code></td><td><code>None</code></td><td>通常 UV の獲得の拒否区分</td></tr>
+<tr><td><code>reuse</code></td><td><code>None</code></td><td>二回の利用の拒否区分</td></tr>
+<tr><td><code>end</code></td><td><code>Closed</code></td><td>破棄後の利用の拒否区分</td></tr>
+</tbody>
+</table>
+<p>成功しても、対話プロセスの中で部品がつながることしか示さない。サービスが確認結果を信用できる経路、応答した人とログオン中の本人との対応、使われた認証方式は確かめられない。製品の本人確認として使ってはいけない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/user-verification.md#本人の操作を伴う結合試験の実行">観測記録</a>にある。</p>
+</article>
+  </main>
+</body>
+</html>

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ローカル検査の範囲</title>
+</head>
+<body>
+  <nav><a href="index.html">テスト方針と CI の範囲</a></nav>
+  <main>
+    <h1>ローカル検査の範囲</h1>
+    <p>合成サービス、node:sqlite、ローカルの workerd と D1 を使う検査ごとに、判定する振る舞いと判定しない範囲を定める。いずれの検査も実サービス、本番の秘密、デプロイを使わず、実環境の検証を代替しない。特定の版と環境で実行した結果は<a href="../../evidence/README.md">観測記録</a>に置き、各項目からリンクする。記録を証拠に使える範囲は<a href="index.html#evidence-handling">観測記録の扱い</a>に従う。</p>
+
+    <article id="credential-offline" data-kind="verification" data-status="accepted">
+      <h2>Credential 経路のオフライン検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>対象は <code>GET /v1/grants/:id</code>、<code>POST /v1/grants/:id/credentials</code>、<code>POST /v1/issuances/:id/revocation</code> の三経路である。発行と失効の契約は <a href="../../contracts/credentials/index.html#issuance-and-delivery">Credential の管理</a>が定める。<code>pnpm exec vitest run apps/broker/test/credentials.test.ts apps/broker/test/app.test.ts</code> で実行する。生成した RSA 鍵で JWT を検証する偽 GitHub と node:sqlite を使う。</p>
+      <p>次を判定する。</p>
+      <ul>
+        <li>三経路を使えるのは、申請元の署名付きセッションだけである。</li>
+        <li>取得には acquisitionId を指定する。同じ acquisitionId の再送にはトークンを返さない。同じ acquisitionId の並行 8 件で発行は一回になる。</li>
+        <li>トークンを返すのは、引き渡しを確定した 201 の本文だけである。</li>
+        <li>GitHub 設定または信頼できる時刻が欠落している場合は、claim の前に 503 を返す。実効権限の再確認に失敗した場合は 409 を返す。</li>
+        <li>個別承認に基づく Grant の二回目の取得を拒否する。発行結果が不明な状態からの再発行を拒否する。</li>
+        <li>範囲または期限が一致しない場合と、根拠が取り消された場合は、引き渡しを保留し失効を要求する。</li>
+        <li>受領者の失効報告は自己申告として記録し、Broker による確認と区別する。</li>
+        <li>申請時と発行時に Installation を App JWT の GET で確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合する。</li>
+      </ul>
+      <p>本番の解決器は、有効な App 設定と D1 の明示的な組織連携で接続する。CLI は <code>providerRevocation</code> が <code>recipient</code> のとき、トークン自身で GitHub へ一回だけ失効を要求し、結果を報告する。この動作は <a href="../../contracts/cli/index.html#github-token-revocation">CLI の失効仕様</a>が定め、偽 Transport とローカル TLS で宛先、転送禁止、分類、処理順序、秘密の非出力を検査する。</p>
+      <p>この検査は次を判定しない。実 GitHub との互換性（応答、期限、JWT）、実 GitHub での失効と失効後の拒否、metadata を含む付随権限、実 D1、リモート Workers、CLI の通信。この検査は実発行を有効にしない。</p>
+      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-broker-composition.md">2026-12-13 の記録</a>にある。</p>
+    </article>
+
+    <article id="broker-entry-composition" data-kind="verification" data-status="accepted">
+      <h2>Broker 入口の合成と試験部品の分離</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/broker/test/app.test.ts">apps/broker/test/app.test.ts</a> は次を判定する。</p>
+      <ul>
+        <li>認証方式ごとに経路を合成する。</li>
+        <li>設定が欠落または不正な経路は利用不可になる。</li>
+        <li>未定義のパスの 404 と、メソッド違いの 405 を認証より先に返す。</li>
+        <li>Cookie と Origin の条件を満たさない要求を拒否する。</li>
+      </ul>
+      <p>試験用の OP と署名 Worker は本番入口に含めない。<a href="index.html#ci-scope">依存境界検査</a>が <code>src/</code> から <code>test/</code> への import を拒否する。cf build の出力に試験部品が含まれないことは、<a href="../../evidence/workspace/2026-12-13-broker-composition.md">2026-12-13 の記録</a>で確認した。</p>
+    </article>
+
+    <article id="console-delivery-headers" data-kind="verification" data-status="accepted">
+      <h2>Console の配信ヘッダーの検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>配信ヘッダーの定義は <a href="../../../apps/console/public/_headers">apps/console/public/_headers</a> にある。検査は成果物への同梱と、ローカルのアセット配信での適用を分けて判定する。</p>
+      <ul>
+        <li><code>pnpm run build</code> が Console の <code>_headers</code> を cf build の静的アセット成果物に含める。prebuilt dry run が成功する。</li>
+        <li><a href="../../../apps/console/test/headers.test.ts">Console のテスト</a>が、成果物の CSP の各指令と、X-Content-Type-Options、Referrer-Policy、X-Frame-Options を解析する。ビルド済み HTML にインラインの script、style、イベント属性がないことも確認する。</li>
+        <li>ローカルプレビュー検査が、ビルド済み Broker と静的アセットを Miniflare と workerd に読み込む。ヘッダーを手動で注入せずに、<code>/</code> と <code>/manifest.webmanifest</code> の応答が 200 であり、本文が成果物と同一であり、指定の CSP と残り三つのヘッダーが付くことを確認する。</li>
+      </ul>
+      <p><code>pnpm run dev</code> の開発サーバーは <code>_headers</code> を適用しない。開発サーバーの応答で配信ヘッダーを判定しない。Worker を静的ファイルの前に追加する構成変更は行っていない。</p>
+      <p>HSTS は設定していない。ドメイン全体に及ぶ<a href="../../operations/deploy/index.html#pending-decisions">判断が未決</a>のためである。ローカルプレビュー検査の応答にも HSTS は付かない。</p>
+      <p>この検査は次を判定しない。実 Workers 上のヘッダー適用、ブラウザによる CSP と埋め込み拒否の強制、スマートフォン実機での動作。ローカルプレビュー検査は開発サーバーとは別のローカルアセット配信の確認であり、本番へのデプロイや実ブラウザの検証ではない。</p>
+      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-console-headers.md">2026-12-13 の記録</a>にある。</p>
+    </article>
+
+    <article id="standard-packages" data-kind="verification" data-status="accepted">
+      <h2>標準パッケージの部品単位の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>標準規格を実装した <code>packages/</code> の各パッケージは、<a href="https://github.com/ojilab-cloud/idp/tree/73f09dfac57a112c7f49d2728b6392663a29819a/packages">OJILab IdP の固定コミット</a>から取り込んだ。移植元、取り込み範囲、変更点、呼び出し側に残る検証責務は、各パッケージの README が定める。取り込みの方針は<a href="../../architecture/platform/index.html#shared-standard-packages">技術選定</a>が定める。</p>
+      <ul>
+        <li><a href="../../../packages/base64url/README.md">base64url</a></li>
+        <li><a href="../../../packages/problem-details/README.md">problem-details</a></li>
+        <li><a href="../../../packages/structured-fields/README.md">structured-fields</a></li>
+        <li><a href="../../../packages/digest-fields/README.md">digest-fields</a></li>
+        <li><a href="../../../packages/http-message-signatures/README.md">http-message-signatures</a></li>
+        <li><a href="../../../packages/jwk-thumbprint/README.md">jwk-thumbprint</a></li>
+        <li><a href="../../../packages/jws/README.md">jws</a></li>
+        <li><a href="../../../packages/pkce/README.md">pkce</a></li>
+        <li><a href="../../../packages/oidc-discovery/README.md">oidc-discovery</a></li>
+      </ul>
+      <p>部品単位の検査は、<a href="../mvp/index.html#identity-and-request">完了条件</a>の「対象外の認証結果を拒否する」と「署名の改変を検出する」に向けて、公開テストベクター、署名不一致、不正入力、issuer 不一致を判定する。この検査だけでは、本人確認とセッション確立の完了条件を満たしたと判定しない。署名検証関数の成功だけでは要求やログインを認証できず、信頼する鍵、クレーム、時刻、nonce の確認は呼び出し側が行う。</p>
+      <p>認証用の jws、pkce、oidc-discovery のテストは <code>pnpm exec vitest run packages/jws/test packages/pkce/test packages/oidc-discovery/test</code> で実行する。型は <code>pnpm run typecheck</code>、依存境界は <code>pnpm run check:boundaries</code> で確かめる。移植時の実行結果は<a href="../../evidence/workspace/standard-packages-port.md">移植時の記録</a>にある。</p>
+      <p>残りの標準パッケージは、利用する機能と一緒に取り込む。取り込むときは、移植元、変更点、検証結果を該当パッケージの README と観測記録に残す。</p>
+    </article>
+
+    <article id="oidc-rp-component" data-kind="verification" data-status="accepted">
+      <h2>Broker の OIDC RP 部品の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>対象は Broker の <a href="../../../apps/broker/src/http/oidc-rp.ts">RP 検証部品</a>である。OIDC の要件は <a href="../../contracts/human/index.html#oidc-rp-requirements">Human の本人確認</a>が定める。<code>pnpm exec vitest run apps/broker/test/oidc-rp.test.ts</code> で実行する。実行時に RSA 鍵を生成する擬似 OP を使う。正常な本人照合と、署名、クレーム、設定不備の拒否を判定する。</p>
+      <p>判定する振る舞いは次のとおりである。</p>
+      <ul>
+        <li>部品は jws パッケージに依存し、署名検証の後に iss、sub、aud、azp、hd、nonce、exp、iat と、任意の nbf を確認する。</li>
+        <li>issuer、クライアント ID、許可ドメイン、署名方式、信頼済みの鍵集合は呼び出し側が明示する。空の設定を拒否する。ID トークンから鍵や接続先を選ばない。</li>
+        <li>時刻の許容差とトークンの最大経過時間に既定値はない。</li>
+        <li>aud は対象クライアント一つに限る。文字列、または要素が一つの配列だけを受理する。azp がある場合は同じクライアントとの一致を要求する。</li>
+        <li>返す本人情報は issuer と subject だけである。既存 Human Principal との照合は、この組の完全一致に限る。メールアドレスの変更や一致では本人の対応を変えない。未登録または重複した本人情報から Human を選ばない。</li>
+      </ul>
+      <p>この検査は次を含まない。ネットワーク、Google の実認証、セッションと Grant の作成。Discovery と JWKS の取得・更新、認可コード交換、state と nonce の保存と一回限りの消費、信頼設定、Human の許可範囲は、この部品の検査に含めず、Broker への統合で扱う。統合後の認可コードフローは <a href="#broker-console-integration">Broker と Console のローカル統合検査</a>が判定する。</p>
+      <p>部品は authlib の厳格なヘッダープロファイルを維持している。実 Google OP との互換性は未確認である。</p>
+    </article>
+
+    <article id="httpsig-workerd" data-kind="verification" data-status="accepted">
+      <h2>ローカル workerd での HTTP 署名の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm run test:httpsig:workerd</code> は、Rust の <a href="../../../crates/mitomein-httpsig/README.md">mitomein-httpsig</a> が作った<a href="../../../fixtures/httpsig/README.md">共有フィクスチャ</a>を、TypeScript の標準パッケージで検証する独立した Worker を起動する。定義は<a href="../../../scripts/check-httpsig-workerd.mjs">検査スクリプト</a>にある。Vite で検査用のエントリーポイントだけをメモリー上にまとめ、Miniflare の <code>dispatchFetch</code> で呼び出す。Broker の配布物、経路、D1、認証設定を変更せず、デプロイもしない。テスト用の公開済み seed 以外の秘密は使わない。</p>
+      <p>次を判定する。</p>
+      <ul>
+        <li>workerd 自身の Web Crypto が AKP を import し、ML-DSA-65 を検証し、Thumbprint と digest を計算できる。</li>
+        <li>正常な GET、POST、空本文の POST を受理する。</li>
+        <li>メソッド、URL、本文、署名、keyid、alg の改変と、別の公開鍵を拒否する。</li>
+        <li>本文だけを改変した要求は、署名自体が有効でも digest の照合で拒否する。</li>
+      </ul>
+      <p>検査 Worker の compatibilityDate は Broker と同じ値にし、<code>webcrypto_modern_algorithms</code> フラグを明示する。値の定義は <a href="../../../apps/broker/cloudflare.config.ts">Broker の配布設定</a>にある。Miniflare と workerd の版は lockfile で固定する。</p>
+      <p>ML-DSA の import 失敗と正常系の検証失敗は、コマンドの失敗にする。未対応を理由にスキップしない。暗号のモックと Node の代替実装を Worker に含めない。別のランタイムで未対応になった場合は、互換性フラグとランタイムの版を再確認し、対応版の workerd で再検証する。弱い署名方式へ切り替えない。</p>
+      <p>Node で同じフィクスチャを検証する検査は通常の vitest に含むが、workerd の対応確認とは区別する。公開ベクターの一致だけを本番導入の根拠にしない。</p>
+      <p>この検査が判定するのは、保存済みの Rust 署名とローカル workerd の相互運用に限る。Broker の経路と再送防止は<a href="#signed-session-route">署名付きセッション経路の検査</a>、ログインと鍵の結び付けは <a href="#cli-workerd-integration">CLI と workerd の統合検査</a>が判定する。CLI のネットワーク送信と実環境の Workers は判定しない。この検査だけで、MVP の署名に関する完了条件全体を満たしたと扱わない。</p>
+      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-httpsig-workerd.md">2026-12-13 の記録</a>にある。</p>
+    </article>
+
+    <article id="signed-session-route" data-kind="verification" data-status="accepted">
+      <h2>Broker の署名付きセッション経路の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>要求署名の契約は <a href="../../contracts/workload/index.html#request-verification">Workload の認証</a>が定める。<code>pnpm exec vitest run apps/broker/test/signature.test.ts apps/broker/test/signature-workerd.test.ts</code> で実行する。Node の検査は、本番と同じマイグレーションと SQL を node:sqlite で実行する。workerd の検査は、本物の Broker ハンドラーとローカル D1 を使う。DB は検査ごとに分離し、外部サービス、実秘密、デプロイを使わない。</p>
+      <p>判定する振る舞いは次のとおりである。</p>
+      <ul>
+        <li><code>createBroker</code> は、保存層、公開 HTTPS オリジン、時刻許容差、署名の最大有効期間を明示的に受け取る。</li>
+        <li>署名経路は、方式と必須の署名対象、keyid から引いた有効な CLI セッション、本文の SHA-256、署名の順に確認する。最後に保存層で nonce を一回だけ消費する。無効な署名は nonce を消費しない。</li>
+        <li>受理した <code>GET /v1/session</code> は、セッションの識別情報と有効期限だけを返す。有効期限は Workload Session と CLI Human Session のうち早い方である。Grant と Credential を作らない。</li>
+        <li>設定または保存層の欠落は 503、認証失敗は 401、使用済み nonce は 409 を返す。</li>
+        <li>本番のエントリーポイントは、テスト用の設定とセッションを含まない。</li>
+      </ul>
+      <p>Node の検査は、Rust の正常フィクスチャと改変フィクスチャ、必須対象とパラメーター、時刻、セッション失効、設定欠落を確認する。workerd の検査は、Rust の三つの正常要求と六つの改変を確認する。無効な署名の後に同じ要求を八件並行で再送し、一件だけ受理することも確認する。</p>
+      <p>検査 Worker と本番の配布設定の両方に <code>webcrypto_modern_algorithms</code> を明示する。配備先の D1、設定、実環境での動作は、この検査ではなく、その環境の観測記録で確認する。</p>
+      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-signed-session-route.md">2026-12-13 の記録</a>にある。</p>
+    </article>
+
+    <article id="broker-console-integration" data-kind="verification" data-status="accepted">
+      <h2>Broker と Console のローカル統合検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm exec vitest run apps/broker/test/e2e/broker.test.ts</code> は、本物の Broker とローカルの workerd と D1 を一度起動し、全マイグレーションを適用する。時刻と GitHub の解決は Node 側の service binding が担う。OP は、実行時に生成した RSA 鍵を使う擬似サービスである。Worker の外向き fetch は OP のオリジンだけを受け付け、それ以外を outbound service 内で拒否する。実サービス、秘密、デプロイを使わない。</p>
+      <p>次を判定する。</p>
+      <ul>
+        <li>Console の認可コードフローと、Cookie によるセッション照会が成立する。</li>
+        <li>署名付きの申請が Permit になる。Console の実際の解析関数で一覧、詳細、承認を処理できる。承認後に署名付きで照会できる。</li>
+        <li>古い内容ハッシュでの判断は 409、同じ委譲権限を持つ別人の判断は 404、Origin が欠落した判断は 403 になる。いずれの場合も申請は pending のままで、Grant は増えない。</li>
+        <li>同一 nonce の並行再送 8 件のうち、受理は一件だけである。</li>
+        <li>承認、拒否、取り消しが競合した場合、成功は一件だけである。勝者が承認なら Grant は一件、それ以外なら Grant はない。承認だけを並行送信した場合も、永続化される Grant は一件である。</li>
+        <li>拒否後の承認と、GitHub 解決の失敗からは Grant を作らない。</li>
+        <li>本番依存が未設定の場合、登録済みの全 API は 503、<code>/healthz</code> は 200 を返す。</li>
+        <li>OIDC クライアントは manual redirect で動作し、Discovery、token、JWKS の各応答のリダイレクトを拒否する。Node の擬似エンドポイントでは、各経路の全 3xx ステータスを拒否する。</li>
+      </ul>
+      <p>検査クライアントの <code>dispatchFetch</code> にも manual redirect を明示する。OP の認可操作は Node 内の擬似サービスへ直接渡し、外部への追跡を行わない。この指定がない場合、Node が 302 を追跡して試験用ホスト名の DNS 解決を試みる。</p>
+      <p>この検査は次を判定しない。実 OP、GitHub App、リモートの D1 と Workers、ブラウザ操作、Credential の発行と失効。</p>
+      <p>実行結果と、初回に検出した workerd の fetch 互換性問題の経緯は <a href="../../evidence/workspace/2026-12-13-broker-console-integration.md">2026-12-13 の記録</a>にある。</p>
+    </article>
+
+    <article id="cli-workerd-integration" data-kind="verification" data-status="accepted">
+      <h2>CLI と workerd の統合検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm run test:cli:workerd</code> は、Rust の driver と本物の Broker をローカルの workerd と D1 で接続する。driver は Cargo.lock を固定してオフラインでビルドする。筋書きと判定する振る舞いは <a href="../cli/index.html">CLI の検査範囲</a>が定める。</p>
+      <p>この検査で確かめる振る舞いは、Permit、Console 承認後の実行、受領者による失効報告、二回目の取得の拒否、拒否後の起動阻止、八件並行の署名再送、取得応答を失ったときの重複発行防止、stdout と D1 へのトークン非保存である。資格情報と失効確認は合成である。</p>
+      <p>この検査は次を判定しない。TLS、本番の CLI Transport、公開ログインコマンド、実 OP、実 GitHub、リモートの Workers と D1。実バイナリと試験専用 TLS を使う検査は、<code>test:cli:https</code> と <code>test:cli:session</code> が別に行う。</p>
+      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-cli-workerd.md">2026-12-13 の記録</a>にある。</p>
+    </article>
+
+    <article id="cli-session-identity" data-kind="verification" data-status="accepted">
+      <h2>CLI Session の同一性と委譲非継承の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../scripts/check-cli-session-identity.mjs">scripts/check-cli-session-identity.mjs</a> は、実 CLI を Broker、workerd、D1 に試験専用 HTTPS で接続する。<code>pnpm run test:cli:session</code> で実行する。名前付きセッションの契約は <a href="../../contracts/cli/session.html">名前付きセッション</a>が定める。</p>
+      <p>次を判定する。</p>
+      <ul>
+        <li>同じ保存名で再ログインした新しいセッションは、旧 Session に限定した Policy では Deny になる。</li>
+        <li>本人が全 CLI セッション向けの Policy を作成すると、新しいセッションから発行できる。</li>
+        <li>合成した旧鍵のコピーを使った要求を Broker が拒否する。</li>
+        <li>Console API で失効した新しいセッションの要求を Broker が拒否する。Policy が有効なままでも、セッションの失効が優先する。</li>
+        <li>拒否した要求からは、新たな Grant、発行、子プロセスの起動が生じない。</li>
+      </ul>
+      <p>この検査は次を判定しない。実 OP、実 GitHub での発行とトークン失効、リモートの Workers と D1、端末の隔離。検査は公開設定と秘密にアクセスしない。</p>
+      <p>実行結果は<a href="../../evidence/workspace/cli-session-identity.md">対象コミットの記録</a>にある。</p>
+    </article>
+
+    <article id="console-cli-session-revocation" data-kind="verification" data-status="accepted">
+      <h2>Console からの CLI セッション個別失効の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm run test:console:cli-sessions</code> は、実 Chrome、実 Rust CLI、Broker、workerd、ローカル D1 を接続する。合成するのは OP、GitHub、TLS だけである。workerd の静的アセット配信で、ビルド済み Console と <code>_redirects</code>、<code>_headers</code> を読み込む。外向き通信と本番の秘密を使わない。操作と再実行の条件は <a href="../../development/console/index.html#integration-checks">Console の結合検査の手順</a>が定める。</p>
+      <p>次を判定する。</p>
+      <ul>
+        <li>同名で期限の異なる二つのセッションから発行できる。</li>
+        <li>Drawer でキャンセルした場合は、セッションの状態を変更しない。</li>
+        <li>完全な ID で指定した一件だけを失効する。失効したセッションの CLI は発行を拒否され、子プロセスを起動しない。もう一方の CLI は発行を継続できる。</li>
+        <li>直リンクと再読込の応答が 200 であり、CSP が付く。再読込後の一覧は失効したセッションを含まない。</li>
+        <li>監査記録は Console セッションを actor とする。</li>
+        <li>画面は、配信済みトークンの失効を成功として表示しない。</li>
+        <li>秘密を保存しない。</li>
+      </ul>
+      <p>この検査は次を判定しない。実 Google、実 GitHub、リモートの D1 と Workers、実端末を紛失した後の操作。</p>
+      <p>実行結果は <a href="../../evidence/workspace/2026-12-28-console-cli-session-revocation.md">2026-12-28 の記録</a>にある。</p>
+    </article>
+  </main>
+</body>
+</html>

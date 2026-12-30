@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>直接 IAT 発行の内部試作の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V 登録の Console API と確定条件</a></nav>
+  <main>
+    <h1>直接 IAT 発行の内部試作の契約</h1>
+    <p>登録 VM への直接 IAT 発行の内部試作について、許可の確定と撤回、challenge の要求、発行の確定と引き渡し、ゲスト側の申請の入出力と失敗時の扱いを定める。どれも製品の router には接続していない。許可の上限と未決事項は<a href="../../requirements/hyperv/direct-iat.html">試作の要件</a>、台帳が保持する状態は<a href="../../architecture/hyperv/direct-iat.html">試作の構成</a>に置く。</p>
+    <article id="permit-confirmation" data-kind="contract" data-status="draft">
+      <h2>Console セッションによる許可の確定</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>認証、Origin、本文サイズは、登録操作と同じ既存の部品で検査する。確定の要求には、固定の確認 version、許可 ID、登録、GitHub の各 ID、確認した組織 binding と GitHub ユーザー、満了、申請上限をすべて含める。権限は指定できない。</p>
+      <p>Broker は要求本文を読み終えた時刻を台帳上の確定時刻とし、許可の開始にも使う。認証時の時計と比べて60秒以上経過した場合や、時計が後退した場合は拒否する。この判定には、本人が画面を見てから要求を送るまでの時間も、台帳への書き込みが完了するまでの待ち時間も含まない。</p>
+      <p>確定時には、同じ transaction で、有効な Console セッション、唯一の本人、有効な登録の組、確認した内容と同じ連携を検査する。</p>
+      <p>確定時には GitHub へ照会せず、repository と owner 権限は発行時に確認する。</p>
+    </article>
+    <article id="permit-revocation" data-kind="contract" data-status="draft">
+      <h2>許可の撤回</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>撤回に必要なのは、本人の有効な Console セッションと未撤回の許可だけである。登録や連携を解除した後でも許可を止められるようにするためである。許可 ID は再利用できず、撤回後に同じ要求を再送しても復活しない。</p>
+      <p>撤回の時点ごとの効果は<a href="../../requirements/hyperv/direct-iat.html#revocation-effects">撤回と解除が発行と引き渡しに及ぼす効果</a>が定める。</p>
+    </article>
+    <article id="challenge-request" data-kind="contract" data-status="draft">
+      <h2>challenge の要求の認証</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-challenge.ts">challenge の検証器</a>は、試験専用のパスへの POST だけを受け付ける。本文は、用途、許可 ID、本人、ホスト登録 ID、ゲスト登録 ID だけの正規 JSON である。既存の HTTP 署名の検査を使い、origin・パス・メソッド・本文への署名を、現在有効なゲスト登録の鍵で検証する。本文の ID は、署名を検証するまで登録の検索にだけ使う。製品の router には登録していない。</p>
+      <p>署名の検証だけでは、許可の有効性も再送でないことも示せない。台帳は検証後に時計を読み直し、一つの SQL 文で、現在の許可・登録・連携の確認、署名済み nonce のハッシュの記録、challenge の発行を確定する。許可や登録の解除が先に確定すれば発行しない。拒否した要求は、台帳の nonce と時刻を変更しない。</p>
+    </article>
+    <article id="nonce-replay" data-kind="contract" data-status="draft">
+      <h2>署名済み要求の再送の拒否</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>同じ許可を複数の Agent が同時に使うため、同じ秒の要求も nonce が異なればそれぞれ受理する。再送は、許可ごとに保存する nonce と最終受理時刻で拒否する。</p>
+      <p>保存する状態と保持期間は <a href="../../architecture/hyperv/direct-iat.html#nonce-ledger">nonce と最終受理時刻の保持</a>が定める。</p>
+      <p>当初は、受理時の時刻許容差がゼロだと署名の満了直後に nonce を削除でき、その後に許容差を30秒に広げると同じ署名から二件目を発行できた。そこで、この試作の challenge 取得に限り、許容差が30秒を超える設定は拒否し、設定値にかかわらず上限まで記録を保持する。署名の受理期限には実際の設定値を使う。記録を削除した後で上限自体を引き上げる場合は、旧署名を受け付けないように用途を分ける必要がある。</p>
+    </article>
+    <article id="nonce-limits" data-kind="contract" data-status="draft">
+      <h2>nonce 方式の限界</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>この方式には次の限界がある。</p>
+      <ul>
+        <li>nonce の件数に上限はない。一つの許可が保持する件数は、署名の有効期間と時刻許容差の間に受理した要求の数に応じて増える。発行頻度は制限していない。</li>
+        <li>次の受理がなければ、期限切れの nonce は残る。解除した許可の nonce と時刻も残る。</li>
+        <li>同じ許可の要求が並行し、先に時計を読んだ要求が秒の境界をまたいで後から確定すると、拒否される。何も消費しないため、期限内なら同じ要求を送り直せる。</li>
+        <li>Broker の時計が一時的に進んだ状態で受理すると、時計がその時刻に追いつくまで同じ許可では発行できない。</li>
+        <li>応答を失った要求は再送できない。新しい nonce で署名し直す。応答からは拒否の理由を区別できない。</li>
+        <li>連携を解除して再連携した後も、未着だった署名は、期限内で許可が有効なら新しい連携で受理される。許可が再連携後も有効であることと同じく、製品化の前に合意が必要である。</li>
+        <li>台帳全体を過去の状態に復元した場合の再送は防げない。</li>
+        <li>要求の署名はゲスト鍵の所持だけを示す。鍵を複製した別の環境からの要求とは区別できない。IAT の発行には、別のゲスト署名とホスト証言が必要である。</li>
+      </ul>
+    </article>
+    <article id="challenge-issuance" data-kind="contract" data-status="draft">
+      <h2>challenge の発行と期限</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>challenge は、専用台帳が発行する一回限りの不透明な乱数である。VM からの要求は、<a href="direct-iat.html#challenge-request">challenge の要求の検証器</a>がゲスト鍵の署名で認証し、どの許可・本人・登録の組に対するものかを確かめる。本人が許可を確定する操作とは別である。発行の SQL 文は、その組と一致する許可が現在有効で、登録と GitHub 連携も有効な場合だけ行を作る。期限は発行から60秒と許可の満了の早い方である。</p>
+      <p>発行器は、受け取った challenge を台帳の検索にだけ使い、許可と期限を行から求める。</p>
+    </article>
+    <article id="link-generation" data-kind="contract" data-status="draft">
+      <h2>連携の世代の識別</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>同じ GitHub ユーザーの連携を解除せずに再確認すると、連携時刻が更新される。本人も権限も変わらないため、専用台帳はこの時刻を連携の識別に使わず、再確認だけでは challenge を無効にしない。</p>
+      <p>一方、解除して同じ対象へ再連携しても、以前の challenge は使えない。解除履歴は変更も削除もできず、解除のたびに件数が増えるため、同じ秒の内に同じユーザーへ再連携した場合も区別できる。claim と delivery もこの件数を照合する。発行時刻より前の時計では受理せず、時計の巻き戻りで有効期間が60秒を超えることを防ぐ。</p>
+    </article>
+    <article id="resolver-relink-rejection" data-kind="contract" data-status="draft">
+      <h2>照会中の再確認による拒否</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>ただし、発行器が claim の前に呼ぶ既存の GitHub resolver は、GitHub への照会の前後で連携時刻を比較する。照会中の再確認で時刻が変わると、その試行を <code>rejected</code> で拒否する。この時点では claim していないため、challenge と申請 ID は未消費である。発行器は自動で再送しない。呼び出し側は、期限内で他の条件も満たしていれば、同じ署名済み要求を送り直せる。応答からは、他の理由による拒否と区別できない。</p>
+    </article>
+    <article id="issuance-evidence" data-kind="contract" data-status="draft">
+      <h2>発行に使う証拠と照合の分担</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>クライアントの未署名の許可 ID は受け付けない。同じ repository の許可でも、別 Installation・Organization へ入れ替えない。ゲスト署名に含む challenge と登録 ID、およびホスト証言との照合は既存の HTTP 検証器が担う。</p>
+      <p>観測と UV の検証は<a href="../../architecture/hyperv/direct-iat.html#environment-port">環境ポートの責務</a>、署名付き申請とホスト証言の照合は<a href="../authentication-freshness/index.html#guest-request-adapter">署名付き POST の内部 HTTP アダプター</a>が定める。</p>
+    </article>
+    <article id="webauthn-registration-recheck" data-kind="contract" data-status="draft">
+      <h2>UV に使った WebAuthn 登録の再照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>claim と delivery は、UV に使った WebAuthn 登録の ID が許可の本人の現在有効な登録であることを、それぞれの確定と同じ SQL 文で照合する。claim は ID を発行行に固定し、delivery は引数ではなくその値を使う。公開鍵では照合しないため、解除した鍵を別の ID で登録し直しても、以前の UV では発行も配送もできない。claim より先に解除が確定すれば GitHub に発行を要求せず、claim の後、delivery より先に確定すれば IAT を渡さずに失効を要求する。delivery の後の解除では、渡した IAT は止まらない。</p>
+    </article>
+    <article id="claim" data-kind="contract" data-status="draft">
+      <h2>claim による一回消費</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>発行台帳の claim は、署名済み申請 ID と許可 ID の組、および challenge を一回だけ消費する。HTTP nonce を別の CLI セッション台帳へ登録しない。発行を呼ぶのは claim の確定応答を得た後だけで、結果不明でも claim は解放しない。</p>
+    </article>
+    <article id="issuance-ledger-order" data-kind="contract" data-status="draft">
+      <h2>台帳に記録する事実の順序</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>記録した事実の順序は、台帳の SQL 文に加えて専用 schema の trigger でも守る。結果と期限の記録、配送の確定、保留の理由は、それぞれ一回だけ記録でき、後から変更できない。失効を要求した行と保留した行は配送できず、失効の状態は前の段階へ戻せない。IAT を受け取った後に結果の保存が失敗すると、行は <code>claimed</code> のまま残る。この行にも失効の要求と結果を記録できる。失効の要求の保存まで失敗した場合に備え、要求の記録がない行にも失効の結果を記録できる。失効を記録した <code>claimed</code> の行に後から記録できる発行結果は <code>issued</code> だけである。<code>unknown</code> と <code>failed</code> は IAT を受け取った事実と矛盾し、失効の結果も記録できなくなるため拒否する。trigger は記録の矛盾を防ぐもので、GitHub 側の状態を証明しない。</p>
+    </article>
+    <article id="claim-and-delivery-recheck" data-kind="contract" data-status="draft">
+      <h2>claim と delivery の再確認と期限</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>claim と delivery は、それぞれ一つの SQL 文で現在の許可、ホスト・ゲスト登録、本人連携、同じ組織 binding を再確認する。claim は同じ文で、challenge の行が同じ許可・連携に属し、期限内であることも要求する。条件を満たさない claim は challenge の行を変更しない。許可・登録の撤回や連携解除が先に DB で確定すれば、その後の claim・delivery は失敗する。解除して再連携した新しい binding は、進行中の発行が参照した旧 binding を代替しない。</p>
+      <p>claim と delivery は、環境判定が返した短命な認証・委譲の満了、HTTP 署名の受理期限（設定した時刻許容差を含む）、challenge の満了の最短より前に限る。delivery 前には環境ポートにも再照会し、ログアウトや VM 停止などの入力変化を確認した場合は保留する。ただし、<a href="../../requirements/authentication-freshness/index.html#state-change-effects">画面ロックだけでは通常 UV を無効にしない方針</a>に従い、検証済みの現在状態がロックと解除の間で変わっただけなら配送を続ける。この場合も claim 時に定めた期限は延ばさない。ロック中でも、他の変化や未検証の応答があれば保留する。ホストの状態変化と D1 の確定は原子的ではなく、照会後の変化を即時に捕捉できるとは保証しない。</p>
+    </article>
+    <article id="issued-token-check" data-kind="contract" data-status="draft">
+      <h2>発行後の照合と失効の要求</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>発行後は、既存の検査で repository 集合・全 owner ID・付随権限を完全照合し、実期限が発行開始からの許容範囲にあることを確認する。範囲・期限の不一致、根拠の解除、配送確定前の満了では IAT を渡さず、失効を要求する。失効の要求と確認済み結果は区別する。</p>
+    </article>
+    <article id="guest-request-assembly" data-kind="contract" data-status="draft">
+      <h2>ゲスト側の申請の組み立て</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>呼び出し側が申請の対象と条件として指定できるのは、Broker の正規 HTTPS origin、本人・ホスト・ゲスト・Workload の識別子、repository ID 一つ、1〜3600秒の申請期間、challenge とその期限だけである。用途、送信先のパス、<code>contents:read</code> と <code>metadata:read</code>、直接利用、受領者が Workload 自身であること、再委譲・親・個別承認がないことは部品が固定する。任意の本文、URL、権限への署名は受け付けない。</p>
+      <p>申請 ID と HTTP nonce は、challenge とは別の32バイト乱数からそれぞれ生成する。呼び出し側はゲスト鍵の保存先と現在時刻も渡す。署名の満了は、渡された時刻の60秒後と challenge の期限の早い方である。Broker は自身の時計と署名の有効期間の設定、台帳の期限で独立に判定する。鍵がない場合や保存領域が安全でない場合は拒否し、鍵の生成や修復は行わない。</p>
+      <p>指定された識別子は、登録や許可の根拠にならない。Broker は従来どおり、challenge の行、現在の登録、ホスト証言、本人の許可と照合する。署名済みの申請は、満了または使用までは提示できる証明なので、ログや永続ファイルに残さない。</p>
+      <p>同じ部品は、challenge の要求にも同じ鍵で署名する。指定できるのは origin と許可・本人・ホスト・ゲストの ID だけで、用途とパスは部品が固定する。署名の満了は渡された時刻の60秒後である。</p>
+    </article>
+  </main>
+</body>
+</html>

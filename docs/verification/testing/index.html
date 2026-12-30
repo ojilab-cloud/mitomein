@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>テスト方針と CI の範囲</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>テスト方針と CI の範囲</h1>
+    <p>テストを追加・維持する基準、観測記録の扱い、CI が確かめる範囲を定める。合成サービスを使う個々の検査が何を判定し、何を判定しないかは<a href="local-checks.html">ローカル検査の範囲</a>が定める。MVP 全体の合否は <a href="../mvp/index.html">MVP の完了条件</a>で判定する。</p>
+
+    <article id="test-value-and-recovery-time" data-kind="verification" data-status="accepted">
+      <h2>テストで得る保証と復旧時間</h2>
+      <p>適用範囲：全形態。</p>
+      <p>小さな変更をデプロイして実環境で確かめる開発では、修正版を届けるまでに CI を何度も通すことがある。必須の検査の待ち時間が延びると、そのたびに復旧が遅れ、平均復旧時間（MTTR）も延びる。一方、修正の誤りを CI で発見できれば、再度のデプロイや障害を防げる。実装を担当する人と AI エージェントは、テストを追加・維持するたびに、新たに検出できる障害と、以後の変更や復旧にかかる時間を比較する。</p>
+      <p>まず型と処理の流れを設計し、不正な状態を作れないようにする。テストは、実行しなければ確かめられない不変条件を検証する最後の手段とする。既存の検証で見逃す不具合を具体的に示せる場合に限り、次の検査を必要最小限だけ残す。</p>
+      <ul>
+        <li>利用経路を通す E2E。</li>
+        <li>入力を変えても成り立つ性質を調べるプロパティベーステスト（PBT）。</li>
+        <li>実行時にしか観測できないロジックの検査。</li>
+      </ul>
+      <p>同じ委譲の同時交換で発行が一度に限られるかは、実際のデータベースで競合させて確かめる。ログの文言や定数を期待値に転記しても、発行が一度に限られる根拠にはならない。このような多重定義は削除する。検証用スクリプトにも同じ基準を適用し、内部手順を模擬する代わりに、実際の成果物や外部への副作用を直接確かめる。</p>
+      <p>CI の改善では、テスト件数だけで判断しない。必須の検査がすべて終わるまでの実測時間から、どの処理で待たされるかを調べる。独立した検査の並列実行と、固定時間の待機を完了の検知に置き換える方法を検討する。PR の差分に応じて検査を絞るときは間接依存も含め、影響範囲を特定できなければ広く検査する。キャッシュは、結果に影響する入力が変われば無効になる範囲で使う。</p>
+    </article>
+
+    <article id="evidence-handling" data-kind="verification" data-status="accepted">
+      <h2>観測記録を証拠に使える範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>コミットや日付を伴う<a href="../../evidence/README.md">観測記録</a>は、その時点の実装に対する履歴である。現在の委譲契約は、不変の <a href="../../requirements/permissions/index.html">Permission Set</a> と、版を持たない <a href="../../requirements/delegation/policy.html#policy-definition">Delegation Policy</a> からなる。CLI は提案だけを作成し、Console での直接作成または提案受理を<a href="../../requirements/mvp/index.html#prior-approval">本人の最終承認</a>とする。独立した Policy Approval オブジェクトと旧設定の自動承認はない。旧モデルで得た成功結果を、現在の委譲モデルの証拠に流用しない。</p>
+      <p>委譲モデルを改訂した後は、<a href="../mvp/index.html">完了条件</a>のうち次の振る舞いを改めて検証する。</p>
+      <ul>
+        <li>Policy の加算的評価。</li>
+        <li>条件の ID 束縛。</li>
+        <li>提案の再検証と単回受理。</li>
+        <li>Permission Set と Policy の不変性。</li>
+        <li>取り消し後の発行停止。</li>
+      </ul>
+      <p>実環境の確認はローカル検査と区別して記録する。合成サービスでの成功を実環境の検証結果として扱わない。</p>
+    </article>
+
+    <article id="ci-scope" data-kind="verification" data-status="accepted">
+      <h2>CI で確かめる範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../.github/workflows/ci.yml">GitHub Actions の CI</a> は読み取り権限だけで<a href="../../../CONTRIBUTING.md">共通検査</a>を実行する。共通検査に含まれる <code>pnpm run check</code> は、<a href="../../../package.json">package.json</a> の定義に従って次の範囲を確かめる。</p>
+      <table>
+        <thead>
+          <tr><th>検査</th><th>保証する範囲</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>依存境界</td><td>直接依存のバージョン固定、実行時の外部パッケージ依存、標準パッケージの依存方向、ソースディレクトリをまたぐ相対 import、CLI への暗黙 TLS ルート証明書クレートの非混入を確認する。<code>src/</code> から <code>test/</code> への import も拒否する。定義は<a href="../../../scripts/check-boundaries.mjs">依存境界検査</a>にある。</td></tr>
+          <tr><td>型と振る舞い</td><td>Worker とブラウザの型環境を分けて検査し、標準パッケージとアプリのテストを実行する。</td></tr>
+          <tr><td>Rust</td><td>CLI、署名 crate、<code>tools/github-app</code> のフォーマット、Clippy、テスト、ビルドを確認する。</td></tr>
+          <tr><td>CLI と workerd</td><td><code>test:cli:workerd</code>、<code>test:cli:https</code>、<code>test:cli:session</code> で、Rust のフローと実バイナリを本物の Broker とローカル D1 に接続する。ペアリング、名前付きセッションの再利用と掃除、取得、実行、失効報告、ログアウト、Console での拒否、信頼しない TLS 証明書への接続拒否を合成データで確認する。<code>test:cli:git</code> は <a href="../cli/index.html">Git と gh の通常 adapter</a> の非対話利用と helper も検査する。</td></tr>
+          <tr><td>GitHub App 開発ツール</td><td><code>test:github-app-tool</code> で、独立した Rust バイナリによる作成、インストール URL、接続確認と、秘密の非保存、端末入出力の拒否を合成 GitHub で確認する。</td></tr>
+          <tr><td>配布物</td><td>生成処理が<a href="../../contracts/release/index.html#release-tar-format">配布 tar の契約</a>を強制する。<code>test:release</code> と <code>check:deploy</code> が確かめる範囲は<a href="../release/index.html#bundle-checks">配布アーカイブの検査</a>が定める。</td></tr>
+        </tbody>
+      </table>
+      <p>CI の成功は本番への反映を検証しない。本番への反映は CI と別の権限で行う。<a href="../../architecture/platform/index.html#build-and-deploy-separation">Broker 自身と配布経路の保護</a>は、実際に付与した権限とリポジトリの保護設定を含めて検証する。ローカルと CI での成功だけで実環境の検証を完了としない。</p>
+    </article>
+
+    <article id="request-cf-synthesis" data-kind="verification" data-status="accepted">
+      <h2>接続元情報を参照する処理の検証</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ローカルの Worker が受け取る <code>request.cf</code> は、Miniflare の<a href="../../knowledge/miniflare.md">固定の代替値</a>である。<code>request.cf</code> を参照する処理を追加する場合は、要求ごとに合成した <code>cf</code> を <code>dispatchFetch</code> に渡して検証する。代替値や実際の接続元情報を期待値にしない。</p>
+      <p>接続元情報の自動取得を止める設定は<a href="../../development/workspace/index.html#miniflare-cf-fetch-disabled">開発環境の規則</a>が定める。2026-12-29 の<a href="../../evidence/workspace/2026-12-29-miniflare-cf-fetch.md">観測</a>の時点で、リポジトリに <code>request.cf</code> を参照する処理はなかった。</p>
+    </article>
+  </main>
+</body>
+</html>

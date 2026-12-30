@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V ホスト側試作の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+<h1>Hyper-V ホスト側試作の契約</h1>
+<p>Windows ホストと Linux VM の間で接続元を確認する試作と、一回限りの実機試験の入出力を定める。登録用フレームと観測 payload は<a href="registration-frame.html">登録フレームと登録専用観測</a>、常駐サービスの状態、終了コード、署名条件は<a href="host-service.html">登録用ホストサービス試作</a>、鍵の属性を読む inspector は<a href="host-key.html">ホスト鍵 inspector</a>、一時サービスの試験の結果と終了コードは<a href="service-trial.html">専用サービスの一回限りの試験</a>、通常 UV の保持は<a href="user-verification.html">通常 UV のログオン束縛</a>に置く。登録の契約の正本は<a href="../hyperv/index.html">Hyper-V の登録</a>である。</p>
+<article id="peer-probe-exchange" data-kind="contract" data-status="draft">
+<h2>接続元確認の一回の通信と成功条件</h2>
+<p>適用範囲：内部試作。</p>
+<p>ゲストは親ホストの VSOCK CID 2 に、秘密を含まない固定の合成要求を一回だけ送る。再試行、IP 通信、外部サービスへの接続、ファイル保存はない。ホストは一接続で終了し、各モードで定めた要求以外の本文やゲスト申告の VM ID を受け付けない。</p>
+<p>ホストは Winsock の accept が返す SOCKADDR_HV.VmId を、ホストで選択した ExpectedVmId と比較する。その ID で Get-VM を改めて実行し、Id の一致と State が Running であることを確認してから応答する。ホストの最終 JSON が peer-running-observed で、peerVmId と inventoryVmId が一致し、ゲストも応答を確認した場合だけ、今回の通信と稼働情報の照合に成功したと扱う。</p>
+<p>listenVmId のゼロ GUID は全 partition から受信するための待ち受け条件であり、接続元の観測値ではない。試作は最初の接続だけを accept し、その直後に待ち受けを閉じる。別 VM が先に接続した場合は失敗として終了し、次の接続を待たない。実証中は管理下の VM だけを動かす。</p>
+</article>
+<article id="signed-observation-trial" data-kind="contract" data-status="draft">
+<h2>試験用の署名観測</h2>
+<p>適用範囲：内部試作。</p>
+<h3>試験用の署名観測</h3>
+<p>このモードは、accept と Get-VM の照合結果を一度だけ署名し、Linux から既存の <a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">verifyHypervHostEvidence</a> を実行するための手動実証である。新しい検証器や製品の認証経路は作らない。MVP 完了条件の署名改変検出に関する部品実証であり、ログイン・Attestation・Policy・Credential の完了条件を満たさない。</p>
+<p>実機での通信には毎回、本人の許可が必要である。Windows PowerShell 5.1 x64 の通常権限で無名一時 CNG 鍵の生成・署名には成功したが、同じ権限では Get-VM を実行できなかった。試作用サービスは常設しない。</p>
+<h3>別途許可後の一回の確認</h3>
+<p>必要な既存権限と試作用登録があり、実通信の許可がある場合だけ、<a href="../../operations/hyperv-peer/index.html#peer-probe-run">接続元確認を本人が Windows で実行する手順</a>のホスト起動に <code>-SignedObservation</code> を追加する。対象 VM の完全な ID はホストの Get-VM から指定する。CompileOnly との同時指定ではコンパイルだけを行う。</p>
+<p>ホストは接続を待つ前に Microsoft Platform Crypto Provider で無名一時 ECDSA_P256 鍵を作り、公開点65バイトの SHA-256 指紋を publicPointSha256 として表示する。本人がこの64文字の小文字 hex を、ソケット応答とは独立した経路で Linux の操作者に伝える。これは今回の鍵だけの一時固定であり、永続登録や TPM 出自の証明ではない。CNG 呼び出しには UI を抑止するフラグを指定し、UI が必要な場合は失敗させる。鍵名、秘密鍵エクスポート、永続化、別プロバイダーへのフォールバックはない。</p>
+<p>Linux は Node.js 24 と Python 3 を使う。<code>node scripts/hyperv-peer/guest-signed.mjs --fingerprint</code> に、独立経路で受け取った指紋を引数として渡す。既存と同じ <code>--port</code> と <code>--timeout</code> も選べる。指紋未指定や引数不正は接続前に拒否する。ホストの合計ソケット期限内に開始できない場合は、その試行を失敗として終了し、自動再試行しない。</p>
+<p>ゲストは実行ごとの32バイト乱数 challenge と固定の試験用識別子だけを送信する。ホストは要求長、文字種、末尾 EOF を検査し、最初の accept で得た VM ID と ExpectedVmId、その VM ID の Get-VM の Id と Running を照合した後だけ署名する。要求に VM ID、任意本文、署名対象データ、鍵参照を渡す入口はない。</p>
+<p>署名対象は #130 の10要素 UTF-8 JSON 配列である。VM ID と UTC epoch 秒の観測時刻はホストの実測値である。host、requestDigest、runGeneration、workload、presenterKeyRef は synthetic を含む試験専用の合成値で、実際のホスト登録、要求 digest、稼働世代、提示鍵の所持証明ではない。有効期間は試験専用の60秒とし、ホストと Linux の時計を確認する。</p>
+<p>ホストは SHA-256 の結果を NCryptSignHash に渡し、P1363 署名64バイトを作る。公開鍵は ECS1 の72バイト blob から raw65バイトへ変換する。応答には公開鍵・payload・署名のみを base64 で返し、4096バイトを上限とする。ゲストは独立経路の指紋と公開点の SHA-256 が一致した場合だけ、その試験鍵と今回の challenge を #130 に渡す。応答中の鍵を無条件に信頼しない。</p>
+<p>両端の終了コードとホストの peerVmId・inventoryVmId・Running を照合し、ゲストの trial-pinned-observation-verified、署名対象改変と別 challenge の拒否を確認する。ゲストの正常結果でも提示鍵所持・製品登録・TPM 出自は false のままである。公開鍵・署名本体・challenge を記録する必要はない。対象コミット、実行環境、権限の前提、観測時刻、確認した段階、未確認の範囲を記録する。</p>
+<p>秘密鍵と CNG ハンドル、接続は一回のプロセスの間だけ保持する。指紋は実行ごとに取り直し、製品の信頼済み鍵へ追加しない。試作自体はファイル保存や設定変更を行わない。既存のサービス登録の扱いと中断時の復旧は<a href="../../operations/hyperv-peer/index.html#peer-probe-recovery">接続元確認の実行期限と復旧</a>の手順に従い、所有が不明な設定を削除しない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/peer-probe.md#port-50098-の署名付き実通信">観測記録</a>にある。</p>
+</article>
+<article id="guest-link-once" data-kind="contract" data-status="draft">
+<h2>結合専用の一回送信</h2>
+<p>適用範囲：内部試作。</p>
+<p><code>guest-link-once.mjs</code> は、新規の結合試験専用である。Linux、Node.js 24、事前にビルドした当該 tree の <code>target/debug/mitomein</code>、インストール済みの検証依存が必要である。既存試験の50098とは異なる <code>--port 50099</code> だけを受け付ける。完全な非ゼロ UUID の <code>--vm</code>、独立経路で受け取った小文字64桁 hex の <code>--fingerprint</code>、明示的な <code>--send-once</code> がすべて揃った場合だけ送信する。フラグの指定自体を本人承認の証明とは扱わず、本人と Windows 担当が別途承認・準備した場合だけ使う。</p>
+<p><code>--offline-only</code> を <code>--send-once</code> の代わりに指定すると、同じ VM ID と port の検査、依存の読み込み、一時鍵の初期化、実 CLI の登録 PoP 生成、実 Broker 部品による鍵所持検証までを行い、Python やソケットを呼ばない。このモードではホスト指紋を必要としない。送信フラグとの併用は拒否する。import だけではこれらの処理も実行しない。</p>
+<p>処理は専用の0700一時ディレクトリに試験鍵を一個だけ作り、固定の <code>.invalid</code> origin、合成 host・workload、実 UID、指定 VM ID、新規乱数を PoP に含める。送信モードでは検証済みの digest だけを既存 <code>guest.py</code> に渡して一回送信し、応答時点の現在時刻で結合を再検証する。鍵、PoP、UID は Windows に渡さない。正常終了・捕捉した失敗では finally で一時鍵と作業先を削除してから結果を出す。強制終了やホスト停止では削除完了を保証しない。</p>
+<p>出力は固定の結果分類と真偽だけで、UID、鍵指紋、packet、署名、challenge、子プロセスのエラー詳細を出さない。失敗時は送信を試みたかだけを区別し、送信結果不明でも再送しない。自動検査は import、引数拒否、offline-only、作業先削除に限り、VM 通信を行わない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/peer-probe.md#port-50099-の登録-pop-との結合">観測記録</a>にある。</p>
+</article>
+<article id="frame-trial-guest" data-kind="contract" data-status="draft">
+<h2>登録フレーム実機試験のゲスト側入出力</h2>
+<p>適用範囲：内部試作。</p>
+<h3>流れ</h3>
+<ol>
+<li>ホスト側から別の SSH 経路で、challenge、期限、ホストの公開点を受け取る。</li>
+<li>実際の CLI で一時鍵を作り、登録専用 PoP に署名する。</li>
+<li><a href="../../../scripts/hyperv-peer/guest-frame/guest_registration.py">guest_registration.py</a> を変更せずに使い、PoP を一回送って観測を受け取る。</li>
+<li>実際の Broker の照合部品 (#148) で、SSH で受け取った公開点と、このプログラムが持つ期待値に観測が一致するかを調べる。</li>
+</ol>
+<p>Broker のデータベースはメモリー上の SQLite である。照合のために、合成した本人と親ホストの行だけを置く。ゲスト登録、登録監査、Grant、発行の行がないことも確認する。照合部品がこのツリーにない間は、<code>17aeb05</code> の内容を Git から読む。</p>
+<h3>引数と入力</h3>
+<table>
+<thead><tr><th>引数</th><th>動作</th></tr></thead>
+<tbody>
+<tr><td><code>--send-once &lt;期待する VM ID&gt;</code></td><td>一回だけ接続する。VM ID は小文字の D 形式</td></tr>
+<tr><td><code>--offline-only</code></td><td>接続せずに、このゲストで部品がそろって動くかを調べる。標準入力は読まない</td></tr>
+</tbody>
+</table>
+<p>port は 50101、origin は <code>https://broker.invalid</code>、親ホストは <code>trial-host-v1</code>、workload は <code>trial-workload-v1</code> に固定している。変更する引数はない。</p>
+<p><code>--send-once</code> は、標準入力から1行の JSON を読む。</p>
+<table>
+<thead><tr><th>項目</th><th>条件</th></tr></thead>
+<tbody>
+<tr><td><code>challenge</code></td><td>32 byte の正規の Base64url</td></tr>
+<tr><td><code>issuedAt</code>、<code>expiresAt</code></td><td>Unix 秒の整数。差はちょうど240秒</td></tr>
+<tr><td><code>publicPoint</code></td><td>P-256 の非圧縮の公開点65 byte の正規の Base64url</td></tr>
+</tbody>
+</table>
+<ul>
+<li>項目の順序は問わない。空白を含まない形式だけを受け付け、重複した項目、余分な項目、BOM は拒否する。行末は LF と CRLF のどちらでも、なくても構わない。</li>
+<li>入力の終わりまで読むため、送る側は1行を書いた後に標準入力を閉じる。30秒以内に閉じなければ拒否する。</li>
+<li>ゲストの時計で発行時刻より前、または期限以後なら、接続せずに拒否する。</li>
+</ul>
+<h3>結果</h3>
+<p>標準出力に1行だけ書く。成功の終了値は 0、拒否は 1 である。<code>connection=none</code> は接続を始めていないことを示す。<code>attempted</code> は送信処理を始めたことだけを示し、ホストに届いたかどうかは分からない。</p>
+<table>
+<thead><tr><th><code>guestTrial=</code> の値</th><th>意味</th></tr></thead>
+<tbody>
+<tr><td><code>matched</code></td><td>照合部品が観測を受理した</td></tr>
+<tr><td><code>offline-checks-passed</code></td><td>通信しない検査がすべて成功した</td></tr>
+<tr><td><code>refused:Arguments</code>、<code>Input</code>、<code>Clock</code></td><td>引数、入力、時刻が条件に合わない</td></tr>
+<tr><td><code>refused:Preparation</code>、<code>Key</code>、<code>Possession</code></td><td>部品の準備、一時鍵の作成、PoP の署名に失敗した</td></tr>
+<tr><td><code>refused:Transport-Connection</code>、<code>Transport-Closed</code>、<code>Transport-Malformed</code>、<code>Transport-Deadline</code>、<code>Transport-Local</code>、<code>Transport-Other</code></td><td>接続、応答前の切断、応答の形式、合計期限、ローカルのソケット、その他の失敗</td></tr>
+<tr><td><code>refused:Match</code></td><td>署名、対象、PoP、時刻のどれかを照合部品が拒否した</td></tr>
+<tr><td><code>refused:Offline</code></td><td>通信しない検査が失敗した</td></tr>
+<tr><td><code>refused:Interrupted</code>、<code>Cleanup</code>、<code>Unexpected</code></td><td>中断、一時鍵の削除の失敗、その他</td></tr>
+</tbody>
+</table>
+<p>識別子、鍵、challenge、受信内容、子プロセスのエラー出力は表示しない。失敗しても再試行しない。もう一度試すには、新しい challenge と承認が必要である。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/frame-trial.md">観測記録</a>にある。</p>
+</article>
+  </main>
+</body>
+</html>

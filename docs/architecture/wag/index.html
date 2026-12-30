@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Workload Authorization Grant（WAG）との連携</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Workload Authorization Grant（WAG）との連携</h1>
+    <p>WAG と Mitomein の Grant の関係、信頼を設定する単位、Mitomein が担い得る二つの役割を定める。受け入れ時の制約は<a href="../../contracts/wag/index.html">契約</a>、草案の版と出典は<a href="../../knowledge/wag.md">外部知識</a>が扱う。</p>
+
+    <article id="adoption-stance" data-kind="architecture" data-status="draft">
+      <h2>背景と採否の位置づけ</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>実行基盤が多数の Workload を生成する環境では、外部サービスごとに各 Workload を登録する運用が難しくなる。一方、共通の認証情報を配ると、どの Workload がアクセスしたかを区別できない。</p>
+      <p>Workload Authorization Grant（WAG）は、認可サーバーが実行基盤の発行者をあらかじめ信頼し、初めて接続する Workload にも個別のアクセストークンを発行できるようにする提案である。Mitomein では、実行主体の識別とアクセスの判断を分ける考え方を取り入れる。プロトコルの採用は将来の検討事項である。</p>
+      <p>受け入れと発行は独立して採否を判断する。どちらも MVP の GitHub App 連携には必要ない。</p>
+    </article>
+
+    <article id="two-grants" data-kind="architecture" data-status="draft">
+      <h2>二つの Grant の関係</h2>
+      <p>適用範囲：将来構想。</p>
+      <table>
+        <thead>
+          <tr><th>観点</th><th>WAG</th><th>Mitomein の Grant</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>表すもの</td><td>Workload が自らの権限でアクセストークンを求めるための署名付き JWT</td><td>承認済みの Policy を評価し、必要な場合に個別承認を得て成立する権限委譲</td></tr>
+          <tr><td>作成する主体</td><td>実行基盤の Workload Identity Provider</td><td>委譲の根拠を確認した Broker</td></tr>
+          <tr><td>判断する主体</td><td>受け取った OAuth 認可サーバーが付与する権限を決める</td><td>Broker が委譲の条件を照合し、Credential の発行可否を決める</td></tr>
+          <tr><td>期限の意味</td><td>認可サーバーに提示できる期間</td><td>委譲を根拠に新しい発行を受けられる期間</td></tr>
+        </tbody>
+      </table>
+      <p>WAG 草案は、Workload が自身の名義でアクセスする場合を対象としている。人や他の主体を代理する権限の伝達は仕様の対象外である。WAG の検証に成功しても、誰が何を承認したかは分からない。Mitomein では Permission Request、委譲の根拠、Grant の対応を保持する。</p>
+    </article>
+
+    <article id="trust-unit" data-kind="architecture" data-status="draft">
+      <h2>信頼を設定する単位</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>認可サーバーは、Workload Identity Provider の発行者識別子、信頼する公開鍵の取得元、必要なテナント条件を登録する。初めて見る Workload でも、その発行者の登録に基づいて審査できる。Workload ごとの OAuth クライアント登録は不要である。</p>
+      <pre class="mermaid">
+sequenceDiagram
+    participant I as Workload Identity Provider
+    participant W as Workload
+    participant A as OAuth 認可サーバー
+    participant R as 利用先の API
+    I-&gt;&gt;W: 対象の認可サーバー向けに WAG を発行
+    W-&gt;&gt;A: WAG と利用したいリソースを提示
+    A-&gt;&gt;A: 発行者の登録、署名、主体、宛先を検証
+    A-&gt;&gt;A: 自身の規則で権限を決定
+    A--&gt;&gt;W: 利用先を限定したアクセストークン
+    W-&gt;&gt;R: アクセストークンを提示
+      </pre>
+      <p>Workload の識別には、一意に照合できた発行者の登録と主体識別子（sub）の組を使う。発行者は同じ識別子を別の Workload に再割り当てしない。共有の発行者を使う場合、テナントを区別する条件も登録の一部である。表示名や属性の文字列が一致しても、それだけで同じ主体とは判断しない。</p>
+    </article>
+
+    <article id="consumer" data-kind="architecture" data-status="draft">
+      <h2>外部の WAG を受け入れる（Consumer）</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Broker が OAuth 認可サーバーの役割を担い、信頼する実行基盤の WAG を検証する。発行するアクセストークンの用途は、Mitomein への権限申請など、Broker が直接管理する操作に限定する方針である。</p>
+      <p><a href="https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant-02#section-6.2">WAG 草案第 6.2 節</a> に従い、発行者の登録時に、どの属性を根拠にどの操作をアクセストークンに認めるかを定める。表示名は判断から除く。Mitomein は申請ごとに <a href="../../requirements/delegation/policy.html#policy-definition">Delegation Policy</a> を評価し、個別承認が必要な場合は承認者を特定する。外部サービスの Credential の取得には、別途有効な Mitomein の Grant が必要である。</p>
+    </article>
+
+    <article id="issuer" data-kind="architecture" data-status="draft">
+      <h2>外部向けに WAG を発行する（Issuer）</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Mitomein が実行基盤と連携して Workload の身元と識別子のライフサイクルに責任を持てる場合に、Workload Identity Provider の役割を担う案である。接続先の認可サーバーが Mitomein を信頼する設定を必要とする。</p>
+      <p>利用先で最終的に許可される操作は、接続先の認可サーバーが決定する。Mitomein の承認を発行条件にする場合は、承認された範囲を接続先でどこまで強制できるかを確認する。人を代理する権限を接続先まで伝える用途には、別途委譲の関係を伝える仕組みが必要である。</p>
+    </article>
+  </main>
+</body>
+</html>

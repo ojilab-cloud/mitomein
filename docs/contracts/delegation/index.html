@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>委譲の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>委譲の契約</h1>
+    <p>申請、個別承認、Grant の記録と、委譲の管理 API の境界を定める。製品未導入の DA 経路は <a href="authority.html">Delegation Authority と委譲証明の契約</a>、発行確定の形式仕様は<a href="issuance/index.html">委譲の発行モデル</a>が定める。</p>
+    <article id="permission-request" data-kind="contract" data-status="accepted">
+      <h2>申請で確定するもの</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Permission Request は、特定の Workload があるセッションから提出した、ひとまとまりの権限申請である。Broker は次の情報を関連付ける。</p>
+      <ul>
+        <li>申請元のセッション、申請者、委譲先、受領者、および委譲の根拠となる Delegator</li>
+        <li>作業の目的（Intent）、対象サービス、対象リソース、求める操作の集合（Permission Set）</li>
+        <li>希望する制約、外部サービスが実際に付与できる範囲、申請日時、個別に承認を求める場合の承認期限</li>
+      </ul>
+      <p>申請の判断に使う情報は、その出所とともに扱う。</p>
+      <table>
+        <thead>
+          <tr><th>情報</th><th>用途</th><th>判断上の限界</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Identity</td><td>申請者を特定し、履歴を関連付ける</td><td>主体を識別できても、委譲できる権限は決まらない</td></tr>
+          <tr><td>属性（Attribute）</td><td>所属や実行環境を申請資格の判定に使う</td><td>信頼する発行者が保証した意味と範囲に限る。異なる発行者の同名の属性は別々に評価する</td></tr>
+          <tr><td>目的（Intent）</td><td>要求した権限が今回の作業に必要かを人が判断する</td><td>申請者の自己申告であり、実際の操作を拘束しない</td></tr>
+        </tbody>
+      </table>
+      <p>表示名は承認者が対象を見分ける補助に使う。本人の識別と認可の根拠には使わない。承認画面では、申請の目的に加え、外部サービスが実際に許可する操作の範囲を伝える。</p>
+    </article>
+    <article id="approval-request-states" data-kind="contract" data-status="accepted">
+      <h2>個別承認を求めた申請の状態</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>評価結果が Require Approval の場合、Broker は対象と権限を外部サービスの単位で解釈し、承認者が判断する内容を固定する。人はその内容全体を承認するか拒否する。対象、権限、制約、受領者が変わる場合は新たな申請を求める。</p>
+      <p>MVP の個別承認時に Broker は、申請が有効であること、<a href="../../requirements/human/index.html">Console で認証した本人</a>が申請元の Delegator と一致すること、本人に対象範囲の委譲権限があることを確認する。<a href="../../requirements/github/index.html">GitHub App</a> に付与された権限は、トークンに含められる権限の上限である。Human の上限は本人の現在の GitHub 権限で別途確認し、Workload への委譲には有効な Policy の根拠を必要とする。</p>
+      <pre class="mermaid">
+stateDiagram-v2
+    state "審査待ち" as Pending
+    state "承認済み" as Approved
+    state "本人が拒否" as Rejected
+    state "期限切れ" as Expired
+    state "取消済み" as Cancelled
+    [*] --&gt; Pending
+    Pending --&gt; Approved : 承認
+    Pending --&gt; Rejected : 拒否
+    Pending --&gt; Expired : 承認期限を経過
+    Pending --&gt; Cancelled : 申請を取り消し
+</pre>
+      <p>本人が拒否した場合は、その判断を Broker の評価結果である Require Approval とともに記録する。承認、拒否、期限切れ、取り消しが競合しても、確定する結果は一つである。同じ承認が再送されても Grant を重複して作らない。承認済みの申請と Grant の対応は、後続の発行処理が失敗しても追跡できるようにする。</p>
+    </article>
+    <article id="grant-effect" data-kind="contract" data-status="accepted">
+      <h2>Grant の効力</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Grant には、誰の権限で、誰に、どの対象と操作を、どの条件で許可したかを記録する。判断時の委譲権限と承認権限の根拠も、後から確認できるようにする。すべての Grant を申請、適用した Policy と Permission Set、各 Policy が支えた具体的な権限、Decision に紐付ける。Require Approval の場合は、その申請への Request Approval も紐付ける。</p>
+      <p>Broker は Credential を発行するたびに、Grant の有効性、受領者、実効権限を確認する。申請者が後から指定した情報で承認範囲を広げることはできない。</p>
+      <p>有効期限の経過または明示的な取り消しによって、新しい発行はできなくなる。発行回数の上限に達した Grant からも追加発行はできない。発行済みの認証情報に対する効力は <a href="../../requirements/credentials/index.html">Credential の管理</a> に従う。</p>
+    </article>
+    <article id="delegation-management-api" data-kind="contract" data-status="accepted">
+      <h2>委譲の管理</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console の GET /v1/console/delegation と署名付き CLI の GET /v1/delegation は、現在時刻、本人、集合、Policy、有効な Workload Session、提案を返す。権限候補は、それぞれの /permissions から独立して取得する。対象候補は既存の GitHub Installation API を使う。</p>
+      <p>Console の POST は集合と Policy の作成、集合の廃止、Policy の取り消し、提案受理を確定して 201 を返す。署名付き CLI の POST は同じ変更の提案だけを作成し、202 を返す。提案の有効期間は 15 分間で、受理できるのは一回だけである。更新、クライアントによる ID 指定、暗黙の置き換えはない。</p>
+      <p>Console Cookie と同一オリジン・CSRF・JSON 検査、CLI の署名と nonce 検査を維持する。不正入力は 400、状態競合は 409、未ログインは 401、アクセス拒否は 403、依存の利用不可は 503 とする。エラーや応答喪失から変更を自動再送しない。<a href="../console/delegation.html#authentication-and-transport">管理 API の契約</a>で通信形式を定義する。</p>
+    </article>
+  </main>
+</body>
+</html>

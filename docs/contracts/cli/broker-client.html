@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CLI の Broker プロトコルクライアント</title>
+</head>
+<body>
+  <nav><a href="index.html">CLI の公開コマンドと実行契約</a></nav>
+  <main>
+    <h1>CLI の Broker プロトコルクライアント</h1>
+    <p>CLI が Broker へ送る要求、ペアリング、応答の検証、再試行、申請から実行までの合成を定める。提供側は <a href="../../../apps/cli/src/broker/mod.rs">apps/cli/src/broker/</a> と <a href="../../../apps/cli/src/flow.rs">flow.rs</a>、利用側は CLI の各コマンドである。Broker 側の受理条件は <a href="../workload/index.html#request-verification">Workload の要求検証</a>が定める。</p>
+
+    <article id="operations" data-kind="contract" data-status="accepted">
+      <h2>提供する操作と必須の設定</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>BrokerClient</code> は、セッション照会、ログアウト、申請の作成・照会・取り消し、Grant 照会、Credential 取得、失効結果の報告を提供する。応答の型は <a href="../../../apps/cli/src/broker/mod.rs">mod.rs</a> と <a href="../../../apps/cli/src/broker/wire.rs">wire.rs</a> が定義する。</p>
+      <p>プロトコルクライアント自体は、通信、時刻、nonce 用の乱数、待機を <a href="../../../apps/cli/src/broker/transport.rs">transport.rs</a> の trait で受け取る。Broker の HTTPS オリジンと署名の有効期間を必須とし、既定値を持たない。</p>
+    </article>
+
+    <article id="request-targets" data-kind="contract" data-status="accepted">
+      <h2>送信先の構築</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>送信先は、検証済みオリジン、固定パス、43 文字の base64url ID の連結だけで作る。オリジンでは、パス、末尾の <code>/</code>、資格情報、クエリー、フラグメント、正規化で変わる表記は拒否する。</p>
+      <p>セッション照会が返す Human とセッションの ID は、Broker の不透明な文字列として扱う。経路 ID の制約は適用しない。</p>
+    </article>
+
+    <article id="submission" data-kind="contract" data-status="accepted">
+      <h2>申請の構築</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>申請（<code>Submission</code>）は、構築時に Broker と同じ条件で検証する。検証対象は、キー、型、安全な正整数、UTF-16 単位の文字数、リポジトリの非空と重複なし、権限値である。構築後の本文は変更できない。</p>
+    </article>
+
+    <article id="request-signing" data-kind="contract" data-status="accepted">
+      <h2>要求の署名</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>各送信には、16 バイトの乱数から作る nonce と、指定の有効期間を付ける。署名は <code>SessionKey</code> の hedged モードで行う。POST は本文の Content-Digest を含む。取り消しには空オブジェクトを送る。</p>
+      <p>署名の規格は<a href="../cryptography/index.html#workload-signature-standards">Workload の署名規格</a>が定める。</p>
+    </article>
+
+    <article id="logout" data-kind="contract" data-status="accepted">
+      <h2>ログアウト</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>BrokerClient::logout()</code> は、署名付きの <code>POST /v1/session/logout</code> に空オブジェクトを送り、200 の <code>humanSessionId</code> だけを受け取る。Broker は、署名元 Workload Session の CLI Human Session を、本人の操作として取り消す。同じ Human の別の CLI Human Session と Console Session は取り消さない。</p>
+      <p>ログアウト後は、同じ鍵での照会、申請、取得、二回目のログアウトが 401 になる。</p>
+      <p>一回完結の <code>mitomein run</code> は <code>session::run</code> の終了経路からログアウトを呼ぶ。名前付きセッションは、<code>mitomein logout</code> と、<code>mitomein login</code> による上書き時に呼ぶ。</p>
+    </article>
+
+    <article id="pairing-begin" data-kind="contract" data-status="accepted">
+      <h2>ペアリングの開始</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/cli/src/broker/login.rs">login.rs</a> の <code>LoginClient</code> は、別端末のブラウザと組み合わせるペアリング手順を実装する。開発端末の <code>127.0.0.1</code> で待つループバック受け口はない。手順全体は<a href="../workload/index.html#pairing-login">ペアリングによるログイン</a>が定める。</p>
+      <p><code>begin_login</code> は、1〜64 文字の表示可能な ASCII の端末名を検証し、生成した <code>SessionKey</code> で署名した開始要求を <code>POST /v1/cli-logins</code> へ送る。201 応答では次の四点を検証する。</p>
+      <ul>
+        <li><code>verificationUrl</code> が、指定オリジン、<code>/#cli-login=</code>、<code>loginId</code> の連結に完全一致する。</li>
+        <li>確認コードが 8 文字の Crockford base32 である。</li>
+        <li>手続き期限が現在時刻より後である。</li>
+        <li>照会間隔が正数である。</li>
+      </ul>
+      <p>確認コードは表示専用（<code>XXXX-XXXX</code> 形式）として扱う。CLI から再送せず、<code>Debug</code> 出力にも含めない。<code>mitomein run</code> と <code>mitomein login</code> は、ペアリング開始時に開始情報を標準エラーへ書き出す。</p>
+    </article>
+
+    <article id="pairing-wait" data-kind="contract" data-status="accepted">
+      <h2>ペアリングの待機と照会</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>wait_for_session</code> は、必須の待機上限（手続き期限以下）と <code>Clock</code>・<code>Sleep</code> を受け取る。期限は、要求した待機時間の累計、外部時計、単調時計の最大値で判定する。</p>
+      <p>照会は <code>POST /v1/cli-logins/:id/session</code> を 1 回の送信で呼ぶ。<code>send_with_attempts</code> を 1 に制限し、汎用の再送による間隔違反を防ぐ。</p>
+      <p>202 では本文の <code>retryAfterSeconds</code> を、429 では <code>Retry-After</code> を使う。開始時に受け取った間隔（5 秒）のうち大きい方を、待機上限の範囲で待つ。手続きの期限 10 分と照会間隔 5 秒は設計判断に沿う。</p>
+    </article>
+
+    <article id="pairing-recovery" data-kind="contract" data-status="accepted">
+      <h2>ペアリング中の失敗と回復</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>事象</th><th>CLI の動作</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>照会の <code>NotSent</code>、503</td><td>鍵を保持し、開始時の間隔を待って再照会する</td></tr>
+          <tr><td>照会応答の喪失、その後の照会での 409</td><td>同じ鍵で <code>GET /v1/session</code> を一回呼ぶ。公開鍵の Thumbprint が一致すれば、<code>expiresAt</code> を含めて確立済みとして回復する</td></tr>
+          <tr><td>上記のセッション照会の 401、<code>NotSent</code>、<code>Lost</code>、503</td><td>開始時の間隔を待ってペアリング照会を続ける。この 401 は、まだセッションがないことを示すだけである</td></tr>
+          <tr><td>開始失敗、ペアリング照会自体の 401、応答喪失前の 409、不正応答などの終了エラー、待機上限の到達</td><td>鍵を破棄する</td></tr>
+        </tbody>
+      </table>
+      <p>一時障害が続く場合も、待機上限は延長しない。</p>
+    </article>
+
+    <article id="response-validation" data-kind="contract" data-status="accepted">
+      <h2>応答の検証</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>成功応答は JSON のキーと型を検証し、未知のメンバーを拒否する。申請の reason は、既知の理由を列挙値に変換する。未知の理由は本文を保持せず <code>Unrecognized</code> にする。セッション照会では公開鍵の Thumbprint を照合する。</p>
+      <p>取得の 201 応答では、target が GitHub Installation Access Token であることと、トークンが空でなく NUL を含まないことを確認し、<code>Credential</code> に移す。409 と 502 の JSON 状態本文は、<code>Credential</code> と区別した列挙値で返す。problem 応答の 409 は <code>Conflict</code> にする。</p>
+    </article>
+
+    <article id="response-limits" data-kind="contract" data-status="accepted">
+      <h2>応答の制限と秘密の扱い</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>リダイレクトは追跡せず、全 3xx を拒否する。応答本文の上限は 64 KiB である。<a href="transport.html#response-reading">Transport</a> は読み取り中にこの上限を守り、Client も受領後に検査する。</p>
+      <p>不正 JSON、未知の状態、型違いは失敗とする。エラーには本文と解析器の詳細を含めない。</p>
+      <p>応答バッファーは drop 時に消去する。<code>serde_json</code> の中間値と <code>Credential</code> のメモリー消去は保証しない。</p>
+    </article>
+
+    <article id="retry" data-kind="contract" data-status="accepted">
+      <h2>再送</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>一操作の送信は最大二回である。ペアリングの照会はこの規則の対象外である。<code>NotSent</code>、<code>Lost</code>、503 の場合だけ、同じ本文を新しい nonce で一度再送する。申請は同じ <code>idempotencyKey</code> を、取得は同じ <code>acquisitionId</code> を維持する。</p>
+      <table>
+        <thead>
+          <tr><th>事象</th><th>CLI の動作</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>取得の応答を二回失った</td><td>三回目の送信も、新しい <code>acquisitionId</code> による自動再取得も行わない</td></tr>
+          <tr><td>取り消しの 409</td><td>申請照会で現在の状態を返す</td></tr>
+          <tr><td>失効報告の 409</td><td><code>Conflict</code> を返す。Grant ID を持つ呼び出し側が Grant 照会で <code>revocation.actor</code> と結果を確認する。Provider の失効確認とは区別する</td></tr>
+          <tr><td>ログアウトの応答を失った</td><td><code>SessionRejected</code> を返す。再送の 401 だけでは、前回の取り消し成功を確認できない</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="flow-sequence" data-kind="contract" data-status="accepted">
+      <h2>申請から実行までの順序</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/cli/src/flow.rs">flow.rs</a> は、セッション照会、申請、必要な場合の承認待ち、取得、子の実行、Provider への失効要求、Broker への結果報告を順に行う。待機上限と照会間隔は必須の引数であり、既定値はない。照会間隔が 0 の場合は通信前に拒否する。</p>
+      <p>Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・取り消し、取得失敗では、子を起動しない。Permit は一回の申請から取得へ進む。Require Approval は、同じ申請 ID と内容ハッシュの approved を確認してから進む。Grant ID がなければ取得しない。</p>
+      <p>承認画面の URL は Require Approval の場合だけ結果に保持する。<code>flow::run</code> 自体は、承認待ち中に待機表示を行わない。</p>
+      <p><code>FlowOutcome</code> は、申請、待機、取得、実行、報告の結果を分けて保持する。要約の内容は<a href="index.html#run-output">出力</a>が定める。</p>
+    </article>
+
+    <article id="flow-wait-limit" data-kind="contract" data-status="accepted">
+      <h2>承認待ちの上限</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>待機上限は、単調時計の経過時間と、要求した sleep の累計の大きい方で判定する。上限到達後の承認は採用せず、取り消しを論理的に一回試みて終了する。待機上限が 0 の場合は、直ちに取り消しを試みる。</p>
+      <p>取り消しの通信再試行と 409 後の照会は<a href="#retry">再送</a>の規則に従う。競合で approved を確認しても、子は起動しない。</p>
+      <p>Transport の一呼び出しの時間制限は呼び出し側の責務である。この同期 API は、停止中の通信を中断しない。</p>
+    </article>
+
+    <article id="flow-acquisition" data-kind="contract" data-status="accepted">
+      <h2>取得と失効報告</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>取得では <code>acquisitionId</code> を一回生成し、再試行を <code>BrokerClient</code> に任せる。201 以外の発行状態と応答喪失を、別の取得結果として保持する。新しい <code>acquisitionId</code> で取り直さない。</p>
+      <p>失効要求は<a href="index.html#child-environment">実行 API</a> を介して一回行い、Broker へは Provider の結果をそのまま報告する。報告の 409 では、Grant 照会で対象の <code>issuanceId</code>、受領者の報告、同じ失効結果を照合する。Broker への報告失敗と照会結果は、Provider の結果を書き換えない。</p>
+    </article>
+  </main>
+</body>
+</html>

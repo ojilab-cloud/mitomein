@@ -6,10 +6,10 @@
 
 | 配置 | バイナリ | 操作と手順 |
 | --- | --- | --- |
-| `tools/github-app/` | `mitomein-github-app` | `create`・`install-url`・`status`。[GitHub App の登録と接続確認](../docs/mvp/github-app-manifest.md) |
+| `tools/github-app/` | `mitomein-github-app` | GitHub App の登録、導入 URL、照会、定義の差分確認。サブコマンドは [README](github-app/README.md)、入出力は[契約](../docs/contracts/github/app-tool.html)、手順は[運用](../docs/operations/github/app-tool.html) |
 
-GitHub App ツールの `create` は管理者の App 登録、`install-url` は管理者向けの導入 URL の発行、`status` は stdin で受けた App 秘密鍵による App と installation の管理用照会です。利用者の Broker ログイン、セッション照会、組織連携の代わりにはなりません。
+GitHub App ツールは管理者による App の登録と管理用の照会を扱います。利用者の Broker ログイン、セッション照会、組織連携の代わりにはなりません。Workload 用 CLI との分担は[構成](../docs/architecture/github/index.html#admin-tool-separation)に記載しています。
 
 GitHub App ツールは `apps/cli` の lib が提供する HTTPS Transport を利用します。依存は開発ツールから CLI lib への一方向とし、Workload 用 CLI から管理ツールには依存しません。
 
-各パッケージは `cargo build --locked -p <パッケージ名>` でビルドします。`pnpm run check` は workspace 全体の Rust 検査と GitHub App ツールのオフライン検査を含みます。リポジトリのルートでパッケージ指定を省略した Cargo コマンドの既定対象は `apps/cli` です。
+各パッケージは `cargo build --locked -p <パッケージ名>` でビルドします。`pnpm run check` は workspace 全体の Rust 検査と GitHub App ツールのオフライン検査を含みます。リポジトリのルートでパッケージ指定を省略した Cargo コマンドの既定対象は `apps/cli` です。ビルドと検査の手順は[開発手順](../docs/development/github/index.html)を参照してください。

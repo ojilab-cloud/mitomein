@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V ホスト側試作の要件</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Hyper-V ホスト側試作の要件</h1>
+    <p><a href="../../../scripts/hyperv-peer/README.md">scripts/hyperv-peer/</a> の試作が守る条件と、その先の Windows ホストサービスについて Human が決める事項を定める。登録そのものの要件は<a href="../hyperv/index.html">Hyper-V ホストとゲストの登録</a>、利用時の証拠の期限は<a href="../authentication-freshness/index.html">Attestation と UV の鮮度</a>が定める。部品の分担は<a href="../../architecture/hyperv-peer/index.html">構成</a>、入出力は<a href="../../contracts/hyperv-peer/index.html">契約</a>、実機操作の承認と復旧は<a href="../../operations/hyperv-peer/index.html">運用</a>に置く。</p>
+    <article id="trial-boundary" data-kind="requirement" data-status="draft">
+      <h2>試作と製品の境界</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>この話題の部品は、Windows 11 Pro ホストと Linux VM の間で通信相手を確認する #98 の試作である。製品の CLI、Broker、認証セッションには接続しない。現行 MVP のログイン、Policy、Credential の経路にも接続しない。</p>
+      <ul>
+        <li>試作の成功を Attestation、ログイン、VM 利用許可、Policy の許可に変換する処理は置かない。</li>
+        <li>ホストの登録は、VM の利用許可や GitHub の権限を付与しない。</li>
+        <li>署名観測は、MVP 完了条件のうち署名改変の検出に関する部品実証である。ログイン、Attestation、Policy、Credential の完了条件を満たさない。</li>
+        <li>物理 TPM による保護の第三者確認、UV、稼働世代、VM 内のプロセスは検証しない。</li>
+        <li>未確認の条件が一つでも残る間は、登録完了や運用可能と表示せず、署名処理を有効にしない。</li>
+      </ul>
+      <p>ホスト、接続元、ゲストを信頼する範囲は<a href="../../architecture/workload-identity/index.html#hyperv-trust-scope">Windows 11 Pro と Hyper-V で信頼する範囲</a>が定める。</p>
+    </article>
+    <article id="peer-observation-limits" data-kind="requirement" data-status="draft">
+      <h2>接続元と稼働状態の観測が保証しないこと</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>観測はホスト管理者、OS、Hyper-V を信頼する前提に立つ。次の事項は保証しない。</p>
+      <ul>
+        <li>Running は問い合わせた時点の観測である。要求と応答との原子的な一貫性、その後の稼働継続、復元の前後で同じ VM であることは保証しない。</li>
+        <li>正規 VM による中継、VM 内の別プロセス、コピーや復元による同一性、物理 TPM 保護鍵、ホストの健全性は未検証である。</li>
+        <li>登録 PoP と結合しても、正規 VM による中継は排除できない。Windows はゲスト内の UID を観測しない。</li>
+        <li>本人の同意、登録対応、TPM 出自、運用上の許可は、観測の成功では確認できない。</li>
+      </ul>
+    </article>
+    <article id="no-bypass-on-refusal" data-kind="requirement" data-status="draft">
+      <h2>拒否された操作を迂回しない</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>試作の実行や検査が拒否されたときは、未検証として止める。成功させるために保護や条件を変えない。</p>
+      <ul>
+        <li>PowerShell の実行ポリシー、WDAC、Constrained Language Mode による拒否に対して、ExecutionPolicy Bypass、保護の解除、サービス化、ファイアウォールの変更をしない。</li>
+        <li>拒否を理由に UAC、ACL、グループの所属を変更しない。Linux では sudo や権限変更で失敗を回避しない。</li>
+        <li>部品が拒否した要求に対して、再試行、権限の昇格、ゲストの申告や別の API による補完をしない。</li>
+        <li>実機の値が想定と違って部品が拒否し続ける場合は、実測値を見て本人が判断するまで条件を緩めない。</li>
+      </ul>
+    </article>
+    <article id="host-service-principal" data-kind="requirement" data-status="draft">
+      <h2>固定するサービス主体</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>ホストサービスは固定名とし、専用 virtual account で動かす。サービス名、実行アカウント、プロセスの種類、起動の種類、service SID の種類は <a href="../../../scripts/hyperv-peer/HyperVHostSetupPolicy.cs">HyperVHostSetupPolicy.cs</a> の定数が定義する。配備、鍵生成、サービス起動、登録署名は実装していない。</p>
+      <ul>
+        <li>プロセスをほかのサービスと共有しない。</li>
+        <li>起動は手動とし、配備だけでは起動しない。</li>
+        <li>service SID は UNRESTRICTED とする。これは service SID を通常のトークンに追加する設定で、RESTRICTED 型の追加制限を設定しないという意味である。管理者や LocalSystem への昇格ではない。</li>
+        <li>専用 SID は Windows に固定アカウント名を解決させて取得する。入力された任意の SID を採用しない。</li>
+        <li>設定の変更には管理権限が必要である。設定値の確認だけでは実際の実行トークンを証明できないため、対応する専用 SID がトークンで有効なことを<a href="../../contracts/hyperv-peer/host-service.html#identity-check">起動時の主体確認</a>で別に確かめる。</li>
+        <li>LocalSystem を常用しない。Administrators や Hyper-V Administrators などのグループにも追加しない。</li>
+        <li>Hyper-V 管理情報の読み取りと外向き通信は、この構成の範囲に含めない。必要になる権限は、その機能を追加するときに個別に確認する。</li>
+      </ul>
+    </article>
+    <article id="required-privileges" data-kind="requirement" data-status="draft">
+      <h2>必要特権の制限</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>配備では、SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO で必要特権を明示する。未設定の場合、SCM はアカウントの既定の特権をプロセスのトークンに残す。<a href="../../contracts/hyperv-peer/host-service.html#identity-check">主体確認</a>は SeImpersonate と SeAssignPrimaryToken を無効な状態でも拒否するため、次を満たす必要がある。</p>
+      <ul>
+        <li>必要特権の一覧を明示して設定し、主体確認の許可リストにある特権だけを載せる。特権を増やす目的では使わない。SeImpersonate と SeAssignPrimaryToken を含めない。</li>
+        <li>設定後に構成を読み返し、未設定や許可リスト外の特権があれば配備を完了としない。</li>
+        <li>実際のトークンは起動時の主体確認で別に検査する。構成の値だけでは、トークンから特権が除かれた証拠にしない。</li>
+      </ul>
+      <p>これは配備時の要件である。配備で設定する処理は実装していない。載せる特権の一覧は、配備の承認で本人が決める。鍵を使わない一時サービスの試験が設定して読み戻す値は<a href="../../contracts/hyperv-peer/service-trial.html#inspection">構成照合の条件</a>が定め、その実機での一回の結果は<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">サービス試験の記録</a>にある。</p>
+    </article>
+    <article id="host-key-assumptions" data-kind="requirement" data-status="draft">
+      <h2>ホスト鍵の信頼の前提</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>ホスト鍵は、Windows OS、Hyper-V、将来のホストサービスを信頼する前提で使う。物理 TPM 2.0 による保護は別に確認する。PCR や起動状態の Quote は初期条件に含めない。</p>
+      <ul>
+        <li>鍵は machine scope に置く。対話ユーザーのプロファイルへの依存を避けるための選択で、全ユーザーが使えるという意味ではない。鍵の DACL とサービスの実行トークンを別に限定する。</li>
+        <li>対話ユーザーの通常権限で machine key を読めることを前提にしない。本人が承認したサービスの所有主体と必要な読み取り権限が用意できるまで、実際の鍵を開く操作に進まない。</li>
+        <li>実際のサービス、service SID、鍵の DACL は未配備である。</li>
+      </ul>
+    </article>
+    <article id="key-separation" data-kind="requirement" data-status="draft">
+      <h2>試験鍵と運用鍵の分離</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>試験用の部品は運用鍵を開かず、登録準備用の inspector は署名しない。</p>
+      <ul>
+        <li>試験用の署名観測（<a href="../../../scripts/hyperv-peer/HyperVSignedObservation.cs">HyperVSignedObservation.cs</a>）は、無名の一時鍵だけを内部で生成する。鍵名、既存の鍵ハンドル、外部の署名器を渡す入口を持たない。運用鍵を使った合成観測の署名は実装しない。</li>
+        <li>登録準備用の inspector は、固定した provider と鍵名だけを対象にする。対象と持たない機能は<a href="../../contracts/hyperv-peer/host-key.html#inspector-target">inspector の契約</a>が定める。</li>
+        <li>鍵名の一致だけでは、専用鍵の正しい生成履歴を証明できない。将来の provisioner は、固定名の鍵が既に存在したら再利用も上書きもせず停止する。</li>
+        <li>運用鍵の生成とライフサイクルは将来のサービスの責務である。試験スクリプトには追加しない。試験プログラムに運用鍵の利用権限を与えない。</li>
+      </ul>
+    </article>
+    <article id="candidate-key-acl" data-kind="requirement" data-status="draft">
+      <h2>候補の鍵 owner と DACL</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>運用鍵の保護の候補は、owner と primary group を SYSTEM とし、継承を無効にした DACL に専用 service SID への GENERIC_READ 一件だけを置く構成である。記述子の生成と受理は <a href="../../../scripts/hyperv-peer/HyperVHostSetupPolicy.cs">HyperVHostSetupPolicy.cs</a> が定義する。</p>
+      <ul>
+        <li>作成した管理者、Administrators、対話ユーザー、共有サービスアカウントへの利用 ACE を置かない。</li>
+        <li>サービス自身に WRITE_DAC、WRITE_OWNER、DELETE、GENERIC_ALL を与えない。</li>
+        <li>検査はこの構成だけを受理する。任意の ACL の実効権限を推定する評価器にはしない。</li>
+        <li>SYSTEM owner は OS を信頼する境界である。owner の暗黙の権限や、管理者による権限の回復まで排除する保証はない。</li>
+        <li>作成主体の既存ハンドルは DACL の変更で失効しない。信頼する provisioner の終了とハンドルの解放が必要である。</li>
+        <li>対話ユーザーの任意プロセスから署名できないことは、最終の DACL と、実トークンによる拒否を別々に確認する。</li>
+      </ul>
+      <p>未確認の事項：このマスクが PCP の署名、属性、DACL の読み取りに必要十分かは未実測である。SYSTEM owner の指定と、finalize 後の保持を PCP が安全に実行できることも未確認である。候補を作れることを、実鍵に適用できる証拠にしない。未完成の鍵ハンドルへの設定と読み戻しだけは<a href="../../evidence/hyperv-peer/pre-finalize.md">一回の観測記録</a>がある。</p>
+    </article>
+    <article id="setup-open-conditions" data-kind="requirement" data-status="draft">
+      <h2>管理者操作を依頼する前に解決する条件</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>次の条件が未解決のため、配備と鍵生成のプログラムは実装していない。サービスだけの空実装、鍵を一度作ってから制限する処理、失敗時に鍵を削除する処理で代用しない。</p>
+      <ol>
+        <li>固定の PCP が Security Descr Support を提供し、永続化前に必要な owner と DACL を指定できる根拠を確認する。既定の DACL で finalize してから絞る手順は採用しない。</li>
+        <li>信頼する作成主体と必要な特権を確定する。SYSTEM owner を設定できない場合に owner を変更して続行しない。作成のために通常サービスを LocalSystem 化しない。</li>
+        <li>GENERIC_READ の実際の利用範囲、属性の読み取り、PCP の SD 設定の保持を確認する試験計画を定める。実鍵が残る可能性と、残った場合の判断者を本人に示す。</li>
+        <li>対話ユーザーやエージェントが変更できない配布元と配置先を確定する。実行ファイル、設定、DLL の探索先と親ディレクトリを保護し、信頼する本人が成果物とハッシュを照合する。書き換え可能な checkout、ユーザーの一時ディレクトリ、共有フォルダーから昇格実行しない。保護先へのコピーだけでは元ファイルの真正性は保証できない。</li>
+      </ol>
+      <p>解決後の承認の段階は<a href="../../operations/hyperv-peer/index.html#deployment-approvals">実配備時の承認</a>が定める。</p>
+    </article>
+    <article id="guest-registration-approval" data-kind="requirement" data-status="draft">
+      <h2>本人の許可と署名の回数</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>稼働中の VM が、本人の知らない challenge で繰り返し署名を得ることを防ぐ。登録ワーカーは、本人が Console で対象を固定した有効な challenge 1 件の許可（GuestRegistrationApproval）がなければ作れない。用途はゲストの初回登録だけで、利用時の Attestation とは関係しない。</p>
+      <ul>
+        <li>照合：origin、親ホスト登録 ID、accept 由来の VM ID、PoP 内の challenge、発行時刻、期限のすべてが許可と一致し、期限内の場合だけ WMI で照会する。一致しなければ、照会も署名もしない。</li>
+        <li>消費：照会と期限の検査に通った後、署名対象の観測を作る最後の段階で許可を消費する。同時に使われても、観測を得るのは 1 件だけである。観測は許可を消費しなければ作れず、署名器は観測しか受け取らない。</li>
+        <li>戻さない：消費後に接続の期限、停止、署名の失敗、応答の喪失が起きても、許可は戻らない。やり直すには、新しい challenge の許可が必要である。消費前の拒否では許可を保つ。</li>
+        <li>停止と再起動：ワーカーが終わると、未使用の許可も無効になる。許可はメモリーだけに置き、再起動後は未許可に戻る。</li>
+        <li>許可を使い終えても、サービスは停止要求まで待ち受けを続け、すべての要求を拒否する。</li>
+      </ul>
+    </article>
+    <article id="approval-gaps" data-kind="requirement" data-status="draft">
+      <h2>許可の制限で防げないこと</h2>
+      <p>適用範囲：内部試作。</p>
+      <ul>
+        <li>使用済みの記録は残らない。再起動後に同じ challenge の許可を再び渡すと、もう一度署名できる。メモリー内の制限は、Broker による challenge の単回消費を代替しない。</li>
+        <li>許可の型は、値の出所を証明しない。</li>
+        <li>許可の対象 VM では、別のプロセスが PoP の署名を伴わない要求で許可を先に使い切れる。他の VM も接続を占有できる。どちらも登録の妨害になる。</li>
+      </ul>
+    </article>
+    <article id="approval-delivery-path" data-kind="requirement" data-status="draft">
+      <h2>未決：許可をサービスへ渡す経路</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>本人の許可を Windows サービスへ渡す認証済みの経路は未接続で、許可を作るのは合成検査だけである。経路を追加するときは、ゲストや任意のローカルプロセスから許可を作れないことを別に確かめる。</p>
+    </article>
+    <article id="inventory-privilege" data-kind="requirement" data-status="draft">
+      <h2>未決：専用サービスによる管理情報の読み取り</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>専用サービスに Hyper-V 管理情報の読み取りを認める方法は、権限の上限に関わるため本人が決める。一般権限では Get-VM と HCS の照会が拒否され、WMI の照会では対象が見えなかった（<a href="../../evidence/hyperv-peer/logon.md#ソケットと-vm-管理情報の権限の違い">HCS の記録</a>、<a href="../../evidence/hyperv-peer/host-service.md#service-inventory-の-windows-直接照会">WMI の記録</a>）。専用サービスは Administrators にも Hyper-V Administrators にも追加しない方針であるため、照会が拒否される可能性がある。その場合、専用サービスではすべての登録要求が拒否になり得る。照会の部品は権限を補わない。</p>
+    </article>
+    <article id="challenge-delivery-path" data-kind="requirement" data-status="draft">
+      <h2>未決：ホスト登録の challenge をサービスへ渡す経路</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>初回ホスト登録の署名には、実行中のサービスだけが渡す SigningWindow が必要である。challenge をサービスへ渡す経路と、呼び出せる主体は未決で、本人の判断が必要である。</p>
+    </article>
+    <article id="uv-result-trust-path" data-kind="requirement" data-status="draft">
+      <h2>未決：本人確認の結果をサービスが信用する経路</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Windows Hello の結果を、サービスが信用できる形で受け取る経路は確立していない。このため、サービスとして Windows の状態を読む部品と、本人へ確認を求める部品は interface だけである。</p>
+      <ul>
+        <li>対話アプリが自分について読んだ値をサービスが受け取っても、相手や本人を認証した根拠にはならない。サービスが相手を認証する方法は別に設計する。</li>
+        <li>対話プロセスやゲストが申告した結果を、確認部品の戻り値に変換しない。型だけではこの変換を防げないため、確認部品を実装する変更で検証方法を審査する。</li>
+      </ul>
+      <p>この経路に関して確認できていない事項は<a href="../../verification/hyperv-peer/user-verification.html#uv-unverified">通常 UV 試作の未確認の範囲</a>に置く。</p>
+    </article>
+    <article id="tpm-key-attestation" data-kind="requirement" data-status="draft">
+      <h2>将来の TPM 鍵証明との関係</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>独立した TPM key attestation を加える場合は、登録候補の public area と TPM Name を署名鍵の証明に結び付け、検証者の新鮮な nonce と、信頼する AIK と EK の検証経路を定める。</p>
+      <ul>
+        <li>物理 TPM を要求する以上、vTPM や任意の自己署名 AIK を同じ根拠として受け入れない。</li>
+        <li>証明が得られても、鍵の使用を許されたホストサービスによる不正署名は防げない。</li>
+        <li>attestation の生成と検証の API、対応する鍵方式、証明書や EK の信頼設定、検証者は未選定である。</li>
+        <li>名前や公開鍵指紋を将来の検証入力として照合できるよう区別しておく。CNG の自己申告を独立証明の形式に見せかけない。</li>
+        <li>鍵証明と起動状態の PCR、Quote は異なる。鍵証明の検討を理由に PCR 条件を追加しない。</li>
+      </ul>
+    </article>
+  </main>
+</body>
+</html>

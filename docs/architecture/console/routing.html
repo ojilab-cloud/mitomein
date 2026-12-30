@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console のルーティング</title>
+</head>
+<body>
+  <nav><a href="index.html">Console の構成</a></nav>
+  <main>
+    <h1>Console のルーティング</h1>
+    <p>Console の画面と URL の対応、認証をまたぐ復帰、静的ファイルの配信方式を定める。方式を比較した結果は<a href="../../evidence/console/routing.md">比較記録</a>、参照した第三者の仕様は<a href="../../knowledge/console.md">外部知識</a>、確認の判定基準は<a href="../../verification/console/index.html#delivery-and-routing">配信と画面遷移の検査</a>にある。</p>
+
+    <article id="screens-and-urls" data-kind="architecture" data-status="accepted">
+      <h2>画面と URL</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/console/src/Layout.tsx">サイドバー</a>には通常のリンクを使う。<a href="../../../apps/console/src/routes.ts">Navigation API のハンドラー</a>は、同じオリジンの既知の画面と、申請・ペアリングのリンクだけを処理する。再読み込み、ログイン先への移動、フォーム送信、ダウンロードはブラウザに任せる。Navigation API に対応しないブラウザでも、リンク先を直接開ける。</p>
+      <p>画面とパスの対応は、同じ <a href="../../../apps/console/src/routes.ts">routes.ts</a> の定義が定める。画面ごとの操作は<a href="../../requirements/console/screens.html">画面別要件</a>が定める。URL については次の条件を守る。</p>
+      <ul>
+        <li>申請詳細と CLI ログイン確認は、既存のフラグメントを受け付ける。手続き ID をパスやクエリーに移すと、ページ取得時にサーバーへ送信される。現行の一度限りの引き継ぎを保つ。</li>
+        <li>ポリシーの画面では、未保存の編集内容を URL に含めない。</li>
+        <li>判断の履歴では、一覧の絞り込みと詳細の ID を区別する。</li>
+        <li>外部連携では、OAuth への移動とコールバックを Broker に任せる。</li>
+      </ul>
+      <p>Policy は版を持たない。詳細の識別には不変の Policy ID を使う。Permission Set と提案の画面では、保存済みの ID と未送信の入力を区別する。URL への移動だけで作成、受理、取り消しを送信しない。</p>
+    </article>
+
+    <article id="sign-in-return" data-kind="architecture" data-status="accepted">
+      <h2>認証をまたぐ復帰</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/console/src/Console.tsx">Console</a> は、認証前にフラグメントを URL から除く。本人のセッションを確認してから、Broker に内容を問い合わせる。</p>
+      <p>ログインを挟む場合は、通常画面のパスまたは確認用フラグメントだけを sessionStorage で一度引き継ぐ。明示したリンクを、保存済みの復帰先より優先する。既知の形式以外は復帰先に使わない。フラグメントが承認の効力を持たないことは <a href="../../contracts/human/index.html#cli-login-confirmation-url">CLI ログイン確認の URL</a> が定める。</p>
+    </article>
+
+    <article id="static-delivery" data-kind="architecture" data-status="accepted">
+      <h2>固定パスの配信</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ルート以外の固定パスには、Cloudflare の内部転送で <code>/</code> の内容を返す。配布対象の <a href="../../../apps/console/public/_redirects">_redirects</a> に、対象のパスだけを列挙する。この方式は、アドレスバーのパス、既存の Content Security Policy、未知のパスへの 404 応答を維持する。</p>
+      <p><a href="../../../apps/broker/cloudflare.config.ts">Worker の設定</a>と<a href="../../../scripts/lib/release-bundle.mjs">リリース成果物の検査</a>は、どちらも未一致のパスを自動で HTML に置き換えない前提である。配布先の検証条件もこれと一致させる必要がある。</p>
+      <p>ブラウザ内で履歴だけを書き換えても、そのパスを直接開いたときに Console は起動しない。ログインの開始とコールバックもブラウザのナビゲーションである。そのため、API への Fetch が成功するだけでは、認証の動作を確認できない。</p>
+    </article>
+
+    <article id="routing-rationale" data-kind="architecture" data-status="accepted">
+      <h2>ルーティング方式の採用理由</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>標準のリンクとサーバー側の直接配信を基本とする。対応ブラウザでは、Navigation API で画面の再読み込みを省く。非対応のブラウザでも通常のページ移動ができれば、互換用のルーターを別に実装する必要はない。URLPattern は必須ではない。固定パスの照合には URL のパス名だけで足りる。</p>
+      <p>ルーティングには専用のライブラリを使わない。独自に管理する処理が増える場合は、Solid Router の明示指定方式と比較し直す。Solid Router を使う場合は、<code>explicitLinks</code> を有効にし、画面遷移のリンクだけに <code>link</code> 属性を付ける方式が候補である。既定設定で個別に除外する方式では、Broker へのリンクを追加するたびに除外指定が必要になる。</p>
+    </article>
+  </main>
+</body>
+</html>

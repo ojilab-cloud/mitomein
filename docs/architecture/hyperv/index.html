@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V 登録の責務境界</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Hyper-V 登録の責務境界</h1>
+    <p>Hyper-V のホストとゲストの登録について、検証者、registry、handler、照合部品、ホストサービスがそれぞれ何を担い、D1 がどの事実を保持するかを定める。守る条件は<a href="../../requirements/hyperv/index.html">登録の要件</a>、API と確定条件は<a href="../../contracts/hyperv/index.html">登録の契約</a>に置く。直接 IAT 発行の内部試作の部品は<a href="direct-iat.html">試作の構成</a>で扱う。</p>
+    <article id="registration-verifier" data-kind="architecture" data-status="accepted">
+      <h2>登録検証者の成功が意味すること</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/broker/src/store/hyperv-registry.ts">内部 registry</a> は、信頼する登録検証者を明示的に受け取る。検証者の成功は、操作ごとに次の内容を意味する。</p>
+      <table>
+        <thead>
+          <tr><th>操作</th><th>検証成功が意味すること</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>ホスト登録</td><td>本人が<a href="../../requirements/hyperv/index.html#host-registration-confirmation">物理ホスト上の保護報告と指紋を確認</a>して承認し、Broker が登録用の署名で鍵の所持を確認した</td></tr>
+          <tr><td>ゲスト登録</td><td>同じ本人が承認し、指定したホスト登録 ID 上の VM・OS 利用者・Workload・提示鍵の対応を<a href="../../requirements/hyperv/index.html#guest-registration-confirmation">確認</a>した</td></tr>
+          <tr><td>解除</td><td>その本人が対象登録 ID の解除を判断した</td></tr>
+        </tbody>
+      </table>
+      <p>本人承認や TPM 確認の実装を、保存処理で代替しない。内部試験用の検証者を製品で注入し、未確認の入力を検証成功に変換することは、この境界に反する。</p>
+    </article>
+    <article id="audited-registration-path" data-kind="architecture" data-status="accepted">
+      <h2>登録と解除は監査を伴う保存経路だけを使う</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>ホストとゲストの登録・解除には、検証者が認証した Console の確認情報を型でも必須とする。使う保存経路は、監査と challenge の消費・取り消しを伴うものだけである。ゲストの検証者も本人用の公開 router から接続する。ホストとゲストの確認用途は区別する。未監査で直接登録・解除する別経路は設けない。</p>
+    </article>
+    <article id="registry-stores-verified-results" data-kind="architecture" data-status="accepted">
+      <h2>registry は検証済みの結果だけを保存する</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>保存処理は、未検証の候補を登録情報として受け入れない。候補と検証結果を複製し、検証に成功した結果だけから保存値を作る。失敗、例外、不正な形式、未登録・別人の所有関係、重複は保存せず、登録 ID を返さない。</p>
+      <p>ホスト鍵は、Web Crypto で P-256 公開点として取り込めることを確認する。ゲスト鍵は ML-DSA-65 の公開 JWK に限定する。標準パッケージで形式を確認して Thumbprint を計算し、Web Crypto で検証用公開鍵として取り込めることも確認する。公開メンバーだけを保存し、秘密鍵や任意の追加メンバーは保存しない。</p>
+    </article>
+    <article id="console-handlers" data-kind="architecture" data-status="accepted">
+      <h2>Console 用 handler と公開 router の責務</h2>
+      <p>適用範囲：確定済み・製品未導入。公開 router と本人 Console には接続済みである。Windows との実通信と<a href="../../operations/hyperv/index.html#production-rollout">本番反映</a>は別途確認する。</p>
+      <p><a href="../../../apps/broker/src/http/console-hyperv-hosts.ts">ホスト用 handler</a> は、既存の本人セッションと CSRF を検査し、登録専用の署名、全桁指紋、物理ホストの確認同意を検証して registry の登録・解除経路へ渡す。<a href="../../../apps/broker/src/http/console-hyperv-guests.ts">ゲスト用 handler</a> は、ゲストの経路について Cookie と CSRF の認証を担う。<a href="../../../apps/broker/src/app.ts">公開 router</a> は、既存と同じ Cookie 認証でこれらの経路を接続する。</p>
+      <p>CLI 署名による代替認証は受け付けない。packet 内のホスト鍵を信頼する経路も設けない。</p>
+    </article>
+    <article id="guest-registration-verifier" data-kind="architecture" data-status="accepted">
+      <h2>ゲスト登録の内部検証者</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/broker/src/domain/hyperv-guest-registration.ts">内部のゲスト検証者</a>は、認証済み Console Session を受け取り、本人が明示した親登録 ID・VM ID・数値 UID・Workload・別経路の Thumbprint 全43文字へ challenge を束縛する。受理には<a href="../../requirements/hyperv/index.html#guest-registration-confirmation">本人の明示確定、全桁の等値照合、PoP とホスト観測の照合</a>を要求する。UID は正規の十進文字列で保存する。</p>
+      <p>この内部部品は HTTP 認証器ではない。Cookie と CSRF の認証は<a href="#console-handlers">ゲスト用 handler</a> が担う。</p>
+    </article>
+    <article id="guest-observation-matcher" data-kind="architecture" data-status="draft">
+      <h2>登録専用ホスト観測の照合部品</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/domain/hyperv-guest-observation.ts">内部照合部品</a>は、本人が別経路で得た Thumbprint 全43文字と確定した対象、PoP、同一本人の現在有効な親ホスト登録、登録専用の署名観測を照合する。現在の親鍵は registry の <code>resolveHost</code> で解決する。packet に含まれる鍵や試験用のピンは信頼しない。照合の条件は<a href="../../contracts/hyperv/guest-registration-pop.html#host-observation-match">ホスト観測の照合</a>が定める。</p>
+      <p>返す値は、登録許可や利用時 Attestation とは別の型である。内部登録検証者が、本人の明示確定と、保存済み challenge・固定対象の対応も確認した場合に限り、登録用の確認情報へ変換する。</p>
+      <p>親の解決とこの照合は、有効性の予約ではない。本人の現在の Session・親・challenge・対象・期限の再検査、単回消費、登録監査の原子的確定は、registry と0015の保存処理が<a href="../../contracts/hyperv/index.html#guest-registration-commit">確定時に別に行う</a>。</p>
+    </article>
+    <article id="guest-registration-pop-cli" data-kind="architecture" data-status="draft">
+      <h2>登録 PoP を作る CLI と検証部品の責務</h2>
+      <p>適用範囲：内部試作。CLI のコマンドは、本人が Console から別経路で受け取る値の形式をローカルで試すための機能として追加した。Windows サービスとの通信には接続していない。</p>
+      <p>Linux CLI の <code>guest-key registration-pop --store-dir</code>（<a href="../../../apps/cli/src/guest_key.rs">実装</a>）は、既存のゲスト鍵で登録専用の短命 challenge に署名する。<code>init</code> を暗黙に呼ばない。鍵がない場合や保存領域が安全でない場合は拒否する。鍵の保存先は明示した絶対パスであり、CLI Session の保存先は参照しない。</p>
+      <p>Broker の<a href="../../../apps/broker/src/domain/hyperv-guest-registration-pop.ts">内部検証部品</a>は、この署名と期待した対象の一致だけを確認する。本人の認証、challenge の発行元と単回消費、親ホスト登録の現在有効性は呼び出し側の責務である。この部品は保存状態を増やさず、同じ署名の再検証を防がない。</p>
+    </article>
+    <article id="host-service" data-kind="architecture" data-status="draft">
+      <h2>ホストサービスの構成と署名の範囲</h2>
+      <p>適用範囲：内部試作。このサービスの製品実装と接続は未実施であり、ホストサービスへの接続は保留している。</p>
+      <p>ホストサービスは、構成時に、本人が登録した親登録 ID・鍵と対象 Broker origin へ固定する。VM ID は、Hyper-V Socket の accept と、inventory の VM ID・Running の一致からのみ得る。ホストが署名するのは、その VM 観測と署名済み PoP の digest の対応である。UID や署名プロセスを直接観測したこと、中継を排除したことは主張しない。</p>
+      <p>ホスト登録の署名は、専用サービスが<a href="../../contracts/hyperv/index.html#host-protection-report">保護報告の全条件</a>を確認した場合だけ作成する。試作の部品と実測は <a href="../../../scripts/hyperv-peer/README.md">Hyper-V Socket のローカル試作</a>と配下の各 README が記録する。</p>
+    </article>
+    <article id="registration-rows" data-kind="architecture" data-status="accepted">
+      <h2>D1 が保持する登録の事実</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/broker/src/store/migrations/0013_hyperv_registrations.sql">0013 の migration</a> は、既存の D1 に登録情報だけを追加する。列と制約はこの migration が定義する。保存する対応は次のとおりである。</p>
+      <table>
+        <thead>
+          <tr><th>登録</th><th>保存する対応</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>ホスト</td><td>新規登録 ID、本人 ID、P-256 の非圧縮公開点、登録時刻、解除時刻</td></tr>
+          <tr><td>ゲスト</td><td>新規登録 ID、親ホスト登録 ID、VM ID、OS 利用者 ID、Workload、公開 JWK、Thumbprint、登録時刻、解除時刻</td></tr>
+        </tbody>
+      </table>
+      <p>ホスト登録 ID は、証言のホスト識別子と Policy の対象識別子に使う。端末名や公開鍵そのものを登録 ID の代わりにしない。OS 利用者 ID は、本人がゲスト鍵との対応を登録する安定した識別子である。ホストによる VM 内の UID 取得や、実際の署名プロセスの識別を意味しない。Workload は DA の主体識別子であり、CLI の一時セッションを自動作成しない。</p>
+      <p>有効な同一ホスト鍵の二重登録と、有効な同一ホスト登録内の Workload またはゲスト鍵の重複は、一意制約で拒否する。子の一意制約は親登録 ID ごとなので、旧ホストの子が新しいホスト登録を妨げることはない。</p>
+      <p>解除済みの行も保持し、登録内容の変更、解除の取り消し、行の削除を DB の制約で禁止する。ホストの解除では子の行を一括更新せず、親の解除状態を唯一の判定根拠にする。</p>
+      <p>本人と登録対応の所有者は Broker の D1 である。この最小実装では解除済み ID を期限なく保持する。証明ごとのセッション、失効リスト、権限の写しは作らない。</p>
+    </article>
+    <article id="host-enrollment-state" data-kind="architecture" data-status="accepted">
+      <h2>ホスト登録の challenge と操作監査</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/broker/src/store/migrations/0014_hyperv_enrollment.sql">0014</a> の短命 challenge 表は、hash、本人、Console Session、発行時刻、期限だけを保持する。登録候補や新しいログインセッションは保存しない。登録の確定で challenge 行を削除し、次の challenge 発行で期限切れを最大100件削除する。利用が止まった場合は期限切れの行が残る。期限検査は削除に依存しない。既存の scheduled 入口は変更していない。</p>
+      <p>登録操作の不変な監査表には、actor、Console Session、対象登録 ID、種類、時刻、署名した payload の digest、challenge hash、確認根拠の version だけを残す。解除では署名 payload と challenge を使わず、両 hash は null である。署名全文、生 challenge、報告全文、指紋、OS 情報は保存しない。</p>
+      <p>監査表は登録行と同じく期限を定めず保持する。監査から許可を推定しない。</p>
+    </article>
+    <article id="guest-enrollment-state" data-kind="architecture" data-status="accepted">
+      <h2>ゲスト登録の challenge と操作監査</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/broker/src/store/migrations/0015_hyperv_guest_enrollment.sql">0015</a> は、用途をホストと分離した短命 challenge 表と、不変な guest action 表を追加する。challenge は hash、本人と Console Session、親登録 ID、固定対象の digest、発行時刻、期限だけを保持する。候補 packet や生 challenge は保存しない。期限は最大300秒かつ Session 期限以内で、次の発行時に期限切れを最大100件削除する。</p>
+      <p>固定対象の digest は、用途・origin・親登録 ID・VM・数値 UID・Workload・期待 Thumbprint を固定順に並べた JSON の UTF-8 bytes の SHA-256 である。用途は <code>mitomein-hyperv-guest-target-v1</code> とする。</p>
+      <p>登録 action は、actor と Session、guest ID、種類、時刻、challenge hash、対象・PoP・ホスト観測の digest、照合時刻、最短期限、確認 version を記録する。解除 action は、actor と対象 ID、時刻、確認時刻と Session 期限、解除 version を記録し、署名と challenge の digest は null である。生 packet、指紋、OS 情報を監査へ複製しない。action は解除済み登録と同じく期限なく保持する。</p>
+      <p>ホスト解除による未確定ゲスト challenge の取り消しは、0015の追加 trigger が行う。配布済みの0014の SQL は変更しない。</p>
+    </article>
+  </main>
+</body>
+</html>

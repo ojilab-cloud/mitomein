@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Broker の配布設定とモード</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>Broker の配布設定とモード</h1>
+    <p>Broker が受け取る設定とバインディング、配布モードごとの入力と宣言、設定が欠落したときの応答を定める。設定解析の定義は <a href="../../../apps/broker/src/config/env.ts">env.ts</a>、モードの定義は <a href="../../../apps/broker/cloudflare.config.ts">cloudflare.config.ts</a> にある。準備と反映の手順は<a href="../../operations/deploy/index.html">デプロイ手順</a>が定める。</p>
+
+    <article id="broker-settings" data-kind="contract" data-status="accepted">
+      <h2>Broker の設定とバインディング</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/broker/src/config/env.ts">設定解析</a>には既定値も試験用の値もない。非秘密の文字列は cf の Worker <code>env</code> に text バインディングとして設定し、秘密は Secrets Store バインディングとして宣言する。従来の Wrangler 用の設定を追加せず、cf の設定形式を使う。</p>
+      <table>
+        <thead>
+          <tr><th>設定</th><th>用途と形式</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>DB</code></td><td>D1 バインディング。すべての認証・申請経路に必要</td></tr>
+          <tr><td><code>PUBLIC_ORIGIN</code></td><td>署名の送信先と Console の共通 HTTPS オリジン。末尾の <code>/</code>、パス、クエリー、資格情報は不可</td></tr>
+          <tr><td><code>SIGNATURE_CLOCK_SKEW_SECONDS</code>、<code>SIGNATURE_MAX_VALIDITY_SECONDS</code></td><td>Human が決める時刻許容差（0 以上）と署名最大有効期間（正数）</td></tr>
+          <tr><td><code>APPROVAL_DURATION_SECONDS</code>、<code>MAX_GRANT_DURATION_SECONDS</code>、<code>PERMIT_MAX_ISSUANCES</code></td><td>承認期間、Grant 期間の上限、Permit の発行上限。すべて正数</td></tr>
+          <tr><td><code>OIDC_ISSUER</code>、<code>OIDC_CLIENT_ID</code>、<code>OIDC_HOSTED_DOMAIN</code></td><td>信頼する HTTPS issuer、クライアント、許可ドメイン</td></tr>
+          <tr><td><code>OIDC_CLIENT_SECRET_STORE</code></td><td>Store の <code>MITOMEIN_OIDC_CLIENT_SECRET</code>。空でないクライアント秘密</td></tr>
+          <tr><td><code>OIDC_ALGORITHMS</code></td><td>許可する <code>RS256</code>、<code>Ed25519</code> のカンマ区切り。空白、重複、未知の方式は不可</td></tr>
+          <tr><td><code>CONSOLE_SESSION_LIFETIME_SECONDS</code>、<code>CONSOLE_LOGIN_LIFETIME_SECONDS</code></td><td>Console セッションとログイン手続きの期限。すべて正数</td></tr>
+          <tr><td><code>CLI_LOGIN_LIFETIME_SECONDS</code>、<code>CLI_SESSION_LIFETIME_SECONDS</code>、<code>WORKLOAD_SESSION_LIFETIME_SECONDS</code></td><td>CLI ログイン手続き（設計判断により <code>600</code> 秒）と、時間未指定の CLI Human Session・Workload Session の既定期間。すべて正数で、<code>WORKLOAD_SESSION_LIFETIME_SECONDS &lt;= CLI_SESSION_LIFETIME_SECONDS</code> が必要。既定 6 時間の運用では後の 2 つを <code>21600</code> に保つ</td></tr>
+          <tr><td><code>CLI_SESSION_MAX_HOURS</code></td><td>任意。Console で本人が明示選択する時間の上限（1〜24 の整数）。未設定時は従来の Workload Session 期間以下かつ最大 24 時間。不正値の場合は CLI ペアリングが 503 を返す。<code>24</code> を指定しても時間未指定の既定期間は変わらない</td></tr>
+          <tr><td><code>GITHUB_APP_CLIENT_ID</code></td><td>空でない GitHub App の Client ID。本人連携、組織の新規連携・再連携、対象解決と Credential 取得に必要</td></tr>
+          <tr><td><code>GITHUB_APP_CLIENT_SECRET_STORE</code></td><td>Store の <code>MITOMEIN_GITHUB_APP_CLIENT_SECRET</code>。本人連携と組織の新規連携・再連携に使う。発行された User Access Token は保存せず、その場で個別失効を試みる</td></tr>
+          <tr><td><code>GITHUB_APP_SLUG</code></td><td>App の URL 上の slug。英数字とハイフンのみ。Console のインストール先 URL を作る</td></tr>
+          <tr><td><code>GITHUB_APP_PRIVATE_KEY_STORE</code></td><td>Store の <code>MITOMEIN_GITHUB_APP_PRIVATE_KEY</code>。PKCS#8 PEM の RSA 秘密鍵。2048 ビット以上。PKCS#1 は拒否</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="settings-validation" data-kind="contract" data-status="accepted">
+      <h2>設定値の検証と利用不可時の応答</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>整数は 10 進の整数文字列で指定し、安全な整数の範囲に限る。小数、指数表記、符号、前後の空白は拒否する。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返す。GitHub App 設定または D1 の未解除の連携が利用不可なら対象解決は失敗する。組織・installation ID の不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作らない。これは Policy による Deny と区別する。</p>
+    </article>
+
+    <article id="github-target-resolution" data-kind="contract" data-status="accepted">
+      <h2>GitHub の対象解決が使う設定と連携</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub の対象解決は D1 の明示的な組織連携と有効な App 設定を使う。</p>
+      <p>対象は <code>github_installation_bindings</code> の installation ID と組織 ID に一致する未解除の連携で解決する。連携の登録・解除は信頼の起点を変えるため Human が判断する。Console での新規連携と再連携は、本人連携済みの Human が GitHub OAuth で本人 ID と対象組織の admin であることを示し、callback 成功時だけ確定する。自分が作成した連携の解除は、現在の Console セッションと同一オリジンの JSON 操作で確定し、GitHub 再認可は不要である。<a href="../../operations/github/app-registration.html">登録手順</a>に従い、本人の GitHub user ID を先に登録する。検出表から連携や委譲権限を推定しない。1 申請の対象は重複のない 1〜10 個のリポジトリ ID である。申請時・発行時に App JWT で Installation の組織、停止状態、権限を再確認し、別の読み取り用トークンで本人が現在も組織の owner であることを確認する。さらに、発行応答のリポジトリ ID 集合と全所有者 ID を照合する。選択外の private repository の発行拒否と実応答の完全性は実環境で別途確認する。</p>
+    </article>
+
+    <article id="cli-pairing-gate" data-kind="contract" data-status="accepted">
+      <h2>CLI ペアリング経路の有効化条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI ペアリングの 4 経路（<code>POST /v1/cli-logins</code>、<code>POST /v1/cli-logins/:id/session</code>、<code>GET /v1/console/cli-logins/:id</code>、<code>POST /v1/console/cli-logins/:id/decision</code>）は、<code>DB</code>、署名設定（<code>PUBLIC_ORIGIN</code>、<code>SIGNATURE_*</code>）、Console ログイン設定群（<code>OIDC_*</code>、<code>CONSOLE_*_LIFETIME_SECONDS</code>）、および上記 3 つの CLI 有効期間がすべて有効なときだけ動作し、いずれか一つでも欠落・不正な間は 4 経路とも 503 を返す。また、これらを設定してペアリングを有効化すると、開始時に <code>CF-Connecting-IP</code> と <code>CF-IPCountry</code> を <code>cli_logins</code> へ保存し始める。</p>
+      <p>通常の <code>cli-pairing</code>・<code>github-issuance</code> ビルドは、<code>CLI_SESSION_MAX_HOURS</code> が環境にある場合だけ出力へ含める。他のモードで CLI ペアリングを有効にしない。</p>
+    </article>
+
+    <article id="secrets-store-binding" data-kind="contract" data-status="accepted">
+      <h2>Secrets Store の参照</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>秘密は Secrets Store バインディングとして宣言する。秘密名は<a href="#broker-settings">設定表</a>の固定名である。登録の手順は<a href="../../operations/deploy/index.html#secrets-store-registration">Secrets Store への秘密の登録</a>が定める。</p>
+      <p>Worker はリクエストごとに Store から値を取得し、キャッシュも旧 Worker secret へのフォールバックもしない。取得失敗や不正な値では該当設定群だけが利用不可となり、対応経路が 503 を返す。</p>
+    </article>
+
+    <article id="build-modes" data-kind="contract" data-status="accepted">
+      <h2>配布モードの共通条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>配布設定の <code>console-login</code> モードは、環境変数から Console ログイン用の D1 と vars を読み込み、<code>cli-pairing</code> モードは署名・CLI 用 vars も読み込む。<code>github-link</code> は Console に GitHub 本人連携用の Client ID と Client secret の Store 宣言だけを加え、<a href="../../operations/deploy/github-org.html"><code>github-org</code></a> は組織連携・Webhook・Queue 同期を加え、CLI と申請・発行は取り込まない。<code>github-issuance</code> は CLI・本人連携・組織連携・申請・発行・Webhook 用の設定を読み込む。モード未指定では従来どおりバインディングがなく、いずれのモードも公開 HTTP 経路を追加しない。</p>
+      <p>環境別モードのビルドは、必須の環境変数が一つでも空、未設定、前後の空白付きであれば失敗する。値の意味と有効範囲は Broker が起動時に検証する。ビルドは秘密の値を環境から読まない。通常モードで再ビルドすると、成果物はバインディングなしのものに置き換わる。</p>
+    </article>
+
+    <article id="mode-console-login" data-kind="contract" data-status="accepted">
+      <h2>console-login モード</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>console-login</code> モードでは、ビルド担当が次の非秘密の環境変数を渡す。リポジトリ外の設定ファイルを使う場合も、ビルドを起動するプロセスの環境変数として渡す。値を Git に追加する必要はない。</p>
+      <table>
+        <thead>
+          <tr><th>環境変数</th><th>配布設定への反映</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>CLOUDFLARE_ACCOUNT_ID</code></td><td>ルート成果物の対象アカウント</td></tr>
+          <tr><td><code>MITOMEIN_D1_ID</code></td><td><code>DB</code> の承認済み UUID</td></tr>
+          <tr><td><code>MITOMEIN_SECRETS_STORE_ID</code></td><td>承認済み Store ID（非秘密）。全 5 モードで必須</td></tr>
+          <tr><td><code>PUBLIC_ORIGIN</code>、<code>OIDC_ISSUER</code>、<code>OIDC_CLIENT_ID</code>、<code>OIDC_HOSTED_DOMAIN</code>、<code>OIDC_ALGORITHMS</code></td><td>同名の text バインディング</td></tr>
+          <tr><td><code>CONSOLE_SESSION_LIFETIME_SECONDS</code>、<code>CONSOLE_LOGIN_LIFETIME_SECONDS</code></td><td>Human が決めた期限の text バインディング</td></tr>
+        </tbody>
+      </table>
+      <p>一つでも空、未設定、前後の空白付きならビルドは失敗する。値の意味や有効範囲は Broker が起動時に検証する。<code>OIDC_CLIENT_SECRET_STORE</code> は Store ID と固定の秘密名だけを宣言し、ビルド環境から秘密の値を読まない。署名・CLI・発行用の変数は、このモードでは環境にあっても取り込まない。そのため CLI ペアリングの 4 経路は 503 のままである。</p>
+    </article>
+
+    <article id="mode-cli-pairing" data-kind="contract" data-status="accepted">
+      <h2>cli-pairing モード</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>cli-pairing</code> は <code>console-login</code> の全設定に、次の 5 変数の同名 text バインディングを加える。各変数は必須で、空、未設定、前後の空白付きならビルドは失敗する。値の条件と本番有効化前の Human 判断は<a href="index.html#broker-settings">設定の契約</a>と<a href="../../operations/deploy/index.html#cli-pairing-enablement">有効化前の判断</a>に従う。</p>
+      <table>
+        <thead>
+          <tr><th>追加の環境変数</th><th>用途</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>SIGNATURE_CLOCK_SKEW_SECONDS</code>、<code>SIGNATURE_MAX_VALIDITY_SECONDS</code></td><td>署名の時刻許容差と最大有効期間</td></tr>
+          <tr><td><code>CLI_LOGIN_LIFETIME_SECONDS</code>、<code>CLI_SESSION_LIFETIME_SECONDS</code>、<code>WORKLOAD_SESSION_LIFETIME_SECONDS</code>、任意の <code>CLI_SESSION_MAX_HOURS</code></td><td>CLI ペアリングと既定のセッション期間、明示選択の上限</td></tr>
+        </tbody>
+      </table>
+      <p>このモードは申請・発行用設定を取り込まず、有効な署名で認証した申請・発行経路も 503 のままである。CLI ペアリングには別途、適用済みスキーマと本人 1 人の登録が必要である。ビルドはそれらを作成・変更しない。</p>
+    </article>
+
+    <article id="mode-github-link" data-kind="contract" data-status="accepted">
+      <h2>github-link モード</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>github-link</code> は <code>console-login</code> の全設定に必須の <code>GITHUB_APP_CLIENT_ID</code> と <code>GITHUB_APP_CLIENT_SECRET_STORE</code> を加える。CLI 用 vars、App 秘密鍵、Webhook Secret、Queue は取り込まない。<code>console-login</code> と <code>cli-pairing</code> の設定は変わらない。</p>
+    </article>
+
+    <article id="mode-github-org" data-kind="contract" data-status="accepted">
+      <h2>github-org モード</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>github-org</code> は Console ログインと GitHub 本人連携に、組織の連携・解除、Installation の検出と Queue 同期を加える配布モードである。署名、CLI ペアリング、申請・発行の設定は、ビルド環境にあっても取り込まない。既存の 4 モードの宣言は変更しない。</p>
+      <p><code>github-link</code> の全環境変数に、必須の <code>GITHUB_APP_SLUG</code> と <code>MITOMEIN_GITHUB_EVENTS_QUEUE</code> を加える。Store ID も必須である。一つでも空、未設定、前後の空白付きならビルドは失敗する。秘密の値は渡さない。</p>
+      <table>
+        <thead>
+          <tr><th>宣言</th><th>期待する内容</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>text vars</td><td>Console 用 7 個、<code>GITHUB_APP_CLIENT_ID</code>、<code>GITHUB_APP_SLUG</code> の計 9 個</td></tr>
+          <tr><td>Secrets Store</td><td>OIDC、GitHub Client secret、App 秘密鍵、Webhook Secret の計 4 個。値は含まない</td></tr>
+          <tr><td>D1 と同期</td><td><code>DB</code>、同名 Queue の producer・consumer、5 分ごとの cron</td></tr>
+          <tr><td>含めない設定</td><td><code>SIGNATURE_*</code>、CLI の 3 有効期間、承認期間・Grant 期間・発行上限、公開 HTTP 経路</td></tr>
+          <tr><td>別の入口</td><td>workers.dev と preview は無効</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="mode-github-issuance" data-kind="contract" data-status="accepted">
+      <h2>github-issuance モード</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>github-issuance</code> は <code>cli-pairing</code> の全設定に、次の 5 変数の同名 text バインディング、Client secret・App 秘密鍵・Webhook Secret の Store 宣言、Queue producer・consumer を加える。<a href="../github/webhook.html">Webhook 配布手順</a>に従い、承認済み Queue 名を <code>MITOMEIN_GITHUB_EVENTS_QUEUE</code> に渡す。5 変数と Queue 名は必須で、空、未設定、前後の空白付きならビルドは失敗する。値の意味と有効範囲は Broker が検証する。</p>
+      <table>
+        <thead>
+          <tr><th>追加の環境変数</th><th>用途</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>APPROVAL_DURATION_SECONDS</code>、<code>MAX_GRANT_DURATION_SECONDS</code>、<code>PERMIT_MAX_ISSUANCES</code></td><td>Human が決めた承認期間、Grant 期間の上限、Permit の発行上限</td></tr>
+          <tr><td><code>GITHUB_APP_CLIENT_ID</code>、<code>GITHUB_APP_SLUG</code></td><td>Human が選んだ GitHub App の Client ID と URL 上の slug</td></tr>
+        </tbody>
+      </table>
+      <p>このモードは設定の宣言だけを追加し、GitHub App の作成・インストール、権限の変更、本人・組織の連携、Policy・承認の登録は行わない。実発行の開始には、それぞれの実装と Human が認めた設定・検証が別途必要である。モードを選んだことだけで実環境の完了条件を満たしたとは判定しない。</p>
+    </article>
+  </main>
+</body>
+</html>

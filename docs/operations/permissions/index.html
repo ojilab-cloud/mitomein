@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>権限の審査手順</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+    <h1>権限の審査手順</h1>
+    <p>本人が GitHub の権限を事前承認または個別承認するときに確認する事項と、承認の前提が変わったときの対応を定める。どの権限をどの判断に分類するかは<a href="../../requirements/permissions/index.html#classification-basis">権限ごとの承認方針</a>が定める。</p>
+
+    <article id="pre-approval-review" data-kind="operation" data-status="accepted">
+      <h2>事前承認の前の確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>下流への波及と業務停止（<a href="../../requirements/threat-model/index.html">脅威モデル</a>）を防ぐため、本人は事前承認を決める前に、対象リポジトリの保護設定と、同じ権限で可能な操作を照合する。同じ権限で可能な操作の出典は<a href="../../knowledge/permissions.md#development-permissions">外部知識</a>にある。</p>
+      <ul>
+        <li>Contents の書き込みは、通常の Push に加え、リリースの作成と更新にも使われる。本人は、公開された成果物がどの経路で利用者に届くかを確認する。</li>
+        <li>Actions の書き込みは、既存の Workflow の実行に加え、Workflow の無効化と成果物の削除にも使われる。本人は、検証や復旧に及ぶ影響を確認する。</li>
+        <li>Workflow の再実行には、初回の起動者の権限と当時のコミット・参照が使われる（<a href="../../knowledge/permissions.md#workflow-rerun">外部知識</a>）。本人は、再実行を要求する主体と、ジョブが使える権限を分けて評価する。</li>
+      </ul>
+      <p>確認の結果、付随する操作を制限できない場合の発行判断は<a href="../../requirements/permissions/index.html#accompanying-operations">付随する操作を含めた発行判断</a>に従う。</p>
+    </article>
+
+    <article id="workflow-edit-review" data-kind="operation" data-status="accepted">
+      <h2>Workflow 編集の承認時の確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI でログインした本人は、対象リポジトリ、目的、要求された実効権限と、変更後のジョブが利用し得る権限を Console で確認する。</p>
+      <p>Workflow 変更を伴う PR のマージなど、操作名だけで必要な権限を確定できない場合は、対象の変更と GitHub 側の保護設定も確認する。</p>
+    </article>
+
+    <article id="execution-path-review" data-kind="operation" data-status="accepted">
+      <h2>Workflow の実行経路の審査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>変更した Workflow と実行されるコードは、将来のジョブで Secrets、外部サービスの権限、Runner の環境を利用し得る。本人は、Actions の権限と Secrets、実行条件、ブランチ保護と Rulesets を審査の対象にする。参照する GitHub の文書は<a href="../../knowledge/permissions.md#workflow-execution">外部知識</a>にある。</p>
+      <p>既存の Workflow がリポジトリ内のスクリプトを実行する場合、通常の Push でもジョブの挙動が変わる。本人は Contents や Actions を事前承認するときにも、実行されるコードと利用可能な認証情報を確認する。</p>
+    </article>
+
+    <article id="precondition-change" data-kind="operation" data-status="accepted">
+      <h2>承認の前提が変わったときの対応</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人は対象リポジトリごとに、承認の前提となる保護設定と外部の信頼関係を確認する。前提が変わったときは、該当する Policy を停止し、再評価する。</p>
+      <p>GitHub 側の保護設定の変更を把握する方法は未決であり、<a href="../../requirements/mvp/index.html#open-delegation-and-policy">未決：委譲と Policy</a> が扱う。</p>
+    </article>
+  </main>
+</body>
+</html>

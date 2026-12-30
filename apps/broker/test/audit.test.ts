@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AuditStore } from '../src/store/audit.js';
 import { BrokerStore, type DecisionRecord, type StoreDatabase } from '../src/store/index.js';
 import { delegationStatements } from './support/delegation.js';
-import { applyD1Migrations, splitSql } from './support/migrations.js';
+import { applyMigrationsInWorkerd, migrationWorker, splitSql } from './support/migrations.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
 const databases: DatabaseSync[] = [];
@@ -17,31 +17,57 @@ afterEach(async () => {
 
 type Outcome = 'permit' | 'require_approval' | 'deny' | 'failed' | null;
 type Backend = 'node:sqlite' | 'local D1';
-async function fixtureDatabase(backend: Backend): Promise<StoreDatabase> {
+type Row = Record<string, unknown>;
+interface FixtureDatabase { database: StoreDatabase; readAll(queries: string[]): Promise<Row[][]> }
+const tableQuery = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name";
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+async function fixtureDatabase(backend: Backend): Promise<FixtureDatabase> {
   if (backend === 'node:sqlite') {
     const db = migratedSqlite();
     databases.push(db);
-    return sqliteAdapter(db);
+    const database = sqliteAdapter(db);
+    return { database, readAll: queries => Promise.all(queries.map(async sql => (await database.prepare(sql).all<Row>()).results)) };
   }
   const runtime = new Miniflare({
     workers: [{ config: {
       name: 'audit-test',
       manifest: { mainModule: 'audit-test.js', modules: {
-        'audit-test.js': { type: 'esm', contents: 'export default {};' },
+        'audit-test.js': { type: 'esm', contents: migrationWorker() },
       } },
       compatibilityDate: '2026-10-01',
       env: { DB: { type: 'd1', id: 'audit-test' } },
-    } }],
+    }, dev: { outboundService: { type: 'fetcher', handler() { throw new Error('Outbound forbidden'); } } } }],
     host: '127.0.0.1', port: 0,
   });
   runtimes.push(runtime);
   const db = await runtime.getD1Database('DB');
-  await applyD1Migrations(db);
-  return db;
+  await applyMigrationsInWorkerd(runtime);
+  return { database: db, async readAll(queries) {
+    // One batch avoids a proxied HTTP round trip per result set.
+    const results = await db.batch<Row>(queries.map(sql => db.prepare(sql)));
+    for (const result of results) expect(result.success).toBe(true);
+    return results.map(result => result.results);
+  } };
+}
+
+// Row counts and the independently migrated table list keep a partial read from matching another partial read.
+async function snapshotTables({ database, readAll }: FixtureDatabase): Promise<Record<string, Row[]>> {
+  const names = (await database.prepare(tableQuery).all<{ name: string }>()).results
+    .map(row => row.name).filter(name => !name.startsWith('_cf_'));
+  const reference = migratedSqlite();
+  try { expect(names).toEqual(reference.prepare(tableQuery).all().map(row => row.name)); } finally { reference.close(); }
+  const results = await readAll([...names.map(name => `SELECT * FROM ${quoted(name)}`),
+    `SELECT ${names.map(name => `(SELECT count(*) FROM ${quoted(name)}) AS ${quoted(name)}`).join(', ')}`]);
+  expect(results).toHaveLength(names.length + 1);
+  const tables = Object.fromEntries(names.map((name, index) => [name, results[index]!]));
+  expect(results.at(-1)).toEqual([Object.fromEntries(names.map(name => [name, tables[name]!.length]))]);
+  return tables;
 }
 
 async function createFixture(backend: Backend, outcome: Outcome = 'permit') {
-  const database = await fixtureDatabase(backend);
+  const source = await fixtureDatabase(backend);
+  const { database } = source;
   const db = {
     async exec(sql: string) {
       for (const statement of splitSql(sql)) await database.prepare(statement).all();
@@ -94,7 +120,7 @@ async function createFixture(backend: Backend, outcome: Outcome = 'permit') {
       },
     };
   } });
-  return { db, store, audit, reads };
+  return { db, store, audit, reads, snapshot: () => snapshotTables(source) };
 }
 
 async function issue(store: BrokerStore, id: string, time: number) {
@@ -203,18 +229,13 @@ describe.each<Backend>(['node:sqlite', 'local D1'])('historical audit traces (%s
   });
 
   it('returns Provider outcome and credential revocation metadata without secrets', async () => {
-    const { db, store, audit } = await fixture('require_approval');
+    const { db, store, audit, snapshot } = await fixture('require_approval');
     await store.approve('request', 'hash', 'console', 5);
     await issue(store, 'first', 6);
     expect(await store.recordRevocation('first', 'requested', 'recipient', 12, 'workload')).toBe(true);
     expect(await store.recordRevocation('first', 'confirmed', 'recipient', 13, 'workload')).toBe(true);
-    const snapshot = async () => {
-      const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-        .all<{ name: string }>()).results.filter(row => !row.name.startsWith('_cf_'));
-      return Promise.all(tables.map(row => db.prepare(`SELECT * FROM "${row.name.replaceAll('"', '""')}"`).all()
-        .then(result => result.results)));
-    };
     const beforeRows = await snapshot();
+    expect(beforeRows.issuances).toHaveLength(1);
     const before = (await db.prepare('SELECT total_changes() AS n').all()).results;
     for (const trace of [await audit.traceRequest('request'), await audit.traceIssuance('first')]) {
       const json = JSON.stringify(trace);

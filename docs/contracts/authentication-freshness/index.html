@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>鮮度判定と環境証拠の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>鮮度判定と環境証拠の契約</h1>
+    <p>鮮度の計算、現在状態との照合、Policy の対象の照合、都度 UV の束縛と消費、ホスト証言と署名付き申請の検証を定める。どれも内部判定と試験専用の経路であり、製品の認証入口には接続していない。期間と失効の方針は<a href="../../requirements/authentication-freshness/index.html">要件</a>に置く。</p>
+    <article id="freshness-evaluation" data-kind="contract" data-status="draft">
+      <h2>期限の計算と拒否条件</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>内部判定では既定値、Policy の上限、利用者の追加上限の最短を適用し、未指定は既定値または Policy の制約を維持する。明示された undefined や null を含む不正な追加上限を未指定には変換しない。</p>
+      <p><a href="../../../apps/broker/src/domain/authentication-freshness.ts">独立した純粋判定</a>は、既存認証のセッション期限と両証拠の期限の最短を返す。時刻は非負の安全な整数の Unix 秒、最大経過時間は正の安全な整数秒とし、未来の観測、計算不能、満了以降を拒否する。ゼロを都度確認の意味には使わない。</p>
+    </article>
+    <article id="current-state-matching" data-kind="contract" data-status="draft">
+      <h2>検証済み証拠と現在状態の照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>内部判定は次を照合する。</p>
+      <table>
+        <thead>
+          <tr><th>入力</th><th>確認する対応</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>現在状態</td><td>登録済み Human とホスト、現在有効なゲスト登録 ID、ログイン世代、VM、稼働世代、Workload、提示鍵、現在有効な VM 利用許可、ログイン期限、失効状態</td></tr>
+          <tr><td>Attestation 検証結果</td><td>当該ホスト・VM・稼働世代・Workload・提示鍵が現在状態と一致すること</td></tr>
+          <tr><td>通常 UV 検証結果</td><td>Human・登録ホスト・ログイン世代が現在状態と一致すること</td></tr>
+          <tr><td>申請と提示鍵の検証結果</td><td>現在の Workload が申請元であり、当該 VM に束縛した鍵を実際に提示していること</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="policy-target-matching" data-kind="contract" data-status="draft">
+      <h2>Policy ID の固定と対象の照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>環境判定は、信頼する Policy 評価が指定した Policy ID を DA の確定済み Policy と照合し、その対象を現在の登録ホスト・VM・提示鍵と比較する。成功した認証結果にも同じ Policy ID を固定する。DA はその単一 Policy に限って、委譲元・委譲先・受領者・利用方式、権限の上限、Policy の有効期間と取り消し、必要な Approval を既存の判定で確認する。対象適合だけで権限を付与せず、別の VM Policy や CLI Policy にフォールバックしない。CLI 認証から VM 専用 Policy を使うこともできない。製品の CLI 条件と Policy 保存形式は変更しない。</p>
+    </article>
+    <article id="operation-uv-binding" data-kind="contract" data-status="draft">
+      <h2>都度 UV の束縛</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>都度 UV は信頼する検証者が確認した元の操作に結び付け、要求 ID、委譲元・委譲先、対象・権限、受領者、利用方式、期間、再委譲、親、個別承認 ID を今回の申請と照合する。都度 UV には元の VM・稼働世代・Workload・提示鍵、認証セッション ID、検証先 audience も固定し、現在状態と今回の認証・検証先に照合する。同じ操作でも、別の有効な VM 証拠やセッションへ未消費の都度 UV だけを移すことはできない。</p>
+    </article>
+    <article id="operation-uv-consumption" data-kind="contract" data-status="draft">
+      <h2>都度 UV の確認と消費</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>都度 UV の確認と消費は別の段階である。照合・鮮度判定だけでは未消費である。内部の発行所有者は、既存 DA の Policy・必要な Approval を含む全判定が成功してから、検証者が発行した一意の UV ID を消費し、その成功が確認できた場合だけ Delegation を確定する。消費済み、結果不明、例外では発行せず、同じ証拠を再試行しない。証拠の別操作への転用と、同じ操作の再送からの重複発行をともに防ぐ。</p>
+    </article>
+    <article id="host-evidence" data-kind="contract" data-status="draft">
+      <h2>ホスト証言の署名対象と検証</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">ホスト証言の内部検証器</a>は、事前登録済みと仮定したホストの P-256 公開鍵で、受領した生の UTF-8 バイト列に対する ECDSA / SHA-256 署名を確認する。固定順の JSON 配列に、用途識別子、ホスト、検証済み要求のダイジェスト、challenge、VM、稼働世代、Workload、提示鍵、元の観測時刻、証拠期限を含める。公開鍵は証言から採用せず、非同期検証前に信頼入力と受領バイト列を複製し、同じバイト列を厳格な UTF-8 として解釈する。この低層の成功値は照合済みの要求ダイジェスト・challenge・Workload・提示鍵を保持する。DA 申請を持たないゲスト側の署名試験も同じ低層を使う。</p>
+    </article>
+    <article id="host-request-evidence" data-kind="contract" data-status="draft">
+      <h2>DA 申請へのホスト証言の束縛</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>DA 向けの <code>verifyHypervHostRequestEvidence</code> は、信頼する要求検証者が申請全体とダイジェスト・チャレンジ・Workload・提示鍵の対応を確認したパケットを受け取り、低層の署名・生バイト列検証を再利用する。非同期検証前に元の申請を含めて独立に複製し、成功時の Attestation に変更不能なスナップショットとして保持する。発行所有者は、今回の検証済みパケットと Attestation のダイジェスト・challenge・Workload・提示鍵、申請 ID・委譲元・委譲先・受領者・方式・権限集合・TTL・再委譲・親・個別承認 ID を照合する。通常 UV の場合も別申請への転用を拒否し、申請 ID が同じでも内容の不一致を拒否する。発行メソッドは独立した申請引数を受け取らず、DA に渡す唯一の申請をパケットのスナップショットから取得する。その後も鮮度・現在状態・UV・委譲条件の判定を必須とする。</p>
+    </article>
+    <article id="guest-request-adapter" data-kind="contract" data-status="draft">
+      <h2>署名付き POST の内部 HTTP アダプター</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-request.ts">内部 HTTP アダプター</a>は、CLI Session を使わずに既存の <code>verifyProfile</code>・<code>verifyWithKey</code> で実際の ML-DSA-65 署名付き POST を検証し、上記の要求パケットを作成する。設定された HTTPS origin と固定した試験用 path、POST、専用 purpose をすべて要求し、製品 router には登録しない。本文は purpose・ホスト登録 ID・ゲスト登録 ID・今回の検証者由来 challenge・申請全体だけの閉じた JSON とし、厳格 UTF-8、16 KiB 上限、既存の正規化 JSON 表現との一致を要求する。署名検証と本文解釈は同じ複製済みバイト列を使い、その SHA-256 を要求ダイジェストにする。ホスト証言は循環を避けるため署名付き POST の本文には埋め込まず、別入力として照合する。</p>
+    </article>
+    <article id="adapter-registration-lookup" data-kind="contract" data-status="draft">
+      <h2>現在の登録との照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>このアダプターは、信頼する検証者が今回の challenge に対応付けた本人・ホスト登録・ゲスト登録の ID を使って、<a href="../hyperv/index.html">D1 の現在の登録</a>から両方の公開鍵を一度の JOIN で解決する。署名された登録 ID と検証者が指定した登録 ID が一致しない場合、鍵が同じでも拒否する。申請の委譲元と Workload は登録した本人と Workload に、ホストが署名した VM ID は登録先の VM に一致する必要がある。OS ユーザーと鍵の対応は本人の登録が根拠である。challenge は署名済み本文にも必須とし、外部入力と照合するため、古いゲスト署名に今回の challenge を含む新しいホスト証言だけを組み合わせても拒否する。HTTP 署名の nonce はこの challenge とは別であり、既存の両署名ヘルパーも本アダプターも消費しない。権限判定は既存 DA の責務を維持する。</p>
+    </article>
+    <article id="verifier-non-guarantees" data-kind="contract" data-status="draft">
+      <h2>検証器が保証しないこと</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>この検証器は合成・試験専用で、ホスト登録や TPM による鍵保護を証明しない。ゲスト公開鍵の登録、VM・OS ユーザー・鍵の対応、challenge の発行と一回性は信頼する外部検証者を前提とし、ホスト署名だけで再送を防ぐとは扱わない。製品の VM 認証入口は未接続である。DA 交換用 nonce は既発行 Assertion の交換にだけ使い、発行前の要求確認には流用しない。この内部接続は同一申請の一回発行や永続的な challenge 消費を新設しない。Windows 側の証言発行と製品の公開契約は未接続である。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,37 +1,15 @@
 # サービス試験の事前照会（試作）
 
-[初回セットアップ条件](../../HOST-SETUP.md) · [サービス本体](../../service-runtime/README.md)
+[初回セットアップ条件](../../../../docs/operations/hyperv-peer/index.html#setup-stages) · [サービス本体](../../service-runtime/README.md)
 
 専用サービスの試験が、変更の前後にホストへ尋ねる三つの質問に答える読み取り専用の部品です。`ITrialHost` の `FindService`、`FindProfile`、`ReadLogonRight` に対応します。C# 5、x64、.NET Framework 標準の API だけを使い、unsafe は使いません。
 
-**Windows 実機では一度も実行していません。** [結合部](../join/README.md)が `ITrialHost` の実装に接続していますが、Main などの実行の入口はありません。この部品は読み取り専用でも、結合部の `TrialHost.Run` を Windows で呼ぶとファイルとサービスを作成するため、実行しないでください。この部品の存在は、試験の実行やサービス操作の許可を意味しません。
+この部品は読み取り専用で、ホストを変更しません。ただし、[結合部](../join/README.md)の `TrialHost.Run` を Windows で呼ぶと実際にファイルとサービスを作成するため、本人の承認なしに呼び出さないでください。結合部を通して実機で動いた範囲は[サービス試験の記録](../../../../docs/evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験)にあります。この文書は実機操作の許可ではありません。
 
-## 答えの決め方
+## 正本
 
-調べる対象は [HyperVHostSetupPolicy](../../HyperVHostSetupPolicy.cs) の固定サービス名だけで、名前や SID を引数で受け取りません。「ない」と答えるのは、Windows が不在を示す特定の結果を返したときだけです。アクセス拒否、削除中のキー、親のキーやディレクトリの欠落、予期しない値は `Unknown` か例外にします。試験の流れは、どちらも拒否として扱います。例外には名前、SID、パスを含めません。
+この README はディレクトリの局所的な説明だけを持ちます。契約、検証項目、観測記録は次の正本を参照してください。
 
-| 質問 | 調べるもの | 「ある」とする条件 |
-| --- | --- | --- |
-| サービス | SCM と、Services 配下の構成のキー | どちらかに残っている。削除待ちも含む |
-| プロファイル | ProfileList の項目と `.bak` 付きの項目、読み込み済みのハイブと `_Classes`、プロファイル用ディレクトリにある固定名で始まる項目 | 一つでも残っている |
-
-- **削除待ち**：`ReadServiceRecord` は、SCM のエラー 1072 か構成のキーの DeleteFlag から、通常の存在と削除待ちを区別します。`FindService` は契約に従い、どちらも `Present` とします。DeleteFlag は公開された契約ではないため、読めなければ「削除待ちではない」ではなく、単に「ある」と読んでください。
-- **SID**：プロファイルを探す SID は固定値です。Windows が同じサービス名から導いた値と一致しなければ `Unknown` にします。誤った SID で探すと、残っているプロファイルを見落とすためです。サービスの登録前はアカウント名を解決できない見込みなので、名前解決ではなく `RtlCreateServiceSid` を使います。
-- **ログオン権利**：SeServiceLogonRight と SeDenyServiceLogonRight を保持する SID を、LSA から別々に読みます。保持者がいないことを示す結果だけを空とし、片方でも読めなければ全体を例外にします。`ALL SERVICES` の有無や拒否側の扱いは `TrialPolicy` が判断します。
-
-要求するアクセス権は、SCM への接続、サービスの状態照会、レジストリの値の読み取り、LSA のローカル情報の参照と名前の検索だけです。サービスのハンドルは、開いたままにすると削除の完了を妨げるため、照会のたびに閉じます。
-
-## 合成検査
-
-Linux で `tests/check.sh` に Mono 6.8 を展開したディレクトリを渡します。gcc も必要です。`ITrialHost.cs` と `TrialPolicy.cs` は一つ上のディレクトリから一時領域へコピーします。別の場所にある場合は、そのディレクトリを二つ目の引数で渡します。
-
-本物の P/Invoke 宣言を偽の Windows ライブラリ（`tests/fake-windows.c`）につなぎ、存在、不在、削除待ち、不明の区別、権利の許可側と拒否側、ハンドルとメモリの解放、要求するアクセス権を確認します。ビルドしたライブラリが照会用の API だけを取り込み、エントリーポイントを持たないことも調べます。
-
-2026-12-29 に Linux x64 と Mono 6.8.0.105 で全項目が成功しました。CI と `pnpm run check` には組み込んでいません。
-
-## 未確認の範囲
-
-- Windows での実際の API の戻り値、構造体の配置、必要な権限。偽の API はこちらの想定どおりに答えるだけで、Windows の動作の証拠にはなりません。
-- 専用アカウントのプロファイルが、実際に作られる場所と名前。固定名で始まらないディレクトリだけが残った場合は検出できません。
-- `RtlCreateServiceSid` は ntdll の関数で、公開資料との照合はしていません。
-- 権利の一覧は照会した時点の値です。その後のグループポリシーの更新による変化は分かりません。各質問の複数の照会も、同じ瞬間の状態を示すものではありません。
+- 答えの決め方：[事前照会の答えの決め方](../../../../docs/contracts/hyperv-peer/service-trial.html#preflight)
+- 合成検査：[事前照会の合成検査](../../../../docs/verification/hyperv-peer/service-trial.html#preflight-check)
+- 未確認の範囲：[事前照会の合成検査](../../../../docs/verification/hyperv-peer/service-trial.html#preflight-check)

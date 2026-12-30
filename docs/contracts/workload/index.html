@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CLI と Broker の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>CLI と Broker の契約</h1>
+    <p>ペアリングによるセッションの確立、継続と失効、署名付き要求の検証を定める。署名の検証は<a href="../../../apps/broker/src/http/signature.ts">実装</a>、ペアリングの経路は<a href="../../../apps/broker/src/http/cli-login.ts">実装</a>、署名方式は<a href="../cryptography/index.html">署名方式と鍵の契約</a>が定める。</p>
+    <article id="pairing-login" data-kind="contract" data-status="accepted">
+      <h2>ペアリングによるセッションの確立</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li>CLI はログインのたびに新しい ML-DSA-65 鍵ペアを生成し、本文の公開鍵と未検証の端末名（1〜64 文字の表示可能な ASCII）にその鍵で署名して Broker へ送る。Broker は推測できない手続き ID を含む確認 URL（fragment に ID を載せ、サーバーのアクセスログへ残さない）と 8 文字の確認コード、10 分の期限、5 秒の照会間隔を返す。CLI は確認 URL と確認コードを表示する。</li>
+        <li>Human は別端末のブラウザでその確認 URL を開き、Console に表示された未検証の端末名、エッジが付与した開始元 IP と国、開始時刻と 10 分後の期限、Workload Session の有効期間を確認する。有効な Console セッションがあれば Google Workspace での再認証は求めず、未ログインの場合だけ先に <a href="../../requirements/human/index.html">OIDC による本人確認</a> を行う。本人が端末に表示された確認コードを入力して承認すると、Broker は登録した本人であることとコードの一致（5 回の失敗でロック）を確認し、承認を記録する。</li>
+        <li>CLI は同じ鍵で署名した照会を 5 秒以上の間隔と必須の待機上限に従って送る。登録した本人による承認が有効であれば、Broker は一つの原子操作で CLI Human Session、一時的な Workload Principal、許可する署名方式（ML-DSA-65）、公開鍵、有効期限を含む Workload Session を確立し、監査を記録する。確立応答を失った場合、CLI は同じ鍵でセッションを照会して確立済みかを確かめる。</li>
+      </ol>
+    </article>
+    <article id="session-lifecycle" data-kind="contract" data-status="accepted">
+      <h2>セッションの継続、再認証、失効</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>現在の CLI が継続して識別できる範囲は、同じ有効なセッションと登録鍵である。別々のコマンドが同じ保存記録を使えば同じ申請元になる。コマンド名、端末名、ローカルの保存名は、プロセスや端末の同一性を保証しない。</p>
+      <table>
+        <thead>
+          <tr><th>操作</th><th>認証と委譲への効果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>作成</td><td>本人がペアリングを承認し、新しい鍵と期限を持つ CLI Human Session と Workload Session を作る。ログインだけでは権限を委譲しない</td></tr>
+          <tr><td>継続</td><td><code>run --session</code> が保存済みの鍵を再利用する。要求ごとに署名・セッション・現在の委譲根拠を検証し、元の期限は延ばさない</td></tr>
+          <tr><td>再認証</td><td>期限切れ後などに再ペアリングし、新しい鍵とセッションを作る。同名の <code>login</code> でも旧 Workload Session ID 限定の Policy と Grant は引き継がない。束縛が一致する旧セッションにはログアウトを要求するが、失敗時は旧期限まで残り得る</td></tr>
+          <tr><td>紛失・乗っ取り時の失効</td><td>本人が Console で完全な Workload Session ID を指定して失効させる。鍵を保持できる場合は CLI の <code>logout</code> も使える。Broker はそのセッションからの新規発行・再発行・未引き渡し分の取得を止める</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="permission-request-signing" data-kind="contract" data-status="accepted">
+      <h2>セッションを使った申請</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Workload が必要な権限を申請すると、CLI がセッションの秘密鍵で Permission Request に署名する。Broker は署名を検証し、登録したセッションから申請者と Delegator を特定する。Workload は申請先の承認者を変更できない。</p>
+      <p>Broker は <a href="../../requirements/delegation/policy.html">Delegation Policy</a> に従い、事前承認を適用するか、本人に個別承認を求めるか、申請を拒否するかを決める。Grant が成立すると、申請元のセッションから Credential を取得できる。セッション ID はこの対応を引くための識別子である。ID の提示だけで申請や取得を許可しない。同じ Delegator が開始した別のセッションからは、この申請に対する Credential を取得できない。</p>
+    </article>
+    <article id="request-verification" data-kind="contract" data-status="accepted">
+      <h2>セッション中の要求の検証</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI は <a href="https://www.rfc-editor.org/rfc/rfc9421.html">HTTP Message Signatures</a> を用いて Broker 宛ての要求に署名する。Broker は次の点を検証する。</p>
+      <table>
+        <thead>
+          <tr><th>検証対象</th><th>防ぐこと</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>セッションの有効性と登録鍵</td><td>期限切れセッションの継続利用、別の鍵への差し替え</td></tr>
+          <tr><td>HTTP メソッドと送信先 URI</td><td>署名済みの要求を別の処理に転用すること</td></tr>
+          <tr><td>本文の <a href="https://www.rfc-editor.org/rfc/rfc9530.html">Content-Digest</a> とその署名</td><td>申請内容や取得対象の書き換え</td></tr>
+          <tr><td>署名時刻と期限</td><td>古い署名の受け入れ</td></tr>
+          <tr><td>セッションに紐付く一回限りの値（nonce）</td><td>有効期間内に同じ署名を再送すること</td></tr>
+        </tbody>
+      </table>
+      <p>認可判断に影響する値は署名で保護する。署名が有効な間は使用済みの nonce を記録し、同時に届いた要求でも同じ nonce を二度受理しない。正規の送信者が新たな署名で同じ申請を再試行したときの重複防止は、申請・発行処理側で扱う。</p>
+    </article>
+    <article id="route-activation" data-kind="contract" data-status="accepted">
+      <h2>経路の有効化と検証の区別</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ペアリング、署名付き申請、名前付きセッションの再利用とログアウトは実装済みで、Broker の本番エントリーポイントから設定に応じて有効になる。Console では本人が毎回 6 時間を初期値に、運用上限内で最大 24 時間まで選べる。実装の接続と、配備先での有効化・実サービスとの検証は別である。設定と検証範囲は <a href="../cli/session.html#commands">名前付きセッションと再利用</a> を参照する。</p>
+    </article>
+  </main>
+</body>
+</html>

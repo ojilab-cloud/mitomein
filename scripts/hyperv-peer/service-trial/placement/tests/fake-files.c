@@ -228,6 +228,8 @@ intptr_t ReOpenFile(intptr_t original, uint32_t access, uint32_t share, uint32_t
     handle_t *h = get(original, 0);
     if (!h) return -1;
     if (flags != 0x02200000) return fail(INVALID_PARAMETER), -1;
+    /* Seen once on Windows, for a directory made by NtCreateFile. The cause is not known. */
+    if (objects[h->object].directory) return fail(ACCESS_DENIED), -1;
     return open_object(h->object, access | READ_ATTRIBUTES | SYNCHRONIZE, share);
 }
 int GetFileInformationByHandle(intptr_t value, uint32_t *out) {

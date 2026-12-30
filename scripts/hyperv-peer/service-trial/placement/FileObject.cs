@@ -19,8 +19,8 @@ internal sealed class FileFacts
 // there is no operation here that changes or deletes something by path, or that changes an ACL.
 internal sealed class FileObject : IDisposable
 {
-    // Reading only. The image loader and ordinary readers do not share writing, and not all of
-    // them share deletion, so holding either right could keep the service from starting.
+    // Reading only. The image loader and ordinary readers of a file do not share writing, and not
+    // all of them share deletion, so holding either right could keep the service from starting.
     public const uint Guard = 0x00120089; // FILE_GENERIC_READ
     public const uint GuardAndDelete = Guard | 0x00010000;
     private const uint GuardAndWrite = Guard | 0x2;
@@ -71,9 +71,11 @@ internal sealed class FileObject : IDisposable
         return status == NameNotFound ? Presence.Absent : Presence.Unknown;
     }
 
+    // Holds the right to delete from the start: Windows was seen to refuse Reopen for a directory
+    // made here. Whoever opens the directory itself without sharing deletion is refused meanwhile.
     public Creation CreateDirectory(string name, byte[] descriptor, out FileObject created)
     {
-        return Create(name, Guard, ShareRead, DirectoryOnly, descriptor, out created);
+        return Create(name, GuardAndDelete, ShareRead, DirectoryOnly, descriptor, out created);
     }
 
     public Creation CreateFile(string name, byte[] descriptor, out FileObject created)
@@ -130,9 +132,9 @@ internal sealed class FileObject : IDisposable
         }
     }
 
-    // Exchanges the rights without going through a name. The held handle would fail the share
-    // check of the new one, so it has to go first and someone else can get in between: check
-    // everything again afterwards. If this throws, the object may be open but no longer guarded.
+    // For files. Exchanges the rights without going through a name. The held handle would fail the
+    // share check of the new one, so it has to go first and someone else can get in between: check
+    // everything again afterwards. If this throws, the file may be open but no longer guarded.
     public void Reopen(uint access)
     {
         Handle anchor = Checked(ReOpenFile(handle, AttributesOnly, ShareAll, BackupSemantics | OpenReparsePoint));

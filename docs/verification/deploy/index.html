@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>配布設定の検査範囲</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>配布設定の検査範囲</h1>
+    <p>配布設定とデプロイ手順について、ローカルの検査が判定する範囲と判定しない範囲を定める。実行結果は<a href="../../evidence/README.md">観測記録</a>に置く。</p>
+
+    <article id="check-deploy-scope" data-kind="verification" data-status="accepted">
+      <h2>check:deploy と dry run が示す範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm run check:deploy</code> は既存の <code>cf deploy --prebuilt --dry-run</code> を実行するローカル検査であり、リモートへの反映や認証・経路の成功を示すものではない。</p>
+      <p>ヘルプと dry run の確認は実アカウントの権限や API の成功を保証しない。</p>
+      <p>実行結果は<a href="../../evidence/deploy/2026-12-13-runbook-offline.md">2026-12-13 の記録</a>と<a href="../../evidence/deploy/2026-12-19-secrets-store.md">2026-12-19 の記録</a>にある。</p>
+    </article>
+
+    <article id="local-migration-check" data-kind="verification" data-status="accepted">
+      <h2>ローカルでのマイグレーション検証</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ローカルだけで検証するときは、各コマンドに必ず <code>--local --persist-to &lt;使い捨て状態ディレクトリ&gt;</code> を付け、合成 UUID を使う。<code>--local</code> を外して再試行するとリモート操作になるため、ローカルのエラー時にも外さない。</p>
+    </article>
+
+    <article id="mode-declaration-checks" data-kind="verification" data-status="accepted">
+      <h2>配布モードの宣言とローカル workerd の検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>配布設定テストでは 5 モードの宣言、必須値の拒否、秘密値の不使用、<code>github-org</code> の CLI・発行設定の除外を確認する。workerd では合成 Store 値と偽 GitHub だけを使い、組織連携の認証への到達、CLI・発行の 503、署名済み Webhook の 202、Queue から D1 への同期と失敗時の再試行を確認する。実 OAuth、実 GitHub からの配信、リモート資源と権限、秘密の登録・反映は別途検証が必要である。</p>
+      <p>実行結果は<a href="../../evidence/deploy/2026-12-20-github-org-mode.md">2026-12-20 の記録</a>にある。</p>
+    </article>
+  </main>
+</body>
+</html>

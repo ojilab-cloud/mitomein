@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>公開物と配布アーカイブの契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>公開物と配布アーカイブの契約</h1>
+    <p>GitHub Release の公開物、公開が成立する条件、<code>release.tar</code> の形式と収録対象を定める。生成処理の定義は <a href="../../../scripts/lib/release-bundle.mjs">scripts/lib/release-bundle.mjs</a>、公開の定義は <a href="../../../.github/workflows/release.yml">release.yml</a> にある。</p>
+
+    <article id="release-assets" data-kind="contract" data-status="accepted">
+      <h2>GitHub Release の公開物</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>公開物は <code>sha-&lt;source SHA の先頭 12 桁&gt;</code> の GitHub Release に添付する <code>release.tar</code> と <code>release.tar.sigstore.json</code> である。CLI バイナリは含まない。</p>
+    </article>
+
+    <article id="publish-conditions" data-kind="contract" data-status="accepted">
+      <h2>公開の成立条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>tar のハッシュを attest の出力と照合し、draft に添付した両ファイルを再取得して転送元のバイト列と比較してから公開する。既存 Release と draft は再利用せず、既存 tag を別の SHA に動かさない。通信障害、不完全な添付、照合失敗は公開成功として扱わない。再実行で生成した成果物と過去の成果物の一致は要求しない。</p>
+    </article>
+
+    <article id="release-tar-format" data-kind="contract" data-status="accepted">
+      <h2>release.tar の形式と収録対象</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>アーカイブの形式は ustar である。先頭の <code>./</code>、絶対パス、空のパス要素、<code>.</code>、<code>..</code>、逆斜線、制御文字を含まない。各パスは ASCII の英数字、<code>_</code>、<code>-</code>、<code>.</code>、<code>/</code> のみで、100 バイト以内である。将来の形式変更で追加モジュールが必要になった場合は、収録条件と試験を先に更新する。</p>
+      <table>
+        <thead>
+          <tr><th>相対パス</th><th>内容</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>.cloudflare/output/v0/config.json</code></td><td>cf Build Output v0 の production context。accountId は未設定</td></tr>
+          <tr><td><code>.cloudflare/output/v0/workers/default/worker.config.json</code></td><td>環境に依存しない Worker 設定</td></tr>
+          <tr><td><code>.cloudflare/output/v0/workers/default/bundle/index.js</code></td><td>ビルド済み Worker の単一 ES module</td></tr>
+          <tr><td><code>.cloudflare/output/v0/workers/default/assets/index.html</code></td><td>Console の HTML</td></tr>
+          <tr><td>同じ assets 階層の <code>_headers</code>、<code>manifest.webmanifest</code>、<code>seal.svg</code></td><td>配信ヘッダー、manifest、アイコン</td></tr>
+          <tr><td>同じ assets 階層の <code>assets/index-&lt;hash&gt;.js</code> と <code>assets/index-&lt;hash&gt;.css</code></td><td>Console の生成済み JavaScript と CSS</td></tr>
+          <tr><td><code>migrations/NNNN_&lt;name&gt;.sql</code></td><td>番号付き D1 migration。番号重複と想定外のファイル名は拒否</td></tr>
+        </tbody>
+      </table>
+      <p>収録対象はこの表に限る。生成物の source map と Vite manifest、ソース、パッケージ定義、資格情報、文書は同梱しない。cf 1.0.0-beta.21 の prebuilt dry run に追加ファイルは不要である。</p>
+      <p>tar はディレクトリエントリーを追加せず、通常ファイルだけを名前順に収録する。展開時に必要なディレクトリが作られる。uid・gid と mtime は 0、ファイルモードは 0644 である。</p>
+    </article>
+
+    <article id="release-tar-inputs" data-kind="contract" data-status="accepted">
+      <h2>生成時の環境と入力の制限</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>生成処理は毎回通常の production build を実行する。既存の環境別 build を梱包せず、子プロセスへ渡す環境を PATH、HOME と固定の CI・telemetry・locale・timezone 設定だけに限定する。ルート、<code>apps/console</code>、<code>apps/broker</code> の <code>.env</code>・<code>.env.*</code>・<code>.dev.vars</code>・<code>.dev.vars.*</code> は、内容を読まずに拒否する。秘密を用意してから除去する運用ではなく、最初から秘密のないチェックアウトで生成する。</p>
+      <p>Console の public 入力を固定の 3 ファイルに限定する。収録入力ファイルとその親ディレクトリの symlink、入力の hardlink・特殊ファイルを拒否し、ステージには内容を通常ファイルとしてコピーする。</p>
+    </article>
+
+    <article id="release-tar-reproducibility" data-kind="contract" data-status="accepted">
+      <h2>再現性の範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>実行時刻、入力の mtime、列挙順、呼び出し元の TAR_OPTIONS はアーカイブに反映しない。同じソースと依存から同じ出力になる範囲を検査し、異なるツールチェーン間の再現性は保証しない。</p>
+    </article>
+
+    <article id="release-tar-limits" data-kind="contract" data-status="accepted">
+      <h2>上限と受領側の確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>アーカイブ全体は 128 MiB 以下、エントリー数は 10000 以下である。上限や許可条件に違反すると生成に失敗する。受領側も内容と出所を確認し、空の専用ディレクトリに展開する。ファイル名の安全性だけでは成果物の真正性は保証できない。</p>
+    </article>
+
+    <article id="release-tar-environment-free" data-kind="contract" data-status="accepted">
+      <h2>アーカイブに含まない環境設定</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>アーカイブには DB、text vars、Secrets Store、Queue、HTTP 公開経路がなく、このままでは認証・発行の必要設定が揃わない。scheduled trigger <code>*/5 * * * *</code>、<code>workersDev: false</code>、<code>previewUrls: false</code> と互換性設定は維持する。</p>
+    </article>
+  </main>
+</body>
+</html>

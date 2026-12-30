@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Scoped User Access Token の実測</title>
+</head>
+<body>
+  <nav><a href="index.html">GitHub 連携の検証</a></nav>
+  <main>
+    <h1>Scoped User Access Token の実測</h1>
+    <p><a href="https://github.com/ojilab-cloud/mitomein/issues/27">Issue #27</a> で検討する発行方式について、実測へ進む条件、確かめるケース、実測に使うコマンドを定める。現行の発行方式は <a href="../../requirements/github/index.html#issuance-method">Installation Access Token</a> であり、この文書の内容は採用されていない。GitHub 側の仕様は<a href="../../knowledge/github.md#scoped-user-access-token">外部知識</a>にまとめる。</p>
+
+    <article id="position" data-kind="verification" data-status="draft">
+      <h2>実測は、発行方式の採用を判断するための準備である</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>この実測は Broker への統合でも、MVP の認証設計の変更でもない。実測が済むまで、既存の認証の撤去や、この方式の本番採用には進まない。ローカル検査と <code>pnpm run check</code> は、実 GitHub との互換性を立証するものではなく、実測の許可にもならない。</p>
+    </article>
+
+    <article id="authorization-flow" data-kind="verification" data-status="draft">
+      <h2>認可方式と検証用クライアントは Human に確認する</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><a href="../../knowledge/github.md#user-access-token">User Access Token の利用範囲</a>は、本人と App の両方が持つ権限と対象の共通部分である。インストールした組織管理者一人の認可で、他の利用者全員を認可したとは扱わない。</p>
+      <p>担当者は、検証用クライアントと認可方式を Human に確認する。Device Flow を選ぶ場合は <code>Enable Device Flow</code> だけを変更し、本人が GitHub の確認画面で認可する。親となる User Access Token の取得だけなら、この方式では Callback URL と Client secret は不要である。</p>
+      <p>Web フローを選ぶ場合は、認可の応答を安全に処理する検証用クライアントを用意する。実在する Callback URL と Client secret の保管先について承認を得てから登録する。Broker に存在しない URL は入力しない。</p>
+    </article>
+
+    <article id="scoped-issuance" data-kind="verification" data-status="draft">
+      <h2>Scoped トークンの発行には、Client secret の受領者と保管先の承認を要する</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><a href="../../knowledge/github.md#scoped-user-access-token">Scoped User Access Token の発行</a>は、非 scoped の親 User Access Token に加え、Client ID と Client secret による Basic 認証を要する。Device Flow を選んでも、この段階では Client secret が必要である。</p>
+      <p>実施の前に、Human が秘密の受領者と保管先を承認し、担当者が App 設定で生成する。Console の本人連携用と検証用クライアント用とで、秘密の受領者と保管先を区別する。検証用の安全な保管方法を決めるまで、発行を始めない。</p>
+      <p>対象の組織 ID、リポジトリ ID の一覧、権限を明示し、応答と実操作の双方で制限を確認する。</p>
+    </article>
+
+    <article id="no-inference" data-kind="verification" data-status="draft">
+      <h2>期限、更新、個別失効、対象の制限は、推定せずに実測する</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><code>Expire user authorization tokens</code> は有効に保つ。<a href="../../knowledge/github.md#user-access-token">通常の User Access Token の期限</a>から、Scoped User Access Token の期限、更新、個別失効を推定しない。</p>
+      <p>通常の発行における <code>repository_id</code> は、本人または App がアクセスできない対象を指定すると無視される仕様である。パラメーターの指定だけで、対象の制限が成立したと判断しない。</p>
+    </article>
+
+    <article id="measurement-cases" data-kind="verification" data-status="draft">
+      <h2>実測で確かめるケース</h2>
+      <p>適用範囲：将来構想。</p>
+      <ul>
+        <li>本人、App、申請のいずれかで許可されない操作。</li>
+        <li>選択外の private repository。</li>
+        <li>同名での再作成。</li>
+        <li>権限の剥奪。</li>
+        <li>親トークンの更新と、個別失効。</li>
+      </ul>
+      <p>既存の Git credential helper、SSH 鍵、<code>gh auth login</code> の保存情報を参照しない環境を使う。</p>
+    </article>
+
+    <article id="live-command" data-kind="verification" data-status="draft">
+      <h2>Device Flow による実測コマンド</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><a href="../../../scripts/prove-github-scoped-live.mjs">実測コマンド</a>は、ブラウザでの認可、不変の user ID、単一の private repository の Contents の読み取り範囲、隔離した gh と Git の検証、個別のトークン失効を一連で扱う。前提、引数、秘密の渡し方、確認する内容、終了コード、限界は<a href="../../../scripts/github-scoped-live.md">実測コマンドの手引き</a>に定める。</p>
+      <p>実行には、別に承認された実環境での認可を要する。模擬の GitHub 通信や、ダミーの gh・Git による検査は設けない。</p>
+      <p>このコマンドが対象とするのは、個別トークンの即時の失効だけである。親トークンの更新後の存続（M2）、grant 全体の失効（M4）、本人の役割の降格（M6）、実環境での同名での再作成、自然な期限切れは、別の実測として残る。失効は結果を明示するベストエフォートであり、保証ではない。</p>
+    </article>
+
+    <article id="proof-harness" data-kind="verification" data-status="draft">
+      <h2>隔離した gh と Git による検証ハーネス</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><a href="../../../scripts/prove-github-scoped.mjs">検証ハーネス</a>は <code>mitomein run</code> が実行するコマンドの中で動き、<code>GH_TOKEN</code> だけを認証に使う。トークンを発行せず、GitHub にログインせず、既存の認証を変えない。引数、隔離の方法、検査の項目、解釈の限界は<a href="../../../scripts/github-scoped-proof.md">ハーネスの手引き</a>に定める。</p>
+      <p>ハーネスは、<a href="../../verification/mvp/index.html">完了条件</a>のうち、長期の資格情報なしでの動作、委譲範囲外の拒否、ログと永続の認証ファイルにトークンが残らないことの確認を補助する。</p>
+      <p>二つのリポジトリが private であることは、独立に確認する。Git の一般的な失敗を、認可の拒否の証明とは解釈しない。push の dry run の成功は、Contents の書き込み権限、ブランチ保護、本人の役割の上限の強制を証明しない。M2 から M6 は別の実測として残る。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,8 +1,8 @@
-//! Test-only #98 trial for scripts/check-guest-git-fetch.mjs: sign one request,
-//! receive its synthetic issuance over the harness pipe, run one real git child
-//! against a loopback fake GitHub, then ask that fake to revoke. The credential
-//! hand-off, its order, and every loopback destination live only here; this is not
-//! evidence about the product's own execution and revocation sequence.
+//! Test-only #98 trial for scripts/check-guest-git-fetch.mjs: obtain one challenge
+//! and one synthetic issuance from a loopback Broker over HTTPS, run one real git
+//! child against a loopback fake GitHub, then ask that fake to revoke. The order and
+//! the expiry check are the product's `exec::execute_with`. The credential hand-off and
+//! every loopback destination live only here, so neither is evidence about the product.
 #[cfg(target_os = "linux")]
 #[path = "../src/git.rs"]
 mod git;
@@ -25,11 +25,14 @@ mod linux {
     };
     use mitomein::{
         broker::{
-            BrokerOrigin,
+            BrokerOrigin, MAX_RESPONSE_BYTES,
             https::{HttpsConfig, HttpsTransport, TrustAnchors},
             transport::{HttpRequest, HttpResponse, Transport, TransportError},
         },
-        exec::{Credential, Revocation},
+        exec::{
+            AcquireError, Acquired, Credential, Credentials, ProcessResult, Revocation,
+            execute_with,
+        },
         flow::ProviderRevoker,
         github::GithubRevoker,
     };
@@ -118,25 +121,62 @@ mod linux {
         }
     }
 
+    fn https(origin: &str, ca: &str) -> HttpsTransport {
+        HttpsTransport::new(HttpsConfig {
+            origin: BrokerOrigin::parse(origin).expect("loopback origin"),
+            trust_anchors: TrustAnchors::from_pem(&fs::read(ca).expect("test CA"))
+                .expect("test CA"),
+            connect_timeout_seconds: 5,
+            request_timeout_seconds: 5,
+        })
+        .expect("loopback transport")
+    }
+
+    /// One POST, never repeated. Every unexpected answer leaves the outcome unknown.
+    fn post(broker: &mut HttpsTransport, request: &HttpRequest) -> Result<Value, TransportError> {
+        let response = broker.send(request)?;
+        if response.status != 200 || response.body.len() > MAX_RESPONSE_BYTES {
+            return Err(TransportError::Lost);
+        }
+        serde_json::from_slice(&response.body).map_err(|_| TransportError::Lost)
+    }
+
+    fn unanswered(error: TransportError) -> &'static str {
+        match error {
+            TransportError::NotSent => "not-requested",
+            TransportError::Lost => "unknown",
+        }
+    }
+
+    /// Without a challenge there is nothing to sign, so issuance is never requested.
+    fn obtain_challenge(
+        broker: &mut HttpsTransport,
+        claims: &Value,
+    ) -> Result<(String, u64), &'static str> {
+        let request = support::challenge_request(claims).ok_or("not-requested")?;
+        let result = post(broker, &request).map_err(unanswered)?;
+        if result.is_null() {
+            return Err("rejected");
+        }
+        match (result["challenge"].as_str(), result["expiresAt"].as_u64()) {
+            (Some(challenge), Some(expires_at)) => Ok((challenge.to_owned(), expires_at)),
+            _ => Err("unknown"),
+        }
+    }
+
     /// A received token needs revocation even when its expiry is unusable.
-    fn acquire(claims: &Value) -> (&'static str, Option<(Credential, Option<u64>)>) {
-        let Some(signed) = support::signed(claims) else {
+    fn acquire(
+        broker: &mut HttpsTransport,
+        claims: &Value,
+        (challenge, challenge_expires_at): &(String, u64),
+    ) -> (&'static str, Option<Acquired>) {
+        let Some(request) = support::fetch_request(claims, challenge, *challenge_expires_at) else {
             return ("not-requested", None);
         };
-        // Once written, the request may have been issued even if no answer returns.
-        let mut stdout = io::stdout();
-        if writeln!(stdout, "{signed}")
-            .and_then(|()| stdout.flush())
-            .is_err()
-        {
-            return ("unknown", None);
-        }
-        let mut line = Zeroizing::new(String::new());
-        if io::stdin().read_line(&mut line).is_err() {
-            return ("unknown", None);
-        }
-        let Ok(result) = serde_json::from_str::<Value>(&line) else {
-            return ("unknown", None);
+        // Once sent, the request may have been issued even if no answer returns.
+        let result = match post(broker, &request) {
+            Ok(result) => result,
+            Err(error) => return (unanswered(error), None),
         };
         if result["status"] == "rejected" {
             return ("rejected", None);
@@ -145,12 +185,34 @@ mod linux {
             .as_str()
             .filter(|_| result["status"] == "delivered")
             .and_then(|token| Credential::new(token).ok());
-        let expiry = result["expiresAt"]
-            .as_u64()
-            .filter(|end| claims["now"].as_u64().is_some_and(|now| *end > now));
+        // Without a trial time every expiry counts as past.
+        let now = claims["now"].as_u64().unwrap_or(u64::MAX);
         match credential {
-            Some(token) => ("delivered", Some((token, expiry))),
+            Some(token) => (
+                "delivered",
+                Some(Acquired::received(token, result["expiresAt"].as_u64(), now)),
+            ),
             None => ("unknown", None),
+        }
+    }
+
+    /// Connects the trial's single issuance and fake GitHub to the product's sequence.
+    struct Recipient<'a> {
+        broker: HttpsTransport,
+        claims: &'a Value,
+        challenge: Result<(String, u64), &'static str>,
+        issuance: &'static str,
+        revoker: GithubRevoker<LoopbackApi>,
+    }
+    impl Credentials for Recipient<'_> {
+        fn acquire(&mut self) -> Result<Acquired, AcquireError> {
+            let challenge = self.challenge.as_ref().map_err(|_| AcquireError)?;
+            let (issuance, acquired) = acquire(&mut self.broker, self.claims, challenge);
+            self.issuance = issuance;
+            acquired.ok_or(AcquireError)
+        }
+        fn revoke(&mut self, credential: &Credential) -> Revocation {
+            self.revoker.revoke(credential)
         }
     }
 
@@ -196,43 +258,42 @@ mod linux {
         Ok(sibling.status.success() && listing.contains("pipe:[") && !listing.contains(&*name))
     }
 
-    struct Ran {
-        /// Exit code, or why there is none.
-        git: Value,
-        sibling_before: bool,
+    #[derive(Default)]
+    struct Siblings {
+        before: bool,
         /// None when git had already exited, so nothing was shown.
-        sibling_during: Option<bool>,
+        during: Option<bool>,
     }
-    /// Every outcome returns, so the caller always reaches revocation.
-    fn run(mut command: Command, credential: &Credential) -> Ran {
-        let mut ran = Ran {
-            git: json!("not-run"),
-            sibling_before: false,
-            sibling_during: None,
-        };
+    /// Every outcome returns, so the shared sequence always reaches revocation.
+    fn run(mut command: Command, credential: &Credential, seen: &mut Siblings) -> ProcessResult {
         let pipe = credential_pipe(credential).and_then(|pipe| Ok((pipe.try_clone()?, pipe)));
-        let Ok((mut rest, pipe)) = pipe else {
-            return ran;
+        let (mut rest, pipe) = match pipe {
+            Ok(pipes) => pipes,
+            Err(error) => return ProcessResult::SpawnFailed(error.kind()),
         };
         command.stdin(pipe);
-        ran.sibling_before = sibling_is_denied(&rest).unwrap_or(false);
+        seen.before = sibling_is_denied(&rest).unwrap_or(false);
         let child = command.spawn();
         drop(command);
-        if let Ok(mut child) = child {
-            let during = sibling_is_denied(&rest).unwrap_or(false);
-            if matches!(child.try_wait(), Ok(None)) {
-                ran.sibling_during = Some(during);
+        let process = match child {
+            Ok(mut child) => {
+                let during = sibling_is_denied(&rest).unwrap_or(false);
+                if matches!(child.try_wait(), Ok(None)) {
+                    seen.during = Some(during);
+                }
+                match child.wait() {
+                    Ok(status) => ProcessResult::Exited(status),
+                    Err(error) => ProcessResult::WaitFailed(error.kind()),
+                }
             }
-            ran.git = child
-                .wait()
-                .map_or(json!("wait-failed"), |status| json!(status.code()));
-        }
+            Err(error) => ProcessResult::SpawnFailed(error.kind()),
+        };
         // A descendant may hold a writer open. Never wait for EOF before revocation.
         let mut unread = Zeroizing::new([0; MAX_LINE]);
         if rustix::fs::fcntl_setfl(&rest, rustix::fs::OFlags::NONBLOCK).is_ok() {
             let _ = rest.read(unread.as_mut_slice());
         }
-        ran
+        process
     }
 
     pub fn main() -> ExitCode {
@@ -250,20 +311,15 @@ mod linux {
         let Some(authority) = authority(github) else {
             return ExitCode::from(2);
         };
-        if claims["repositoryId"] != REPOSITORY_ID {
+        let broker = claims["origin"].as_str().expect("harness text");
+        if self::authority(broker).is_none() || claims["repositoryId"] != REPOSITORY_ID {
             return ExitCode::from(2);
         }
         let ca = text("ca");
-        let transport = HttpsTransport::new(HttpsConfig {
-            origin: BrokerOrigin::parse(github).expect("loopback origin"),
-            trust_anchors: TrustAnchors::from_pem(&fs::read(ca).expect("test CA"))
-                .expect("test CA"),
-            connect_timeout_seconds: 5,
-            request_timeout_seconds: 5,
-        })
-        .expect("loopback transport");
-        let mut revoker = GithubRevoker::new(LoopbackApi {
-            inner: transport,
+        // The signed origin is also the only destination of the signed requests.
+        let mut broker = https(broker, text("brokerCa"));
+        let revoker = GithubRevoker::new(LoopbackApi {
+            inner: https(github, ca),
             origin: github.to_owned(),
         });
 
@@ -329,26 +385,42 @@ mod linux {
             ]);
         }
 
-        let (issuance, delivered) = acquire(claims);
-        // Three separate facts: none may be inferred from another.
-        let mut report = json!({ "issuance": issuance, "git": null, "revocation": null });
-        if let Some((credential, expires_at)) = delivered {
-            if expires_at.is_some() {
-                let ran = run(command, &credential);
-                report["git"] = ran.git;
-                report["siblingBefore"] = json!(ran.sibling_before);
-                report["siblingDuring"] = json!(ran.sibling_during);
-            } else {
-                report["git"] = json!("not-run");
-            }
-            let revocation = revoker.revoke(&credential);
-            report["revocation"] = json!(match revocation {
+        let challenge = obtain_challenge(&mut broker, claims);
+        let mut recipient = Recipient {
+            broker,
+            claims,
+            challenge,
+            issuance: "not-requested",
+            revoker,
+        };
+        let mut siblings = None;
+        let execution = execute_with(&mut recipient, |credential| {
+            run(command, credential, siblings.insert(Siblings::default()))
+        });
+        // Separate facts: none may be inferred from another.
+        let mut report = json!({
+            "challenge": recipient.challenge.err().unwrap_or("received"),
+            "issuance": recipient.issuance,
+            "git": null,
+            "revocation": null,
+        });
+        if let Some(seen) = siblings {
+            report["siblingBefore"] = json!(seen.before);
+            report["siblingDuring"] = json!(seen.during);
+        }
+        if let Ok(execution) = execution {
+            report["git"] = match execution.process {
+                ProcessResult::Exited(status) => json!(status.code()),
+                ProcessResult::WaitFailed(_) => json!("wait-failed"),
+                ProcessResult::SpawnFailed(_) | ProcessResult::UnusableExpiry => json!("not-run"),
+            };
+            report["revocation"] = json!(match execution.revocation {
                 Revocation::Confirmed => "confirmed",
                 Revocation::Failed => "failed",
                 Revocation::Unknown => "unknown",
             });
-            if revocation != Revocation::Confirmed {
-                report["possiblyValidUntil"] = json!(expires_at);
+            if execution.revocation != Revocation::Confirmed {
+                report["possiblyValidUntil"] = json!(execution.credential_expires_at);
             }
         }
         println!("{report}");

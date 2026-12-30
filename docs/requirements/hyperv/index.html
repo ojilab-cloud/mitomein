@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V ホストとゲストの登録</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Hyper-V ホストとゲストの登録</h1>
+    <p>本人が Windows ホストと、その上の Linux ゲストの鍵を登録するときに守る条件を定める。登録の API と確定条件は<a href="../../contracts/hyperv/index.html">登録の契約</a>、部品ごとの責務は<a href="../../architecture/hyperv/index.html">責務境界</a>、登録した VM へ GitHub の読み取りトークンを発行する内部試作の条件は<a href="direct-iat.html">直接 IAT 発行の内部試作</a>に置く。利用時の証拠の期限は<a href="../authentication-freshness/index.html">Attestation と UV の鮮度</a>が定める。</p>
+    <article id="trust-anchor" data-kind="requirement" data-status="accepted">
+      <h2>信頼の起点とゲストの識別単位</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>ホスト登録には、本人が確認した物理 TPM 保護鍵を必須とする。Windows の OS、Hyper-V、ホスト側の証明サービスを信頼する。起動 PCR の検査は対象にしない。</p>
+      <p>ゲストの識別単位は、VM、本人が登録した OS 利用者、提示鍵の組とする。OS 利用者とゲスト鍵の対応は本人の登録を信頼する。同じ OS 利用者のプロセスは同じ信頼域として扱う。ホストが実際の署名者のプロセスや UID を VM 内で観測できるとは保証しない。</p>
+      <p>ホスト、接続元、ゲストのそれぞれを信頼する範囲は<a href="../../architecture/workload-identity/index.html#hyperv-trust-scope">Windows 11 Pro と Hyper-V で信頼する範囲</a>が定める。</p>
+    </article>
+    <article id="registration-effect" data-kind="requirement" data-status="accepted">
+      <h2>登録が保存する対応と、登録だけでは生じない権限</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>登録は、本人とホスト鍵の対応、またはホスト登録と VM・OS 利用者・Workload・ゲスト鍵の対応を保存する操作である。登録だけでは VM 利用許可も委譲権限も生じない。登録と解除の保存処理は VM 利用許可、Policy、Session、Grant、Credential を作成しない。</p>
+      <p>Policy の確定、現在の VM 利用許可、VM の稼働と世代、UV、要求鍵の所持、証明の鮮度は、それぞれの検証者が別に確認する。全 VM を対象とする Policy の作成と、特定の VM の鍵の登録は別の操作である。</p>
+    </article>
+    <article id="host-registration-confirmation" data-kind="requirement" data-status="accepted">
+      <h2>ホスト登録で本人が確認すること</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>本人は物理ホスト上で、対象鍵の TPM 保護に関する Windows の報告を確認する。続けて、Console が表示する公開鍵指紋と別経路で得た指紋を全桁照合し、承認する。Broker は登録用の署名で鍵の所持を確認する。challenge と packet は本人が手動で転送し、Agent に預ける必要はない。</p>
+      <p>登録の根拠は本人の確認とホストの報告である。Broker が物理 TPM による鍵保護を独立に証明したとは扱わない。申請者が送ったフラグを本人確認の代わりに使わない。未確認の boolean だけでは鍵を登録せず、署名の成功を TPM の独立証明として扱わない。</p>
+      <p>送信する値は<a href="../../contracts/hyperv/index.html#host-registration-api">ホストの登録 API</a>、画面の操作は <a href="../console/screens.html#hyperv-host-enrollment">Console のホスト登録画面</a>が定める。</p>
+    </article>
+    <article id="guest-registration-confirmation" data-kind="requirement" data-status="accepted">
+      <h2>ゲスト登録で本人が確認すること</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>本人は対象ゲストで実 UID と鍵の Thumbprint 全桁を確認する。その VM と、Console で選ぶ登録ホスト ID の対応も別経路で確認する。</p>
+      <p>ゲスト登録の検証成功は、同じ本人の承認と、指定したホスト登録 ID 上の VM・OS 利用者・Workload・提示鍵の対応確認を意味する。登録候補の boolean だけでは受理しない。本人の明示確定、Thumbprint 全43文字の等値照合、<a href="../../contracts/hyperv/guest-registration-pop.html#host-observation-match">登録専用 PoP とホスト観測の照合</a>をすべて要求する。PoP だけでは対応確認を代替しない。</p>
+      <p>PoP の署名が成功しても、ホストが VM 内の署名者 UID を観測したとは扱わない。CLI は UID を入力から受け付けず、実 UID と実効 UID が一致する場合だけ既存鍵で署名する。同じ UID のプロセスと root から鍵を隔離する保証はない。</p>
+      <p>利用時に Windows が Hyper-V Socket から得た VM ID と稼働状態を検証する契約は、登録とは別に維持する。画面の操作は <a href="../console/screens.html#hyperv-guest-enrollment">Console のゲスト登録画面</a>が定める。</p>
+    </article>
+    <article id="removal-and-reregistration" data-kind="requirement" data-status="accepted">
+      <h2>解除と再登録で旧登録を復活させない</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>解除は、本人が対象の登録 ID を明示して確定する。解除済みの行は保持し、登録内容の変更、解除の取り消し、行の削除を禁止する。古い登録 ID の再利用と、新しい登録による古い条件の復活を防ぐためである。既存登録の上書きや鍵更新は提供しない。鍵の変更には解除と新規登録が必要である。</p>
+      <p>再登録は新しい challenge、再確認、新しい登録 ID を必要とする。同じ公開鍵で登録し直しても旧 ID は復活しない。旧ホストの子、旧 ID を指定した条件、旧個別 Policy も復活しない。</p>
+      <p>ホストを解除すると、その配下のゲストはすべて解決できなくなる。親が解除済みでも、同じ本人は子の明示解除を記録できる。</p>
+    </article>
+    <article id="registration-non-guarantees" data-kind="requirement" data-status="accepted">
+      <h2>登録と鍵解決が保証しないこと</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>登録、解除、現在の鍵の解決は次を保証しない。</p>
+      <ul>
+        <li>ホストが VM 内の UID や署名プロセスを直接観測したこと。正規 VM が別の場所の署名者へ中継する可能性も排除しない。</li>
+        <li>Broker が第三者の TPM 証明、起動 PCR、TPM の真正性を独立に確認したこと。</li>
+        <li>同じ UID のプロセスと root からゲスト鍵を隔離すること。</li>
+        <li>鍵解決の結果が有効性を予約すること。結果は読み取り時点のスナップショットである。</li>
+        <li>既発行の証明や Credential を即時に失効させること。この登録単位は発行を行わない。</li>
+      </ul>
+      <p>解決直後の解除と DA の発行確定との競合を防ぐには、発行側で現在状態の再確認と確定の原子的境界が必要である。</p>
+    </article>
+  </main>
+</body>
+</html>

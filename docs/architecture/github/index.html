@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub 連携の構成と責務</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>GitHub 連携の構成と責務</h1>
+    <p>GitHub App を使う委譲で、どの構成要素が何を保持し、何を確かめるかを定める。保証する結果は<a href="../../requirements/github/index.html">要件</a>、境界ごとの入出力は<a href="../../contracts/github/index.html">契約</a>が定める。</p>
+
+    <article id="responsibilities" data-kind="architecture" data-status="accepted">
+      <h2>構成要素ごとの責務</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead><tr><th>構成要素</th><th>担う責務</th><th>担わない責務</th></tr></thead>
+        <tbody>
+          <tr><td>GitHub</td><td>App と Installation の認証。Installation に含まれるリポジトリと権限の強制。トークンの期限と失効</td><td>本人が Workload に委譲できる範囲の判断</td></tr>
+          <tr><td>Broker</td><td>App の秘密鍵の保持。対象の解決と本人の owner 権限の確認。発行と発行応答の照合。本人連携と組織連携の確定と監査。Installation の観測</td><td>引き渡した後のプロセスの制御</td></tr>
+          <tr><td>Console</td><td>本人連携と組織連携の操作と表示</td><td>認可の判断。判断は Broker が行う</td></tr>
+          <tr><td>Workload 用 CLI（<code>mitomein</code>）</td><td>申請。対象コマンドへの引き渡し。終了時の失効要求</td><td>GitHub App 自体の設定と管理</td></tr>
+          <tr><td>開発ツール（<code>mitomein-github-app</code>）</td><td>App の登録。導入 URL の生成。App と installation の照会。定義の差分確認</td><td>Broker のログイン、組織連携、秘密の保存、トークンの発行</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="issuance-credentials" data-kind="architecture" data-status="accepted">
+      <h2>発行に使う二つの認証情報と保持する主体</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead><tr><th>認証情報</th><th>用途</th><th>保持する主体</th></tr></thead>
+        <tbody>
+          <tr><td>GitHub App の秘密鍵</td><td>GitHub に対して App として認証するための JWT に署名する</td><td>Broker</td></tr>
+          <tr><td>Installation Access Token</td><td>承認された範囲で GitHub の API を利用する</td><td>発行時の Broker と、引き渡し先の CLI・対象プロセス</td></tr>
+        </tbody>
+      </table>
+      <p>GitHub は <a href="../../knowledge/github.md#app-jwt">App の JWT 署名に RS256 を要求する</a>。RS256 は GitHub との接続に限定する。鍵の受理条件と JWT の時刻条件は <a href="../../../apps/broker/src/github/app-auth.ts">App 認証の実装</a>が定める。</p>
+    </article>
+
+    <article id="linking-credentials" data-kind="architecture" data-status="accepted">
+      <h2>連携と検出に使う認証情報</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead><tr><th>認証情報</th><th>用途</th><th>保持する主体</th></tr></thead>
+        <tbody>
+          <tr><td>App の Client secret</td><td>本人連携と、組織の新規連携・再連携の Web 認可。解除と、App JWT だけを使う確認には使わない</td><td>Broker。Secrets Store から取得する</td></tr>
+          <tr><td>User Access Token</td><td>連携の認可で本人の ID と membership を読む</td><td>処理中の Broker。保存せず、個別失効を試みる</td></tr>
+          <tr><td>Webhook Secret</td><td>Webhook 本文の署名を検証する</td><td>Broker。Secrets Store から取得する</td></tr>
+        </tbody>
+      </table>
+      <p>秘密の登録と受領者の承認は<a href="../../operations/deploy/index.html#secrets-store-registration">Secrets の登録手順</a>に従う。</p>
+    </article>
+
+    <article id="trust-root" data-kind="architecture" data-status="accepted">
+      <h2>信頼の起点は Human が確定した組織連携である</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>発行対象の信頼の起点は、Human の明示的な判断を保存した D1 の <a href="../../../apps/broker/src/store/migrations/0007_github_installations.sql"><code>github_installation_bindings</code></a> である。対象の解決は、申請の installation ID と組織 ID に一致する未解除の連携を要する。連携がなければ対象の解決は失敗し、申請を承認画面に出さない。</p>
+      <p>連携の登録と解除は信頼の起点を変えるため、Human が判断する。連携だけでは委譲権限、Policy、Grant は作られない。</p>
+      <p>App の所有者、インストール先、Mitomein が信頼する組織は別である。Installation の検出、Setup URL への復帰、戻り先の <code>installation_id</code> は連携の根拠にしない。</p>
+    </article>
+
+    <article id="installation-observation" data-kind="architecture" data-status="accepted">
+      <h2>Installation の検出は観測値だけを更新する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Installation の検出は、Webhook を起点とする Queue の処理と、定期の全件同期が行う。Webhook は検出を早めるために使う。どちらも <a href="../../../apps/broker/src/store/migrations/0007_github_installations.sql"><code>github_installations</code></a> の観測値だけを更新し、Human の連携、委譲権限、Policy を作成も解除もしない。観測値は認可の根拠に使わない。</p>
+      <p>Webhook の受信は、署名の検証後に小さなメタデータだけを Queue に送る。consumer は配送の内容を適用せず、GitHub の現在値を読み直す。入出力は <a href="../../contracts/github/webhook.html">Webhook と Queue の契約</a>が定める。</p>
+    </article>
+
+    <article id="live-verification" data-kind="architecture" data-status="accepted">
+      <h2>認可は実時間の確認で行う</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は申請時と発行時に、未解除の連携、Installation の現在の状態、本人の現在の owner 権限を GitHub に問い合わせて確かめる。Installation が停止または削除されても連携は自動では解除せず、実時間の確認で新規発行を止める。</p>
+      <p>Webhook が無効な間も、この確認は変わらない。イベントによる同期は、認可の条件ではない。</p>
+    </article>
+
+    <article id="admin-tool-separation" data-kind="architecture" data-status="accepted">
+      <h2>App の管理ツールは Workload 用 CLI と分ける</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub App 自体の設定と管理は、独立した開発ツール <code>mitomein-github-app</code> が扱う。Workload 用の <code>mitomein</code> には <code>github</code> サブコマンドも互換エイリアスもない。利用者のログイン、申請、権限の利用、Git・gh の実行、通常利用時の診断は <code>mitomein</code> の責務である。</p>
+      <p>開発・運用専用の CLI の配置、命名、依存方向は<a href="../../../tools/README.md">開発用 CLI の方針</a>が定める。開発ツールの入出力は <a href="../../contracts/github/app-tool.html">mitomein-github-app の契約</a>が定める。</p>
+    </article>
+
+    <article id="broker-modules" data-kind="architecture" data-status="accepted">
+      <h2>Broker の GitHub モジュール</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker 内のモジュールの分担、呼び出し側が守る条件、意図して拒否する入力は、<a href="../../../apps/broker/src/github/README.md">GitHub モジュールの説明</a>が定める。モジュール間の条件は Broker の内部構造であり、他の構成要素が依存する契約には含めない。</p>
+    </article>
+  </main>
+</body>
+</html>

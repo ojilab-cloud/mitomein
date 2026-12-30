@@ -5,30 +5,9 @@
 mod support;
 
 #[cfg(target_os = "linux")]
-use serde_json::Value;
-
-#[cfg(target_os = "linux")]
-fn challenge(input: &Value, permit: &str) -> Option<Value> {
-    use mitomein::{
-        broker::BrokerOrigin,
-        guest_fetch::{ChallengeTarget, signed_challenge_request},
-    };
-    let text = |name: &str| input[name].as_str().expect("harness text");
-    let target = ChallengeTarget {
-        origin: &BrokerOrigin::parse(text("origin")).ok()?,
-        permit,
-        human: text("human"),
-        host: text("host"),
-        guest: text("guest"),
-    };
-    let now = input["now"].as_u64().expect("harness number");
-    signed_challenge_request(text("storeDir").as_ref(), &target, now)
-        .ok()
-        .map(support::piped)
-}
-
-#[cfg(target_os = "linux")]
 fn main() {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    use serde_json::{Value, json};
     use std::io::IsTerminal;
 
     assert!(
@@ -36,14 +15,27 @@ fn main() {
         "signed output is only for the harness pipe"
     );
     let input: Value = serde_json::from_reader(std::io::stdin()).expect("harness JSON");
-    let signed = match input["permit"].as_str() {
-        Some(permit) => challenge(&input, permit),
-        None => support::signed(&input),
+    let signed = if input["permit"].is_string() {
+        support::challenge_request(&input)
+    } else {
+        support::fetch_request(
+            &input,
+            input["challenge"].as_str().expect("harness text"),
+            input["challengeExpiresAt"]
+                .as_u64()
+                .expect("harness number"),
+        )
     };
     let Some(signed) = signed else {
         std::process::exit(2);
     };
-    println!("{signed}");
+    let piped = json!({
+        "method": signed.method.as_str(),
+        "url": signed.url,
+        "headers": signed.headers,
+        "body": BASE64_STANDARD.encode(signed.body.expect("POST body")),
+    });
+    println!("{piped}");
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -41,4 +41,14 @@ Windows 11 Pro build 26300 で、[PR #214](https://github.com/ojilab-cloud/mitom
 | セキュリティ記述子 | 92 バイト。DiscretionaryAclPresent、DiscretionaryAclAutoInherited、DiscretionaryAclProtected、SelfRelative |
 | DACL | 専用サービス SID への明示的な許可一件。ACE フラグなし、マスクは `0x00120089` |
 
-作成時に指定した `GENERIC_READ` と保存後のアクセスマスクは数値が異なる。DACL には作成時になかった `DiscretionaryAclAutoInherited` も付いた。サービスによる署名の成功は、他の主体からの拒否、初回保存時の保護、物理 TPM であることの独立した証明を意味しない。作成時の公開鍵との照合、運用鍵の登録、Console のチャレンジへの署名は行っていない。
+作成時に指定した `GENERIC_READ` と保存後のアクセスマスクは数値が異なる。DACL には作成時になかった `DiscretionaryAclAutoInherited` も付いた。サービスによる署名の成功は、他の主体からの拒否、初回保存時の保護、物理 TPM であることの独立した証明を意味しない。`sign-11` までの試験では、作成時の公開鍵との照合、運用鍵の登録、Console のチャレンジへの署名は行っていない。
+
+## 試験鍵を使った本番 Console へのホスト登録
+
+2026-12-31（日本時間）、本人が本番 Console で Windows ホストを登録し、一覧に表示されることを確認した。使用したのは `owner-05` の試験鍵であり、運用鍵ではない。Windows 側は [#220](https://github.com/ojilab-cloud/mitomein/pull/220) の保存後のアクセス制御判定を含む署名器に、試験鍵名と一時的な実行入口を組み合わせた。本番 Broker の稼働コミットは特定していない。
+
+- `sign-12`：試験用の origin で署名し、VM 上で Broker の登録検証処理を実行した。セッション、本人確認、時刻とチャレンジ台帳は試験用の値であり、本番登録の証拠には含めない。
+- `enroll-13`：保護報告を取得する段階で `WorkerFaulted` となった。出力処理と停止待ちのどちらで失敗したかは不明である。
+- `enroll-14`：結果ファイルの書き込み方法とアクセス許可を変更した。一時サービスによる保護報告の取得と本番チャレンジへの署名がともに正常終了し、本人が登録結果を確認した。Windows 担当者は一時サービスと配置先の削除を確認した。試験鍵とプロファイルは維持した。
+
+ホストの登録だけでは、Linux VM の登録や GitHub の読み取り許可は成立しない。

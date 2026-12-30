@@ -96,5 +96,16 @@
 ### 根拠
 
 - 実機：build 26300 の `45d8b26` で、保存前の鍵への設定と読み戻しに[成功した](../../evidence/hyperv-peer/pre-finalize.md)。鍵の保存、開き直し、署名はしていない。
+- 実機：別の試験では、管理プログラムによる鍵操作で[所有者エラーを記録した](../../evidence/hyperv-peer/key-owner.md)。
 - 設計：[候補の所有者とアクセス制御](../../requirements/hyperv-peer/index.html#candidate-key-acl)と、[署名のたびに確認する条件](../../contracts/hyperv-peer/host-service.html#signing-conditions)を定めている。
 - 合成：条件が一つでも合わなければ署名しないことを、偽の CNG で[確認した](../../evidence/hyperv-peer/host-service.md#service-signer-の合成検査)。
+
+### 所有者の指定と保存
+
+昇格した管理者が自分で所有権を取得することと、SYSTEM を所有者に指定することは別の操作である。[Microsoft の解説](https://devblogs.microsoft.com/oldnewthing/20050818-09/?p=34533)では、`SeTakeOwnershipPrivilege` で取得できる所有権と、他者を所有者に指定するための `SeRestorePrivilege` を区別している。[特権の一覧](https://learn.microsoft.com/en-us/windows/win32/secauthz/privilege-constants)によれば、後者はファイルのアクセス制御を越える書き込みも許す。鍵の所有者指定だけに限定された特権ではない。
+
+[AdjustTokenPrivileges](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges) はトークンにない特権を追加できない。戻り値が非ゼロでも `ERROR_NOT_ALL_ASSIGNED` なら要求した特権をすべて変更できていない。特権を保有していること、有効であること、鍵プロバイダーが指定を受理することは、それぞれ別に確認する必要がある。
+
+[NCryptSetProperty](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty) は所有者などの設定方法を定め、[NCryptFinalizeKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfinalizekey) は鍵の作成を完了する。どちらの説明も、Platform Crypto Provider がどの時点で所有者の妥当性を検査するかは定めていない。保存前の読み戻しだけでは、最初の保存時から保護されるとは言えない。
+
+2026-12-30 に上記の公開資料と [Windows SDK の再構成ヘッダー](https://github.com/microsoft/win32metadata/tree/5a6e088a7e520ebb6688e2fb98dddd1e293c52fc/generation/WinSDK)の `ncrypt.h`、`ncrypt_provider.h` を調べた範囲では、Crypto-NCrypt のイベント ID 1 の `OperationType` と API 名の対応は確認できなかった。アルゴリズムの用途を示すフラグや関数表の順番から、操作番号 11 の意味は決められない。

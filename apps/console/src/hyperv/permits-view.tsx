@@ -80,7 +80,7 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
     try {
       const found = await props.api.resolve({ organizationId: row.accountId, installationId: row.installationId, repositoryId: id });
       if (active) setRepository(found);
-    } catch (e) { if (active && !loggedOut(e)) setError(t.unresolved); }
+    } catch (e) { if (active && !loggedOut(e)) setError(e instanceof ApiError && e.status === 409 ? t.unresolved : t.resolveFailed); }
     finally { if (active) { setBusy(false); resolveButton?.focus(); } }
   }
   /** Rereads the list so that the deadline starts from the Broker's present time, not this device's clock or an old page. */

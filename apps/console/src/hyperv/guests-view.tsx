@@ -88,8 +88,10 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsA
       <details><summary>{t.details}</summary><dl><dt>{t.host}</dt><dd><code>{g.host}</code></dd><dt>{t.vm}</dt><dd><code>{g.vm}</code></dd>
         <dt>{t.uid}</dt><dd>{g.uid}</dd><dt>{t.workload}</dt><dd><code>{g.workload}</code></dd><dt>{t.savedThumbprint}</dt><dd><code>{g.thumbprint}</code></dd><dt>{t.created}</dt><dd>{date(g.createdAt)}</dd></dl>
         <Show when={g.hostRevokedAt !== null}><p>{t.parentRevoked}</p></Show>
-        <button disabled={busy()} on:click={() => setPermitsGuest(g)}>{permitStrings.title}</button>
-        <Show when={g.revokedAt === null}><button disabled={busy()} on:click={() => { edit(); setDrawer(g); }}>{t.remove}</button></Show>
+        <div class="actions">
+          <button disabled={busy()} on:click={() => setPermitsGuest(g)}>{permitStrings.title}</button>
+          <Show when={g.revokedAt === null}><button disabled={busy()} on:click={() => { edit(); setDrawer(g); }}>{t.remove}</button></Show>
+        </div>
       </details></li>}</For></ul></Show></Show>
     <Show when={permitsGuest()} keyed>{g => <PermitsDrawer guest={g} api={props.permitsApi} githubApi={props.githubApi} onClose={() => setPermitsGuest(null)} onLoggedOut={props.onLoggedOut} />}</Show>
     <Show when={drawer()} keyed>{d => <Drawer title={d === "register" ? t.add : t.remove} busy={busy()} onClose={close}>

@@ -86,19 +86,22 @@ it("sends once the target the Human saw, and rereads instead of resending when t
   expect(body).toEqual({ confirmation: "explicit-direct-read-permit-v1", host: guest.host, guest: guest.id, organizationId: 20, installationId: 10,
     repositoryId: 30, bindingId: "binding", githubUserId: 40, validUntil: brokerNow + 1805, maxTtl: 900 });
 });
-it.each<[string, () => Response]>([
-  ["refused", () => new Response(null, { status: 409 })],
-  ["another repository", () => Response.json({ ...target, repositoryId: 31 })],
-  ["no name", () => Response.json({ ...target, repositoryName: "" })],
-])("cannot create for an unconfirmed repository: %s", async (_name, resolve) => {
+it.each<[string, () => Response, string]>([
+  ["refused", () => new Response(null, { status: 409 }), t.unresolved],
+  ["unavailable", () => new Response(null, { status: 503 }), t.resolveFailed],
+  ["lost response", () => { throw Error("lost"); }, t.resolveFailed],
+  ["another repository", () => Response.json({ ...target, repositoryId: 31 }), t.resolveFailed],
+  ["no name", () => Response.json({ ...target, repositoryName: "" }), t.resolveFailed],
+])("cannot create for an unconfirmed repository, and blames the input only when the Broker refused it: %s", async (_name, resolve, expected) => {
   mount({ resolve }); await fill(); button(t.resolve)!.click();
-  await vi.waitFor(() => expect(root.textContent).toContain(t.unresolved)); expect(button(t.review)!.disabled).toBe(true);
+  await vi.waitFor(() => expect(root.textContent).toContain(expected)); expect(button(t.review)!.disabled).toBe(true);
+  expect(root.textContent).not.toContain(expected === t.unresolved ? t.resolveFailed : t.unresolved);
 });
 it("discards a confirmed repository when its ID or organization changes", async () => {
   const { targets } = mount(); await fill(); button(t.resolve)!.click();
   await vi.waitFor(() => expect(button(t.review)!.disabled).toBe(false));
   input('[name="repository"]', "31"); expect(button(t.review)!.disabled).toBe(true); expect(targets).toHaveLength(1);
-  button(t.resolve)!.click(); await vi.waitFor(() => expect(root.textContent).toContain(t.unresolved));
+  button(t.resolve)!.click(); await vi.waitFor(() => expect(root.textContent).toContain(t.resolveFailed));
   input('[name="repository"]', "30"); button(t.resolve)!.click(); await vi.waitFor(() => expect(button(t.review)!.disabled).toBe(false));
   root.querySelector("select")!.dispatchEvent(new Event("change", { bubbles: true })); expect(button(t.review)!.disabled).toBe(true);
 });

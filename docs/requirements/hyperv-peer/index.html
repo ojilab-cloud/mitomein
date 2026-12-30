@@ -95,16 +95,17 @@
     <article id="candidate-key-acl" data-kind="requirement" data-status="draft">
       <h2>候補の鍵 owner と DACL</h2>
       <p>適用範囲：内部試作。</p>
-      <p>運用鍵の保護の候補は、owner と primary group を SYSTEM とし、継承を無効にした DACL に専用 service SID への GENERIC_READ 一件だけを置く構成である。記述子の生成と受理は <a href="../../../scripts/hyperv-peer/HyperVHostSetupPolicy.cs">HyperVHostSetupPolicy.cs</a> が定義する。</p>
+      <p>運用鍵の保護の候補は、owner と primary group を SYSTEM とし、継承を無効にした DACL に専用 service SID への GENERIC_READ 一件だけを置く構成である。生成時の形式と保存後の読み取り判定は <a href="../../../scripts/hyperv-peer/HyperVHostSetupPolicy.cs">HyperVHostSetupPolicy.cs</a> が分けて定義する。生成時は従来どおり、ControlFlags が DiscretionaryAclPresent、DiscretionaryAclProtected、SelfRelative の組で、ACE のマスクが GENERIC_READ の形式だけを受理する。</p>
       <ul>
         <li>作成した管理者、Administrators、対話ユーザー、共有サービスアカウントへの利用 ACE を置かない。</li>
         <li>サービス自身に WRITE_DAC、WRITE_OWNER、DELETE、GENERIC_ALL を与えない。</li>
-        <li>検査はこの構成だけを受理する。任意の ACL の実効権限を推定する評価器にはしない。</li>
+        <li>保存後の署名経路だけは、生成時の形式か、上の ControlFlags に DiscretionaryAclAutoInherited を加え、ACE のマスクを <code>0x00120089</code> とした形式を受理する。二つの組を交差させず、どちらも SYSTEM owner/group と専用 service SID 一件の明示 Allow、ACE flags=None を求める。追加権限、追加 ACE、継承 ACE は認めない。</li>
+        <li>保存後の形式は<a href="../../evidence/hyperv-peer/key-owner.md">試験用一時サービスによる観測</a>に限定した判断であり、一般的な権限の同値性を証明したものではない。任意の ACL の実効権限を推定する評価器にはしない。</li>
         <li>SYSTEM owner は OS を信頼する境界である。owner の暗黙の権限や、管理者による権限の回復まで排除する保証はない。</li>
         <li>作成主体の既存ハンドルは DACL の変更で失効しない。信頼する provisioner の終了とハンドルの解放が必要である。</li>
         <li>対話ユーザーの任意プロセスから署名できないことは、最終の DACL と、実トークンによる拒否を別々に確認する。</li>
       </ul>
-      <p>未確認の事項：このマスクが PCP の署名、属性、DACL の読み取りに必要十分かは未実測である。SYSTEM owner の指定と、finalize 後の保持を PCP が安全に実行できることも未確認である。候補を作れることを、実鍵に適用できる証拠にしない。未完成の鍵ハンドルへの設定と読み戻しだけは<a href="../../evidence/hyperv-peer/pre-finalize.md">一回の観測記録</a>がある。</p>
+      <p>未確認の事項：運用鍵で、このマスクが PCP の署名、属性、DACL の読み取りに必要十分かは未確認である。SYSTEM owner の指定と finalize 後の保持を PCP が安全に実行できることも未確認である。候補を作れることを、実鍵に適用できる証拠にしない。未完成の鍵ハンドルへの設定と読み戻しには<a href="../../evidence/hyperv-peer/pre-finalize.md">一回の観測記録</a>がある。</p>
     </article>
     <article id="setup-open-conditions" data-kind="requirement" data-status="draft">
       <h2>管理者操作を依頼する前に解決する条件</h2>

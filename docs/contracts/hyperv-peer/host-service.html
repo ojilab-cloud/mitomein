@@ -138,7 +138,7 @@
 <tr><td>実行主体</td><td><a href="#identity-check">サービスの主体確認</a>に合格する</td></tr>
 <tr><td>provider</td><td>Microsoft Platform Crypto Provider で、Impl Type が hardware を示し、software を示さない</td></tr>
 <tr><td>鍵の属性</td><td>Key Type が machine だけ、Export Policy が 0、Key Usage が署名だけの 2</td></tr>
-<tr><td>owner、group、DACL</td><td><a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">候補の構成</a>と完全に一致し、許可が専用 SID の一件だけ</td></tr>
+<tr><td>owner、group、DACL</td><td><a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">保存後の読み取りで認める二つの形式</a>のどちらかと完全に一致し、許可が専用 SID の明示 Allow 一件だけ。生成時の受理条件は変えない</td></tr>
 <tr><td>TPM 2.0</td><td>鍵の PCP Name が SHA-256 形式の34バイトで、ローカル TPM の版が 2.0</td></tr>
 <tr><td>公開鍵</td><td>P-256 の公開点の SHA-256 が、登録済みの値と一致する</td></tr>
 </tbody>

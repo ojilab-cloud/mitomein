@@ -23,3 +23,22 @@ Windows 11 Pro build 26300 で、[PR #214](https://github.com/ojilab-cloud/mitom
 - `observe-04`：同じ時刻の Crypto-NCrypt イベントから操作番号とプロセスを確認した。照会時の昇格セッションでは、利用者とトークンの既定の所有者はいずれも SYSTEM ではなく、所属グループにも SYSTEM はなかった。スレッドトークンはなく、`SeRestorePrivilege` と `SeTakeOwnershipPrivilege` はともに無効だった。
 
 最後の観測は試験時のトークンを復元したものではない。特権の状態が原因だったとは断定できない。[別の試験](pre-finalize.md)では同じ所有者を指定して未完成の鍵から読み戻せたが、保存は試みていない。[所有者の指定と保存の違い](../../knowledge/windows-hyper-v/host-key.md#所有者の指定と保存)を参照する。
+
+## 新規試験鍵の保存と署名
+
+同じホストで、製品のサービスではなく調査用の単独プログラムを使った。先の試験鍵は再利用していない。
+
+`owner-05` では昇格管理者のスレッドで `SeRestorePrivilege` を有効にし、Microsoft Platform Crypto Provider に新規の machine 鍵を作成した。Export Policy、Key Usage、SYSTEM 所有のセキュリティ記述子の設定、`NCryptFinalizeKey`、特権の復元はいずれも成功した。復元後の削除は `0x80090009` で失敗した。ハンドルは解放し、削除は再試行していない。前回とはプログラムも異なるため、特権だけが成否を分けたとは断定できない。
+
+`sign-10` と `sign-11` では、手動起動の一時サービスを専用仮想アカウントで実行した。保存した試験鍵の名前で鍵を開き、毎回新しい乱数に署名した。署名は 64 バイトで、取得した公開座標を P-256 として検証できた。メッセージを変更すると検証は失敗した。いずれも終了後にサービス登録と一時配置先を削除し、鍵は維持した。
+
+| `sign-11` の観測対象 | 結果 |
+| --- | --- |
+| プロバイダーと TPM | Impl Type は 1、TBS はバージョン 2。PCP_TPM2BNAME は 34 バイトで先頭は SHA-256 の識別子 |
+| 鍵 | Key Type は 32、Export Policy は 0、Key Usage は 2 |
+| 署名方式 | 表示名は ECDSA、曲線名は nistP256、公開鍵の magic は `0x31534345`、各座標は 32 バイト |
+| 所有者とグループ | ともに SYSTEM |
+| セキュリティ記述子 | 92 バイト。DiscretionaryAclPresent、DiscretionaryAclAutoInherited、DiscretionaryAclProtected、SelfRelative |
+| DACL | 専用サービス SID への明示的な許可一件。ACE フラグなし、マスクは `0x00120089` |
+
+作成時に指定した `GENERIC_READ` と保存後のアクセスマスクは数値が異なる。DACL には作成時になかった `DiscretionaryAclAutoInherited` も付いた。サービスによる署名の成功は、他の主体からの拒否、初回保存時の保護、物理 TPM であることの独立した証明を意味しない。作成時の公開鍵との照合、運用鍵の登録、Console のチャレンジへの署名は行っていない。

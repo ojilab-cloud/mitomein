@@ -76,8 +76,8 @@
 | --- | --- | --- |
 | 設定の組み立て | 専用サービスの SID 一件だけに `GENERIC_READ` を許可する記述子を作り、照合できた | サービスが実際に使えること |
 | 保存前の鍵 | 昇格したプロセスから設定でき、同じハンドルで読み戻した内容が一致した | 最初の保存と同時に保護が成立すること |
-| 保存後の鍵 | なし | 開き直した鍵で設定が維持されること |
-| 専用サービスからの利用 | 鍵を使わずにプロバイダーへ到達できた（[SVC-02](service.md#svc-02)） | 永続鍵を開き、属性の取得と署名ができること |
+| 保存後の鍵 | [試験鍵の再オープン](../../evidence/hyperv-peer/key-owner.md#新規試験鍵の保存と署名)で SYSTEM 所有と専用 SID への許可一件を確認した。アクセスマスクと DACL のフラグは作成時の指定と異なった | 作成時と同じ公開鍵であること |
+| 専用サービスからの利用 | 一時サービスが試験鍵の属性を取得して署名し、公開鍵で検証できた | 運用サービスで登録用のチャレンジに署名できること |
 | ほかの主体の拒否 | なし | 対話ユーザーのプロセスから署名できないこと |
 
 | 観点 | 内容 |
@@ -99,6 +99,14 @@
 - 実機：別の試験では、管理プログラムによる鍵操作で[所有者エラーを記録した](../../evidence/hyperv-peer/key-owner.md)。
 - 設計：[候補の所有者とアクセス制御](../../requirements/hyperv-peer/index.html#candidate-key-acl)と、[署名のたびに確認する条件](../../contracts/hyperv-peer/host-service.html#signing-conditions)を定めている。
 - 合成：条件が一つでも合わなければ署名しないことを、偽の CNG で[確認した](../../evidence/hyperv-peer/host-service.md#service-signer-の合成検査)。
+
+### 保存後のアクセスマスクと継承フラグ
+
+[汎用アクセス権](https://learn.microsoft.com/en-us/windows/win32/secauthz/generic-access-rights)の `GENERIC_READ` は `0x80000000` で、対応する具体的な権限は対象の種類によって異なる。[ファイルの権限](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)で `FILE_GENERIC_READ` を構成するビットの和は、試験で読み戻した `0x00120089` と一致する。数値の一致だけでは、PCP がファイルと同じ規則を使うとは言えない。
+
+[セキュリティ記述子の制御フラグ](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control)の `SE_DACL_AUTO_INHERITED` は自動継承をサポートする DACL を示し、`SE_DACL_PROTECTED` は継承による DACL の変更を防ぐ。各 ACE が継承されたかどうかは別に [ACE_HEADER](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-ace_header) の `INHERITED_ACE` で区別する。試験では両方の DACL フラグが立ち、唯一の ACE に継承フラグはなかった。
+
+[鍵のセキュリティ記述子の仕様](https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers#ncrypt_security_descr_property)と `NCryptSetProperty` の説明には、PCP がこのマスクとフラグの組を返す条件や変換の時点は明記されていない。これは `sign-11` で読み戻した結果であり、保存媒体上の形式を直接観測したものではない。
 
 ### 所有者の指定と保存
 

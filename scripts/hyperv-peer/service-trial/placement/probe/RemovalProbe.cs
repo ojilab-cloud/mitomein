@@ -8,7 +8,8 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 
-// The values are printed as numbers and explained in README.md. 7 was the reopening of the
+// See docs/verification/hyperv-peer/service-trial.html#probe-result-reading.
+// The values are printed as numbers. 7 was the reopening of the
 // directory, which is gone. It stays unused, so that earlier results keep their meaning.
 internal enum ProbeStage
 {

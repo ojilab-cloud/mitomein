@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console の本人連携と組織連携の導入</title>
+</head>
+<body>
+  <nav><a href="index.html">GitHub App の登録と運用</a></nav>
+  <main>
+    <h1>Console の本人連携と組織連携の導入</h1>
+    <p>Human の承認の後に、本人と反映担当が実環境で行う操作を定める。Console は既存の HTTPS オリジンを使う。連携の成立条件は<a href="../../contracts/github/index.html#identity-link">本人連携</a>と<a href="../../contracts/github/index.html#organization-binding">組織連携</a>の契約、確認する結果は<a href="../../verification/github/index.html#linking-check">実環境確認の判定基準</a>が定める。</p>
+
+    <article id="identity-link" data-kind="operation" data-status="accepted">
+      <h2>本人連携を有効にする</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>App のインストールは、本人連携には要らない。</p>
+      <ol>
+        <li><a href="app-registration.html#form-settings">Callback URL</a> を登録する。本人連携だけなら 1 本目で足りる。組織連携では 2 本目と Setup URL も設定する。インストール時の OAuth は無効のままにする。</li>
+        <li>App 設定で Client secret を生成する。承認済みの受領者が <a href="../../operations/deploy/index.html#secrets-store-registration">Secrets の登録手順</a>に従い、<code>MITOMEIN_GITHUB_APP_CLIENT_SECRET</code> として登録する。値をビルド環境にも成果物にも渡さない。</li>
+        <li><code>GITHUB_APP_CLIENT_ID</code> を設定し、<a href="../../contracts/deploy/index.html#mode-github-link"><code>github-link</code></a> モードでビルド、ローカル検査、反映を行う。Console の「GitHub」から「連携」で認可し、未登録のページに表示された <code>id</code> と <code>login</code> を本人が確認する。</li>
+        <li>管理者が Human と不変の GitHub user ID の対応を承認し、<a href="../../../apps/broker/src/store/migrations/0008_github_identity.sql"><code>github_accounts</code></a> の <code>human_id</code> と <code>expected_github_user_id</code> に登録する。本人がもう一度認可する。</li>
+      </ol>
+    </article>
+
+    <article id="members-read" data-kind="operation" data-status="accepted">
+      <h2>組織連携を行う構成では、App に Members の読み取りを追加し、導入先が承認する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>組織連携を行う運用構成では、Human が <code>members: read</code> の追加を認めた上で、App 所有者が Permissions &amp; events の Organization permissions → Members を Read-only に設定する。既存の Installation では、導入先の組織の owner が追加権限を承認する。App 定義と、承認済みの Installation の両方に反映されたことを確認する。App 定義の保存だけでは承認済みと扱わない。<a href="app-tool.html#definition-change">開発ツールの <code>plan</code>・<code>apply</code>・<code>approval</code></a> でも二層を照合できる。</p>
+      <p>この設定は<a href="../../evidence/github/members-read.md">本番運用の報告</a>に基づく運用上の設定である。GitHub API 一般で Members の権限が必須であるとは断定しない。操作者の admin membership の確認も代替しない。</p>
+      <p>App に Members の読み取りを追加しても、<a href="../../requirements/github/index.html#linking-creates-no-authority">Workload へ委譲できる範囲は広がらない</a>。</p>
+    </article>
+
+    <article id="organization-binding" data-kind="operation" data-status="accepted">
+      <h2>組織連携を有効にし、検出された組織を連携する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li><a href="app-registration.html#private-key">App の秘密鍵</a>、<a href="webhook.html">Webhook と Queue</a> を準備する。<code>GITHUB_APP_SLUG</code> に App の URL 上の slug を設定し、<a href="../../operations/deploy/github-org.html#github-org-rollout"><code>github-org</code></a> モードを検査して反映する。CLI、申請、発行も有効にする場合だけ <code>github-issuance</code> を使う。</li>
+        <li>「インストール」から承認済みの組織に App を入れ、Console に戻って検出を待つ。既存の Installation も同じ一覧に表示される。</li>
+        <li>本人連携済みの Human が「組織を連携」を開き、有効な候補の「連携」を押して、新たに GitHub で認可する。</li>
+      </ol>
+      <p>検出は Webhook と 5 分ごとの同期に任せる。インストールや Setup URL への復帰だけでは連携を成立させない。</p>
+    </article>
+
+    <article id="unbinding" data-kind="operation" data-status="accepted">
+      <h2>連携の解除を確かめる</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li>自分が作成した組織の「解除」を押す。</li>
+        <li>本人連携も解除する場合は、本人欄の「解除」を押す。組織連携の解除との順序は問わない。</li>
+      </ol>
+      <p>解除は、発行済みトークンの失効とは別の操作である。</p>
+    </article>
+
+    <article id="detection-troubleshooting" data-kind="operation" data-status="accepted">
+      <h2>対象の組織が表示されないとき</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>検出と、本人の admin の確認は別に確かめる。対象が表示されない場合は、App 定義、Installation の承認済みの権限、<a href="../../contracts/github/webhook.html">Webhook と同期</a>の状態を照合する。表示や設定の一致だけで、連携の成功とは扱わない。権限の一致と、admin membership の確認を混同しない。</p>
+    </article>
+
+    <article id="outcome-records" data-kind="operation" data-status="accepted">
+      <h2>結果と未確認の範囲を記録する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>失効の結果が <code>unknown</code> なら、失効済みと扱わない。操作ごとの結果と、実環境で未確認の範囲を<a href="index.html#work-records">作業記録</a>に残す。</p>
+    </article>
+  </main>
+</body>
+</html>

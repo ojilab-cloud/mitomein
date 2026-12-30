@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Workload の識別とセッションの構成</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Workload の識別とセッションの構成</h1>
+    <article id="identity-session-key-grant" data-kind="architecture" data-status="accepted">
+      <h2>識別子、セッション、鍵、Grant の区別</h2>
+      <p>適用範囲：現行 MVP。一つの Principal が複数のセッションを持つ構成は将来構想である。</p>
+      <p>Workload Identity は、Broker が Workload を識別するための情報である。Broker はその出所と有効性を検証し、同じ主体と判断できる範囲で Workload Principal に対応付ける。Workload Session は、その Principal と要求の署名に使う鍵を一定期間結び付けた認証状態である。</p>
+      <p>MVP では Principal とセッションの有効期間が一致する。将来、実行基盤が継続して同じ Workload を識別できる場合は、一つの Principal が複数のセッションを持てる。どのセッションから届いた申請かは引き続き個別に記録する。</p>
+      <table>
+        <thead>
+          <tr><th>区別するもの</th><th>有効な範囲</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Workload の識別子</td><td>身元を保証する発行者の管理範囲。主体が消滅した後も、別の主体に同じ識別子を割り当てない</td></tr>
+          <tr><td>セッション ID</td><td>一回のセッション。別のセッションに移っても引き継がない</td></tr>
+          <tr><td>セッション鍵</td><td>その鍵と結び付いた要求の署名と検証。鍵の交換によって別の主体になったとは判断しない</td></tr>
+          <tr><td>Grant</td><td>承認を受けた対象、権限、受領者と条件。同じ Principal が新しいセッションを開始しても自動的に引き継がない</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="external-identity-identifiers" data-kind="architecture" data-status="draft">
+      <h2>外部の Identity を受け入れる場合の識別子</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>外部の Identity を受け入れる場合、発行者とテナントを特定した上で、その範囲で一意かつ不変の識別子を使う。識別子は不透明な値として比較し、文字列の一部から所属や権限を推測しない。表示名の変更や同名の Workload の作成が過去の委譲履歴に影響しないようにする。</p>
+    </article>
+    <article id="trust-anchor" data-kind="architecture" data-status="accepted">
+      <h2>信頼の起点とペアリング方式</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>信頼の起点は、インスタンスに登録した Human と、設定で信頼する OP によるその本人確認である。本人がペアリングを承認すると、Broker は今回の公開鍵と本人を結び付ける。申請元の認証と、本人がどの権限を委譲したかは別の判断であり、有効な署名だけでは Policy の許可を代替できない。</p>
+      <p>MVP では、SSH 先で動く CLI と別端末のブラウザ（Console）を組み合わせるペアリング方式でログインする。開発端末でのループバック受け口や SSH のポート転送は前提にしない。</p>
+    </article>
+  </main>
+</body>
+</html>

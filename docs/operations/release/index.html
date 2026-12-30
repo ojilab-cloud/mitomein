@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>配布アーカイブの反映と公開の復旧</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+    <h1>配布アーカイブの反映と公開の復旧</h1>
+    <p>環境値を含まない <code>release.tar</code> を再ビルドせずに反映する手順と、公開に失敗したときの復旧を定める。取得した公開物は、反映の前に<a href="../../verification/release/index.html#provenance-verification">来歴検証</a>で確かめる。</p>
+
+    <article id="prebuilt-deploy-from-archive" data-kind="operation" data-status="accepted">
+      <h2>再ビルドしない反映</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>反映担当は <a href="../deploy/index.html">本番設定の手順</a>に従い、Human が認めたアカウント、権限、期限、秘密の受領者、公開経路と復旧手段を先に確認する。</p>
+      <ol>
+        <li>内容と出所を確認した <code>release.tar</code> を空の作業ディレクトリへ <code>tar --extract --file &lt;release.tarの絶対パス&gt; --directory &lt;作業ディレクトリ&gt;</code> で展開する。</li>
+        <li>作業ディレクトリの <code>.cloudflare/output/v0/config.json</code> のルートに、承認された <code>accountId</code> を設定する。<code>buildContext</code> は変更せず production のまま使う。</li>
+        <li><code>workers/default/worker.config.json</code> のルートに <code>env</code> オブジェクトを加える。各プロパティ名が binding 名である。cf 設定の名前と型を使い、DB は <code>type</code> が <code>d1</code>、<code>id</code> が承認された UUID、text vars は <code>type</code> が <code>text</code>、<code>value</code> が非秘密の文字列である。Secrets Store は <code>type</code> が <code>secrets-store-secret</code>、<code>storeId</code> と <code>secretName</code> が承認済みの参照である。秘密本体は書かない。</li>
+        <li>採用する機能の必須 binding と Queue producer・consumer は、<a href="../deploy/index.html">本番設定</a>と <a href="../../contracts/github/webhook.html">Webhook 手順</a>に揃える。環境変数を export するだけでは prebuilt JSON に反映されない。公開経路の管理元を重複させず、Worker 名を変える場合は関連リソースとの対応も確認する。</li>
+        <li>指定版 cf CLI を別途用意し、展開先をカレントディレクトリとして <code>cf deploy --prebuilt --dry-run --no-provision</code> を実行する。リポジトリ、TypeScript 設定、pnpm install や build は不要である。<code>--mode</code> は付けない。ビルド時の production context と異なるモードを渡すと cf が拒否する。</li>
+        <li>同じ cf CLI で <code>cf d1 migrations list &lt;D1のUUID&gt; --dir migrations</code>、続いて承認済みの時期に <code>cf d1 migrations apply &lt;D1のUUID&gt; --dir migrations</code> を実行し、再度 list で未適用がないことを確認する。これらはリモート書き込みを伴う。ローカル検証では必ず合成 UUID と <code>--local --persist-to &lt;使い捨てディレクトリ&gt;</code> を加える。</li>
+        <li>Secrets Store への登録と JSON の確認を済ませ、反映が承認されたら同じ展開先で <code>cf deploy --prebuilt --no-provision</code> を実行する。アーカイブ、変更後の非秘密 JSON、対象コミット、反映版と実行者を記録する。秘密は別経路で管理する。</li>
+      </ol>
+      <p>環境別モードを使う従来のソースビルドと、この手順は併用しない。展開先で build を実行すると検証済みの Worker とアセットを置き換えるおそれがある。D1・Secrets・経路・cron の反映後確認と復旧は <a href="../deploy/index.html">デプロイ手順</a>に従う。</p>
+    </article>
+
+    <article id="draft-recovery" data-kind="operation" data-status="accepted">
+      <h2>不完全な draft の復旧</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>不完全な draft が残った場合は、その draft だけを削除し、tag を残して同じ run を初回開始から 30 日以内に再実行する。</p>
+      <p>公開が成立する条件は<a href="../../contracts/release/index.html#publish-conditions">公開の成立条件</a>が定める。条件を満たさない実行は公開成功として扱わない。</p>
+    </article>
+  </main>
+</body>
+</html>

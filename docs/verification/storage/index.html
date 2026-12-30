@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>保存層の検証範囲</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>保存層の検証範囲</h1>
+    <article id="storage-verification-boundary" data-kind="verification" data-status="accepted">
+      <h2>検証の境界</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/broker/test/store.test.ts">保存層テスト</a>と<a href="../../../apps/broker/test/audit.test.ts">監査テスト</a>では、実 SQL の制約、根拠ごとの失効、競合、途中失敗時のロールバック、秘密の非保存を確認する。管理操作と提案受理でも一回だけの確定と再検証が必要である。</p>
+      <p>ローカル SQLite と workerd/D1 の検査は、リモート Cloudflare D1、実 GitHub の応答、実端末での引き渡しの確認とは区別する。過去の版付きモデルで得た成功結果を、この新しいモデルの実行証拠として扱わない。</p>
+    </article>
+  </main>
+</body>
+</html>

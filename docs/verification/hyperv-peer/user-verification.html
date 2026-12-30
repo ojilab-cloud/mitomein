@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>通常 UV のログオン束縛試作の検証</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の検証</a></nav>
+  <main>
+<h1>通常 UV のログオン束縛試作の検証</h1>
+<p>通常 UV の保持、通知の受け口、ログオンの読み取りの検査の範囲と未確認の事項を示す。</p>
+<article id="uv-check" data-kind="verification" data-status="draft">
+<h2>通常 UV 試作の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><code>service-uv/tests/check.sh &lt;Mono の展開先&gt;</code> を実行する。Linux、C コンパイラ、展開済みの Mono 6.8 が必要である。コンパイルと検査は <code>unshare -Urn</code> でネットワークから切り離して実行する。<code>pnpm run check</code> には含めていない。</p>
+<ul>
+<li>通知の受け口では、別のネイティブスレッドから HandlerEx と同じ形で呼び出し、保持の破棄と維持、異常な通知、確認中の世代の切り替え、最後の読み取り直後のログオフ、停止後の通知を、通常 UV の取得結果まで通して確認した。</li>
+<li>通常 UV の保持では、確認の前後と利用時の不一致、確認中と読み取り中のログオフ、通知の欠落、ロックとの区別、停止、期限の境界、時計の後退、再確認の拒否を確認した。</li>
+<li>本人の操作を伴う結合試験では、代わりの応答を使い、質問が一回だけであること、各結果と前後のログオンの変化での拒否、固定の語だけの出力を確認した。ウィンドウと Windows の本人確認は動かしていない。</li>
+<li>自分のログオンの読み取りでは、偽の Windows API が返すバイト列を使い、取得の失敗、不正な長さと参照先、条件ごとの拒否、二回の読み取りの間の変化、ハンドルとメモリの解放を確認した。偽の API は、実測に合わせて TokenElevation だけに正確な長さを要求するため、初版の読み方に戻すと検査が失敗する。それ以外の点で、偽の API は Windows の挙動の証拠ではない。</li>
+</ul>
+<p>実行結果は<a href="../../evidence/hyperv-peer/user-verification.md#合成検査">観測記録</a>にある。</p>
+</article>
+<article id="uv-unverified" data-kind="verification" data-status="draft">
+<h2>通常 UV 試作の観測済みの事実と未確認の範囲</h2>
+<p>適用範囲：内部試作。</p>
+<p>次の表の観測は <a href="../../evidence/hyperv-peer/logon.md">ログオンと本人確認の観測記録</a>である。OwnLogon.cs の実測は<a href="../../evidence/hyperv-peer/user-verification.md#ownlogonprobe-の実測">OwnLogonProbe の実測</a>に分けている。</p>
+<table>
+<thead><tr><th>項目</th><th>観測済み（一般権限の対話プロセス）</th><th>未確認</th></tr></thead>
+<tbody>
+<tr><td>ログオン SID と AuthenticationId</td><td>自分と子プロセスのトークンから取得でき、一致した</td><td>再ログインや再起動での変化と一意性、専用サービスからの取得</td></tr>
+<tr><td>セッションの状態</td><td>自分のセッションの Active、ロックフラグ、ログオン時刻を取得できた</td><td>ロック、ログオフ、切断での実際の値の変化、専用サービスからの取得</td></tr>
+<tr><td>セッション変更通知</td><td>非表示ウィンドウでの購読と解除に成功した（#145）。イベントは受信していない</td><td>通知の受信、サービス制御としての受信と順序</td></tr>
+<tr><td>Windows の本人確認</td><td>試験アプリの要求が一回 Verified で完了した</td><td>結果をサービスへ安全に伝える方法、応答した人とログオン中の本人との対応、使われた認証方式</td></tr>
+</tbody>
+</table>
+<p>このほか、次の点も確認していない。</p>
+<ul>
+<li>別の利用者や種類の違うアカウント、別の build、リモート接続、ロック中での OwnLogon.cs の結果。</li>
+<li>WTS の利用者名は最大20文字、ドメイン名は最大17文字である。これより長い名前や、WTS とアカウント検索で表記が異なるアカウントでは、本人でも拒否する可能性がある。</li>
+<li>ドメインに参加した環境で、アカウント名の検索がドメインコントローラーに問い合わせるかどうか。</li>
+<li>通知受信部品の Windows での実行と、実際の SCM からの呼び出し。通知データの長さ、通知の順序、遅延、欠落も未確認である。長さが想定と違えば、ロックの通知でも破棄する。</li>
+<li>高速スタートアップや休止状態からの復帰時の動作。サービスのプロセスが残る場合は、再起動としては扱われず、ログオンの照合だけで判定する。</li>
+<li>スリープ中の単調時計の進み方。スリープ中に止まる環境で Unix 時刻も戻されると、期限の到達を検出できない。</li>
+<li>Windows の SID と、Mitomein に登録した Human との対応付け。</li>
+<li>Broker のログイン世代との対応付け。返す値には世代を含めていない。</li>
+</ul>
+<p>利用時の照合が済んだ直後にログオフする可能性は残る。発行を確定する側でも、現在状態の確認が必要である。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/user-verification.md#windows-でのコンパイルと先行版の検査">観測記録</a>にある。</p>
+</article>
+  </main>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CLI が保証する範囲と保証しない範囲</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>CLI が保証する範囲と保証しない範囲</h1>
+    <p>CLI が利用者に保証する結果と、明示的に保証しない範囲を定める。コマンドの入出力は <a href="../../contracts/cli/index.html">CLI の契約</a>が定める。MVP 全体での CLI の役割は <a href="../mvp/index.html#guaranteed-behaviors">MVP が保証する範囲</a>にある。</p>
+
+    <article id="credential-confinement" data-kind="requirement" data-status="accepted">
+      <h2>資格情報を渡す範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI は、取得したトークンを起動する子プロセスの環境だけに渡す。CLI 自身の環境、親シェル、永続的なログイン情報は変更しない。取得に失敗した場合は子を起動しない。実装は、トークンとアダプターの応答本文を出力しない。</p>
+      <p>次の事項は保証しない。子自身による秘密の出力と、子孫プロセスへの継承は防がない。親プロセスの強制終了、アダプターの panic、子孫プロセスの終了管理、実際の失効確認は、<a href="../../contracts/cli/index.html#child-environment">実行 API</a> の検証範囲外である。</p>
+    </article>
+
+    <article id="proposal-only-management" data-kind="requirement" data-status="accepted">
+      <h2>CLI は委譲を確定しない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI の管理コマンドは、Permission Set と Policy の参照と、変更の<a href="../../contracts/cli/delegation.html#proposal">提案</a>だけを行う。本人が Console で提案を明示的に受け入れるまで、権限は変わらない。応答喪失やエラーから、変更を自動再送しない。</p>
+      <p>CLI Session 条件の self は、ローカルの保存名ではなく、実際の Workload Session ID へ解決する。同名でログインし直しても、以前の Policy を引き継がない。非継承の原則は <a href="../workload/index.html#no-delegation-inheritance">Workload の要件</a>が定める。</p>
+    </article>
+
+    <article id="stored-session-exposure" data-kind="requirement" data-status="accepted">
+      <h2>名前付きセッションの保存記録に同じ UID から届く範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>権限 0600 の<a href="../../contracts/cli/session.html#store">保存記録</a>は、同じ UID で動くすべてのプロセスから読み取れる。<code>run --session</code> で起動する任意の子プロセスとその子孫、同じアカウントで実行される別プログラムを含む。名前ごとの <code>flock</code> ロックは、協調する CLI プロセス間の競合を防ぐ手段にすぎず、同じ UID の他プロセスを隔離しない。</p>
+      <p>一回完結の <code>mitomein run</code> は seed を保存ファイルに書かない。名前付きセッションでは、期限切れまたは Broker での失効まで、同じ UID のプロセスが記録から seed を読み取り、Human の追加操作なしに事前承認（Permit）範囲の申請とトークン取得を実行できる可能性がある。ローカルの記録を消しても、すでにコピーされた鍵は、Broker での失効確認または期限到達まで使える可能性がある。</p>
+      <p>この制約と運用上限を受け入れるかは Human が判断する。判断は未了であり、<a href="../workload/index.html#same-uid-key-access-open">同一 UID からの鍵アクセスの受け入れ</a>と <a href="../mvp/index.html#open-session-establishment">未決：セッションの確立</a>が扱う。</p>
+    </article>
+
+    <article id="forced-termination-residue" data-kind="requirement" data-status="accepted">
+      <h2>強制終了時に残るもの</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>プロセスの panic と、<code>SIGINT</code>・<code>SIGKILL</code> などによる強制終了時は、CLI はログアウトと失効報告を行えない。この場合、セッションは期限まで残る。発行済みトークンは、GitHub 側の有効期限まで使える可能性がある。</p>
+    </article>
+
+    <article id="git-gh-scope-and-trust" data-kind="requirement" data-status="accepted">
+      <h2>Git・gh adapter の対象範囲と信頼範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>対象は、関数を読み込んだシェルから直接呼ぶ<a href="../../contracts/cli/github.html#request-scope">対応コマンド</a>と、明示的な CLI 呼び出しだけである。別のプロセス、絶対パス、Git エイリアス、他のサブコマンドによる通信を制限する仕組みではない。他のホストには、関数を読み込んでいないシェルを使う。</p>
+      <p>adapter は、実行ファイル、ローカルリポジトリとその設定、同じ UID のプロセスを信頼できる環境で使う。Git フック、サブモジュールの再帰処理、自動リダイレクトが必須のプロジェクトには使えない。</p>
+      <p>受領者は、起動した Git または gh とその子孫である。トークン自体が個々の API 操作やブランチを制限するものではない。強制終了時と失効失敗時は、GitHub 側の期限までトークンを利用できる可能性があり、その期限は Grant の期限と一致しない。</p>
+    </article>
+
+    <article id="guest-key-trust" data-kind="requirement" data-status="draft">
+      <h2>ゲスト鍵の信頼範囲</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../contracts/cli/github.html#guest-key-commands">ゲスト鍵</a>の UID は、その Linux 環境内の識別子である。<code>show</code> の出力だけでは、ホストと VM の同一性を証明しない。本人は、UID と公開鍵の対応を登録時に別経路で照合する。</p>
+      <p>同じ UID の Agent・スクリプトと root は、鍵を利用できる信頼範囲に含まれる。TPM 保護とプロセス単位の隔離はない。同じ UID や root による、整合した別の鍵への置き換えを検出する仕組みではない。</p>
+      <p>ローカルでの鍵の削除は、登録や既存の許可の失効ではない。鍵の交換と復旧には本人による再登録が必要であり、旧登録の許可を新しい鍵へ引き継がない。失敗を理由に、CLI Session や個人認証へ自動で切り替えない。</p>
+    </article>
+
+    <article id="open-production-trust-anchors" data-kind="requirement" data-status="draft">
+      <h2>未決：本番の信頼の起点</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本番環境でどの CA を <a href="../../contracts/cli/transport.html#trust-anchors">TLS の信頼の起点</a>にするかは、本稼働前に Human が決定する。決定は未了である。</p>
+    </article>
+
+    <article id="open-tls-cipher-suites" data-kind="requirement" data-status="draft">
+      <h2>未決：本番の TLS 暗号スイートの評価</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本番環境での TLS 暗号スイートの選定と適合性は、別途評価を要する。現在の暗号プロバイダーの制限は <a href="../../architecture/cli/index.html#https-dependencies">HTTPS 実装の依存</a>にある。</p>
+    </article>
+  </main>
+</body>
+</html>

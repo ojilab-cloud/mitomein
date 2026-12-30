@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub での委譲の要件</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>GitHub での委譲の要件</h1>
+    <p>GitHub App を使う委譲で、Human と Workload に保証する結果と、保証しない範囲を定める。責務の割当は<a href="../../architecture/github/index.html">構成</a>、入出力と失敗時の状態は<a href="../../contracts/github/index.html">契約</a>、判定基準は<a href="../../verification/github/index.html">検証</a>、登録と配布の手順は<a href="../../operations/github/index.html">運用</a>が定める。GitHub 側の仕様は<a href="../../knowledge/github.md">外部知識</a>にまとめる。</p>
+
+    <article id="acting-principal" data-kind="requirement" data-status="accepted">
+      <h2>GitHub 上の操作主体は App の Bot であり、委譲の根拠は Mitomein が記録する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>MVP は Organization にインストールした GitHub App を使う。GitHub が認証する操作主体は <a href="../../knowledge/github.md#installation-access-token">App の Bot</a> である。Mitomein は、実行した Workload、セッションを開始した人、申請ごとの委譲の根拠を記録する。</p>
+    </article>
+
+    <article id="authority-sources" data-kind="requirement" data-status="accepted">
+      <h2>四つの判断を別々の根拠で確かめる</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は次の判断を混同せず、それぞれの根拠で確かめる。App の登録だけでは認可も委譲も成立しない。</p>
+      <table>
+        <thead><tr><th>判断</th><th>根拠</th></tr></thead>
+        <tbody>
+          <tr><td>開発者は誰か</td><td><a href="../../requirements/human/index.html#human-identification">Google Workspace による本人確認</a>。発行者と主体識別子の組で Human を特定する</td></tr>
+          <tr><td>開発者が Workload に何を委譲できるか</td><td>本人が対象の GitHub アカウントで現に持つ権限を超えないという<a href="../../requirements/delegation/index.html#delegable-upper-bound">委譲権限の上限</a></td></tr>
+          <tr><td>今回の Workload に何を認めるか</td><td>承認済みの <a href="../../requirements/delegation/policy.html">Delegation Policy</a> の評価結果と、必要な場合は本人の個別承認</td></tr>
+          <tr><td>GitHub が App に何を許可しているか</td><td>Installation に認められた対象リポジトリと権限。発行できる範囲の上限となる</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="owner-only-delegation" data-kind="requirement" data-status="accepted">
+      <h2>委譲できるのは、連携した Organization の現在の owner に限る</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Installation Access Token には<a href="../../knowledge/github.md#installation-access-token">開発者個人の権限が反映されない</a>。App が持つ権限を本人の権限に加算しない。<a href="../../requirements/delegation/index.html#delegable-upper-bound">委譲権限の上限</a>を守るため、MVP は本人が連携した Organization の owner である場合だけに対応する。</p>
+      <p>Broker は申請時と発行・再発行時に、<a href="../../contracts/github/index.html#owner-verification">本人が現在も owner であること</a>を確かめる。本人連携の解除、組織からの脱退、降格、確認不能のいずれでも発行を止める。</p>
+      <p>本人連携と現在の owner 資格を申請時と発行時の両方で確かめる条件は、<a href="https://github.com/ojilab-cloud/mitomein/pull/81">#81</a>（<code>a190752</code>）で定めた。本人連携を組織連携の操作者だけに求めていた以前の条件は、この条件に置き換えた。</p>
+      <p>一般メンバーのリポジトリごとの権限と、カスタムロールによる委譲には対応しない。</p>
+    </article>
+
+    <article id="bot-constraints-differ" data-kind="requirement" data-status="accepted">
+      <h2>本人と Bot で操作単位の制約が同一であるとは保証しない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>実際の操作主体は App である。本人と Bot で異なる Ruleset の例外など、操作単位の制約まで同一とは限らない。</p>
+    </article>
+
+    <article id="direct-access-excluded" data-kind="requirement" data-status="accepted">
+      <h2>Mitomein を経由しない GitHub へのアクセスは対象外とする</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Google Workspace の認証を必須にできるのは、Mitomein を経由する委譲である。GitHub の Web UI、個人のトークン、SSH 鍵を使った直接アクセスには GitHub 側の設定が適用される。</p>
+    </article>
+
+    <article id="linking-creates-no-authority" data-kind="requirement" data-status="accepted">
+      <h2>登録、インストール、検出、連携は委譲を成立させない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>次のいずれも、委譲権限、Policy、Grant を作らない。委譲には Human の委譲権限と申請ごとの評価を要する。</p>
+      <ul>
+        <li>App の登録とインストール。公開 App を第三者がインストールしても Mitomein の許可にはならない。</li>
+        <li>Installation の検出。検出しただけでは信頼の起点にならない。</li>
+        <li>本人連携。個人の GitHub 権限を委譲したとは扱わず、個人の権限を Workload に渡すこともない。</li>
+        <li>組織連携。</li>
+        <li>App への権限の追加。Members の読み取りを追加しても、Workload へ委譲できる範囲は広がらない。Members の読み取りの委譲は<a href="../../requirements/permissions/index.html">個別承認の対象</a>である。</li>
+      </ul>
+      <p>App の所有者、インストール先、Mitomein が信頼する組織を区別する。Mitomein が信頼するのは、<a href="../../architecture/github/index.html#trust-root">Human が確定した組織連携</a>だけである。</p>
+    </article>
+
+    <article id="issuance-conditions" data-kind="requirement" data-status="accepted">
+      <h2>発行には三つの条件をすべて要する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li>対象が App のインストール先にあり、アクセスできる。</li>
+        <li>Human にその範囲を委譲する権限がある。</li>
+        <li>今回の Grant がその範囲を許可している。</li>
+      </ol>
+      <p>Broker は<a href="../../requirements/permissions/index.html">権限ごとの承認方針</a>に基づき、発行前に承認範囲を確かめ、発行結果とも照合する。権限が意図せず広がる場合、必要な範囲を満たせない場合、実効権限を確認できない場合は、トークンを引き渡さない。確認と照合の内容は<a href="../../contracts/github/index.html#target-resolution">対象の確認</a>と<a href="../../contracts/github/index.html#issuance-verification">発行応答の照合</a>が定める。</p>
+    </article>
+
+    <article id="no-fallback-credentials" data-kind="requirement" data-status="accepted">
+      <h2>発行に失敗したら、既存の個人用資格情報で続行させない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI はトークンを対象コマンドの起動時に渡し、親シェルや GitHub CLI の永続的なログイン情報には保存しない。発行に失敗した場合、既存の個人用資格情報でコマンドを続行させない。受け渡しの方法は <a href="../../contracts/github/index.html#cli-handoff">CLI への引き渡し</a>が定める。</p>
+    </article>
+
+    <article id="token-limits" data-kind="requirement" data-status="accepted">
+      <h2>承認画面と終了処理は、GitHub が課すトークンの限界を伝える</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>承認画面と CLI の終了処理は、期限、早期失効、利用回数、操作の範囲の四点について、<a href="../../knowledge/github.md#installation-access-token">GitHub が提供する範囲</a>を利用者に伝える。</p>
+      <p>Mitomein は、発行から 1 時間より短い期限、API 呼び出し回数の上限、申告された目的や単一の操作への固定を保証しない。</p>
+    </article>
+
+    <article id="revocation-on-exit" data-kind="requirement" data-status="accepted">
+      <h2>コマンドの終了を検知したら早期失効を要求し、結果を分けて通知する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI は、コマンドの成功・失敗にかかわらず、終了を検知したら早期失効を要求する。コマンドの実行結果と失効結果を別々に通知する。事前承認を使う場合も、CLI でトークンの期限と失効結果を確認できるようにする。</p>
+      <p>端末の停止や通信断で失効を処理できない場合、トークンは発行時の期限まで有効な可能性がある。</p>
+    </article>
+
+    <article id="handoff-limits" data-kind="requirement" data-status="accepted">
+      <h2>引き渡したトークンの利用先は、対象コマンドに限定できない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>トークンを直接受け取ったプロセスは、その値を読み出せる。そこから起動される子孫プロセスにも環境変数が引き継がれ得る。対象コマンドを指定しても、そのコマンド以外からの利用は防げない。</p>
+      <p>Git の Push には Git 自身の認証経路がある。GitHub CLI にトークンを渡しただけでは、端末上のすべての Git 操作を制御できるとは限らない。</p>
+    </article>
+
+    <article id="permission-shortage" data-kind="requirement" data-status="accepted">
+      <h2>権限が不足したら理由を示し、追加の権限は新たな申請で判断する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub CLI の各操作が内部で要求する権限は異なる。対応範囲は<a href="../../verification/github/index.html#gh-command-coverage">実際のコマンドで検証</a>する。権限が不足したときは理由を提示する。追加の権限が必要な場合は新たに申請し、Broker が改めて判断する。</p>
+      <p>通常の Push には事前承認を適用できる。Workflow ファイルを変更する場合は、必要な権限を改めて申請し、本人の個別承認を受ける。分類は<a href="../../requirements/permissions/index.html">権限ごとの承認方針</a>に従う。</p>
+    </article>
+
+    <article id="stop-is-not-revocation" data-kind="requirement" data-status="accepted">
+      <h2>新規発行の停止と、発行済みトークンの失効を区別する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>組織連携を解除すると、新規の申請と発行が止まる。発行済みのトークンは、別途失効するか期限に達するまで残り得る。失効の結果は、新規発行の停止とは別に確かめる。</p>
+      <p>本人連携の解除は、既存の組織連携、委譲、Grant の記録を変更しない。</p>
+    </article>
+
+    <article id="trace-limits" data-kind="requirement" data-status="accepted">
+      <h2>事故後に追跡できる範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker の発行記録からは、許可された範囲、受領者、申請と承認の根拠を確認できる。GitHub 上の同じ Bot 名と時刻だけでは、並行する複数の発行のうちどれが使われたかを断定できない。</p>
+      <p>GitHub Enterprise Cloud の監査ログでは、<a href="../../knowledge/github.md#audit-log">対象のイベントにトークンのハッシュが含まれる場合</a>がある。実際に照合できる範囲は、利用するプラン、イベント、発行側で保持する情報によって変わる。トークンを特定できても、受領したプロセス以外が利用した可能性は残る。</p>
+      <p><a href="../../verification/threat-model/index.html#traceability-criteria">導入効果の評価</a>では、発行から委譲の根拠までたどれる範囲と、外部操作から発行を特定できる範囲を別々に確かめる。</p>
+    </article>
+
+    <article id="issuance-method" data-kind="requirement" data-status="accepted">
+      <h2>発行には App JWT と Installation Access Token を使い、実測なしに方式を置き換えない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub への発行は App JWT と Installation Access Token を使う。トークン自体は個人の権限を引き継がないため、Broker が本人の現在の Organization owner 権限、Installation、Policy、申請の上限を別々に確認する。</p>
+      <p>Scoped User Access Token は別の検討であり、この発行方式を置き換えない。<a href="../../verification/github/scoped-user-token.html">実測</a>が済むまで、既存の認証の撤去と、本番への方式の採用には進まない。</p>
+    </article>
+  </main>
+</body>
+</html>

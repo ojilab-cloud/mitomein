@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>開発環境とローカルでの確認</title>
+</head>
+<body>
+  <nav><a href="../index.html">開発環境と再現手順</a></nav>
+  <main>
+    <h1>開発環境とローカルでの確認</h1>
+    <p>共通の準備と検査は <a href="../../../CONTRIBUTING.md">CONTRIBUTING.md</a> が定める。この文書は Mitomein に固有の前提、ローカルでの起動、ローカルで確認できる動作の範囲、Miniflare の設定を定める。検査が判定する範囲は<a href="../../verification/testing/index.html">テスト方針と CI の範囲</a>が定める。</p>
+
+    <article id="local-setup" data-kind="development" data-status="accepted">
+      <h2>準備と検査の前提</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>共通の準備と共通検査は <a href="../../../CONTRIBUTING.md">CONTRIBUTING.md</a> が定める。Node.js、pnpm、Rust、依存の版は <a href="../../../.node-version">.node-version</a>、<a href="../../../package.json">package.json</a>、<a href="../../../rust-toolchain.toml">rust-toolchain.toml</a>、<a href="../../../Cargo.lock">Cargo.lock</a> と pnpm の lockfile が固定する。</p>
+      <p><code>pnpm run check</code> は <a href="../../verification/testing/index.html#ci-scope">CI と同じ検査</a>をまとめて実行する。Google Workspace、GitHub App、Cloudflare の秘密情報は不要である。</p>
+      <p>Linux の通常 Git/gh adapter 検査には、Docker と非 root のホスト利用者が必要である。検査は固定イメージを <code>--network none</code>、ホストと同じ UID/GID、全 capability を削除して起動し、ループバック以外のインターフェースがないことをコンテナ内でも確認する。Docker が利用できない場合は、スキップせず失敗にする。</p>
+    </article>
+
+    <article id="local-run" data-kind="development" data-status="accepted">
+      <h2>開発サーバーと CLI の起動</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li><code>pnpm run dev</code> で Console をビルドし、cf CLI が表示するローカル URL を開く。Console の変更後は再起動して静的ファイルを更新する。</li>
+        <li><code>cargo run --locked -- --help</code> で CLI を確認する。</li>
+      </ol>
+    </article>
+
+    <article id="local-surface" data-kind="development" data-status="accepted">
+      <h2>ローカルで確認できる動作の範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>場所</th><th>確認できる動作</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Broker</td><td>GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請作成・取得・取り消し、Grant 照会・Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503 を返す。未定義のパスは 404、メソッド違いは 405 を認証前に返す</td></tr>
+          <tr><td><a href="../../../apps/console/README.md">Console</a></td><td>折りたたみ式サイドバーから、本人の申請一覧・詳細・承認・拒否・判断履歴と外部連携を選ぶ。SolidJS と標準 Web API で同じオリジンの Broker に接続し、通信失敗後に再試行できる。ローカルのブラウザ検査手順はリンク先に記載する</td></tr>
+          <tr><td><a href="../../contracts/cli/index.html">CLI</a></td><td>公開コマンドはヘルプ・バージョン、1 起動 1 セッションの <code>mitomein run</code>、名前付きセッションの <a href="../../contracts/cli/session.html"><code>mitomein login</code>・<code>run --session</code>・<code>logout</code></a>（明示的トラストアンカーの HTTPS Transport 使用）を提供する。実バイナリのローカル HTTPS E2E（<code>test:cli:https</code>・<code>test:cli:session</code>）は合成サービスで確認済みである。本番入口への接続と期間選択も実装済みである。配備先の有効化・実サービスの検証と、同一 UID 共有・運用上限の Human 判断は別途確認する</td></tr>
+        </tbody>
+      </table>
+      <p>Broker の<a href="../../architecture/storage/index.html">保存層</a>には D1 用マイグレーションと原子操作がある。<code>pnpm exec vitest run apps/broker/test/store.test.ts</code> で、同じ SQL を node:sqlite 上で検査できる。本番入口は <code>DB</code> バインディングから保存層と認証・発行経路を構成する。配布設定とマイグレーション適用手順は <a href="../../operations/deploy/index.html">本番設定</a>に従い、配備先の適用状況は実環境の記録で確認する。Console の本人確認は <a href="https://github.com/ojilab-cloud/mitomein/issues/25">#25</a> に実環境の確認済み項目として記録されているが、それだけで CLI の発行経路の検証完了とは扱わない。</p>
+      <p>実際の認証情報や申請を扱う前に、対象環境の設定と D1 の準備を確認する。<code>mitomein run</code> および名前付きセッションを含むローカル HTTPS E2E（<code>test:cli:https</code>・<code>test:cli:session</code>）は合成サービスと試験専用 TLS によるオフライン検査であり、認証・承認・発行・GitHub での操作に対する実環境での検証は<a href="../../verification/mvp/index.html">完了条件</a>に沿って進める。</p>
+      <p><a href="../../contracts/cli/delegation.html">CLI の委譲管理</a>は権限・集合・Policy の照会と変更提案を扱い、Console 受理なしに権限を変更しない。CLI の実行コマンド契約、HTTPS Transport と依存審査、ローカル実行 API、Broker プロトコル、再試行と検査の範囲は <a href="../../contracts/cli/index.html">CLI の内部 API</a> にまとめている。<code>cargo test --locked -p mitomein</code> は合成トークン・合成 TLS フィクスチャ・偽 Transport で実行でき、本番の通信や資格情報は不要である。</p>
+    </article>
+
+    <article id="miniflare-cf-fetch-disabled" data-kind="development" data-status="accepted">
+      <h2>Miniflare の接続元情報取得を無効にする</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ローカルの検査と開発サーバーでは、Miniflare に接続元情報を取得させない。</p>
+      <p>Miniflare の挙動は<a href="../../knowledge/miniflare.md">外部知識</a>に記す。起動経路ごとの対処は次のとおりである。</p>
+      <table>
+        <thead>
+          <tr><th>起動経路</th><th>変更前</th><th>対処</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>startWorkerd</code> を使う検査スクリプト</td><td>取得しうる</td><td><a href="../../../apps/broker/test/support/workerd.ts">共通の起動処理</a>で <code>cf</code> を <code>false</code> にする</td></tr>
+          <tr><td>HTTP 署名の workerd 検査</td><td>取得しうる</td><td><a href="../../../scripts/check-httpsig-workerd.mjs">検査スクリプト</a>で <code>cf</code> を <code>false</code> にする</td></tr>
+          <tr><td><code>pnpm run dev</code></td><td>取得しうる</td><td><a href="../../../apps/broker/package.json">Broker の <code>dev</code></a> で環境変数 <code>CLOUDFLARE_CF_FETCH_ENABLED</code> を <code>false</code> にする。Vite plugin に <code>cf</code> の設定項目がないためである</td></tr>
+          <tr><td>Vitest</td><td><code>NODE_ENV</code> が <code>test</code> の間だけ取得しない</td><td><a href="../../../vitest.config.ts">Vitest の設定</a>で同じ環境変数を <code>false</code> にし、<code>NODE_ENV</code> に依存させない</td></tr>
+        </tbody>
+      </table>
+      <p><code>cf</code> を <code>false</code> にすると、既存のキャッシュも読まない。別の経路で <code>.wrangler/cache/cf.json</code> が作られても commit しないよう、階層を問わず Git の管理から除外する。</p>
+      <ul>
+        <li><code>dev</code> での環境変数の指定は POSIX シェルを前提とする。</li>
+        <li>起動処理を新しく書く場合、Vitest の外では個別に <code>cf</code> を <code>false</code> にする必要がある。Miniflare、Vite plugin、cf CLI の更新時は、取得条件を再確認する。</li>
+      </ul>
+      <p>この設定は <code>cf.json</code> の取得だけを止める。開発ツールのほかの通信は止めず、すでに作られたキャッシュも削除しない。無効化後の観測は<a href="../../evidence/workspace/2026-12-29-miniflare-cf-fetch.md">2026-12-29 の記録</a>にある。</p>
+    </article>
+  </main>
+</body>
+</html>

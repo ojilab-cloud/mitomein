@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>公開物の来歴検証と配布アーカイブの検査</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>公開物の来歴検証と配布アーカイブの検査</h1>
+    <p>取得した公開物の来歴を検証する方法と、配布アーカイブの検査が判定する範囲を定める。署名の構成は<a href="../../architecture/release/index.html#release-pipeline-boundaries">権限分離</a>が定める。</p>
+
+    <article id="provenance-verification" data-kind="verification" data-status="accepted">
+      <h2>GitHub 公式手段による来歴検証</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>取得した成果物の検証には、セキュリティ修正済みの GitHub CLI（2.102.0 以降）と公式の <code>gh attestation verify</code> を使う。GitHub Attestations API または添付 bundle を利用できる。reusable workflow の署名者として <code>--signer-workflow</code> に <code>ojilab-cloud/mitomein/.github/workflows/mitomein-build.yml</code> を指定する。固定 builder の識別には <code>--signer-digest</code> と<a href="../../architecture/release/index.html#release-pipeline-boundaries">固定 builder の SHA</a>を使う。</p>
+      <p>検証対象の repository は <code>--repo</code>、source commit は <code>--source-digest</code> で指定できる。信頼する builder と source は取得したファイル自体から決めず、利用者が選ぶ。追加の期待値、オフライン検証、bundle 指定時の repository 改名に関する制限は公式 CLI の説明に従う。独自の検証スクリプトや利用者向け判定基準は配布しない。</p>
+      <ul>
+        <li><a href="https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating">GitHub: reusable workflow によるセキュリティ評価の向上</a></li>
+        <li><a href="https://cli.github.com/manual/gh_attestation_verify">GitHub CLI: gh attestation verify</a></li>
+      </ul>
+    </article>
+
+    <article id="bundle-checks" data-kind="verification" data-status="accepted">
+      <h2>配布アーカイブの検査範囲と未確認範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm run check</code> は <code>test:release</code> を実行する。検証は環境変数に異なる合成の混入検出値を置いた 2 回の build で、実際の tar のバイト一致と環境値・チェックアウトパスの非混入を確認する。収録対象・型・上限と危険な入力の拒否は生成処理が強制し、その内部関数や定数をテストで再定義しない。<code>check</code> は 2 回目の build 出力を後続の <code>check:deploy</code> に使い、通常の build を別途繰り返さない。</p>
+      <p>生成した tar を使い捨て領域へ展開し、ソースと設定ファイルを追加せず cf prebuilt dry run を行う。次に合成 accountId・D1・text・Secrets Store 参照だけを JSON へ加え、再ビルドなしで同じ検査を行う。cf プロセスの fetch と TCP 接続を拒否し、実秘密やリモート操作は使わない。この検証は受領後の構成形式を確認するもので、実環境の権限、Store 参照、DNS・証明書、D1 の適用、実ログインや GitHub 発行の成功を保証しない。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -4,7 +4,7 @@ import { base64urlEncode } from '@mitomein/base64url';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import { HypervRegistry, type HypervGuestEnrollment, type HypervHostEnrollment, type HypervRegistrationVerifier, type HypervRemoval } from '../src/store/hyperv-registry.js';
 import type { Evidence } from '../src/domain/policy.js';
-import { readMigrations, schemaQuery, splitSql } from './support/migrations.js';
+import { applyMigrationsInWorkerd, migrationWorker, schemaQuery } from './support/migrations.js';
 import { HypervEnrollmentStore } from '../src/store/hyperv-enrollment.js';
 import { HypervGuestEnrollmentStore } from '../src/store/hyperv-guest-enrollment.js';
 import { ConsoleLoginStore } from '../src/store/login.js';
@@ -15,19 +15,18 @@ const unavailable = <T>(): Evidence<T> => ({ status: 'unavailable', reason: 'Not
 it('keeps existing D1 data/schema and resolves only live, approved identity/key registrations', async () => {
   const mf = new Miniflare({
     workers: [{ config: { name: 'hyperv-registry', compatibilityDate: '2026-10-01',
-      manifest: { mainModule: 'empty.js', modules: { 'empty.js': { type: 'esm', contents: 'export default {};' } } },
+      manifest: { mainModule: 'migrations.js', modules: { 'migrations.js': { type: 'esm', contents: migrationWorker() } } },
       env: { DB: { type: 'd1', id: 'isolated-hyperv-registry' } },
     }, dev: { outboundService: { type: 'fetcher', handler() { throw new Error('Outbound forbidden'); } } } }],
     host: '127.0.0.1', port: 0,
   });
   try {
     const db = await mf.getD1Database('DB');
-    const migrations = readMigrations();
-    for (const migration of migrations.slice(0, 12)) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));
+    await applyMigrationsInWorkerd(mf, 0, 12);
     await db.prepare("INSERT INTO humans VALUES ('owner', 'https://op.test', 'subject')").run();
     await db.prepare(`INSERT INTO permission_sets VALUES ('existing-set', 'owner', 'Existing', '', '[{"resource":"repository:1","operation":"read"}]', 1, NULL)`).run();
     const before = await db.prepare(schemaQuery).all();
-    for (const migration of migrations.slice(12)) await db.batch(splitSql(migration).map(sql => db.prepare(sql)));
+    await applyMigrationsInWorkerd(mf, 12);
     const after = await db.prepare(schemaQuery).all<{ name: string }>();
     expect(after.results.filter(r => !r.name.startsWith('hyperv_'))).toEqual(before.results);
     expect((await db.prepare("SELECT name FROM permission_sets WHERE id = 'existing-set'").all()).results).toEqual([{ name: 'Existing' }]);

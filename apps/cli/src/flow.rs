@@ -223,15 +223,11 @@ impl<T: Transport, C: Clock, E: Entropy, R: ProviderRevoker> Credentials
         match result {
             Ok(Acquisition::Delivered {
                 issuance_id,
-                credential,
-                expires_at,
+                acquired,
             }) => {
                 self.issuance_id = Some(issuance_id);
                 self.acquisition = Some(AcquisitionResult::Delivered);
-                Ok(Acquired {
-                    credential,
-                    expires_at,
-                })
+                Ok(acquired)
             }
             Ok(Acquisition::Issuance(view)) => {
                 self.acquisition = Some(AcquisitionResult::Issuance(view));

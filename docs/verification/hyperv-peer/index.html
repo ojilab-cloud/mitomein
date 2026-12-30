@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V ホスト側試作の検証</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+<h1>Hyper-V ホスト側試作の検証</h1>
+<p>試作の検査が何を確かめ、何を確かめないかを示す。部品ごとの項目は<a href="host-service.html">登録用ホストサービス試作</a>、<a href="service-trial.html">専用サービスの一回限りの試験</a>、<a href="user-verification.html">通常 UV のログオン束縛</a>、<a href="runtime-binding.html">利用時のホスト証言の署名対象</a>に置く。</p>
+<article id="evidence-classes" data-kind="verification" data-status="draft">
+<h2>合成検査、コンパイル、実機観測の区別</h2>
+<p>適用範囲：内部試作。</p>
+<p>この話題の検査結果は、根拠の種類を分けて読む。</p>
+<ul>
+<li>合成検査は、偽の SCM、CNG、Winsock、WMI、ファイルシステムの上で部品を動かす。偽の実装は Windows の仕様についての想定を写したもので、Windows の挙動の証拠ではない。Mono での成功も Windows の動作の証拠ではない。</li>
+<li>Windows 標準コンパイラでの確認は、ソースがコンパイルできたことだけを示す。生成物を実行も読み込みもしていない記録は、実行時の挙動を示さない。</li>
+<li>実機の観測は、記録した版、権限、環境での一回の結果である。別の主体や版へ広げない。</li>
+<li>合成署名や合成入力による成功を、実 VM 接続の証拠、製品登録の成功、登録や発行の完了条件の充足として扱わない。</li>
+<li>どの検査も CI と <code>pnpm run check</code> には組み込んでいない。</li>
+</ul>
+<p>版と環境ごとの結果は<a href="../../evidence/hyperv-peer/host-service.md">ホストサービス試作</a>、<a href="../../evidence/hyperv-peer/service-trial.md">サービス試験</a>、<a href="../../evidence/hyperv-peer/user-verification.md">通常 UV 試作</a>、<a href="../../evidence/hyperv-peer/runtime-binding.md">利用時の署名対象</a>、<a href="../../evidence/hyperv-peer/peer-probe.md">接続元確認</a>、<a href="../../evidence/hyperv-peer/frame-trial.md">登録フレーム試験</a>の観測記録にある。</p>
+</article>
+<article id="peer-probe-triage" data-kind="verification" data-status="draft">
+<h2>接続元確認の失敗の切り分け</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>結果</th><th>次に確認すること</th></tr></thead>
+<tbody>
+<tr><td>preflight の失敗</td><td>64 bit PowerShell、Add-Type、既存の管理権限、対象 ID と Running、専用サービス登録。拒否を迂回しない</td></tr>
+<tr><td>socket・bind・listen の失敗</td><td>Windows の対応とエラー番号、port/GUID の競合。登録済みでも通信成立は未確認</td></tr>
+<tr><td>accept-and-request の失敗・期限切れ</td><td>ゲスト AF_VSOCK、hv_sock、CID 2、port と GUID の対応、開始順序、実際の peer VM ID。GUID がゼロや取得不能なら不成功</td></tr>
+<tr><td>running-query の失敗</td><td>accept の観測値と、現在の Hyper-V 管理情報・権限。ゲストの自己申告では補完しない</td></tr>
+<tr><td>acknowledgement の失敗</td><td>時間切れ、ゲスト切断。片側の成功を両端成功としない</td></tr>
+</tbody>
+</table>
+</article>
+<article id="guest-link-check" data-kind="verification" data-status="draft">
+<h2>登録 PoP との合成ローカル結合の検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../hyperv/index.html#guest-link-trial">#144 の実 CLI で作る登録 PoP との結合</a>は <code>pnpm run test:guest-registration-pop</code> で検査する。合成ゲスト鍵、新規乱数 challenge、合成 P-256 ホスト鍵を使い、実 Broker 部品をローカル workerd で実行する。この検査では Windows、実鍵、VM ソケット、外部サービスを使わない。</p>
+<p>結合では、固定 domain と PoP の payload・signature の正規 Base64url 文字列を含む三要素 JSON 配列の UTF-8 SHA-256 を、既存の署名観測形式の challenge に入れる。期待ゲスト鍵、独立経路のホスト指紋、VM ID、digest、両期限を照合する。観測の requestDigest・Workload・提示鍵欄などは引き続き合成値であり、製品の要求署名へ変換しない。</p>
+<p>既存の送信 CLI と、副作用のない観測検証・PoP 準備・結合検証を分離している。import だけでは送信も鍵生成も起きず、検証のやり直しで送信されることもない。将来の実通信一回には別途承認が必要であり、過去の通信や操作を再実行する手順ではない。送信失敗を自動再試行せず、packet・署名・challenge を永続ログへ残さない。</p>
+<p>結合しても正規 VM による中継を排除できず、Windows はゲスト内の UID を観測しない。本人の同意、登録対応、TPM 出自、運用上の許可は未確認のままである。合成署名の成功を実 VM 接続の証拠や製品登録の成功とは扱わない。</p>
+</article>
+<article id="frame-trial-checks" data-kind="verification" data-status="draft">
+<h2>登録フレーム実機試験で検査してはいけない条件</h2>
+<p>適用範囲：内部試作。</p>
+<p><code>AF_VSOCK</code> はネットワーク名前空間では分離されない。このため、隔離した環境でも <code>--send-once</code> に正しい入力を渡して検査してはいけない。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/frame-trial.md#通信しない検査">観測記録</a>にある。</p>
+</article>
+<article id="host-setup-check" data-kind="verification" data-status="draft">
+<h2>実鍵なしの初回セットアップ検査</h2>
+<p>適用範囲：内部試作。</p>
+<p>通常権限の Windows PowerShell 5.1 x64 で check-host-setup.ps1 の CompileOnly または TestPublicData を選ぶ。無指定では CompileOnly である。いずれも Add-Type と標準 .NET Framework だけを使い、サービス、鍵、トークン、レジストリ、TPM、ソケットにはアクセスしない。実行ポリシー、WDAC、Constrained Language Mode に拒否された場合は保護を解除せず停止する。</p>
+<ul>
+<li>CompileOnly は HyperVHostSetupPolicy.cs をコンパイルし、候補の固定サービス構成を出力する。</li>
+<li>TestPublicData は合成 service SID で owner/DACL を構築し、バイナリ表現を再読み取りする。別 owner・group、継承、保護なし、空 DACL、余分な許可、過大な権限、別 SID、deny ACE を拒否し、呼び出し元の変更が次の候補を変えないことを確認する。</li>
+</ul>
+<p>結果の provisioningReady は常に false である。合成 SID の検査は、Windows に実在する専用サービスとの対応を確認しない。成功しても、実機にサービスや鍵が存在すること、PCP が候補 DACL を適用できること、物理 TPM による保護は未確認である。</p>
+</article>
+  </main>
+</body>
+</html>

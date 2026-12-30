@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub 連携の検証</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>GitHub 連携の検証</h1>
+    <p>GitHub 連携の<a href="../../requirements/github/index.html">要件</a>と<a href="../../contracts/github/index.html">契約</a>を、何で確かめ、何を確認済みと判定しないかを定める。発行方式の候補の実測は <a href="scoped-user-token.html">Scoped User Access Token の実測</a>に分ける。実環境で得た記録は<a href="../../evidence/github/members-read.md">観測記録</a>に置く。</p>
+
+    <article id="local-and-live" data-kind="verification" data-status="accepted">
+      <h2>ローカル検査の成功と、実 GitHub での成功を区別する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ローカル検査は、合成の値と、差し替えた GitHub の応答だけを使う。ローカル検証の成功と、実 GitHub での認可・検出の成功を区別する。文書と設定の検査だけでは、実環境の条件を達成したことにしない。</p>
+      <p>Broker と Console は、本人連携とその解除、組織の連携と解除を実装している（<code>9fa28f6</code> 時点）。実装があることは、実 GitHub での動作を示さない。実環境で確認した結果は、実行環境、対象コミット、結果、未確認の範囲とともに記録する。</p>
+    </article>
+
+    <article id="broker-offline" data-kind="verification" data-status="accepted">
+      <h2>Broker の GitHub モジュールのオフライン検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>発行範囲の準備と照合、対象の解決、App 認証と発行クライアント、定期同期、本人連携、組織連携について、試験ファイルと検査する事項は <a href="../../../apps/broker/src/github/README.md">GitHub モジュールの説明</a>が定める。いずれも共通検査に含まれ、生成した鍵、ローカルの workerd と D1、差し替えた外部通信だけを使う。</p>
+      <p>これらの検査の合格は、GitHub による強制、コマンドに必要な最小の権限、実応答の項目の完全性、暗黙の権限、Workflow 編集の安全な経路を立証しない。実 Installation、App の認証情報、実発行、実際の権限の有効化を含まない。Broker が JWT に付ける固定の key ID を実 GitHub が受理するかは未確認である。</p>
+    </article>
+
+    <article id="webhook-local" data-kind="verification" data-status="accepted">
+      <h2>Webhook と Queue のローカル検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/broker/test/github-webhook.test.ts">Webhook の試験</a>が、GitHub の文書の HMAC ベクター、拒否の応答、本文の上限、Queue への送信の失敗、重複と逆順の配送、古い読み取り、404、障害時の個別の再試行、失敗後の処理の継続を確認する。workerd の実 Queue の producer・consumer とローカル D1 を通す検査は、合成の Secrets Store の値と、偽の GitHub の応答だけを使う。</p>
+      <p>実 GitHub の配送と応答時間、実 Queue の再試行と上限への到達、実アカウントでの資源の作成・権限・配布は、この検査の範囲外である。Human が認めた実環境で、対象の SHA と結果を記録する。</p>
+    </article>
+
+    <article id="app-tool-offline" data-kind="verification" data-status="accepted">
+      <h2>開発ツールのオフライン検査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>pnpm run test:github-app-tool</code>（<a href="../../../scripts/check-github-app-tool.mjs">検査の実装</a>）は、実 Rust バイナリ、loopback の TLS と試験用 CA、生成した RSA 鍵、合成の GitHub の応答だけを使う。<code>pnpm run check</code> にも含む。<code>cargo test --locked -p mitomein-github-app</code> は合成の入力を使う Rust の試験である。</p>
+      <p>この検査では、開始ページの form と HTML エスケープ、CSP と no-store、Host と state の拒否、交換のヘッダーと認証なしの POST、単一の JSON の出力、PKCS#8 の Node での読み込み、JWT の公開鍵による検証、PEM と JSON の入力を確認する。あわせて、未インストール、401、所有者の不一致、信頼しない CA、擬似端末での入出力の拒否、閉じた stdout と <code>/dev/null</code> への出力の拒否、資格情報の非保存も確認する。</p>
+      <p><code>script</code> コマンドがなければ検査を失敗させ、端末の試験を省かない。秘密の保存先への操作は、検査の対象ではない。</p>
+    </article>
+
+    <article id="app-tool-unverified" data-kind="verification" data-status="accepted">
+      <h2>開発ツールで実環境の確認が済んでいない事項</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>オフライン検査は、実 GitHub、実秘密、リモートの保存先、SSH、実ブラウザを使わない。次の事項は未確認である。</p>
+      <ul>
+        <li>GitHub が loopback の <code>redirect_url</code> と、JavaScript なしの form POST を受理すること。</li>
+        <li>App が作られる時点。</li>
+        <li>Webhook が未設定のときの応答。</li>
+        <li>OS の CA による実 GitHub への接続。</li>
+        <li>実 SSH の転送と、貼り付けによる救済。</li>
+        <li><code>plan</code>・<code>apply</code>・<code>approval</code> を通した、実環境の設定画面のパス、保存直後の API への反映、組織の承認後の反映、Console の組織連携までの一連の動作。</li>
+      </ul>
+      <p>オフライン検査は、<a href="../../verification/mvp/index.html">完了条件</a>の秘密の非記録と対象外の拒否に向けたオフラインの証拠である。Issue #26 の実環境の接続確認も、MVP の完了も意味しない。<a href="../../evidence/github/members-read.md">本番運用の報告</a>と、ツール自身の実環境での検証は区別する。</p>
+    </article>
+
+    <article id="connection-check" data-kind="verification" data-status="accepted">
+      <h2>App の接続確認の判定基準</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../knowledge/github.md#app-jwt">App JWT</a> による認証で、installation の一覧と、対象の installation の応答を確認する。期待する組織の ID、種別が Organization であること、installation ID、停止の状態、権限、選択範囲を照合する。</p>
+      <p>Broker と同じ JWT のヘッダーと時刻条件を GitHub が受理するかを別に確かめる。互換性を未検証のまま完了にしない。</p>
+      <p>Installation の確認だけでは、リポジトリごとのアクセスの可否は確定しない。選択外の private repository の ID での発行の拒否は、別に承認された発行試験で確認する。</p>
+      <p>認証エラー、リダイレクト、不一致、通信の失敗を成功と扱わない。追加のトークンの発行や、個人の資格情報へのフォールバックで回避しない。</p>
+    </article>
+
+    <article id="linking-check" data-kind="verification" data-status="accepted">
+      <h2>本人連携と組織連携の実環境確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead><tr><th>操作</th><th>確認する結果</th></tr></thead>
+        <tbody>
+          <tr><td>期待 ID の登録後の本人連携</td><td>Console の連携済みの ID、<code>github_identity_linked</code> の監査、試行の <code>token_revocation = revoked</code>、ID の不一致が拒否されること</td></tr>
+          <tr><td>組織連携</td><td>Broker が本人 ID の一致と対象組織の active な admin membership を確認すること、連携済みの表示、<code>github_installation_bound</code> の監査、試行の失効の結果</td></tr>
+          <tr><td>組織連携の解除</td><td>GitHub の再認可や画面遷移なしで解除され、通常の一覧から外れること。再読込後も表示されないこと。「組織を連携」を開くと、有効な Installation から再連携できること。他人の連携や古い binding ID では解除できないこと。<code>github_installation_unbound</code> と操作者・時刻が残り、以後の申請と発行が止まること</td></tr>
+          <tr><td>本人連携の解除</td><td>GitHub の認可へ遷移せずに未連携になること。<code>github_identity_unlinked</code> と操作者・時刻が記録されること。本人欄が見出し、未連携、連携ボタンだけになり、再読込後も期待 ID を表示しないこと。既存の組織連携、委譲、Grant が変わらないこと</td></tr>
+        </tbody>
+      </table>
+      <p>失効の結果が <code>unknown</code> なら、失効済みと扱わない。表示や設定の一致だけで、連携の成功とは扱わない。検出と、本人の admin の確認は別に確かめる。</p>
+    </article>
+
+    <article id="issuance-check" data-kind="verification" data-status="accepted">
+      <h2>発行・引き渡し・失効の確認は、別に承認された範囲で行う</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>App JWT を使った接続確認では、Installation Access Token の発行は要らない。発行、引き渡し、失効の確認へ進む場合は、別に承認された範囲でトークンを発行し、実効権限、リポジトリ ID 集合と全所有者 ID、期限を照合する。選択外の private repository の発行の拒否と、実応答の完全性も、実環境で別に確認する。</p>
+    </article>
+
+    <article id="gh-command-coverage" data-kind="verification" data-status="accepted">
+      <h2>gh と Git の対応範囲は、実際のコマンドで確かめる</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub CLI の各操作が要求する権限は操作ごとに異なる。対応範囲は実際のコマンドで検証する。<a href="../../../apps/broker/src/github/scope.ts">権限の分類表</a>は承認方針を表し、コマンドとの互換性を検証した結果ではない。</p>
+    </article>
+
+    <article id="acceptance-mapping" data-kind="verification" data-status="accepted">
+      <h2>登録と接続確認が対応する完了条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>登録と接続確認の手順が対応する<a href="../../verification/mvp/index.html">完了条件</a>は、「未連携の組織・installation から発行しない」「委譲していないリポジトリと権限を拒否する」「秘密情報を記録しない」である。文書と設定の検査だけでは、実環境の条件を達成したことにしない。</p>
+    </article>
+  </main>
+</body>
+</html>

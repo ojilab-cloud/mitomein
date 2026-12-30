@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>WebAuthn 登録の確定、解除、鍵解決</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>WebAuthn 登録の確定、解除、鍵解決</h1>
+    <p>WebAuthn 登録の<a href="../../../apps/broker/src/store/webauthn-registration.ts">内部 store</a> について、登録の確定条件、期限、解除と再登録、利用時の再照合を定める。製品の router と UI には接続していない。</p>
+    <article id="registration-commit" data-kind="contract" data-status="draft">
+      <h2>登録の確定条件</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>登録用 challenge は Console Session ごとに一つで、新しく発行すると以前のものは使えなくなる。登録を確定する一つの SQL 文で、発行時と同じ Session が有効であること、Human が唯一であること、challenge が一致して期限内であること、credential ID と鍵が後述の重複条件に反しないことを確認する。</p>
+    </article>
+    <article id="registration-deadline" data-kind="contract" data-status="draft">
+      <h2>期限の判定時点</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>期限は、発行から300秒と Session の期限の早い方である。判定には、外部の検証が終わった後に Broker で読んだ時計を使う。このため、検証に時間がかかっても期限は延びない。ただし、D1 が書き込みを確定した時刻との比較ではないため、時計を読んだ後の処理や通信の間に期限を過ぎた要求は確定し得る。Session の失効と登録の解除は時計ではなく D1 の現在の行で照合するので、先に確定していれば拒否する。</p>
+    </article>
+    <article id="unknown-result" data-kind="contract" data-status="draft">
+      <h2>例外が返った場合の扱い</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>例外が返った場合は、確定したかどうかが分からない。同じ要求を再送せず、現在の状態を読み直す。</p>
+    </article>
+    <article id="removal" data-kind="contract" data-status="draft">
+      <h2>解除の効果</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>解除は取り消せない。解除を確定すると、同じ Human の全 Session にある未使用の登録用 challenge も消す。別のタブや端末で解除前に始めた登録が、解除後に確定することを防ぐためである。Session 自体、別の用途の challenge、ほかの登録には影響しない。解除後に発行した challenge は使える。</p>
+    </article>
+    <article id="reregistration" data-kind="contract" data-status="draft">
+      <h2>再登録の可否</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>再登録の可否は次のとおりである。</p>
+      <table>
+        <thead>
+          <tr><th>再登録する組</th><th>現在有効な登録と重複</th><th>解除済みの登録と重複</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>同じ credential ID</td><td>拒否</td><td>拒否</td></tr>
+          <tr><td>別の credential ID と同じ公開鍵</td><td>拒否</td><td>新しい登録 ID でだけ許可</td></tr>
+        </tbody>
+      </table>
+      <p>解除済みの公開鍵の再登録を許可する扱いは<a href="../../requirements/webauthn/index.html#revoked-key-reregistration">未承認の試作判断</a>である。</p>
+    </article>
+    <article id="use-time-recheck" data-kind="contract" data-status="draft">
+      <h2>利用時の再照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>鍵解決の結果は、読んだ時点の状態である。その後に解除が確定する可能性があるため、結果だけを根拠に発行しない。接続する側は証拠を登録 ID に固定し、発行を確定する SQL 文の中で、その ID が現在有効であることを現在の登録を表す view で再照合する。公開鍵や credential ID の一致では、再登録の前後を区別できない。<a href="../../requirements/hyperv/direct-iat.html">直接 IAT 発行の内部試作</a>は、claim と delivery の各 SQL 文でこの再照合を行い、ローカル D1 で解除との競合を検査している。この試作の UV は合成で、鍵解決の結果を使った署名の検証とは接続していない。</p>
+    </article>
+  </main>
+</body>
+</html>

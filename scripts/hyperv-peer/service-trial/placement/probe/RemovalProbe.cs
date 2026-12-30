@@ -8,11 +8,13 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 
-// The values are printed as numbers and explained in README.md.
+// See docs/verification/hyperv-peer/service-trial.html#probe-result-reading.
+// The values are printed as numbers. 7 was the reopening of the
+// directory, which is gone. It stays unused, so that earlier results keep their meaning.
 internal enum ProbeStage
 {
     None = 0, OpenParent = 1, CreateFolder = 2, CreateFile = 3, WriteFile = 4, HoldForReading = 5, CheckBefore = 6,
-    ReopenFolder = 7, ReopenFile = 8, CheckAfter = 9, MarkFile = 10, MarkFolder = 11, ConfirmAbsence = 12, Completed = 13,
+    ReopenFile = 8, CheckAfter = 9, MarkFile = 10, MarkFolder = 11, ConfirmAbsence = 12, Completed = 13,
 }
 
 // Repeats the removal of TrialDirectory once, with the unchanged FileObject, on a new directory
@@ -191,8 +193,6 @@ internal sealed class RemovalAttempt
         CheckAll();
 
         // From here on in the order of TrialDirectory.Delete.
-        Enter(ProbeStage.ReopenFolder);
-        Exchange(folder, FileObject.GuardAndDelete);
         Enter(ProbeStage.ReopenFile);
         Exchange(file, FileObject.GuardAndDelete);
         Enter(ProbeStage.CheckAfter);

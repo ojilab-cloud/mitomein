@@ -12,6 +12,9 @@ pub fn isolated(program: &str) -> Command {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Not `-c protocol.allow`: a repository's own protocol.<name>.allow wins
+        // over it, and a rewritten URL could then use the person's SSH login.
+        .env("GIT_ALLOW_PROTOCOL", "https")
         .env("GH_NO_UPDATE_NOTIFIER", "1");
     for key in [
         "PATH",
@@ -30,7 +33,7 @@ pub fn isolated(program: &str) -> Command {
 
 /// `-c` values in order. The empty entry first discards helpers configured
 /// elsewhere, so only the given helper can answer.
-pub fn settings(helper: &str) -> [&str; 12] {
+pub fn settings(helper: &str) -> [&str; 10] {
     [
         "credential.helper=",
         helper,
@@ -42,7 +45,5 @@ pub fn settings(helper: &str) -> [&str; 12] {
         "fetch.recurseSubmodules=false",
         "push.recurseSubmodules=no",
         "core.hooksPath=/dev/null",
-        "protocol.allow=never",
-        "protocol.https.allow=always",
     ]
 }

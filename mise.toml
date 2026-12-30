@@ -1,0 +1,30 @@
+[tools]
+actionlint = "1.7.12"
+rumdl = "0.4.4"
+shellcheck = "0.11.0"
+uv = "0.12.8"
+
+[tasks.docs]
+description = "Check Markdown and structured HTML documents"
+depends = ["markdown", "html"]
+
+[tasks.html]
+description = "Check HTML documents and their local references"
+run = "uv run --script scripts/check-docs.py"
+
+[tasks.accepted]
+description = "List accepted document entries by location and title"
+run = "uv run --script scripts/check-docs.py --accepted"
+
+[tasks.markdown]
+description = "Check Markdown and local links"
+run = "rumdl check --no-cache --disable MD013 --extend-enable MD057 --exclude packages/structured-fields/test/httpwg/LICENSE.md,fixtures/httpsig/acvp/LICENSE.md ."
+
+[tasks.workflows]
+description = "Check GitHub Actions workflows"
+run = "actionlint"
+
+[tasks.check]
+description = "Check documentation, workflows and Mitomein"
+depends = ["docs", "workflows"]
+run = "pnpm run check"

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Permission Set と権限ごとの承認方針</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Permission Set と権限ごとの承認方針</h1>
+    <p>本人が委譲の単位として保存する Permission Set と、GitHub App の権限を事前承認、個別承認、拒否のどれに分類するかを定める。Policy の評価規則は <a href="../delegation/policy.html#policy-evaluation">Delegation Policy</a> が定める。本人が審査で確認する手順は<a href="../../operations/permissions/index.html">権限の審査手順</a>が定める。GitHub 側の事実は<a href="../../knowledge/permissions.md">外部知識</a>に出典とともに置く。</p>
+
+    <article id="permission-set-definition" data-kind="requirement" data-status="accepted">
+      <h2>Permission Set の定義</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Permission Set は、名前を付けて保存する不変の Permission の集合である。Permission は、Provider が定める Resource と Operation の組である。</p>
+      <p>対象も集合の一部である。操作名だけの Preset に Policy 側で対象を後付けするモデルではない。</p>
+    </article>
+
+    <article id="permission-set-contents" data-kind="requirement" data-status="accepted">
+      <h2>集合に含める Permission</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Permission Set は 1〜256 個の重複しない Permission を持つ。Provider、Resource、Operation は Provider 固有の文字列で保持する。GitHub の Operation は <code>github:</code> 接頭辞を含む。文字列の形式と検証は<a href="../../contracts/console/delegation.html#validation">委譲管理 API の検証規則</a>が定める。</p>
+      <table>
+        <thead>
+          <tr><th>Resource の種類</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>repository</td><td>特定のリポジトリに対する操作</td></tr>
+          <tr><td>repositories</td><td>特定の組織に属する現在・将来の全リポジトリに対する操作</td></tr>
+          <tr><td>organization</td><td>特定の組織自体に対する管理などの操作</td></tr>
+        </tbody>
+      </table>
+      <p>全リポジトリを対象にすると、今後作成・移管される非公開リポジトリも含まれる。Broker は申請時に対象の所有組織を確認し、Grant とトークンを申請の具体的な対象に限定する。組織自体の権限をリポジトリへ限定できるとは扱わない。</p>
+    </article>
+
+    <article id="permission-set-exclusions" data-kind="requirement" data-status="accepted">
+      <h2>集合に含めないものと Provider の範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>集合には Rule、Condition、承認状態を含めない。同じ集合を、条件や Rule が異なる複数の Policy から共有できる。</p>
+      <p>概念上は、異なる Provider の Permission を一つの集合に含められる。MVP が受け付ける Provider は GitHub だけである。</p>
+    </article>
+
+    <article id="permission-selection" data-kind="requirement" data-status="accepted">
+      <h2>権限と対象の選択</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>権限一覧は<a href="../../contracts/console/delegation.html#permission-discovery">管理 API の permissions</a> から取得する。対象の候補は既存の GitHub Installation API から取得する。権限一覧の取得失敗は、委譲一覧の読み出しと独立して扱う。</p>
+      <p>一覧にあることだけで、特定の Installation から発行できるとは判定しない。Broker は申請時と発行時に、App と本人の現在の権限を確認する。</p>
+      <p>developer などのテンプレートは入力を補助するだけである。テンプレート名や将来の内容変更によって、保存済み集合の権限が増えることはない。</p>
+    </article>
+
+    <article id="read-write-separation" data-kind="requirement" data-status="accepted">
+      <h2>読み取りと書き込みの区別</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>読み取りと書き込みは別の Operation である。書き込みを含む集合だけでは、読み取りとして申請した操作を満たさない。GitHub の書き込みトークン自体が読み取りもできること（<a href="../../knowledge/permissions.md#token-kinds">外部知識</a>）とは区別する。</p>
+      <p>リポジトリ権限を申請する場合は、Metadata の読み取りも明示する。Broker は補わない。</p>
+    </article>
+
+    <article id="permission-set-lifecycle" data-kind="requirement" data-status="accepted">
+      <h2>作成、複製、廃止</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ID は Broker が生成する。作成済み集合の名前、説明、Permission を更新する API はない。複製は、別名の新しい集合を作成する操作である。名前と説明の制約は<a href="../../contracts/console/delegation.html#validation">委譲管理 API の検証規則</a>が、ID と不変性は<a href="../../contracts/console/delegation.html#identifiers-and-immutability">同 API の ID と不変性</a>が定める。</p>
+      <p>Console からの作成と廃止は、本人の明示的な操作で確定する。CLI からは<a href="../../contracts/cli/delegation.html#proposal">提案</a>だけを作成し、Console で本人が受理するまで状態を変えない。</p>
+      <p>廃止は取り消せない。期限内かつ未取り消しの Policy が参照している集合は廃止できず、Broker は 409 で競合を返す。参照中の委譲を止めるには、対象の Policy を取り消す。廃止しても、当時の集合と監査記録は残す。</p>
+    </article>
+
+    <article id="permission-set-and-policy" data-kind="requirement" data-status="accepted">
+      <h2>Policy との関係</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Policy は集合を一つだけ参照し、一つの Condition と一つの Rule を持つ。Permit と ApprovalRequest の選択は Policy の責務である。Workflow 編集や管理操作など、Provider が個別承認を必須とする Permission を含む集合には、Permit の Policy を作成できない。</p>
+      <p>異なる Policy の Permission は、具体的な権限ごとに合算する。同じ権限に Permit と ApprovalRequest が一致した場合は Permit が優先する。Provider 必須承認と、本人・Installation・セッションの上限は維持する。評価の定義は <a href="../delegation/policy.html#policy-evaluation">Delegation Policy</a> にある。</p>
+    </article>
+
+    <article id="classification-basis" data-kind="requirement" data-status="accepted">
+      <h2>権限を分類する基準</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は、本人が対象リソースごとに委譲を認めた範囲で、申請全体を評価する。通常の開発と既存の Workflow の実行は、事前承認の条件を満たせば許可する（Permit）。Workflow の編集と、リポジトリ・組織の管理には個別承認を求める（Require Approval）。委譲範囲を超える申請と、許可の根拠がない申請は拒否する（Deny）。</p>
+      <p>Broker が取得するのは、組織にインストールした Mitomein 用 GitHub App の Installation Access Token である。GitHub Actions がジョブに提供する GITHUB_TOKEN とは、発行の契機と権限の設定元が異なる（<a href="../../knowledge/permissions.md#token-kinds">外部知識</a>）。</p>
+      <p>この文書の分類は MVP の分類である。各権限で実際に可能な操作は GitHub の権限表で確認する。コマンド名や本人が意図した操作だけで判断せず、付随する操作と、追加で必要な権限も評価する。</p>
+    </article>
+
+    <article id="pre-approvable-permissions" data-kind="requirement" data-status="accepted">
+      <h2>事前承認を適用できる権限</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>GitHub App の権限</th><th>対象となる作業</th><th>承認範囲を決めるときの注意点</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Metadata（metadata、read のみ）</td><td>リポジトリの基本情報の参照</td><td>リポジトリ権限を含む申請には明示的に含め、委譲権限と Policy の対象にもする</td></tr>
+          <tr><td>Checks（checks、read のみ）</td><td>チェック実行・結果の参照</td><td>チェックの作成・更新は未対応</td></tr>
+          <tr><td>Commit statuses（statuses、read のみ）</td><td>コミットの状態の参照</td><td>状態の作成・更新は未対応</td></tr>
+          <tr><td>Contents（contents）</td><td>コードの参照、Push、マージ</td><td>書き込みを許可すると、ファイルの更新・削除や参照先の変更も可能になる</td></tr>
+          <tr><td>Pull requests（pull_requests）</td><td>PR の参照・作成・更新、レビュー</td><td>PR の作成とマージには異なる権限が必要である。マージには Contents の書き込みが必要である</td></tr>
+          <tr><td>Issues（issues）</td><td>Issue の参照・作成・更新、コメント</td><td>ラベルや担当者などの変更も権限の範囲に含まれる</td></tr>
+          <tr><td>Actions（actions）</td><td>既存の Workflow の実行、再実行、成果物の管理</td><td>起動するジョブが利用できる権限と、呼び出せる処理の範囲を事前に確認する</td></tr>
+        </tbody>
+      </table>
+      <p>本人は対象リポジトリごとに必要な権限を選び、読み取りで足りる場合は読み取りだけを認める。通常の Push や既存の Workflow を実行するために発行するトークンには、Workflows の書き込み権限を付けない。</p>
+      <p>注意点の根拠となる GitHub の仕様は<a href="../../knowledge/permissions.md#development-permissions">外部知識</a>にある。</p>
+    </article>
+
+    <article id="read-only-and-metadata-rules" data-kind="requirement" data-status="accepted">
+      <h2>読み取り専用の権限と Metadata の扱い</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Metadata、Checks、Commit statuses は読み取りだけを扱う。これらの write を含む申請は、全体を Deny にする。</p>
+      <p>リポジトリ権限を含む申請で metadata:read が欠けている場合も Deny にし、Broker は補わない。組織権限だけの申請に metadata を自動追加することもない。</p>
+      <p>Broker は、発行応答を metadata を含めて Grant と完全一致で照合する。未申請の追加権限があれば、トークンを引き渡さず失効を試みる。</p>
+      <p>これらの分類は、実 GitHub の応答や各 gh コマンドの最小権限を検証した結果ではない。</p>
+    </article>
+
+    <article id="accompanying-operations" data-kind="requirement" data-status="accepted">
+      <h2>付随する操作を含めた発行判断</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>同じ権限で可能になる操作は、申請の目的に含まれなくても発行判断の対象にする。Contents の書き込みにはリリースの作成と更新が、Actions の書き込みには Workflow の無効化と成果物の削除が付随する（<a href="../../knowledge/permissions.md#development-permissions">外部知識</a>）。</p>
+      <p>付随する操作を制限できず、その全範囲を委譲する根拠もない場合は、本人が申請の目的を承認しても発行しない。</p>
+      <p>本人が事前承認の前に確認する事項は<a href="../../operations/permissions/index.html#pre-approval-review">事前承認の前の確認</a>が定める。</p>
+    </article>
+
+    <article id="approval-required-permissions" data-kind="requirement" data-status="accepted">
+      <h2>個別承認が必要な権限</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>GitHub App の権限</th><th>主な操作と影響</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Workflows（workflows）</td><td>Workflow ファイルの作成・変更・削除。Git 経由の編集では、Contents の書き込み権限と合わせて審査する</td></tr>
+          <tr><td>Repository Administration（administration）</td><td>リポジトリ設定、Collaborator、Deploy Key、ブランチ保護、Rulesets、Actions の許可設定、リポジトリの削除</td></tr>
+          <tr><td>Organization Administration（organization_administration）</td><td>組織設定、既定のアクセス権、組織の Rulesets、Actions の利用ポリシー、組織の削除</td></tr>
+          <tr><td>Members（members）</td><td>組織メンバーとチームの管理</td></tr>
+          <tr><td>Secrets（secrets、organization_secrets）</td><td>リポジトリや組織の Actions Secrets の登録・更新・削除</td></tr>
+          <tr><td>Webhooks（repository_hooks、organization_hooks）</td><td>イベントの送信先や購読対象の変更</td></tr>
+          <tr><td>Self-hosted Runners</td><td>組織では organization_self_hosted_runners を使う。リポジトリでの登録には Administration の書き込みを使う</td></tr>
+        </tbody>
+      </table>
+      <p>Workflows の書き込み権限または管理権限を含む申請は、委譲可能な範囲でも本人の個別承認が必要である。禁止された権限や未対応の権限を含む場合は、全体を拒否する。組織に対する権限の効力を、指定したリポジトリだけに限定できるとは扱わない。</p>
+      <p>各権限に関する GitHub の仕様は<a href="../../knowledge/permissions.md#administrative-permissions">外部知識</a>にある。</p>
+    </article>
+
+    <article id="workflow-edit" data-kind="requirement" data-status="accepted">
+      <h2>Workflow の編集を含む申請</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Workflow の変更は、将来のジョブの起動条件、実行するコード、利用する認証情報に影響する。一つの Push に通常の変更と Workflow の編集が含まれる場合は、申請全体を個別に審査する。通常の Push 用の Grant に権限を追加することはできない。</p>
+      <p>個別承認に基づいて発行できるトークンは一つである。直接渡したトークンを、特定の差分や一回の Push に限定する保証はない。</p>
+      <p>Broker が確認できるのは、申請内容と発行する権限の範囲である。個別承認を経ずに編集できる経路が残る場合は、その経路に事前承認を適用しない。本人が承認時に確認する事項は <a href="../../operations/permissions/index.html#workflow-edit-review">Workflow 編集の承認時の確認</a>が定める。</p>
+    </article>
+
+    <article id="broader-than-purpose" data-kind="requirement" data-status="accepted">
+      <h2>目的より広い権限を伴う申請</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub では、リポジトリの設定変更とリポジトリの削除が同じ Administration の書き込み権限に含まれる。組織設定の変更と組織の削除にも同じ関係がある（<a href="../../knowledge/permissions.md#administrative-permissions">外部知識</a>）。</p>
+      <p>設定変更だけを承認しても、直接渡したトークンの用途は固定できない。削除を含む実効権限を委譲できない場合は、発行を拒否する。委譲できる場合も、Console で対象と付随する権限を本人に示し、全範囲について明示的な承認を求める。</p>
+    </article>
+
+    <article id="persistent-access-disclosure" data-kind="requirement" data-status="accepted">
+      <h2>トークン失効後も続くアクセスの提示</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>実効権限に Deploy Key の登録や Collaborator の追加が含まれる場合、Console は、トークン失効後も別の手段でアクセスが続き得ることを示す。この危険は<a href="../threat-model/scenarios.html#t14-privilege-persistence">脅威モデルの T14</a> が定める。</p>
+      <p>本人は、これらの操作も含めて、申請された権限を Workload に委譲してよいかを判断する。</p>
+    </article>
+
+    <article id="control-boundary" data-kind="requirement" data-status="accepted">
+      <h2>Broker が直接制御する範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>MVP の Broker が直接制御するのは、CLI 向けの発行と引き渡しまでである。<a href="../github-actions/index.html#job-as-workload">ジョブが実行時に必要とする権限を Mitomein に申請する仕組み</a>は、将来の拡張であり MVP に含めない。</p>
+    </article>
+  </main>
+</body>
+</html>

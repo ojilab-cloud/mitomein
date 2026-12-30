@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console と Broker の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>Console と Broker の契約</h1>
+    <p>Broker が Console に提供する API のうち、委譲の管理、概要とトークン、発行・判断履歴、個別承認の申請を定める。委譲の管理 API は、署名付きの CLI が使う経路も同じ文書で定める。</p>
+
+    <article id="console-api-boundary" data-kind="contract" data-status="accepted">
+      <h2>Console と Broker の API 境界</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>提供側は Broker、利用側は Console である。Console は応答の形式と対象を検証する。認可と状態変更の可否は Broker が判定する。URL と画面上の操作は承認の根拠にならない（<a href="../../requirements/console/index.html#human-decision-boundary">本人の判断を扱う境界</a>）。</p>
+      <p>Console 用の経路は、既存の HttpOnly の Console セッション Cookie を使い、登録された唯一の Human にだけ応答する。Cookie と CSRF の保護は <a href="../human/index.html#console-session-protection">Console セッションの保護</a>が定める。変更の応答を受け取れなかった場合、利用側は結果を成功とみなさず、自動で再送しない。</p>
+      <table>
+        <thead>
+          <tr><th>読む場面</th><th>契約</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Permission Set、Policy、提案、CLI セッションを読み書きする</td><td><a href="delegation.html">委譲の管理 API</a></td></tr>
+          <tr><td>概要、トークン一覧、軽量な HEAD を読む</td><td><a href="read.html">概要とトークン一覧の読み取り API</a></td></tr>
+          <tr><td>発行と判断の履歴を読む</td><td><a href="audit.html">発行・判断履歴の読み取り API</a></td></tr>
+          <tr><td>個別承認の申請を読み、判断を送る</td><td><a href="requests.html">個別承認の申請 API</a></td></tr>
+          <tr><td>GitHub の本人連携と組織連携を操作する</td><td><a href="../github/index.html">GitHub 連携の契約</a></td></tr>
+          <tr><td>Hyper-V のホストとゲストを登録・解除する</td><td><a href="../hyperv/index.html">Hyper-V 登録の契約</a></td></tr>
+        </tbody>
+      </table>
+    </article>
+  </main>
+</body>
+</html>

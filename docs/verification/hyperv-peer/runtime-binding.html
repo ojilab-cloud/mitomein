@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>利用時のホスト証言の署名対象の検証</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の検証</a></nav>
+  <main>
+<h1>利用時のホスト証言の署名対象の検証</h1>
+<p><a href="../../contracts/hyperv-peer/runtime-binding.html">利用時の署名対象を作る部品</a>の検査の範囲と未確認の事項を示す。</p>
+<article id="binding-check" data-kind="verification" data-status="draft">
+<h2>署名対象の結合検査</h2>
+<p>適用範囲：内部試作。</p>
+<h3>ローカル検査</h3>
+<p>依存関係を導入したリポジトリのルートで <code>node scripts/hyperv-peer/service-binding/tests/check.mjs --mono-root &lt;Mono の展開先&gt;</code> を実行する。Linux と展開済みの Mono 6.8 が必要である。CI と <code>pnpm run check</code> には含めていない。</p>
+<p><a href="../../../scripts/hyperv-peer/service-binding/tests/SyntheticBinding.cs">検査専用のドライバー</a>が合成の VM、接続、世代、時計から payload を作り、<a href="../../../scripts/hyperv-peer/service-binding/tests/check.mjs">検査スクリプト</a>が一時的な P-256 鍵で署名する。それを、一時的な ML-DSA-65 鍵で署名した要求とともに、Broker の実際の検証器と SQLite 上の登録で照合する。payload の一致と受理、期限の上限、別の本文や challenge への流用の拒否、不正な入力を拒否する段階を確認する。</p>
+<p>再起動は、受信の前後を含む各手順の直後に発生させ、いずれも拒否されることを確認する。以前の listener に届いていた接続は、新しい listener では受信されないものとして模擬している。この動作は Windows の実物では確認していない。</p>
+<h3>未確認の範囲</h3>
+<p>実際の listener の作り直しで旧接続が残らないこと、実際の accept と管理情報からの入力、TPM 鍵による署名、時計のずれは未確認である。<a href="../../contracts/hyperv-peer/runtime-binding.html#unenforced-assumptions">稼働世代の前提</a>を満たす値を Windows から取得できる保証も<a href="../../knowledge/hyper-v.md#vm-の世代を表す識別子">確認できていない</a>。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/runtime-binding.md">観測記録</a>にある。</p>
+</article>
+  </main>
+</body>
+</html>

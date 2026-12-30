@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>利用時のホスト証言の署名対象の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の契約</a></nav>
+  <main>
+<h1>利用時のホスト証言の署名対象の契約</h1>
+<p>VM から受信した利用申請を、送信元の VM とその稼働世代に結び付けた署名対象にする部品の入力、処理順、接続する実装に求める前提を定める。署名対象の形式と Broker 側の検証は<a href="../authentication-freshness/index.html#host-evidence">ホスト証言の署名対象と検証</a>が定める。この部品は製品に接続していない。</p>
+<article id="binding-scope" data-kind="contract" data-status="draft">
+<h2>署名対象を作る範囲と未完了の条件</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-binding/GuestRuntimeBinding.cs">GuestRuntimeBinding.cs</a> は、VM から利用申請を受信し、送信元の VM とその稼働世代に結び付けた署名対象を作る。形式は Broker の<a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">ホスト証言の検証器</a>に合わせる。ソケット、VM 管理情報、鍵、サービスには接続せず、署名もしない。</p>
+<p><strong>この部品だけでは #188 は完了しない。</strong> VM の稼働世代を取得する実装がないためである。世代が不明なら拒否する。固定値、VM ID、合成値で代用して製品に接続してはいけない。</p>
+</article>
+<article id="value-sources" data-kind="contract" data-status="draft">
+<h2>署名対象の値の出所</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>値</th><th>出所</th></tr></thead>
+<tbody>
+<tr><td>ホスト登録 ID、Workload、提示鍵</td><td>サービスが持つ登録の対応。申請にあるホスト、ゲスト、Workload との完全一致を要求する</td></tr>
+<tr><td>VM ID</td><td>登録の対応にある値。accept が返した VM ID との一致と、稼働中であることを要求する</td></tr>
+<tr><td>稼働世代</td><td>登録の VM ID だけを渡す独立した照会。受信の前と稼働確認の後で同じ値を要求する</td></tr>
+<tr><td>要求 digest</td><td>受信した本文の bytes の SHA-256。本文は組み立て直さない</td></tr>
+<tr><td>challenge</td><td>受信した本文。発行元と一回だけの消費は Broker が確認する</td></tr>
+<tr><td>観測時刻</td><td>受信の後、稼働確認の前に読むホスト時計</td></tr>
+<tr><td>証拠期限</td><td>要求の期限と観測時刻の60秒後のうち早い方</td></tr>
+</tbody>
+</table>
+<p>申請には VM と稼働世代の項目がなく、余分な項目がある本文は拒否する。登録の対応は、本人が認証した経路で受け取る必要がある。その経路は未実装である。</p>
+</article>
+<article id="generation-bracketing" data-kind="contract" data-status="draft">
+<h2>受信を稼働世代の照会で挟む順序</h2>
+<p>適用範囲：内部試作。</p>
+<p>受信後に初めて世代を読むと、再起動前に届いた本文に、再起動後の世代の証言を付けてしまう。そのため、この部品は次の順序で処理する。</p>
+<ol>
+<li>登録の対応から VM を特定し、その稼働世代を読む。</li>
+<li>この試行専用の listener を新しく作り、接続を一つ受け付けて本文を受信し、listener を閉じる。</li>
+<li>本文と送信元の VM を照合し、時計を読む。</li>
+<li>管理情報で VM の稼働を確認する。</li>
+<li>稼働世代を読み直し、手順1と違えば拒否する。</li>
+</ol>
+<p>受信済みの本文や接続を <code>Create</code> に渡す引数はない。代わりに listener を作る操作を受け取り、手順1の後に呼ぶ。</p>
+</article>
+<article id="unenforced-assumptions" data-kind="contract" data-status="draft">
+<h2>型では強制できない前提</h2>
+<p>適用範囲：内部試作。</p>
+<p>次の前提が一つでも崩れると、古い本文に新しい世代の証言が付く可能性がある。接続する実装の審査で確認する。</p>
+<table>
+<thead><tr><th>対象</th><th>前提</th></tr></thead>
+<tbody>
+<tr><td>listener の作成</td><td>呼ばれるたびに待ち受けソケットを新しく作る。同じ接続先で別の listener が動いていれば失敗する。既存の listener、受け付け済みの接続、受信済みの本文を包んで返さない</td></tr>
+<tr><td>受信</td><td>その listener の待ち行列から接続を一つだけ受け付け、制限時間内に本文全体を読む。以前の接続や読み残しを使わない</td></tr>
+<tr><td>稼働世代</td><td>起動、復元、移行のたびに、その VM で過去に一度も使っていない値になる。新しい世代の VM が接続できるようになる前に、照会結果へ反映される</td></tr>
+</tbody>
+</table>
+<p>既存の listener を使えないのは、accept 前の待ち行列に再起動前の接続が残っている可能性があるためである。<a href="registration-frame.html#accept-failures">登録用の listener</a> は接続をまたいで使い続けるため、そのままでは流用できない。listener を試行ごとに作ると、試行の合間の接続は失敗する。ゲスト側の再接続の方法は未設計である。</p>
+<p>試行ごとの乱数を稼働世代の代わりにしない理由は<a href="../../architecture/hyperv-peer/index.html#connection-response-not-generation">構成</a>に置く。</p>
+</article>
+<article id="body-inspection" data-kind="contract" data-status="draft">
+<h2>本文の検査</h2>
+<p>適用範囲：内部試作。</p>
+<p>Broker が<a href="../authentication-freshness/index.html#guest-request-adapter">受理する正規化 JSON</a> のうち、文字列が印字可能な ASCII だけの本文を受け付ける。上限は 16 KiB である。空白、項目順の違い、重複、余分な項目、別のエスケープ表記は拒否する。Broker の本文形式を変える場合は、この検査も更新する。受け付ける用途名は、現在 Broker にある試験用の値に限る。</p>
+</article>
+<article id="binding-non-guarantees" data-kind="contract" data-status="draft">
+<h2>呼び出し側と Broker に残る責務</h2>
+<p>適用範囲：内部試作。</p>
+<ul>
+<li>この部品はゲストの署名を検証しない。証言が示すのは「この VM からこの本文を受信した」ことまでである。Broker が同じ本文の署名を検証し、digest を照合する。</li>
+<li>要求の期限は本文に含まれず、呼び出し側が渡す。ゲストが偽っても証拠期限は観測から60秒を超えないが、本来の要求期限を過ぎる可能性はある。署名された期限と challenge の期限は Broker が確認する。</li>
+<li>受信元の VM ID、世代、稼働状態、時計が本物かは、この型では証明できない。接続するサービスが保証する。</li>
+<li>作成後の停止、復元、移行は検出しない。署名の直前に <code>RequireCurrent</code> で期限を確かめても、VM の状態は分からない。</li>
+<li>登録済みの VM は、自分の申請に対する証言を繰り返し得られる。回数は制限していない。</li>
+</ul>
+<p>payload の bytes、digest、受信済みの要求を渡して、この型を作る入口はない。取得する payload は複製である。例外は拒否した段階だけを示し、入力値を含まない。</p>
+</article>
+  </main>
+</body>
+</html>

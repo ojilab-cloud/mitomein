@@ -1,83 +1,24 @@
 # 利用時のホスト証言の署名対象（未接続の部品）
 
-[Hyper-V Socket の試作](../README.md) · [鮮度判定の契約](../../../docs/extensions/authentication-freshness.md) · [登録専用の観測](../service-wire/README.md)
+[Hyper-V Socket の試作](../README.md) · [鮮度判定の契約](../../../docs/contracts/authentication-freshness/index.html#host-evidence) · [登録専用の観測](../service-wire/README.md)
 
 [GuestRuntimeBinding.cs](GuestRuntimeBinding.cs) は、VM から利用申請を受信し、送信元の VM とその稼働世代に結び付けた署名対象を作ります。形式は Broker の[ホスト証言の検証器](../../../apps/broker/src/domain/hyperv-host-evidence.ts)に合わせています。ソケット、VM 管理情報、鍵、サービスには接続せず、署名もしません。
 
-**この部品だけでは #188 は完了しません。** VM の稼働世代を取得する実装がないためです。世代が不明なら拒否するので、固定値、VM ID、合成値で代用して製品に接続してはいけません。
+**この部品だけでは #188 は完了しません。** VM の稼働世代を取得する実装がないためです。世代が不明なら拒否します。固定値、VM ID、合成値で代用して製品に接続してはいけません。
 
-## 値の出所
+## 正本
 
-| 値 | 出所 |
-| --- | --- |
-| ホスト登録 ID、Workload、提示鍵 | サービスが持つ登録の対応。申請にあるホスト、ゲスト、Workload との完全一致を要求する |
-| VM ID | 登録の対応にある値。accept が返した VM ID との一致と、稼働中であることを要求する |
-| 稼働世代 | 登録の VM ID だけを渡す独立した照会。受信の前と稼働確認の後で同じ値を要求する |
-| 要求 digest | 受信した本文の bytes の SHA-256。本文は組み立て直さない |
-| challenge | 受信した本文。発行元と一回だけの消費は Broker が確認する |
-| 観測時刻 | 受信の後、稼働確認の前に読むホスト時計 |
-| 証拠期限 | 要求の期限と、観測時刻の60秒後の早い方 |
+この README はディレクトリの局所的な説明だけを持ちます。契約、検証項目、観測記録は次の正本を参照してください。
 
-申請には VM と稼働世代を書く場所がなく、余分な項目がある本文は拒否します。登録の対応は、本人が認証した経路で受け取る必要があります。その経路は未実装です。
-
-## 受信を世代の照会で挟む
-
-受信後に初めて世代を読むと、再起動前に届いた本文に、再起動後の世代の証言を付けてしまいます。そのため、次の順序をこの部品が決めます。
-
-1. 登録の対応から VM を特定し、その稼働世代を読みます。
-2. この試行専用の listener を新しく作り、接続を一つ受け付けて本文を受信し、listener を閉じます。
-3. 本文と送信元の VM を照合し、時計を読みます。
-4. 管理情報で VM の稼働を確認します。
-5. 稼働世代を読み直し、手順1と違えば拒否します。
-
-受信済みの本文や接続を `Create` に渡す引数はありません。代わりに listener を作る操作を受け取り、手順1の後に呼びます。
-
-### 型では強制できない前提
-
-次の前提が一つでも崩れると、古い本文に新しい世代の証言が付く可能性があります。接続する実装の審査で確認してください。
-
-| 対象 | 前提 |
-| --- | --- |
-| listener の作成 | 呼ばれるたびに待ち受けソケットを新しく作る。同じ接続先で別の listener が動いていれば失敗する。既存の listener、受け付け済みの接続、受信済みの本文を包んで返さない |
-| 受信 | その listener の待ち行列から接続を一つだけ受け付け、制限時間内に本文全体を読む。以前の接続や読み残しを使わない |
-| 稼働世代 | 起動、復元、移行のたびに、その VM で過去に一度も使っていない値になる。新しい世代の VM が接続できるようになる前に、照会結果へ反映される |
-
-既存の listener を使えないのは、accept 前の待ち行列に再起動前の接続が残っている可能性があるためです。[登録用の listener](../service-transport/README.md) は接続をまたいで使い続けるため、そのままでは流用できません。listener を試行ごとに作ると、試行の合間の接続は失敗します。ゲスト側の再接続の方法は未設計です。
-
-### 同じ接続での応答を稼働世代に使えない理由
-
-Broker が発行直前と引き渡し直前に別々の乱数を送り、ホストが同じ接続から受け取った乱数と申請のダイジェストに署名する案を検討しました。接続先が入れ替わらないなら、各乱数を作った後に対象 VM が応答したことを確認できます。ただし、確認後から発行や引き渡しが確定するまでの変化は検出できません。
-
-さらに、接続とメモリーの状態が復元後も使えると仮定すると、VM が処理に時間をかけてから応答した場合と、試行の途中で復元されてから応答した場合を区別できません。復元しても接続が残るかどうかは[実機では未確認](../../../docs/research/hyper-v.md#vm-の稼働世代と停止復元の検出)です。試行ごとの乱数を稼働世代として扱ったり、証言に書かれた世代をそのまま現在値として照合したりはしません。
-
-## 本文の検査
-
-Broker が受理する正規化 JSON のうち、文字列が印字可能な ASCII だけの本文を受け付けます。上限は 16 KiB です。空白、項目順の違い、重複、余分な項目、別のエスケープ表記は拒否します。Broker の本文形式を変える場合は、この検査も更新します。用途名は、現在 Broker にある試験用の値だけです。
-
-## 呼び出し側と Broker に残る責務
-
-- この部品はゲストの署名を検証しません。証言が示すのは「この VM からこの本文を受信した」ことまでです。Broker が同じ本文の署名を検証し、digest を照合します。
-- 要求の期限は本文に含まれず、呼び出し側が渡します。ゲストが偽っても証拠期限は観測から60秒を超えませんが、本来の要求期限を過ぎる可能性はあります。署名された期限と challenge の期限は Broker が確認します。
-- 受信元の VM ID、世代、稼働状態、時計が本物かは、この型では証明できません。接続するサービスが保証します。
-- 作成後の停止、復元、移行は検出しません。署名の直前に `RequireCurrent` で期限を確かめても、VM の状態は分かりません。
-- 登録済みの VM は、自分の申請に対する証言を繰り返し得られます。回数は制限していません。
-
-payload の bytes、digest、受信済みの要求を渡して、この型を作る入口はありません。取得する payload は複製です。例外は拒否した段階だけを示し、入力値を含みません。
-
-## ローカル検査
-
-依存関係を導入したリポジトリのルートで、`node scripts/hyperv-peer/service-binding/tests/check.mjs --mono-root <Mono の展開先>` を実行します。Linux と展開済みの Mono 6.8 が必要です。CI と `pnpm run check` には含めていません。
-
-[検査専用のドライバー](tests/SyntheticBinding.cs)が合成の VM、接続、世代、時計から payload を作り、[検査スクリプト](tests/check.mjs)が一時的な P-256 鍵で署名します。それを、一時的な ML-DSA-65 鍵で署名した要求とともに、Broker の実際の検証器と SQLite 上の登録で照合します。payload の一致と受理、期限の上限、別の本文や challenge への流用の拒否、不正な入力を拒否する段階を確認します。
-
-再起動は、受信の前後を含む各手順の直後に起こして、すべて拒否することを確認します。以前の listener に届いていた接続は、新しい listener では受信されないものとして模擬しています。この動作は Windows の実物では確認していません。
-
-2026-12-29 に `66f63d1` へ追加した変更を Linux x64、Node.js 24.24.0、Mono 6.8 で検査し、成功しました。
-
-## Windows での確認と限界
-
-Windows 11 Pro で本体と検査ドライバーのソースを照合し、標準の C# コンパイラーで DLL と EXE をビルドしました。非昇格の一つのプロセスに、Windows 側で独立に用意した合成入力32件を渡しました。正常2件は payload 全体と期限、拒否30件は拒否理由が期待どおりで、全件で処理順も一致しました。拒否例には6か所での世代変更、旧接続の待ち行列、稼働照会の失敗を含みます。Linux 側の Broker 結合検査を Windows で実行したわけではありません。
-
-[VM Generation ID](https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/virtual-machine-generation-identifier) は、ゲストから復元などによる時間の巻き戻りを検出するための値です。[稼働時間や最終状態変更時刻](https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem)も含め、毎回の起動・復元・移行で値が再利用されず、接続前にホストから新しい値を取得できるという保証は確認できませんでした。
-
-実際の listener の作り直しで旧接続が残らないこと、実際の accept と管理情報からの入力、TPM 鍵による署名、時計のずれは未確認です。
+- 範囲と未完了の条件：[署名対象を作る範囲と未完了の条件](../../../docs/contracts/hyperv-peer/runtime-binding.html#binding-scope)
+- 値の出所：[署名対象の値の出所](../../../docs/contracts/hyperv-peer/runtime-binding.html#value-sources)
+- 受信を世代の照会で挟む：[受信を稼働世代の照会で挟む順序](../../../docs/contracts/hyperv-peer/runtime-binding.html#generation-bracketing)
+- 型では強制できない前提：[型では強制できない前提](../../../docs/contracts/hyperv-peer/runtime-binding.html#unenforced-assumptions)
+- 同じ接続での応答を稼働世代に使えない理由：[同じ接続での応答を稼働世代に使わない理由](../../../docs/architecture/hyperv-peer/index.html#connection-response-not-generation)
+- 本文の検査：[本文の検査](../../../docs/contracts/hyperv-peer/runtime-binding.html#body-inspection)
+- 呼び出し側と Broker に残る責務：[呼び出し側と Broker に残る責務](../../../docs/contracts/hyperv-peer/runtime-binding.html#binding-non-guarantees)
+- ローカル検査：[署名対象の結合検査](../../../docs/verification/hyperv-peer/runtime-binding.html#binding-check)
+- 確認結果：[観測記録](../../../docs/evidence/hyperv-peer/runtime-binding.md#service-binding-の合成検査)
+- Windows での確認：[観測記録](../../../docs/evidence/hyperv-peer/runtime-binding.md#service-binding-の-windows-での合成入力)
+- 稼働世代に使える値の限界：[外部仕様の出典](../../../docs/knowledge/hyper-v.md#vm-の世代を表す識別子)
+- 未確認の範囲：[署名対象の結合検査](../../../docs/verification/hyperv-peer/runtime-binding.html#binding-check)

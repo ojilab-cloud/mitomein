@@ -5,7 +5,7 @@ pub use login::{LoginClient, LoginPoll, LoginSession, LoginStarted};
 pub mod transport;
 mod wire;
 
-use crate::exec::{Credential, Revocation};
+use crate::exec::{Acquired, Credential, Revocation};
 use mitomein_httpsig::{Request, SessionKey, SigningMode};
 use serde_json::{Value, json};
 use transport::{Clock, Entropy, HttpRequest, HttpResponse, Method, Transport, TransportError};
@@ -199,11 +199,7 @@ pub struct GrantStatus {
 }
 #[derive(Debug)]
 pub enum Acquisition {
-    Delivered {
-        issuance_id: Id,
-        credential: Credential,
-        expires_at: u64,
-    },
+    Delivered { issuance_id: Id, acquired: Acquired },
     Issuance(IssuanceView),
 }
 
@@ -410,7 +406,7 @@ impl<'k, T: Transport, C: Clock, E: Entropy> BrokerClient<'k, T, C, E> {
             }
             return Ok(Acquisition::Issuance(issuance));
         }
-        wire::delivered(wire::success(&response, 201)?)
+        wire::delivered(wire::success(&response, 201)?, self.clock.now())
     }
     pub fn report_revocation(
         &mut self,

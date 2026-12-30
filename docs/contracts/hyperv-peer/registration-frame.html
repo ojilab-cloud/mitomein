@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>登録フレームと登録専用観測の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の契約</a></nav>
+  <main>
+<h1>登録フレームと登録専用観測の契約</h1>
+<p>ゲストが登録専用 PoP を親ホストへ一回送り、署名付き観測を一件受け取るフレームと、ホストが作る観測 payload の入力を定める。Broker 側の照合条件は<a href="../hyperv/guest-registration-pop.html">ゲスト登録専用の鍵所持証明</a>が定める。</p>
+<article id="frame-v1" data-kind="contract" data-status="draft">
+<h2>登録フレーム v1</h2>
+<p>適用範囲：内部試作。</p>
+<p>接続先は <code>AF_VSOCK</code> の親ホスト（CID 2）である。port は構成値で、49152〜65535 に限る。既定値は決めていない。整数は符号なし big-endian、文字列は ASCII である。先頭行の末尾は LF 1 byte である。</p>
+<p>ゲストからホストへの要求:</p>
+<table>
+<thead><tr><th>順</th><th>長さ（byte）</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>46</td><td><code>mitomein-hyperv-guest-registration-request-v1</code> と LF</td></tr>
+<tr><td>2</td><td>2</td><td>PoP payload の長さ N（1〜16384）</td></tr>
+<tr><td>3</td><td>N</td><td>CLI が出力した PoP <code>payload</code> の Base64url 文字列。復号せずそのまま送る</td></tr>
+<tr><td>4</td><td>4412</td><td>CLI が出力した PoP <code>signature</code> の Base64url 文字列。復号せずそのまま送る</td></tr>
+<tr><td>5</td><td>0</td><td>送信方向を閉じる（<code>SHUT_WR</code>）。ホストはこれを確認するまで処理しない</td></tr>
+</tbody>
+</table>
+<p>ホストからゲストへの応答:</p>
+<table>
+<thead><tr><th>順</th><th>長さ（byte）</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>47</td><td><code>mitomein-hyperv-guest-registration-response-v1</code> と LF</td></tr>
+<tr><td>2</td><td>2</td><td>観測 payload の長さ M（1〜4096）</td></tr>
+<tr><td>3</td><td>M</td><td>観測 payload の生の bytes</td></tr>
+<tr><td>4</td><td>64</td><td>P-256 ECDSA/SHA-256 の署名。P1363 形式の r‖s</td></tr>
+<tr><td>5</td><td>0</td><td>接続の終了</td></tr>
+</tbody>
+</table>
+<p>1接続で扱う要求は1件である。拒否、期限切れ、停止、署名失敗では応答を1 byte も送らずに閉じ、理由も返さない。ゲストは、全長を受信して終了まで確認できた応答だけを使う。応答の途中で切れた場合は破棄する。ゲストには host 公開鍵の信頼設定がないため、応答の真正性は Broker が検証する。</p>
+<p>要求に VM ID、親登録、origin、digest を別に指定する欄はない。PoP の中にある値は、ホスト側の値と照合する対象としてだけ使う。</p>
+</article>
+<article id="guest-sender" data-kind="contract" data-status="draft">
+<h2>ゲスト側の送受信</h2>
+<p>適用範囲：内部試作。</p>
+<h3>使い方</h3>
+<p><code>mitomein guest-key registration-pop</code> の標準出力を、パイプでguest_registration.pyの標準入力へ渡す。<code>--port</code> は必須で、ホストサービスの構成値を指定する。<code>--timeout</code> は接続から応答の終了までの合計秒数（1〜120、既定15）である。標準入力の待ち時間は含まない。接続先は <code>AF_VSOCK</code> の親ホスト（CID 2）に固定している。</p>
+<p>成功すると、終了値 0 と <code>unverifiedObservation</code> を1行の JSON で出力する。中の <code>payload</code> と <code>signature</code> は、受信した bytes の Base64url 表記である。失敗すると、標準出力には何も書かず、終了値 1 と固定の文言を返す。引数の誤りは終了値 2 である。</p>
+<h3>境界</h3>
+<ul>
+<li><strong>入力:</strong> CLI の出力と同じ4項目だけを受け付ける。送るのは <code>payload</code> と <code>signature</code> で、文字列のまま送る。<code>uid</code> と <code>thumbprint</code> は署名されていない写しなので、送らず、検査もしない。入力を読み終えて形を確認するまで接続しない。</li>
+<li><strong>秘密:</strong> 鍵を扱うのは CLI だけである。guest_registration.pyは鍵の保存場所を受け取らず、ファイルも作らない。PoP と受信内容をエラーに含めない。</li>
+<li><strong>期限:</strong> 送受信が進んでも合計期限は延びない。</li>
+<li><strong>応答:</strong> 先頭行、長さ、署名の64 byte、接続の終了がすべて仕様どおりの場合だけ出力する。途中切断、余分な bytes、終了しない接続は拒否する。</li>
+<li><strong>再送:</strong> 接続は1回だけである。失敗してもホストが要求を処理しなかったとは限らない。ホストは理由を返さないため、拒否と切断も区別できない。</li>
+</ul>
+<p>成功は、応答の形が正しいことだけを示す。ゲストはホスト公開鍵の信頼設定を持たないため、署名、観測内容、要求との対応を検査しない。これらは Broker が照合する。出力を登録の成功や許可として扱ってはいけない。</p>
+</article>
+<article id="host-receiver" data-kind="contract" data-status="draft">
+<h2>ホスト側の受信処理の境界</h2>
+<p>適用範囲：内部試作。</p>
+<ul>
+<li><strong>VM ID:</strong> accept が返したアドレスから取得する。接続を表す型は待ち受け処理だけが作るため、呼び出し側は VM ID を差し替えられない。ゼロの VM ID と AF_HYPERV 以外のアドレスは、読まずに閉じる。</li>
+<li><strong>許可と管理照会:</strong> 接続とは別の引数で渡す。信頼設定は<a href="../../requirements/hyperv-peer/index.html#guest-registration-approval">本人の許可</a>に含まれ、一致しない要求では照会も署名もしない。照会の例外と結果なしは、状態不明として拒否する。構成値が不正なら許可の型を作れない。</li>
+<li><strong>署名器:</strong> 検証済みの <code>GuestRegistrationObservation</code> だけを受け取る。任意の bytes や hash を渡す入口はない。返り値が64 byte でない場合と例外は失敗として扱う。長さ以外は検証しない。</li>
+<li><strong>期限:</strong> accept からの合計時間で、構成時に1〜120秒から選ぶ。少しずつ送り続けても延長しない。</li>
+<li><strong>停止:</strong> 待機中は最大約250ミリ秒ごとに停止要求を確認する。署名後も送信前に確認する。challenge の期限到達とホスト時計の後退も、署名後に確認して拒否する。</li>
+<li><strong>解放:</strong> どの結果でも接続を閉じ、Winsock の参照を一度だけ戻す。</li>
+</ul>
+</article>
+<article id="accept-failures" data-kind="contract" data-status="draft">
+<h2>accept の失敗と接続の処理</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>失敗</th><th>扱い</th></tr></thead>
+<tbody>
+<tr><td>accept の 10054（WSAECONNRESET）</td><td>その接続だけを諦めて待ち受けを続ける。<a href="https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-accept">accept の仕様</a>は、受け付ける前に相手が切断した場合と定める</td></tr>
+<tr><td>accept の 10053（WSAECONNABORTED）</td><td>同じく続ける。accept の仕様には記載がない。<a href="https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2">エラーコードの定義</a>は確立済みの接続をホスト側が中断した場合を指し、待ち受けソケットには当てはまらないため、保留中の接続の失敗と推定した</td></tr>
+<tr><td>受け付けた接続の初期設定での 10053、10054</td><td>その接続を閉じて待ち受けを続ける</td></tr>
+<tr><td>accept の 10035（WSAEWOULDBLOCK）</td><td>受け付ける接続がないとみなして待ち受けを続ける</td></tr>
+<tr><td>待ち受けソケットの不正、資源の不足、ネットワークの障害、上記以外のすべてのコード</td><td>再試行せず例外を返す。呼び出し側は待ち受けを終える</td></tr>
+<tr><td>待ち受けソケットの select の失敗</td><td>コードを問わず例外を返す。どの接続の失敗かを特定できないため</td></tr>
+</tbody>
+</table>
+<p>続ける場合も、次の accept まで最大250ミリ秒待つ。失敗後も受信可能と通知され続けた場合に、待たずに繰り返すことを防ぐためである。停止要求があれば待機を終える。</p>
+<p>10053 と 10054 には回数の上限を設けない。上限があると、ゲストが切断を繰り返してサービスを止められるおそれがあるためである。その代わり、待ち受け自体の障害が 10053 か 10054 として返り続けた場合は、停止せず、接続も受け付けられない。この状態は記録にも残らない。</p>
+<p>管理照会と署名器の実行中は、期限や停止で中断できない。戻った時点で確認して拒否する。実装する側が、それぞれの所要時間に上限を設ける必要がある。</p>
+<p>接続は1件ずつ処理する。ある VM が接続を占有すると、他の VM は最大で期限まで待つ。VM ごとの頻度制限はない。<code>Answered</code> はソケットへの書き込み完了を示し、ゲストの受信や登録の成功を示さない。</p>
+</article>
+<article id="observation-payload" data-kind="contract" data-status="draft">
+<h2>登録専用観測 payload の入力と照合</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>入力</th><th>出所と照合</th></tr></thead>
+<tbody>
+<tr><td>Broker origin、親ホスト登録 ID</td><td>本人が構成時に固定した値。ゲストの要求から作らない。PoP 内の値と完全一致を要求する</td></tr>
+<tr><td>登録の許可</td><td>本人が対象を固定した challenge 1件。VM ID、challenge、発行時刻、期限の完全一致と未使用を、管理情報の照会前に要求する。1件の許可から作る観測は最大1件（<a href="../../requirements/hyperv-peer/index.html#guest-registration-approval">詳細</a>）</td></tr>
+<tr><td>VM ID</td><td>Hyper-V Socket の accept が返した値。ゼロを拒否し、PoP 内の小文字ハイフン区切りの表記と完全一致を要求する</td></tr>
+<tr><td>VM の稼働状態</td><td>accept の VM ID で管理情報を照会し、返った ID の一致と <code>Running</code> との完全一致を要求する</td></tr>
+<tr><td>時計</td><td>ホストの Unix 秒。照会の前後で読み、後退、challenge 発行前、期限到達を拒否する。発行前と期限到達では照会しない</td></tr>
+<tr><td>PoP の payload、signature</td><td>ゲストから受け取る未検証の文字列。正規 Base64url、固定の10要素、登録専用の用途、各要素の範囲、challenge の最大300秒を検査する</td></tr>
+</tbody>
+</table>
+<p>origin は小文字の DNS 名と任意の非既定 port に限る。IP アドレスは使えない。PoP の payload は、現在の CLI が出す空白なしの表記だけを受理する。Broker が解釈できる別表記も拒否するため、CLI の直列化を変える場合はこの検査も更新する。</p>
+<p>popDigest は受け取った二つの文字列から計算し、ゲストが申告する digest は受け付けない。観測時刻には管理情報を照会する前の時刻を使い、照会が遅れても観測を実際より新しく見せない。期限は challenge の期限と同じである。契約の上限に収まり、独自の有効期間を増やさずに済む。</p>
+<p>拒否時は payload を返さない。例外は構成、要求、対象、許可、時計、管理情報のどこで止めたかだけを示し、入力値を含まない。管理情報の照会自体の失敗は、呼び出し側へそのまま伝わる。</p>
+</article>
+<article id="observation-signing-boundary" data-kind="contract" data-status="draft">
+<h2>観測 payload と署名の境界</h2>
+<p>適用範囲：内部試作。</p>
+<p>成功時に返す型は、外部から渡した bytes では作れない。取得する payload は複製なので、変更しても検査済みの値は変わらない。署名器と、任意の bytes や hash に署名する入口はここに置かない。サービスへ接続するときは、署名処理をサービス内部に閉じ、この型だけを受け取らせる。</p>
+<p>.NET Framework に ML-DSA-65 の検証がないため、観測 payload を作る部品は PoP の署名長だけを検査する。署名の真正性、ゲスト鍵の指紋、本人、親登録の現在有効性は Broker が照合する。payload が作られたことを、PoP の検証成功や登録許可とは扱わない。UID や署名プロセスの観測、中継の排除も主張しない。使用済みの許可は記録に残さないため、同じ challenge の許可を作り直せば再利用できる。challenge の単回消費は Broker の責務である。</p>
+<p>型は、呼び出し側が渡した VM ID や照会結果が本当に accept と管理情報から得たものかを証明しない。それらを正しく接続する責務はサービス側に残る。</p>
+</article>
+  </main>
+</body>
+</html>

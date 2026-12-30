@@ -225,7 +225,7 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     let code = match outcome.execution.as_ref().map(|e| &e.process) {
         Some(ProcessResult::Exited(status)) => child_code(status),
         Some(ProcessResult::SpawnFailed(_) | ProcessResult::WaitFailed(_)) => 5,
-        None => 4,
+        Some(ProcessResult::UnusableExpiry) | None => 4,
     };
     let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
     if config.provider_revocation == ProviderRevocation::NotRequested {
@@ -574,7 +574,7 @@ pub fn run_stored_command<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     let code = match outcome.execution.as_ref().map(|e| &e.process) {
         Some(ProcessResult::Exited(status)) => child_code(status),
         Some(ProcessResult::SpawnFailed(_) | ProcessResult::WaitFailed(_)) => 5,
-        None => 4,
+        Some(ProcessResult::UnusableExpiry) | None => 4,
     };
     let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
     if config.provider_revocation == ProviderRevocation::NotRequested {

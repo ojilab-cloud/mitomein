@@ -2,16 +2,19 @@
 
 use mitomein::exec::{
     AcquireError, Acquired, Credential, Credentials, ProcessResult, Revocation, execute,
+    execute_with,
 };
 use std::{env, ffi::OsStr, process::Command};
 
 const TOKEN: &str = "synthetic-workload-secret";
+const NOW: u64 = 1_800_000_000;
 
 struct Adapter {
     fail: bool,
     acquired: usize,
     revoked: usize,
     result: Revocation,
+    expires_at: Option<u64>,
 }
 
 impl Adapter {
@@ -21,6 +24,7 @@ impl Adapter {
             acquired: 0,
             revoked: 0,
             result,
+            expires_at: Some(NOW + 1),
         }
     }
 }
@@ -31,10 +35,11 @@ impl Credentials for Adapter {
         if self.fail {
             Err(AcquireError)
         } else {
-            Ok(Acquired {
-                credential: Credential::new(TOKEN)?,
-                expires_at: 1_800_000_000,
-            })
+            Ok(Acquired::received(
+                Credential::new(TOKEN)?,
+                self.expires_at,
+                NOW,
+            ))
         }
     }
 
@@ -72,7 +77,7 @@ fn revokes_once_after_signal_exit() {
 }
 
 #[test]
-fn revokes_even_when_spawn_fails() {
+fn revokes_even_when_spawn_or_wait_fails() {
     let mut adapter = Adapter::new(Revocation::Confirmed);
     let result = execute("/nonexistent/mitomein-workload", [""], &mut adapter).unwrap();
     assert_eq!(
@@ -80,6 +85,30 @@ fn revokes_even_when_spawn_fails() {
         ProcessResult::SpawnFailed(std::io::ErrorKind::NotFound)
     );
     assert_eq!(adapter.revoked, 1);
+
+    let failed = || ProcessResult::WaitFailed(std::io::ErrorKind::Other);
+    let mut adapter = Adapter::new(Revocation::Confirmed);
+    let result = execute_with(&mut adapter, |_| failed()).unwrap();
+    assert_eq!(result.process, failed());
+    assert_eq!(adapter.revoked, 1);
+}
+
+#[test]
+fn unusable_expiry_only_revokes_and_reports_no_expiry() {
+    // A child that ran would exit, so the process result shows that none did.
+    for expires_at in [None, Some(0), Some(NOW - 1), Some(NOW)] {
+        let mut adapter = Adapter::new(Revocation::Unknown);
+        adapter.expires_at = expires_at;
+        let result = execute("/bin/sh", ["-c", "exit 0"], &mut adapter).unwrap();
+        assert_eq!(result.process, ProcessResult::UnusableExpiry);
+        assert_eq!(result.revocation, Revocation::Unknown);
+        assert_eq!(result.credential_expires_at, None);
+        assert_eq!((adapter.acquired, adapter.revoked), (1, 1));
+    }
+    let mut adapter = Adapter::new(Revocation::Confirmed);
+    let result = execute("/bin/sh", ["-c", "exit 0"], &mut adapter).unwrap();
+    assert!(matches!(result.process, ProcessResult::Exited(_)));
+    assert_eq!(result.credential_expires_at, Some(NOW + 1));
 }
 
 #[test]

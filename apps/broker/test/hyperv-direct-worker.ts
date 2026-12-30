@@ -34,16 +34,21 @@ interface EnvironmentChange {
 export default {
   async fetch(request: Request, env: { DB: D1Database; APP_PEM: string; LOOPBACK_ORIGIN?: string }): Promise<Response> {
     const signatureConfiguration = signatureConfigurationFor(env.LOOPBACK_ORIGIN);
-    // The real permit ledger, decided by the seeded Console Session. The earliest start
+    const url = new URL(request.url), path = url.pathname;
+    // The real permit ledger, decided by a seeded Console Session. The earliest start
     // the ledger accepts leaves room for challenges issued before `now`.
-    const permits = new HypervDirectPermitStore(env.DB), actor = { sessionId: 'console', humanId: 'owner' };
+    const permits = new HypervDirectPermitStore(env.DB);
+    const actor = { sessionId: url.searchParams.get('session') ?? 'console', humanId: 'owner' };
     const confirm = async (permitId: string) => {
       const guest = permitId === 'permit-reregistered' ? 'guest-new' : 'guest';
       const basis = await env.DB.prepare(`SELECT b.id AS bindingId, max(?, a.linked_at, b.bound_at, g.created_at) AS start
         FROM github_installation_bindings b JOIN github_accounts a ON a.human_id = b.bound_by JOIN hyperv_guests g
         WHERE b.installation_id = 17 AND b.unbound_at IS NULL AND a.linked_at IS NOT NULL AND g.id = ?`)
         .bind(now - 60, guest).first<{ bindingId: string; start: number }>();
-      return basis !== null && await permits.confirm(actor, { permitId, host: 'host', guest, organizationId: 29, installationId: 17,
+      // Only this fixture path marks a permit as a trial basis; the product router cannot.
+      const fixture = new HypervDirectPermitStore({ prepare: sql => env.DB.prepare(sql), batch: statements => env.DB.batch([
+        env.DB.prepare('INSERT INTO hyperv_direct_trial_permits VALUES (?)').bind(permitId), ...statements as D1PreparedStatement[]]) });
+      return basis !== null && await fixture.confirm(actor, { permitId, host: 'host', guest, organizationId: 29, installationId: 17,
         repositoryId: 31, bindingId: basis.bindingId, githubUserId: 7, validUntil: permitId === 'short' ? now + 5 : now + 600, maxTtl: 300 },
         permitId === 'scheduled' ? now + 1 : basis.start, 100) === 'done';
     };
@@ -54,7 +59,6 @@ export default {
         : verified({ ...candidate as HypervDirectChallengeTarget, signatureUntil: at + 60, nonceUntil: at + 90,
           nonceHash: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
     } });
-    const path = new URL(request.url).pathname;
     // The real registration store; only its verification port is synthetic.
     if (path === '/test/webauthn') return webauthnRegistrationTrial.fetch(request, env);
     // The real guest signature verifier; only the clock and one pause are controlled.

@@ -40,7 +40,8 @@
     <article id="permit-not-issuance-basis" data-kind="contract" data-status="draft">
       <h2>既存の許可を発行の根拠へ昇格させない規則</h2>
       <p>適用範囲：内部試作。</p>
-      <p>製品には発行の経路がないため、確定した許可から IAT を取得することはできない。発行を製品に接続するときは、発行することを本人に示す新しい確認 version を必須とし、<code>explicit-direct-read-permit-v1</code> で確定した許可を根拠にしない。この拒否は、発行を接続する変更で実装し、検査する。</p>
+      <p>製品には発行の経路がないため、確定した許可から IAT を取得することはできない。発行を製品に接続するときは、発行することを本人に示す新しい確認 version を必須とし、<code>explicit-direct-read-permit-v1</code> で確定した許可を根拠にしない。新しい version の内容は未決である。</p>
+      <p>内部試作の発行台帳も、Console で確定した許可を根拠にしない。challenge の発行、challenge の検索、claim、delivery のそれぞれが、<a href="../../architecture/hyperv/direct-iat.html#trial-permit-mark">試験用の印</a>を持つ許可だけを根拠にする。既に確定した許可には、後から印を付けられない。</p>
     </article>
     <article id="permit-confirmation" data-kind="contract" data-status="draft">
       <h2>Console セッションによる許可の確定</h2>

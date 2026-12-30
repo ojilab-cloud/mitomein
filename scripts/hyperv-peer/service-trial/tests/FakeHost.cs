@@ -17,15 +17,20 @@ internal sealed class FakeHost : ITrialHost
     public bool ServiceThere, ServiceForeign, FolderThere, FolderForeign, ProfileThere, ExtraFile;
     public bool OwnProcessAlive, OtherProcessAlive, Marked;
     public int OpenHandles;
+    // The flow waited far longer than its limits add up to. It may swallow the exception.
+    public bool Overrun;
 
     // What a check may change before the run.
     public LogonRightFacts Right = new LogonRightFacts { Granted = new[] { "S-1-5-80-0", "S-1-5-20" }, Denied = new string[0] };
     public string ParentSddl = FolderSddl;
+    public string ProgramPath = Folder + @"\ServiceHost.exe";
+    public byte[] ParentBytes; // Instead of ParentSddl, for entries that SDDL cannot express here.
     public Presence? ServiceAnswer, FolderAnswer, ProfileAnswer;
     public Action<PlacementFacts> AlterPlacement = delegate { };
+    public int AlterPlacementFrom = 1; // The first reading that is altered.
     // Replaces the verdict of an inspection. What leads to one is checked with the inspection itself.
     public Func<ServiceTrialStage, ServiceTrialVerdict, ServiceTrialVerdict> AlterVerdict = delegate(ServiceTrialStage stage, ServiceTrialVerdict verdict) { return verdict; };
-    public bool MakesProfile = true, IgnoresStop, ProcessLingers, StaysMarked, HangsInStart;
+    public bool MakesProfile = true, IgnoresStop, ProcessLingers, StaysMarked, HangsInStart, ExitsAtOnce, HidesProcess, HidesStatus;
     public double ExitsAfter = double.MaxValue;
     public uint ExitCode, SpecificExitCode, StopExitCode;
 
@@ -71,7 +76,11 @@ internal sealed class FakeHost : ITrialHost
     public void Pause(TimeSpan duration)
     {
         now += duration.TotalSeconds;
-        if (now > 1000) throw new InvalidProgramException("The flow does not end.");
+        if (now > 300)
+        {
+            Overrun = true;
+            throw new InvalidProgramException("The flow does not end.");
+        }
         double since = now - changedAt;
         if (state == TrialServiceState.StartPending && !HangsInStart && since >= 1) Enter(TrialServiceState.Running);
         else if (state == TrialServiceState.StopPending && !IgnoresStop && since >= 1) End(StopExitCode, 0);
@@ -92,7 +101,7 @@ internal sealed class FakeHost : ITrialHost
     // Our process ends and another start follows between two observations.
     public void Replace()
     {
-        if (state != TrialServiceState.Running || !OwnProcessAlive) return;
+        if ((state != TrialServiceState.StartPending && state != TrialServiceState.Running) || !OwnProcessAlive) return;
         OwnProcessAlive = false;
         OtherProcessAlive = true;
     }
@@ -115,7 +124,7 @@ internal sealed class FakeHost : ITrialHost
         return Call("ReadLogonRight", delegate {
             return new LogonRightFacts { Granted = (string[])Right.Granted.Clone(), Denied = (string[])Right.Denied.Clone() }; });
     }
-    public byte[] ReadParentDescriptor() { return Call("ReadParentDescriptor", delegate { return Descriptor(ParentSddl); }); }
+    public byte[] ReadParentDescriptor() { return Call("ReadParentDescriptor", delegate { return ParentBytes ?? Descriptor(ParentSddl); }); }
 
     public Creation CreateDirectory(out ITrialDirectory directory)
     {
@@ -165,7 +174,7 @@ internal sealed class FakeHost : ITrialHost
     private sealed class FakeDirectory : Handle, ITrialDirectory
     {
         public FakeDirectory(FakeHost host) : base(host) { }
-        public string ExecutablePath { get { return Folder + @"\ServiceHost.exe"; } }
+        public string ExecutablePath { get { return Host.ProgramPath; } }
         public void WriteNewExecutable(byte[] content)
         {
             Host.Call("WriteFile", delegate { Need(Host.file == null); Host.file = content; });
@@ -179,7 +188,7 @@ internal sealed class FakeHost : ITrialHost
                     Content = (byte[])Host.file.Clone(),
                     DirectoryDescriptor = Descriptor(FolderSddl), FileDescriptor = Descriptor(FileSddl),
                 };
-                Host.AlterPlacement(placement);
+                if (Host.Count("ReadDirectory") >= Host.AlterPlacementFrom) Host.AlterPlacement(placement);
                 return placement;
             });
         }
@@ -218,6 +227,7 @@ internal sealed class FakeHost : ITrialHost
         {
             return Host.Call("ReadStatus", delegate
             {
+                Need(!Host.HidesStatus);
                 bool stopped = Host.state == TrialServiceState.Stopped;
                 return new ServiceStatusFacts { State = Host.state, ProcessId = stopped ? 0 : Host.OtherProcessAlive ? 200 : 100,
                     ExitCode = stopped ? Host.win32 : 0, SpecificExitCode = stopped ? Host.specific : 0 };
@@ -231,11 +241,14 @@ internal sealed class FakeHost : ITrialHost
                 Host.OwnProcessAlive = Host.everStarted = true;
                 Host.ProfileThere |= Host.MakesProfile;
                 Host.Enter(TrialServiceState.StartPending);
+                if (!Host.ExitsAtOnce) return;
+                Host.OwnProcessAlive = false;
+                Host.End(Host.ExitCode, Host.SpecificExitCode);
             });
         }
         public ITrialProcess OpenProcess()
         {
-            return Host.Call("OpenProcess", delegate { return Host.OwnProcessAlive ? new FakeProcess(Host) : null; });
+            return Host.Call("OpenProcess", delegate { return Host.OwnProcessAlive && !Host.HidesProcess ? new FakeProcess(Host) : null; });
         }
         public void RequestStop()
         {

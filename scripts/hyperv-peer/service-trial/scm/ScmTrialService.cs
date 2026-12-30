@@ -177,7 +177,8 @@ internal sealed class ScmTrialService : ITrialService
 
     public void RequestStop()
     {
-        TrialPolicy.Require(started && !stopAttempted);
+        TrialPolicy.Require(started && !stopAttempted && process != null
+            && ActiveProcessId() == process.Id && !process.HasExited);
         stopAttempted = true;
         Status ignored;
         TrialPolicy.Require(ControlService(handle, ControlStop, out ignored));

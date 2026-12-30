@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Human の認証の責務</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Human の認証の責務</h1>
+    <article id="authentication-responsibilities" data-kind="architecture" data-status="accepted">
+      <h2>本人確認と承認の分担</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は人の本人確認を OpenID Provider（OP）に委ねる。ログインした人と Mitomein の Human Principal を結び付け、申請ごとに委譲できる範囲を判定する。Console はその人が内容を確認し、意思を伝えるための画面である。</p>
+      <p>Broker は OpenID Connect の Relying Party として ID トークンを検証し、OP のトークンを Console へ渡さない。検証の条件は <a href="../../contracts/human/index.html#oidc-rp-requirements">OIDC の共通要件</a>が定める。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>mitomein-github-app の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">GitHub 連携の契約</a></nav>
+  <main>
+    <h1>mitomein-github-app の契約</h1>
+    <p>GitHub App の登録と管理に使う開発ツールについて、担当者と後段の操作が依存してよい入力、出力、終了コード、失敗時の状態を定める。提供側は <a href="../../../tools/github-app/README.md">mitomein-github-app</a>、利用側は App を登録・管理する担当者である。操作の順序と復旧は<a href="../../operations/github/app-tool.html">開発ツールによる登録の運用</a>、検査の範囲は<a href="../../verification/github/index.html#app-tool-offline">オフライン検査</a>が定める。</p>
+
+    <article id="scope" data-kind="contract" data-status="accepted">
+      <h2>開発ツールは App の設定と照会だけを扱う</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>mitomein-github-app</code> は GitHub App 自体の設定と管理を直接扱う、開発・運用専用の CLI である。Workload 用の <code>mitomein</code> とは<a href="../../architecture/github/index.html#admin-tool-separation">別のツール</a>である。</p>
+      <p>このツールは、Webhook の URL と secret の更新、秘密の保存、Installation Access Token の発行、Broker の権限設定、組織連携を行わない。App の作成や URL の取得だけでは、組織へのインストールも Mitomein の組織連携も成立しない。Broker のログインと組織連携は、このツールでは成立させられない。</p>
+      <p>登録の所有者、公開範囲、要求する権限、秘密の受領者、実行の時期は、<a href="../../operations/github/index.html#human-decisions">Human が決める</a>。</p>
+    </article>
+
+    <article id="invocation" data-kind="contract" data-status="accepted">
+      <h2>サブコマンドとオプション</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>受理するオプションと既定値は<a href="../../../tools/github-app/src/command.rs">引数の定義</a>、使用法の文面は<a href="../../../tools/github-app/src/main.rs">エントリポイント</a>が定める。定義にないオプション、重複、値の欠落は使用法エラーになる。</p>
+      <table>
+        <thead><tr><th>サブコマンド</th><th>対象と動作</th></tr></thead>
+        <tbody>
+          <tr><td><code>create</code></td><td>Human が承認した manifest をブラウザで送り、新しい App の登録結果と資格情報を stdout の JSON で返す</td></tr>
+          <tr><td><code>install-url</code></td><td>App のインストール画面の URL を JSON で返す。通信、秘密の利用、インストールの操作は行わない</td></tr>
+          <tr><td><code>status</code></td><td>stdin の App 秘密鍵で JWT に署名し、App と指定組織の installation を読み取り専用で照会する。Installation Access Token は発行しない</td></tr>
+          <tr><td><code>plan</code></td><td>manifest の宣言と、App 定義、指定組織が承認済みの installation の二層との差分を返す</td></tr>
+          <tr><td><code>apply</code></td><td>App 所有者に Permissions &amp; events 画面を案内し、API で定義の一致を確認するまで待つ。組織の承認は成功の条件に含めない</td></tr>
+          <tr><td><code>approval</code></td><td>App 定義の一致を前提に、組織 owner に承認画面を案内し、API で installation の一致を確認するまで待つ</td></tr>
+        </tbody>
+      </table>
+      <p>定義から読み取れないオプションの意味は次のとおりである。</p>
+      <ul>
+        <li><code>--port</code>：<code>create</code> が loopback で待ち受けるポート。変更するときは SSH の転送も同じポートにする。</li>
+        <li><code>--wait-seconds</code>：<code>create</code> では callback、<code>apply</code> と <code>approval</code> では状態の一致を待つ上限。</li>
+        <li><code>--trust-anchors</code>：明示した PEM を TLS の信頼の起点にする。</li>
+        <li><code>--github-api-origin</code>：既定以外のオリジンの指定はオフライン試験用である。</li>
+      </ul>
+    </article>
+
+    <article id="manifest-input" data-kind="contract" data-status="accepted">
+      <h2>manifest は公開情報だけの JSON とし、定義にない入力を拒否する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>manifest は公開情報だけを持つ JSON オブジェクトである。受理するキー、値の型、大きさの上限は <a href="../../../tools/github-app/src/github_app/manifest.rs">manifest の検証</a>が定める。<code>name</code> と <code>url</code> は必須である。</p>
+      <p>定義にないキー、CLI が挿入する <code>redirect_url</code>、型の違い、上限を超える数の callback は拒否する。権限の値は定義した水準に限り、権限名が有効かどうかは GitHub が判定する。YAML は扱わない。</p>
+      <p>manifest の入力は App の権限の上限を定める。本人による Policy の作成と確定も、具体的な申請への個別承認も代替しない。</p>
+    </article>
+
+    <article id="create" data-kind="contract" data-status="accepted">
+      <h2>create は登録結果と秘密を stdout にだけ出力し、保存しない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>create</code> は manifest をブラウザから GitHub に送り、認可コードを交換した結果を stdout の JSON として返す。保存先に依存せず、1Password、Secrets Store、退避ファイルには書かない。Broker のログインも組織連携も成立させない。</p>
+      <p>stdout が端末、閉じた状態、<code>/dev/null</code> のいずれかのとき、待ち受けと通信の前に終了コード 2 で拒否する。秘密を画面に表示するための上書きフラグはない。</p>
+      <p>stderr には <code>Forward:</code>、<code>Open:</code>、<code>Expires:</code> の案内を出す。開始ページは JavaScript を使わず、manifest を GitHub に form POST する。認可コードと state は loopback の callback に返り、CLI がコードを GitHub API と交換する。所有者と設定を照合して作成を認めるのは Human である。</p>
+      <p>callback を開けない場合は、ブラウザのアドレス欄の callback URL を CLI の端末に貼り付けられる。stdin が端末の場合だけ受け付け、通常の callback と同じ state の検証を行う。別の HTTP 公開サーバーで callback を受ける機能と、スマートフォンだけで作成する経路は設けない。</p>
+    </article>
+
+    <article id="create-output" data-kind="contract" data-status="accepted">
+      <h2>create の出力は単一行の JSON であり、秘密は credentials だけに置く</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>成功時の stdout は、版を持つ単一行の JSON と末尾の改行だけである。案内と診断は stderr に分ける。キーの構成は<a href="../../../tools/github-app/src/github_app/output.rs">出力の組み立て</a>が定める。</p>
+      <p>秘密は <code>credentials</code> の配下だけにある。<code>privateKeyPem</code> は GitHub が返した PKCS#1 PEM、<code>privateKeyPkcs8Pem</code> は同じ鍵の PKCS#8 PEM である。GitHub が Webhook secret を返さない場合、<code>webhookSecret</code> は null になる。</p>
+      <p><code>credentials</code> を除いた情報にも、環境固有の名前と ID が含まれる。公開する前に確認する。</p>
+      <p>App の所有者が指定した組織と一致しない場合と、鍵を変換できない場合は、秘密を出力しない。</p>
+      <p>権限の差分の診断 <code>Permissions differ:</code> はキー名だけを出す。GitHub が <code>metadata</code> を補う場合があるため、この診断だけでは失敗にしない。</p>
+    </article>
+
+    <article id="create-failure" data-kind="contract" data-status="accepted">
+      <h2>create が失敗したとき、App が GitHub に残っている場合がある</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead><tr><th>終了コードと状況</th><th>終了時の状態</th></tr></thead>
+        <tbody>
+          <tr><td>2</td><td>使用法、manifest、端末への秘密の出力、端末からの鍵の入力、CA、bind のいずれかを拒否した。作成の交換より前に拒否する</td></tr>
+          <tr><td>3：待機期限</td><td>待機を終了した。ブラウザで作成の操作をした後なら、App が存在する可能性がある</td></tr>
+          <tr><td>3：交換の失敗、応答の喪失、所有者の不一致、鍵の変換の失敗</td><td>App が存在する可能性がある。秘密は出力していない</td></tr>
+          <tr><td>5：stdout への書き込みの失敗</td><td>App は作成済みで、秘密を受け取れなかった可能性がある。stderr の <code>Recover:</code> が設定の URL を示す</td></tr>
+          <tr><td>0 の後の、下流での保存の失敗</td><td>CLI は検知できない。0 は保存の成功を意味しない</td></tr>
+        </tbody>
+      </table>
+      <p>CLI は秘密を再表示せず、退避ファイルを自動で作らず、保存を再試行しない。応答を失った後の 404 と 422 は、発行済みの可能性として扱う。認可コードを手動で再交換する復旧は行わない。</p>
+      <p>状況ごとの対応は<a href="../../operations/github/app-tool.html#recovery">失敗時の復旧</a>が定める。</p>
+    </article>
+
+    <article id="install-url" data-kind="contract" data-status="accepted">
+      <h2>install-url は通信せずに導入 URL を返す</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>install-url --app &lt;slug&gt;</code> は通信も秘密も使わず、版と <code>installUrl</code> を持つ JSON を返す。URL を発行しただけでは、インストールも Mitomein の組織連携も成立しない。</p>
+    </article>
+
+    <article id="status" data-kind="contract" data-status="accepted">
+      <h2>status は App と installation を読み取り専用で照会する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>status --org &lt;導入先 Organization&gt;</code> は、stdin で受けた作成結果の JSON で App JWT に署名し、App の定義と installation の一覧を照会する。PKCS#1 または PKCS#8 の PEM だけを stdin に渡す場合は <code>--client-id</code> を要する。</p>
+      <p>JSON の Client ID と明示した値の不一致、端末からの鍵の手入力、上限を超える入力は拒否する。</p>
+      <p>JWT の署名方式、時刻、発行者は Broker と同じ条件にする。Broker 側は <a href="../../../apps/broker/src/github/app-auth.ts">App 認証の実装</a>、ツール側は<a href="../../../tools/github-app/src/github_api/key.rs">鍵と JWT の実装</a>が定める。</p>
+      <p>stdout は秘密を含まない JSON であり、キーの構成は<a href="../../../tools/github-app/src/github_app/output.rs">出力の組み立て</a>が定める。対象の installation がなければ <code>installation</code> を null として成功する。一覧の取得は、<a href="../../../tools/github-app/src/github_api/mod.rs">API クライアント</a>が定める件数とページ数を上限とする。</p>
+      <p><code>status</code> は Installation Access Token を発行せず、選択したリポジトリごとのアクセスの可否を確定しない。401 を受けたとき、別の個人資格情報へフォールバックしない。</p>
+    </article>
+
+    <article id="admin-comparison" data-kind="contract" data-status="accepted">
+      <h2>plan・apply・approval は、権限とイベントだけを二層で比較する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>plan</code>、<code>apply</code>、<code>approval</code> は、導入先の組織と宣言の manifest を引数に取り、作成結果の JSON または PEM を stdin で受ける。PEM の場合は <code>--client-id</code> を要する。端末の stdin は拒否する。</p>
+      <p>比較するのは、宣言の <code>default_permissions</code> と <code>default_events</code> だけである。App 定義との差分と、導入先の組織が承認済みの installation との差分を、別々に求める。App の所有者と導入先の組織は別に扱う。</p>
+      <p>権限の名前と値は省略せずに比較する。GitHub が付加する <code>metadata: read</code> も、宣言の側に明示する。イベントは集合として比較する。</p>
+      <p>名前、公開範囲、callback、Webhook の設定などは、比較も適用もしない。比較しない項目は出力の <code>notCompared</code> に示す。</p>
+    </article>
+
+    <article id="admin-output" data-kind="contract" data-status="accepted">
+      <h2>差分の出力は秘密を含まず、pending は承認の受付を意味しない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>stdout は秘密を含まない単一行の JSON である。構成は<a href="../../../tools/github-app/src/github_app/admin.rs">差分の実装</a>が定める。</p>
+      <p><code>registration.diff</code> は宣言と App 定義の差分、<code>installation.diff</code> は宣言と承認済みの状態の差分である。権限ごとの <code>desired</code> と <code>actual</code> は、片側にない場合に null とする。イベントは <code>add</code> と <code>remove</code> で表す。installation がなければ <code>installation</code> は null になる。</p>
+      <p><code>installation.pending</code> は差分の有無だけを示す。GitHub が承認の要求を受け付けたことも、Broker の組織連携が成立したことも示さない。</p>
+      <p>待機期限で終了したときは、最後に得た差分を返す。最後の照会が失敗していれば <code>observationFresh</code> を false とし、過去の一致を成功とは扱わない。</p>
+    </article>
+
+    <article id="admin-wait" data-kind="contract" data-status="accepted">
+      <h2>apply と approval は画面操作を自動化せず、再照会だけで成功を判断する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>要求する権限とイベントの変更と、追加権限の承認には、<a href="../../knowledge/github.md#app-registration">公式の書き込み API がない</a>。Human がブラウザで操作する。ツールは画面操作を自動化せず、案内を stderr に出し、GET による再照会だけで成功を判断する。</p>
+      <p><code>apply</code> は App 定義が宣言と一致すれば終了する。組織の側に差分があれば、承認の URL を案内し、<code>pending</code> を true として返す。App 定義の一致は、導入先の組織による承認の完了を意味しない。</p>
+      <p><code>approval</code> は、組織 owner の承認の後に installation の一致を確認する。App 定義が宣言と異なる場合と、未インストールの場合は、待たずに終了し、それぞれ <code>apply</code> とインストール画面を案内する。</p>
+      <p>権限の削除または縮小を含む差分には、即時に反映される旨の警告を出す。変更するかどうかは Human が判断する。</p>
+      <p>App 設定画面のパスは、実環境では未確認の補助情報として示し、公開の App ページも併記する。承認画面には API が返す URL を使う。アカウント名と installation ID を含む GitHub の所定の URL と完全に一致するものだけを案内する。</p>
+      <p>待機中は照会ごとに JWT を作り直し、期限を単調時計で測る。一時的な通信の失敗とサービスの利用不可では、GET の再試行の後も期限まで再照会する。401 と不正な応答では直ちに失敗する。待機期限は進行中の HTTPS 要求を中断しないため、要求のタイムアウトと再試行の時間が加わる場合がある。照会の周期は<a href="../../../tools/github-app/src/github_app/admin.rs">差分の実装</a>が定める。</p>
+    </article>
+
+    <article id="admin-exit-codes" data-kind="contract" data-status="accepted">
+      <h2>plan・apply・approval の終了コード</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead><tr><th>終了コード</th><th>意味</th></tr></thead>
+        <tbody>
+          <tr><td>0</td><td>対象の状態が宣言と一致した</td></tr>
+          <tr><td>2</td><td>入力または使用法の誤り</td></tr>
+          <tr><td>3</td><td>API の失敗</td></tr>
+          <tr><td>4</td><td>未到達。<code>plan</code> で差分がある、前提が成立していない、待機期限が切れた</td></tr>
+          <tr><td>5</td><td>stdout への書き込みまたは flush の失敗</td></tr>
+        </tbody>
+      </table>
+      <p><code>create</code>、<code>install-url</code>、<code>status</code> の入出力と終了コードは、この三つのサブコマンドの追加で変えていない。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 
 // One supervised trial of the keyless service: create, restrict, start once, stop, remove.
-// Trial only; it does not replace the staged approvals of HOST-SETUP.md.
+// Trial only; staged approvals still apply (docs/operations/hyperv-peer/index.html#setup-stages).
 // The first failure ends the flow. Only a run without any failure deletes something, and only
 // through the handles of what it created.
 internal sealed class ServiceTrial
 {
-    private enum Ownership { None, Uncertain, Ours }
+    // Changed: made by this run, but its content or protection is no longer confirmed.
+    private enum Ownership { None, Uncertain, Changed, Ours }
 
     // ServiceHost allows 30 seconds for its provider check, which runs after RUNNING, and 20 for a stop.
     private static readonly TimeSpan StartLimit = TimeSpan.FromSeconds(40);
@@ -18,9 +19,10 @@ internal sealed class ServiceTrial
 
     private readonly ITrialHost host;
     private readonly byte[] content, expectedSha256;
+    private readonly string expectedPath;
 
     private TrialStage stage = TrialStage.Artifact;
-    private bool changeAttempted, startAttempted, started, stopAttempted, passed;
+    private bool changeAttempted, startAttempted, started, stopAttempted, unattributed, passed;
     private uint? exitCode, specificExitCode;
     private LogonRightFacts logonRight;
     private ITrialDirectory directory;
@@ -28,17 +30,20 @@ internal sealed class ServiceTrial
     private ITrialProcess process;
     private Ownership directoryOwner, serviceOwner;
 
-    private ServiceTrial(ITrialHost host, byte[] content, byte[] expectedSha256)
+    private ServiceTrial(ITrialHost host, byte[] content, byte[] expectedSha256, string expectedPath)
     {
         this.host = host;
         this.content = (byte[])content.Clone();
         this.expectedSha256 = (byte[])expectedSha256.Clone();
+        this.expectedPath = expectedPath;
     }
 
     /// <param name="expectedSha256">Must come from the approval, not from the artifact's source.</param>
-    public static TrialReport Run(ITrialHost host, byte[] content, byte[] expectedSha256)
+    /// <param name="expectedPath">The absolute path of the executable, without quotes. Must come from
+    /// the approval as well, never from TrialPolicy or the host: both are compared with it.</param>
+    public static TrialReport Run(ITrialHost host, byte[] content, byte[] expectedSha256, string expectedPath)
     {
-        return new ServiceTrial(host, content, expectedSha256).Run();
+        return new ServiceTrial(host, content, expectedSha256, expectedPath).Run();
     }
 
     private TrialReport Run()
@@ -53,17 +58,22 @@ internal sealed class ServiceTrial
             stage = TrialStage.Completed;
         }
         catch (Exception) { StopAfterFailure(); }
+        // Both need the handles, so they come before the release.
         Residue processResidue = ObserveProcess();
+        if (directoryOwner == Ownership.Ours) try { ConfirmPlacement(); } catch (Exception) { }
         // Released first: an open handle would keep a deleted service visible.
         Release(process);
         Release(service);
         Release(directory);
+        Presence servicePresence = Find(host.FindService);
+        // SCM drops a service only after it has stopped, so its absence settles a lost answer.
+        if (serviceOwner == Ownership.Uncertain && servicePresence == Presence.Absent) processResidue = Residue.None;
         return new TrialReport(stage, changeAttempted, passed, exitCode, specificExitCode, new[] {
-            Describe(TrialItem.Service, Find(host.FindService), serviceOwner),
-            Describe(TrialItem.Directory, Find(host.FindDirectory), directoryOwner),
+            Describe(TrialItem.Service, servicePresence, serviceOwner, processResidue),
+            Describe(TrialItem.Directory, Find(host.FindDirectory), directoryOwner, processResidue),
             new ItemReport(TrialItem.Process, processResidue,
                 processResidue == Residue.None ? ManualAction.None : ManualAction.Investigate),
-            DescribeProfile(),
+            DescribeProfile(processResidue),
             DescribeLogonRight(),
         });
     }
@@ -71,6 +81,7 @@ internal sealed class ServiceTrial
     private void Check()
     {
         TrialPolicy.RequireArtifact(content, expectedSha256);
+        TrialPolicy.RequireExecutablePath(expectedPath);
         stage = TrialStage.Preflight;
         TrialPolicy.Require(host.FindService() == Presence.Absent && host.FindDirectory() == Presence.Absent
             && host.FindProfile() == Presence.Absent);
@@ -87,14 +98,24 @@ internal sealed class ServiceTrial
         directoryOwner = Ownership.Uncertain; // Holds if the call throws.
         directoryOwner = Owner(host.CreateDirectory(out directory), directory);
         TrialPolicy.Require(directoryOwner == Ownership.Ours);
+        directoryOwner = Ownership.Changed;
+        TrialPolicy.Require(directory.ExecutablePath == expectedPath);
         directory.WriteNewExecutable((byte[])content.Clone());
+        ConfirmPlacement();
+    }
+
+    private void ConfirmPlacement()
+    {
+        directoryOwner = Ownership.Changed; // Holds if the call throws.
+        TrialPolicy.Require(directory.ExecutablePath == expectedPath);
         TrialPolicy.RequirePlacement(directory.Read(), content);
+        directoryOwner = Ownership.Ours;
     }
 
     private void Register()
     {
         stage = TrialStage.Register;
-        string imagePath = TrialPolicy.ImagePath(directory.ExecutablePath);
+        string imagePath = TrialPolicy.ImagePath(expectedPath);
         serviceOwner = Ownership.Uncertain;
         serviceOwner = Owner(host.CreateDisabledService(imagePath, out service), service);
         TrialPolicy.Require(serviceOwner == Ownership.Ours);
@@ -106,7 +127,7 @@ internal sealed class ServiceTrial
 
         stage = TrialStage.Enable;
         service.SetDemandStart();
-        TrialPolicy.RequirePlacement(directory.Read(), content);
+        ConfirmPlacement();
         // Still absent, so a profile seen after the start can be attributed to it.
         TrialPolicy.Require(host.FindProfile() == Presence.Absent);
         TrialPolicy.Require(service.Inspect(ServiceTrialStage.DemandStart).Matches);
@@ -146,7 +167,7 @@ internal sealed class ServiceTrial
     private void Remove()
     {
         stage = TrialStage.Recheck;
-        TrialPolicy.RequirePlacement(directory.Read(), content);
+        ConfirmPlacement();
         TrialPolicy.Require(process.HasExited);
         // Last, because someone else may have started it again since the stop.
         TrialPolicy.Require(service.Inspect(ServiceTrialStage.Removal).Matches);
@@ -167,7 +188,7 @@ internal sealed class ServiceTrial
 
         // Only now can nothing refer to the file any more.
         stage = TrialStage.RemoveFiles;
-        TrialPolicy.RequirePlacement(directory.Read(), content);
+        ConfirmPlacement();
         directory.Delete();
         directoryOwner = Ownership.Uncertain;
         directory.Dispose();
@@ -176,21 +197,25 @@ internal sealed class ServiceTrial
         directoryOwner = Ownership.None;
     }
 
-    // Any process other than the one from our single start means that someone else is acting too.
-    private TrialServiceState ReadOwnStatus()
+    // Any process other than the one from our single start means that someone else may be acting too.
+    private TrialServiceState ReadStatus()
     {
         ServiceStatusFacts status = service.ReadStatus();
-        Record(status);
-        TrialPolicy.Require((status.State == TrialServiceState.StartPending || status.State == TrialServiceState.Running)
-            && status.ProcessId == process.Id);
+        if (status.State != TrialServiceState.Stopped)
+            unattributed |= process == null || status.ProcessId != process.Id;
+        else if (started && !unattributed)
+        {
+            exitCode = status.ExitCode;
+            specificExitCode = status.SpecificExitCode;
+        }
         return status.State;
     }
 
-    private void Record(ServiceStatusFacts status)
+    private TrialServiceState ReadOwnStatus()
     {
-        if (status.State != TrialServiceState.Stopped) return;
-        exitCode = status.ExitCode;
-        specificExitCode = status.SpecificExitCode;
+        TrialServiceState state = ReadStatus();
+        TrialPolicy.Require(!unattributed && (state == TrialServiceState.StartPending || state == TrialServiceState.Running));
+        return state;
     }
 
     // True only if the service reports STOPPED and the process of our start has ended.
@@ -202,12 +227,11 @@ internal sealed class ServiceTrial
         {
             try
             {
-                ServiceStatusFacts status = service.ReadStatus();
-                Record(status);
-                if (status.State == TrialServiceState.Stopped && (process == null || process.HasExited)) return process != null;
+                TrialServiceState state = ReadStatus();
                 // Leaves a process alone that is not known to be from our start.
-                if (status.State != TrialServiceState.Stopped && process != null && status.ProcessId != process.Id) return false;
-                if (status.State == TrialServiceState.Running && started && !stopAttempted)
+                if (unattributed) return false;
+                if (state == TrialServiceState.Stopped && (process == null || process.HasExited)) return process != null;
+                if (state == TrialServiceState.Running && !stopAttempted)
                 {
                     stopAttempted = true;
                     service.RequestStop();
@@ -226,11 +250,20 @@ internal sealed class ServiceTrial
         catch (Exception) { }
     }
 
+    // Whoever started it: only the service can tell about a process that is not from our start.
     private Residue ObserveProcess()
     {
-        if (!startAttempted) return Residue.None;
-        if (process == null) return Residue.Unknown;
-        try { return process.HasExited ? Residue.None : Residue.Present; }
+        if (serviceOwner == Ownership.Uncertain) return Residue.Unknown;
+        // Never made, or gone after our process had ended.
+        if (service == null) return Residue.None;
+        try
+        {
+            if (process != null && !process.HasExited) return Residue.Present;
+            TrialServiceState state = service.ReadStatus().State;
+            if (state != TrialServiceState.Stopped) return state == TrialServiceState.Unknown ? Residue.Unknown : Residue.Present;
+            // STOPPED does not show that the process of our start has ended.
+            return startAttempted && process == null ? Residue.Unknown : Residue.None;
+        }
         catch (Exception) { return Residue.Unknown; }
     }
 
@@ -247,22 +280,25 @@ internal sealed class ServiceTrial
         catch (Exception) { return Presence.Unknown; }
     }
 
-    private static ItemReport Describe(TrialItem item, Presence presence, Ownership owner)
+    // Nothing may be cleaned up while a process of the service could still be using it.
+    private static ItemReport Describe(TrialItem item, Presence presence, Ownership owner, Residue processResidue)
     {
         if (presence == Presence.Present)
-            return new ItemReport(item, Residue.Present, owner == Ownership.Ours ? ManualAction.Cleanup : ManualAction.Investigate);
-        // Ours is given up only after a confirmed removal: a vanished item was touched by someone else.
-        if (presence == Presence.Absent && owner != Ownership.Ours) return new ItemReport(item, Residue.None, ManualAction.None);
+            return new ItemReport(item, Residue.Present, owner == Ownership.Ours && processResidue == Residue.None
+                ? ManualAction.Cleanup : ManualAction.Investigate);
+        // What we made is given up only after its removal: if it vanished, someone else touched it.
+        if (presence == Presence.Absent && owner != Ownership.Ours && owner != Ownership.Changed)
+            return new ItemReport(item, Residue.None, ManualAction.None);
         return new ItemReport(item, Residue.Unknown, ManualAction.Investigate);
     }
 
     // The profile is made by Windows, not through a handle of ours. A normal run leaves one.
-    private ItemReport DescribeProfile()
+    private ItemReport DescribeProfile(Residue processResidue)
     {
         Presence presence = Find(host.FindProfile);
         // It was absent right before the start, and the process shows that the start took place.
         return Describe(TrialItem.Profile, presence,
-            presence == Presence.Present && process != null ? Ownership.Ours : Ownership.None);
+            presence == Presence.Present && process != null ? Ownership.Ours : Ownership.None, processResidue);
     }
 
     private ItemReport DescribeLogonRight()

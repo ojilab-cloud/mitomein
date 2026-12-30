@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>個別承認の申請 API</title>
+</head>
+<body>
+  <nav><a href="index.html">Console と Broker の契約</a></nav>
+  <main>
+    <h1>個別承認の申請 API</h1>
+    <p>Console が個別承認の申請を読み、判断を送るときの通信形式を定める。対象は個別に審査できる申請であり、Deny や評価失敗の内容は含まない。認可の境界は Broker のままである。完全な応答は <a href="../../../fixtures/console-api/pending.json">fixture</a> にある。検査は<a href="../../verification/console/index.html#request-wire">申請の通信形式の検査</a>が定める。</p>
+
+    <article id="request-detail" data-kind="contract" data-status="accepted">
+      <h2>申請の詳細</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>GET /v1/console/requests/{id}</code> は、個別承認の申請一件の詳細を返す。判断に成功した応答と、競合した応答も、同じ詳細の形で、現在の状態と解決時刻を返す。</p>
+      <p>詳細のメンバーと値の制約は<a href="#field-constraints">フィールドの制約</a>が定める。</p>
+    </article>
+
+    <article id="content-and-hash" data-kind="contract" data-status="accepted">
+      <h2>元の内容とハッシュ</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>content</code> は、保存された元の <code>mitomein-request-content-v1</code> の表現である。capability の resource と operation のオブジェクト、<code>maxIssuances</code>、<code>providerMaxDurationSeconds</code>、再試行用の <code>submission</code> を含む。<code>contentHash</code> は、その完全な元の内容を束縛する。</p>
+      <p>Console は submission を解析するが、表示しない。判断を送るときは、受け取ったハッシュを変更せずに送る。別の表示用の投影に、このスキーマ識別子を再利用しない。</p>
+    </article>
+
+    <article id="impacts-and-expiry" data-kind="contract" data-status="accepted">
+      <h2>影響の説明と期限切れの扱い</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>影響（impacts）は、検証済みの GitHub 権限から導出した説明文である。認可の根拠ではなく、内容のハッシュにも含まれない。</p>
+      <p>承認期限を過ぎた保留中の申請は、期限切れとして表示し、その期限を解決時刻とする。保存層は、遅れて届いた判断を独立に拒否する。</p>
+    </article>
+
+    <article id="request-lists" data-kind="contract" data-status="accepted">
+      <h2>申請の一覧</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>GET /v1/console/requests?state=pending|resolved</code> は、<code>requests</code> と <code>nextCursor</code> だけを持つオブジェクトを返す。各ページは最大 100 件の詳細オブジェクトを含む。最終ページの <code>nextCursor</code> は null である。それ以外では、クライアントは同じ state とともに、値を変更せず <code>cursor</code> クエリーパラメーターとして渡す。</p>
+      <p>空、不正な形式、重複、state の異なるカーソルは 400 で拒否する。カーソルは位置であり、認可の資格情報ではない。所有関係と認証はページごとに再確認する。</p>
+      <p>順序は作成時刻の降順、次に申請 ID の降順である。カーソルは、最後に返した組の次から探索する。そのため、時刻が等しくても記録を飛ばさず、新しい挿入が後続のページをずらさない。SQL は、詳細を組み立てる前に、所有関係、状態、カーソル位置、ページの上限を適用する。承認期限を過ぎた保留中の記録は、解決済みの履歴に属する。</p>
+      <p>一覧は固定のスナップショットではなく、現在の状態を反映する。閲覧中に申請が保留から解決済みへ移ることがある。再読み込みは新しい走査を開始する。古い履歴を黙って切り捨てない。</p>
+    </article>
+
+    <article id="field-constraints" data-kind="contract" data-status="accepted">
+      <h2>フィールドの制約</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>申請の生成側と Console の解析側が守る制約を対照する。生成側は <a href="../../../apps/broker/src/http/requests.ts">申請の受付</a>、<a href="../../../apps/broker/src/domain/request-content.ts">申請内容</a>、<a href="../../../apps/broker/src/github/scope.ts">GitHub の scope</a> である。Console 側は <a href="../../../apps/broker/src/http/console-requests.ts">Console 用の handler</a>、<a href="../../../apps/broker/src/github/impact.ts">影響の導出</a>、独立した <a href="../../../apps/console/src/requests/model.ts">Console の解析器</a>である。</p>
+      <table>
+        <thead>
+          <tr><th>フィールド</th><th>生成側の制約</th><th>Console の制約と互換性</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>詳細のメンバー</td><td>内容、ハッシュ、状態、個別の Decision、影響、解決時刻</td><td>ちょうどこの六つ。未知のメンバーは拒否する</td></tr>
+          <tr><td><code>content.schema</code> とメンバー</td><td>元の <code>mitomein-request-content-v1</code>。submission と構造化した capability を含む</td><td>同じスキーマとメンバー。投影やフィールド名の変更をしない</td></tr>
+          <tr><td><code>content.requestId</code></td><td>決定的に導出した 43 文字の base64url の SHA-256</td><td>空でない正しい形式の文字列。API の詳細では、要求した ID との一致も確認する。これより狭い長さの上限は設けない</td></tr>
+          <tr><td><code>workload</code>、<code>delegator</code>、<code>recipient</code></td><td>認証済みの登録セッションと Human の ID に束縛する。生成側に長さの上限はない</td><td>空でない正しい形式の文字列。以前の任意の 8,192 文字の上限は設けない。所有者とセッションの束縛は Broker が独立に確認する</td></tr>
+          <tr><td><code>intent</code>、<code>environment</code></td><td>空でない正しい形式の文字列。UTF-16 で 2,000 コード単位以下</td><td>同じ上限。認可の事実ではなく、自己申告として表示する</td></tr>
+          <tr><td>検証済みの GitHub のメンバー</td><td>解決済みの scope にある installation、organization、repositories、permissions だけ</td><td>同じメンバーだけ。未解決の scope は個別承認の対象にならない</td></tr>
+          <tr><td>Installation と組織の ID</td><td>正の安全な整数</td><td>同じ数値の制約</td></tr>
+          <tr><td>リポジトリ ID</td><td>相異なる正の安全な整数からなる空でない配列。生成側に件数の上限はない</td><td>同じ制約。無関係な汎用の 1,000 要素の上限は設けない</td></tr>
+          <tr><td>検証済みの権限</td><td>対応する権限の空でない対応表。レベルは read か write。Workflows は write だけ</td><td>同じ対応名とレベル。Workflows の制限も同じ</td></tr>
+          <tr><td>capability の件数</td><td>リポジトリの権限ごとにリポジトリ一つにつき一件、組織の権限ごとに一件</td><td>固定の汎用上限ではなく、検証済みのこの展開から導く</td></tr>
+          <tr><td>capability のメンバーと値</td><td>検証済みの scope から生成した resource と operation のオブジェクト</td><td>resource と operation だけ。期待する組がそれぞれ一回だけ現れる。未対応、重複、欠落、余分な組は拒否する。元の順序を保つ</td></tr>
+          <tr><td>承認と Grant の期限</td><td>非負のサーバー時刻と、正の設定値または要求値の期間との和。正の安全な整数</td><td>正の安全な整数。これより小さい上限を導入しない</td></tr>
+          <tr><td><code>maxIssuances</code></td><td>明示した正の安全な整数。必須の個別承認では 1</td><td>正の安全な整数。値を変えない</td></tr>
+          <tr><td><code>providerMaxDurationSeconds</code></td><td>ちょうど 3,600</td><td>ちょうど 3,600</td></tr>
+          <tr><td>submission のメンバー</td><td>再試行キー、intent、environment、申告した GitHub の scope、Grant の期間だけ</td><td>同じ形。解析するが、検証済みの事実としては表示しない</td></tr>
+          <tr><td>submission の再試行キー</td><td>空でない正しい形式の文字列。256 コード単位以下で、NUL を含まない</td><td>同じ制約</td></tr>
+          <tr><td>submission の intent と environment</td><td>空でない正しい形式の文字列。2,000 コード単位以下</td><td>同じ制約</td></tr>
+          <tr><td>申告した GitHub の ID とリポジトリ</td><td>正の安全な ID。相異なるリポジトリ ID の空でない配列。件数の上限はない</td><td>同じ制約。解決済みの scope とは独立に検証する</td></tr>
+          <tr><td>申告した権限名</td><td>空でない正しい形式の名前。100 コード単位以下。対応する権限名や識別子の構文とは限らない</td><td>同じ制約。検証済みの権限とは意図して区別する。解決器が異なる検証済みの scope を返すことがある</td></tr>
+          <tr><td>申告した権限のレベル</td><td>read か write</td><td>同じ制約</td></tr>
+          <tr><td>申告した Grant の期間</td><td>正の安全な整数。生成側が設定済みの上限と照合する</td><td>正の安全な整数。Console は別の期間の上限を作らない</td></tr>
+          <tr><td><code>contentHash</code></td><td>元の正規化した内容の SHA-256。43 文字の base64url</td><td>ちょうどその字句形式。変更せずに送る。生成側と利用側の回帰検査は、解析した元の内容から再計算する</td></tr>
+          <tr><td><code>decision</code></td><td>評価済みの Require Approval だけを Console に公開する</td><td>ちょうど <code>require_approval</code></td></tr>
+          <tr><td><code>state</code></td><td>pending、approved、rejected、cancelled、expired。期限の時点で実効的な期限切れを投影する</td><td>同じ五つの文字列リテラル。配列や型の強制変換は拒否する</td></tr>
+          <tr><td><code>resolvedAt</code></td><td>保留中は null。それ以外は非負の安全な Unix 秒で、ゼロを含む</td><td>null と状態の同じ整合性と、非負の安全な整数の制約。正の値だけを認めていた従来の不一致は修正済み</td></tr>
+          <tr><td><code>impacts</code></td><td>決定的な文字列。対応する権限ごとに一つ。該当する場合は組織 scope の警告を加える</td><td>文字列の配列。件数は検証済みの権限数の 2 倍以下。生成側の文言を切り詰めない</td></tr>
+          <tr><td>一覧のメンバー</td><td>requests と次のカーソルだけ</td><td>同じ形</td></tr>
+          <tr><td>一覧のページの件数</td><td>SQL の上限により、返す詳細オブジェクトは最大 100 件</td><td>厳格に解析した詳細オブジェクトが最大 100 件。重複した ID は拒否する</td></tr>
+          <tr><td><code>nextCursor</code></td><td>末尾では null。それ以外は、同じ state について生成した base64url の位置</td><td>null か、空でない 2,048 文字以下の base64url 文字列。最終でないページは 100 件を必要とする。API は進まないカーソルを拒否する</td></tr>
+        </tbody>
+      </table>
+    </article>
+  </main>
+</body>
+</html>

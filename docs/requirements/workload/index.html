@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Workload の認証の要件</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Workload の認証の要件</h1>
+    <p>Workload Session が示す範囲と示さない範囲を定める。識別と鍵の構成は <a href="../../architecture/workload/index.html">Workload の識別とセッションの構成</a>、ペアリングと署名の検証は <a href="../../contracts/workload/index.html">CLI と Broker の契約</a>が定める。</p>
+    <article id="workload-scope" data-kind="requirement" data-status="accepted">
+      <h2>対象とする Workload</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>MVP では、Mitomein CLI が起動する Workload を対象にする。Workload の事前登録は不要である。Broker は、認証した委譲者（Delegator）のもとでセッションを開始し、そのセッションに限って有効な Workload Principal を作成する。</p>
+    </article>
+    <article id="session-grants-nothing" data-kind="requirement" data-status="accepted">
+      <h2>セッションの開始だけでは権限が生じない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Workload Session を開始すると Workload は申請できるようになるが、セッションの開始だけでは Grant も Credential も発生しない。Workload Session の期限は開始元の CLI の Human Session 以下とし、元のセッションが終了すれば申請や取得も止める。</p>
+    </article>
+    <article id="no-delegation-inheritance" data-kind="requirement" data-status="accepted">
+      <h2>別セッションへ委譲を継承しない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人の全 CLI 向け Policy は、新しい有効な CLI セッションにも適用する。これは本人が明示した条件による直接委譲であり、旧セッションの権限継承ではない。セッション限定の委譲を続けるには、新しい ID に対する Policy を本人が改めて確定する。旧セッションの取り消しだけで引き渡し済みの GitHub トークンを失効済みとは扱わない。</p>
+    </article>
+    <article id="excluded-continuation-features" data-kind="requirement" data-status="accepted">
+      <h2>現在の機能に含めない継続手段</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>自動延長、旧 Principal への再接続、鍵の交換による委譲の移行は現在の機能に含めない。将来これらを認めるには、<a href="../../architecture/workload-identity/index.html#continuity-comparison">端末鍵・Federation・Attestation の信頼条件</a>を先に決める。申請元の認証と権限委譲の判断を分ける原則は #53 と共通であるが、再委譲と Delegation Assertion は #60 の範囲であり、Workload Session の継続・再認証・失効を定めるこの項目と<a href="../../contracts/workload/index.html#session-lifecycle">セッションの継続、再認証、失効</a>は、#60 の契約を変更しない。</p>
+    </article>
+    <article id="trust-limits" data-kind="requirement" data-status="accepted">
+      <h2>セッションから信頼できる範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker が確認できるのは、どの Human がセッションを開始し、そのセッションの鍵で要求が署名されたかである。特定のバイナリが実行されたこと、申告された目的どおりに動くこと、同じ端末の別プロセスから鍵を使えないことを確認するには、追加の根拠が要る。</p>
+      <p>秘密鍵を読み出せないプロセスでも、正規の CLI に署名を指示できれば申請を行える可能性がある。<a href="../../verification/threat-model/index.html#evaluation-scope">侵害時の影響範囲</a>を調べるときは、認証情報を読み取れる処理と、署名や申請を指示できる処理をともに確認する。</p>
+      <p>MVP では、端末名やプロセス名などの未検証情報を承認画面で識別できるようにする。端末に紐付く鍵の保護や実行環境の検証は <a href="../../architecture/workload-identity/index.html#trusted-key-models">実行基盤と Workload Identity の連携</a> で扱う。</p>
+      <p>また、署名が保護する区間は CLI と Broker の間である。外部サービスに直接提示する Credential が盗まれたときの効力は <a href="../credentials/index.html">Provider の仕様</a> に従う。</p>
+    </article>
+    <article id="attestation-and-uv-freshness" data-kind="requirement" data-status="draft">
+      <h2>Attestation と UV の独立した鮮度判定</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../authentication-freshness/index.html">Attestation と UV の独立した鮮度判定</a>では、Attestation は観測ごとに独立した証明で、必要なときに Workload が取得する。既定の有効期間は Attestation が 5 分、通常 UV が 24 時間で、利用者は個別に短縮できる。通常 UV は同一 Human・登録ホスト・ログイン世代の許可済み VM 間で再利用し、各 VM の利用許可と実行環境は別に確認する。内部試作は現在状態との照合、操作束縛の都度 UV の一回消費、既存 DA への合成を扱い、片方の再確認で他方や個別承認を延命しない。画面ロックだけでは通常処理を止めず、ログアウト、VM 停止・移行、明示失効では新規発行を止める。製品、実ホスト・認証器、永続消費には未接続である。</p>
+    </article>
+    <article id="same-uid-key-access-open" data-kind="requirement" data-status="draft">
+      <h2>未決：同一 UID からの鍵の読み取りと運用上限の受け入れ</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>同じ UID のプロセスが <code>0600</code> の保存ファイルを読める制約と、セッション有効期間の運用上限の受け入れは Human が判断する。保存の条件は<a href="../../contracts/cli/session.html#commands">名前付きセッション</a>が定める。</p>
+    </article>
+  </main>
+</body>
+</html>

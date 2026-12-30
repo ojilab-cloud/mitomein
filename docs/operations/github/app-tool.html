@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>開発ツールによる GitHub App の登録と定義の変更</title>
+</head>
+<body>
+  <nav><a href="index.html">GitHub App の登録と運用</a></nav>
+  <main>
+    <h1>開発ツールによる GitHub App の登録と定義の変更</h1>
+    <p><code>mitomein-github-app</code> で App を登録し、秘密を受領し、定義を変えるときの担当者の操作と復旧を定める。入出力と終了コードは<a href="../../contracts/github/app-tool.html">ツールの契約</a>、ビルドは<a href="../../development/github/index.html">開発手順</a>が定める。照合する設定は<a href="app-registration.html#form-settings">登録フォームの設定</a>と共通である。</p>
+
+    <article id="read-manifest" data-kind="operation" data-status="accepted">
+      <h2>読み取り構成の manifest を用意する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>所有 Organization の中だけに非公開の App を導入する場合、Human が一意な <code>name</code> と、公開する <code>url</code>・<code>description</code> を決め、<code>public</code> を false とする。<code>request_oauth_on_install</code> と <code>setup_on_update</code> は false、<code>default_events</code> は空とする。</p>
+      <p>Contents の読み取りには、<code>default_permissions</code> の Metadata と Contents を read にする。Console の組織連携を行う運用構成では <a href="linking.html#members-read">Members の read</a> も加える。App JWT の接続確認と Contents の読み取りだけを試す場合は <code>members</code> を除く。</p>
+      <p>この構成では Webhook と OAuth callback を設定せず、Webhook を配布済みとは扱わない。本人連携と組織連携を有効にする前に、実在する Console の 2 本の <code>callback_urls</code> と <code>setup_url</code> を追加する。Webhook の URL、有効化、秘密の受領者は <a href="webhook.html">Webhook の配布手順</a>で別に決める。</p>
+      <p>作成の後、<code>Expire user authorization tokens</code> が有効で、<code>Enable Device Flow</code> が無効であることを App 設定画面で確認する。入力の受理条件は <a href="../../contracts/github/app-tool.html#manifest-input">manifest の契約</a>が定める。</p>
+    </article>
+
+    <article id="create-over-ssh" data-kind="operation" data-status="accepted">
+      <h2>SSH 先で create を実行し、Human がブラウザで作成を認める</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li>手元の PC から <code>ssh -L 47823:127.0.0.1:47823 &lt;SSH先&gt;</code> で接続する。手元と SSH 先で同じポートを使い、転送は loopback だけに限定する。既存の SSH 接続を使う場合は、別の端末で <code>ssh -N -L 47823:127.0.0.1:47823 &lt;SSH先&gt;</code> を起動できる。</li>
+        <li>SSH 先で、Human が承認した manifest を指定して <code>mitomein-github-app create --org &lt;所有Organization&gt; --manifest &lt;JSONファイル&gt;</code> を実行する。stdout は<a href="#receive-output">制限付きの一時ファイル</a>で受ける。</li>
+        <li>stderr の <code>Open:</code> の URL を手元の PC で開き、開始ページのボタンから GitHub の作成画面へ進む。Human が所有者と設定を照合し、作成を認める。</li>
+        <li>転送が切れて callback を開けない場合は、ブラウザのアドレス欄の callback URL を CLI の端末へ貼り付ける。</li>
+      </ol>
+      <p>stderr の案内を、ログや公開の作業記録に転記しない。</p>
+    </article>
+
+    <article id="receive-output" data-kind="operation" data-status="accepted">
+      <h2>stdout は、アクセスを制限した一時ファイルで受ける</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>XDG_RUNTIME_DIR</code> が当人所有の安全な一時領域であることを確認し、未使用のファイル名を選ぶ。<code>(umask 077; set -o noclobber; mitomein-github-app create --org &lt;所有Organization&gt; --manifest &lt;JSONファイル&gt; &gt; "$XDG_RUNTIME_DIR/app.json")</code> を実行する。既存のファイルを上書きせず、終了コードを確認してから後段へ渡す。CLI 自身はこの保存を行わない。同一 UID のプロセスによる読み取りは防げない。</p>
+      <p>パイプへ直接渡す場合は <code>set -o pipefail</code> を使い、下流の終了コードも確認する。下流が JSON を読み切った後に失敗しても CLI は検知できないため、まず制限付きのファイルで受ける方法を推奨する。</p>
+      <p>保存と接続確認の後、担当者が一時ファイルを削除する。</p>
+    </article>
+
+    <article id="store-credentials" data-kind="operation" data-status="accepted">
+      <h2>秘密の保存先は後段で選び、承認済みの担当が保存する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI は次の操作を自動では実行しない。これらは CLI の試験の対象でもない。</p>
+      <ul>
+        <li>ファイルで受けた後、<code>jq 'del(.credentials)' "$XDG_RUNTIME_DIR/app.json"</code> で秘密以外を取り出せる。秘密の全体を表示する <code>cat</code>、シェルのトレース、argv への秘密の展開は避ける。</li>
+        <li>1Password を選ぶ場合は、<code>jq</code> で承認済みの item テンプレートに必要な <code>credentials</code> の値を concealed フィールドとして設定し、<code>opw item create --vault &lt;承認済みvault&gt; --format json -</code> の stdin へ渡す。作成の結果も秘密を含み得るため、stdout は <code>/dev/null</code> または制限された受領先へ向ける。ブリッジの利用と承認は保存の担当が準備する。VM のファイルパスを Windows 側の入力パスとして渡さない。</li>
+        <li>Secrets Store を選ぶ場合は、<a href="../../operations/deploy/index.html#secrets-store-registration">Secrets の登録手順</a>の制限付きの一時 JSON に、<code>privateKeyPkcs8Pem</code> を <code>MITOMEIN_GITHUB_APP_PRIVATE_KEY</code>、<code>clientSecret</code> を <code>MITOMEIN_GITHUB_APP_CLIENT_SECRET</code> として渡す。Webhook secret が null でなく、有効化も承認済みなら、<a href="webhook.html#queue-and-secret">Webhook の手順</a>に従って登録する。値は argv にもビルド環境にも渡さない。</li>
+      </ul>
+    </article>
+
+    <article id="install-and-status" data-kind="operation" data-status="accepted">
+      <h2>導入 URL でインストールし、status で読み取り専用の接続を確認する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li><code>mitomein-github-app install-url --app &lt;slug&gt;</code> が返す URL で、承認済みの組織と <code>Only select repositories</code> を選ぶ。</li>
+        <li><code>mitomein-github-app status --org &lt;導入先Organization&gt; &lt; "$XDG_RUNTIME_DIR/app.json"</code> で App と installation を照会する。</li>
+        <li>組織 ID、停止の状態、権限と選択範囲の照合と、Console での明示的な組織連携は、<a href="app-registration.html#connection-check">接続確認の手順</a>に従う。</li>
+      </ol>
+    </article>
+
+    <article id="recovery" data-kind="operation" data-status="accepted">
+      <h2>失敗時の復旧</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>各状況での App と秘密の状態は <a href="../../contracts/github/app-tool.html#create-failure">create の失敗時の状態</a>が定める。</p>
+      <table>
+        <thead><tr><th>終了コードと状況</th><th>担当者の対応</th></tr></thead>
+        <tbody>
+          <tr><td>2</td><td>使用法、manifest、端末への秘密の出力、端末からの鍵の入力、CA、bind を確認する</td></tr>
+          <tr><td>3：待機期限</td><td>ブラウザで作成の操作をした後なら、GitHub の設定で App の有無を確認してから再実行する</td></tr>
+          <tr><td>3：交換の失敗、応答の喪失、所有者の不一致、鍵の変換の失敗</td><td>GitHub の App 設定を確認し、不要なら削除して再実行する</td></tr>
+          <tr><td>5：stdout への書き込みの失敗</td><td><code>Recover:</code> の URL から設定を確認する</td></tr>
+          <tr><td>下流での保存の失敗</td><td>受領したファイルの有無を確認する。秘密を失ったら GitHub の側で復旧する</td></tr>
+          <tr><td><code>status</code> の 401</td><td>Client ID と鍵の対応、端末の時刻を確認する。別の個人資格情報へフォールバックしない</td></tr>
+        </tbody>
+      </table>
+      <p>秘密を失った App を残す場合は、設定画面で秘密鍵と Client secret を生成し直す。Webhook secret を使う構成なら設定し直す。古い秘密の失効と削除も担当者が確認する。</p>
+    </article>
+
+    <article id="definition-change" data-kind="operation" data-status="accepted">
+      <h2>権限とイベントの変更は、定義の変更と導入先の承認を分けて確かめる</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>既存の App を変更する場合は、宣言に合わせた App 定義の変更と、導入先の組織による追加権限の承認を分ける。既存の権限とイベントも宣言に残し、意図しない削除や縮小がないかを確認する。</p>
+      <ol>
+        <li><code>plan</code> で、App 定義の差分と、Installation の承認済みの状態の差分を確認する。</li>
+        <li><code>apply</code> の案内に従い、App 所有者が Permissions &amp; events で設定を変える。App 定義の一致は、導入先の組織の承認の完了を意味しない。</li>
+        <li><code>approval</code> の案内に従い、導入先の組織の owner が追加権限を承認し、Installation の一致を確認する。</li>
+      </ol>
+      <p>比較の範囲と出力は <a href="../../contracts/github/app-tool.html#admin-comparison">plan・apply・approval の契約</a>が定める。ツールの成功だけでは Broker の組織連携は成立しない。このツールを通した実環境での一連の動作は<a href="../../verification/github/index.html#app-tool-unverified">未確認</a>である。</p>
+    </article>
+  </main>
+</body>
+</html>

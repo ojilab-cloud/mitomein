@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 
 // Runs the flow against the in-memory host only. No Windows API is called or imitated at the
 // native level, so nothing here shows that an adapter could provide these facts.
@@ -12,6 +14,7 @@ internal static class TrialChecks
         "CreateDirectory", "WriteFile", "CreateService", "SetSid", "SetPrivileges", "SetDemandStart",
         "Start", "RequestStop", "DeleteService", "DeleteDirectory",
     };
+    private const string Approved = @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
     private static int failures, checks;
 
     private static void Expect(string name, object expected, object actual)
@@ -24,7 +27,7 @@ internal static class TrialChecks
 
     private static byte[] Hash(byte[] content) { using (SHA256 sha = SHA256.Create()) return sha.ComputeHash(content); }
 
-    private static TrialReport Run(FakeHost host) { return ServiceTrial.Run(host, Artifact, Hash(Artifact)); }
+    private static TrialReport Run(FakeHost host) { return ServiceTrial.Run(host, Artifact, Hash(Artifact), Approved); }
 
     private static ItemReport Item(TrialReport report, TrialItem item)
     {
@@ -51,8 +54,11 @@ internal static class TrialChecks
         if (!report.ChangeAttempted)
             Expect(name + ": no change was attempted", false, host.Calls.Exists(delegate(string call) { return Array.IndexOf(Changing, call) >= 0; }));
 
-        bool[] there = { host.ServiceThere, host.FolderThere, host.OwnProcessAlive, host.ProfileThere, false };
-        bool[] foreign = { host.ServiceForeign, host.FolderForeign, false, false, false };
+        Expect(name + ": waits end", false, host.Overrun);
+
+        bool running = host.OwnProcessAlive || host.OtherProcessAlive;
+        bool[] there = { host.ServiceThere, host.FolderThere, running, host.ProfileThere, false };
+        bool[] foreign = { host.ServiceForeign, host.FolderForeign || host.ExtraFile, false, false, false };
         bool manual = false;
         for (int i = 0; i < there.Length; i++)
         {
@@ -62,6 +68,7 @@ internal static class TrialChecks
             Expect(name + ": " + item.Item + " action", true, item.Residue == Residue.None ? item.Action == ManualAction.None
                 : item.Residue == Residue.Unknown ? item.Action == ManualAction.Investigate : item.Action != ManualAction.None);
             Expect(name + ": " + item.Item + " of someone else is not ours to clean", false, foreign[i] && item.Action == ManualAction.Cleanup);
+            Expect(name + ": " + item.Item + " is not to be cleaned while something runs", false, running && item.Action == ManualAction.Cleanup);
             manual |= item.Action != ManualAction.None;
         }
         Expect(name + ": manual action", manual, report.ManualActionRequired);
@@ -97,8 +104,22 @@ internal static class TrialChecks
     private static void CheckPreflight()
     {
         FakeHost untouched = new FakeHost();
-        Expect("wrong artifact", "Artifact not-passed", Text(ServiceTrial.Run(untouched, Artifact, Hash(new byte[1]))));
+        Expect("wrong artifact", "Artifact not-passed", Text(ServiceTrial.Run(untouched, Artifact, Hash(new byte[1]), Approved)));
         Expect("wrong artifact is not placed", false, untouched.Calls.Contains("CreateDirectory"));
+
+        const string Elsewhere = @"D:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
+        foreach (string path in new[] { null, "\"" + Approved + "\"", Approved.ToLowerInvariant(), Elsewhere })
+        {
+            // The host agrees with the approval, so only the fixed policy can refuse.
+            FakeHost agreeing = new FakeHost { ProgramPath = path };
+            Expect("approved path " + path, "Artifact not-passed", Text(ServiceTrial.Run(agreeing, Artifact, Hash(Artifact), path)));
+            Expect("approved path " + path + ": no change", 0, agreeing.Calls.FindAll(delegate(string call) { return Array.IndexOf(Changing, call) >= 0; }).Count);
+        }
+        FakeHost other = new FakeHost { ProgramPath = Elsewhere };
+        Expect("placed elsewhere", "Place not-passed Directory:Present:Investigate", Text(Run(other)));
+        Expect("placed elsewhere: nothing is written", 0, other.Count("WriteFile"));
+        FakeHost moved = new FakeHost { FaultAt = HealthyCalls().IndexOf("SetDemandStart"), Interfere = delegate(FakeHost h) { h.ProgramPath = Elsewhere; } };
+        Expect("elsewhere before the start", "Enable not-passed Service:Present:Cleanup Directory:Present:Investigate", Text(Run(moved)));
 
         Check("service exists", "Preflight not-passed Service:Present:Investigate",
             delegate(FakeHost h) { h.ServiceThere = h.ServiceForeign = true; });
@@ -122,6 +143,48 @@ internal static class TrialChecks
         for (int i = 0; i < refusals.Length; i++) Check("preflight refusal " + i, "Preflight not-passed", refusals[i]);
     }
 
+    private static byte[] UsersEntry(AceQualifier qualifier, int mask, bool conditional)
+    {
+        RawSecurityDescriptor descriptor = new RawSecurityDescriptor("O:BAG:BAD:(A;;FA;;;BA)");
+        descriptor.DiscretionaryAcl.InsertAce(0, new CommonAce(AceFlags.None, qualifier, mask,
+            new SecurityIdentifier("S-1-5-32-545"), conditional, conditional ? new byte[4] : null));
+        byte[] bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        return bytes;
+    }
+
+    // Each right is added alone, because a wide mask is refused for any one of its bits.
+    private static void CheckFileRights()
+    {
+        const int Read = 0x1200A9;
+        Dictionary<string, byte[]> refused = new Dictionary<string, byte[]> {
+            { "add file", UsersEntry(AceQualifier.AccessAllowed, Read | 0x2, false) },
+            { "append or add directory", UsersEntry(AceQualifier.AccessAllowed, Read | 0x4, false) },
+            { "write extended attributes", UsersEntry(AceQualifier.AccessAllowed, Read | 0x10, false) },
+            { "delete child", UsersEntry(AceQualifier.AccessAllowed, Read | 0x40, false) },
+            { "write attributes", UsersEntry(AceQualifier.AccessAllowed, Read | 0x100, false) },
+            { "DELETE", UsersEntry(AceQualifier.AccessAllowed, Read | 0x10000, false) },
+            { "WRITE_DAC", UsersEntry(AceQualifier.AccessAllowed, Read | 0x40000, false) },
+            { "WRITE_OWNER", UsersEntry(AceQualifier.AccessAllowed, Read | 0x80000, false) },
+            { "MAXIMUM_ALLOWED", UsersEntry(AceQualifier.AccessAllowed, Read | 0x2000000, false) },
+            { "GENERIC_ALL", UsersEntry(AceQualifier.AccessAllowed, Read | 0x10000000, false) },
+            { "GENERIC_WRITE", UsersEntry(AceQualifier.AccessAllowed, Read | 0x40000000, false) },
+            { "deny entry", UsersEntry(AceQualifier.AccessDenied, 0x1, false) },
+            { "conditional entry", UsersEntry(AceQualifier.AccessAllowed, Read, true) },
+        };
+        FakeHost plain = new FakeHost { ParentBytes = UsersEntry(AceQualifier.AccessAllowed, Read, false) };
+        Expect("read and execute alone is accepted", TrialStage.Completed, Run(plain).Stage);
+        foreach (KeyValuePair<string, byte[]> each in refused)
+        {
+            byte[] bytes = each.Value;
+            Check("parent: " + each.Key, "Preflight not-passed", delegate(FakeHost h) { h.ParentBytes = bytes; });
+            Check("directory: " + each.Key, "Place not-passed Directory:Present:Investigate",
+                delegate(FakeHost h) { h.AlterPlacement = delegate(PlacementFacts f) { f.DirectoryDescriptor = bytes; }; });
+            Check("file: " + each.Key, "Place not-passed Directory:Present:Investigate",
+                delegate(FakeHost h) { h.AlterPlacement = delegate(PlacementFacts f) { f.FileDescriptor = bytes; }; });
+        }
+    }
+
     private static void CheckReadBack()
     {
         Action<PlacementFacts>[] placements = {
@@ -134,7 +197,20 @@ internal static class TrialChecks
         for (int i = 0; i < placements.Length; i++)
         {
             Action<PlacementFacts> alter = placements[i];
-            Check("placement " + i, "Place not-passed Directory:Present:Cleanup", delegate(FakeHost h) { h.AlterPlacement = alter; });
+            Check("placement " + i, "Place not-passed Directory:Present:Investigate", delegate(FakeHost h) { h.AlterPlacement = alter; });
+            // The same change appears only later: before the start, before the removal, before the files go.
+            string[] later = { "Enable not-passed Service:Present:Cleanup", "Recheck passed Service:Present:Cleanup", "RemoveFiles passed" };
+            for (int reading = 2; reading <= 4; reading++)
+            {
+                int from = reading;
+                FakeHost host = new FakeHost { AlterPlacement = alter, AlterPlacementFrom = from };
+                TrialReport report = Run(host);
+                string name = "placement " + i + " at reading " + from;
+                Expect(name, later[from - 2] + " Directory:Present:Investigate" + (from > 2 ? " Profile:Present:Cleanup" : ""), Text(report));
+                Expect(name + ": start, service and files", (from > 2 ? 1 : 0) + " " + (from > 3 ? 1 : 0) + " 0",
+                    host.Count("Start") + " " + host.Count("DeleteService") + " " + host.Count("DeleteDirectory"));
+                CheckInvariants(name, host, report);
+            }
         }
         const string Left = " Service:Present:Cleanup Directory:Present:Cleanup";
         foreach (KeyValuePair<ServiceTrialStage, string> each in new Dictionary<ServiceTrialStage, string> {
@@ -153,18 +229,65 @@ internal static class TrialChecks
     {
         const string Left = " not-passed Service:Present:Cleanup Directory:Present:Cleanup";
         const string Profile = " Profile:Present:Cleanup";
+        const string Items = "Service:Present:Investigate Directory:Present:Investigate Process:";
+        const string InUse = " not-passed " + Items + "Present:Investigate Profile:Present:Investigate";
+        const string Unclear = " not-passed " + Items + "Unknown:Investigate Profile:Present:Investigate";
         TrialReport refused = Check("service refuses its token", "Observe" + Left + Profile,
             delegate(FakeHost h) { h.ExitsAfter = 1; h.ExitCode = 1066; h.SpecificExitCode = 0xE0980004; });
         Expect("its code is reported", "1066 " + 0xE0980004, refused.ExitCode + " " + refused.SpecificExitCode);
+        refused = Check("service ends before its process can be opened", "Start" + Unclear,
+            delegate(FakeHost h) { h.ExitsAtOnce = true; h.ExitCode = 1066; h.SpecificExitCode = 0xE0980004; });
+        Expect("the code of that start is reported too", "1066 " + 0xE0980004, refused.ExitCode + " " + refused.SpecificExitCode);
         Check("late provider failure", "Observe" + Left + Profile,
             delegate(FakeHost h) { h.ExitsAfter = 30; h.ExitCode = 1066; h.SpecificExitCode = 0xE0980013; });
-        Check("never running", "Start" + Left + " Process:Present:Investigate" + Profile, delegate(FakeHost h) { h.HangsInStart = true; });
-        TrialReport hung = Check("does not stop", "Stop" + Left + " Process:Present:Investigate" + Profile, delegate(FakeHost h) { h.IgnoresStop = true; });
-        Expect("no exit code without STOPPED", null, hung.ExitCode);
         Check("stops with an error", "Stop" + Left + Profile, delegate(FakeHost h) { h.StopExitCode = 1066; });
-        Check("STOPPED but its process remains", "Stop" + Left + " Process:Present:Investigate" + Profile, delegate(FakeHost h) { h.ProcessLingers = true; });
-        Check("deletion stays pending", "RemoveService passed Service:Present:Investigate Directory:Present:Cleanup" + Profile,
+        Check("STOPPED but its process remains", "Stop" + InUse, delegate(FakeHost h) { h.ProcessLingers = true; });
+        Check("status cannot be read", "Start" + InUse, delegate(FakeHost h) { h.HidesStatus = true; });
+        Check("status cannot be read and the process is unknown", "Start" + Unclear, delegate(FakeHost h) { h.HidesStatus = h.HidesProcess = true; });
+
+        // Limits: 40 seconds to start, 30 to stop, 35 of observation, 10 for the removal. A failed
+        // stop is waited for once more. The rest is the second that each change of the fake takes.
+        CheckWait("never running", "Start" + InUse, 70, delegate(FakeHost h) { h.HangsInStart = true; });
+        TrialReport hung = CheckWait("does not stop", "Stop" + InUse, 96, delegate(FakeHost h) { h.IgnoresStop = true; });
+        Expect("no exit code without STOPPED", null, hung.ExitCode);
+        CheckWait("deletion stays pending", "RemoveService passed " + Items + "Unknown:Investigate Profile:Present:Investigate", 47,
             delegate(FakeHost h) { h.StaysMarked = true; });
+    }
+
+    private static TrialReport CheckWait(string name, string expected, int seconds, Action<FakeHost> arrange)
+    {
+        FakeHost used = null;
+        TrialReport report = Check(name, expected, delegate(FakeHost h) { used = h; arrange(h); });
+        Expect(name + ": waits about " + seconds + " seconds", true, Math.Abs(used.Elapsed.TotalSeconds - seconds) <= 2);
+        return report;
+    }
+
+    // What someone else started is neither stopped nor taken for the result of this run.
+    private static void CheckAttribution()
+    {
+        const string Left = "Service:Present:Investigate Directory:Present:Investigate Process:Present:Investigate Profile:Present:Investigate";
+        List<string> healthy = HealthyCalls();
+        Action<FakeHost> replace = delegate(FakeHost h) { h.Replace(); };
+        FakeHost used = null;
+        TrialReport report = Check("another process instead of ours at the open", "Start not-passed " + Left,
+            delegate(FakeHost h) { used = h; h.FaultAt = healthy.IndexOf("OpenProcess"); h.Interfere = replace; });
+        Expect("it is not stopped, and has no code", "0 ", used.Count("RequestStop") + " " + report.ExitCode);
+        report = Check("ours cannot be opened", "Start not-passed " + Left, delegate(FakeHost h) { used = h; h.HidesProcess = true; });
+        Expect("so it is not stopped either", "0 ", used.Count("RequestStop") + " " + report.ExitCode);
+        report = Check("another process while observing", "Observe not-passed " + Left,
+            delegate(FakeHost h) { used = h; h.FaultAt = healthy.IndexOf("RequestStop") - 1; h.Interfere = replace; });
+        Expect("nor is that one", "0 ", used.Count("RequestStop") + " " + report.ExitCode);
+        Check("restarted after the service passed", "Recheck passed " + Left,
+            delegate(FakeHost h) { h.FaultAt = healthy.IndexOf("InspectRemoval"); h.Interfere = delegate(FakeHost x) { x.Restart(); }; });
+
+        report = Check("the start fails without effect", "Start not-passed Service:Present:Investigate Directory:Present:Investigate Process:Unknown:Investigate",
+            delegate(FakeHost h) { h.FaultAt = healthy.IndexOf("Start"); h.FaultKind = Fault.ThrowBefore; });
+        Expect("a service that never ran has no exit code", null, report.ExitCode);
+
+        // What this run made and did not remove is not reported as gone.
+        Check("ours vanished", "Restrict not-passed Service:Unknown:Investigate Directory:Unknown:Investigate", delegate(FakeHost h) {
+            h.FaultAt = healthy.IndexOf("SetSid"); h.FaultKind = Fault.ThrowBefore;
+            h.Interfere = delegate(FakeHost x) { x.ServiceThere = x.FolderThere = false; }; });
     }
 
     private static List<string> HealthyCalls()
@@ -268,8 +391,10 @@ internal static class TrialChecks
     {
         CheckHealthy();
         CheckPreflight();
+        CheckFileRights();
         CheckReadBack();
         CheckService();
+        CheckAttribution();
         CheckEveryFailure();
         CheckEveryInterference();
         CheckBoundary(args[0]);

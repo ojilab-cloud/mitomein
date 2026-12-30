@@ -8,7 +8,11 @@ using System.Security.Principal;
 // reason to change a right or an ACL.
 internal static class TrialPolicy
 {
+    // The one place of the trial. A host whose Program Files is elsewhere is refused.
+    public const string ParentPath = @"C:\Program Files";
+    public const string DirectoryName = "MitomeinHyperVServiceTrial";
     public const string FileName = "ServiceHost.exe";
+    private const string ExecutablePath = ParentPath + "\\" + DirectoryName + "\\" + FileName;
     private const string AllServices = "S-1-5-80-0";
 
     // What the inspection of the service expects to read back.
@@ -26,6 +30,12 @@ internal static class TrialPolicy
     {
         Require(content != null && content.Length > 0 && expectedSha256 != null && expectedSha256.Length == 32);
         using (SHA256 sha = SHA256.Create()) Require(Same(sha.ComputeHash(content), expectedSha256));
+    }
+
+    // Exactly one spelling, so that the approval names the very path that will be used.
+    public static void RequireExecutablePath(string path)
+    {
+        Require(string.Equals(path, ExecutablePath, StringComparison.Ordinal));
     }
 
     // Any deny entry is refused: whether it covers the account needs its full group list.
@@ -50,8 +60,7 @@ internal static class TrialPolicy
     // Quoted because an unquoted path with spaces lets SCM try other files first.
     public static string ImagePath(string executablePath)
     {
-        Require(!string.IsNullOrEmpty(executablePath) && executablePath.IndexOf('"') < 0
-            && executablePath.EndsWith("\\" + FileName, StringComparison.Ordinal));
+        RequireExecutablePath(executablePath);
         return "\"" + executablePath + "\"";
     }
 

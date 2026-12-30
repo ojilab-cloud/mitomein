@@ -11,10 +11,12 @@ internal enum TrialStage
 internal enum TrialItem { Service, Directory, Process, Profile, LogonRight }
 
 // What is there now, as last observed. For LogonRight, Present means that its holders changed.
+// Process is any process of the service that this run made, whoever started it.
 internal enum Residue { Unknown, None, Present }
 
-// What a person has to do about it. Cleanup is for something this run made. Investigate is for
-// something whose state or origin is not established: it must not be deleted on this evidence.
+// What a person has to do about it. Cleanup is for something this run made, and only if the process
+// is known to be gone. Investigate is for something whose state or origin is not established, or
+// that may be in use: it must not be deleted on this evidence.
 internal enum ManualAction { Investigate, None, Cleanup }
 
 internal sealed class ItemReport
@@ -39,7 +41,8 @@ internal sealed class TrialReport
     public readonly bool ChangeAttempted;
     // The service started, stayed up, and stopped with exit code 0. Says nothing about cleanup.
     public readonly bool ServicePassed;
-    // From the last STOPPED status that followed the start; null if there was none.
+    // From the last STOPPED status after our start succeeded. Null if there was none, or once the
+    // service was seen running in a process that is not known to be from that start.
     public readonly uint? ExitCode, SpecificExitCode;
     public readonly ReadOnlyCollection<ItemReport> Items;
 

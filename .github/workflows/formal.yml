@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build pinned Lean toolchain and clean source snapshot
-        run: docker build --pull --no-cache --progress=plain -t mitomein-formal:lean4 formal
+        run: docker build --pull --no-cache --progress=plain -t mitomein-formal:lean4 docs/contracts/delegation/issuance
       - name: Check proofs, behavioral witnesses, axiom dependencies and verifier rejection tests
         run: >-
           docker run --rm --network=none --read-only

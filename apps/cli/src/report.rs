@@ -81,6 +81,9 @@ pub fn summarize(execution: &Execution) -> String {
         ProcessResult::Exited(status) => format!("プロセスの終了結果: {status}。"),
         ProcessResult::SpawnFailed(kind) => format!("プロセスの起動に失敗しました: {kind}。"),
         ProcessResult::WaitFailed(kind) => format!("プロセスの終了確認に失敗しました: {kind}。"),
+        ProcessResult::UnusableExpiry => {
+            "有効な期限を確認できない Credential のため、プロセスを起動していません。".into()
+        }
     };
     let revocation = match execution.revocation {
         Revocation::Confirmed => "GitHub トークンの失効を確認しました。",
@@ -89,10 +92,12 @@ pub fn summarize(execution: &Execution) -> String {
     };
     let mut summary = format!("{process}\n{revocation}\n");
     if execution.revocation != Revocation::Confirmed {
-        summary.push_str(&format!(
-            "発行済みの GitHub トークンは {}（Unix 時刻・秒）まで有効な可能性があります。\n",
-            execution.credential_expires_at
-        ));
+        summary.push_str(&match execution.credential_expires_at {
+            Some(until) => format!(
+                "発行済みの GitHub トークンは {until}（Unix 時刻・秒）まで有効な可能性があります。\n"
+            ),
+            None => "発行済みの GitHub トークンは有効な可能性があります。期限は確認できていません。\n".into(),
+        });
     }
     summary.push_str("失効の対象は発行済みの GitHub トークンだけです。GitHub 上で追加された鍵やアクセス権は含みません。これらの確認と取り消しは GitHub 上で行ってください。");
     summary

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Broker の保存の責務</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Broker の保存の責務</h1>
+    <p>Broker が保存する事実と、保存層が担わない検証を定める。確定点と記録は<a href="../../contracts/storage/index.html">保存層の確定点と記録</a>、スキーマは<a href="../../../apps/broker/src/store/migrations/0011_delegation.sql">マイグレーション</a>が定める。</p>
+    <article id="storage-responsibilities" data-kind="architecture" data-status="accepted">
+      <h2>保存の責務</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は現在の認可状態と、判断時の不変な根拠を保存する。監査から現在の許可を復元せず、SQL の制約と原子的な更新で競合による権限拡大を防ぐ。秘密鍵、トークン本体、Cookie の値は保存しない。</p>
+      <p>現在の認可状態の読み出しには D1 のプライマリーを使い、読み取りレプリカは使わない。失効直後に古い状態から発行を許可しないためである。条件付き更新と同じ確定点で監査を残し、呼び出し元が信頼できる現在時刻を渡す。保存層は署名検証器や Provider の権限解決器を兼ねない。</p>
+    </article>
+    <article id="immutable-delegation-data" data-kind="architecture" data-status="accepted">
+      <h2>版を持たない委譲データ</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>データ</th><th>保存する内容</th><th>変更できる状態</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>permission_sets</td><td>ID、Human、名前、説明、Resource と Operation の集合、作成時刻</td><td>未廃止から廃止への一方向だけ</td></tr>
+          <tr><td>delegation_policies</td><td>ID、Human、名前、説明、Condition、集合への参照、Rule、期限、Grant 最大期間、作成時刻</td><td>未取り消しから取り消しへの一方向だけ</td></tr>
+          <tr><td>delegation_proposals</td><td>ID、Human、提案元 Workload Session、変更内容、作成時刻、15 分後の期限</td><td>未受理から受理済みへの一方向だけ</td></tr>
+        </tbody>
+      </table>
+      <p>Policy と集合は作成後に内容を更新せず、取り消し・廃止の時刻も一度だけ設定する。Policy に版や Policy Approval 表はなく、旧 Delegation Permission の派生コピーも使わない。権限を持たない空の集合や重複 Permission は拒否する。</p>
+      <p>廃止時は期限内かつ未取り消しの Policy からの参照を検査する。Policy 作成時は未廃止の集合、同じ Human の有効な対象セッション、Rule と Provider 必須承認の整合を確認する。これらは表示時の検査だけでなく、確定時にも維持する。</p>
+    </article>
+  </main>
+</body>
+</html>

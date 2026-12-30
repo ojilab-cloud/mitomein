@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub Actions 連携の導入前検証</title>
+</head>
+<body>
+  <nav><a href="../index.html">検証方法と判定基準</a></nav>
+  <main>
+    <h1>GitHub Actions 連携の導入前検証</h1>
+    <p><a href="../../requirements/github-actions/index.html">ジョブからの権限申請</a>を導入する前に確かめる事項を定める。</p>
+
+    <article id="pre-adoption-checks" data-kind="verification" data-status="draft">
+      <h2>導入前に検証する事項</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>導入前に、証明を提示したジョブと受領者の結び付け方、ジョブの終了・キャンセルを検知して追加発行を止める方法、発行済みの認証情報を失効できる範囲を検証する。</p>
+    </article>
+
+    <article id="out-of-broker-paths" data-kind="verification" data-status="draft">
+      <h2>Broker を経由しない経路の確認</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Mitomein で承認を必須にする権限については、同じ操作が Broker を経由しない経路から無条件に許可されていないことを確認する。導入時には、Broker が拒否したジョブに対象の権限が残らないか、後続の実行に未承認のアクセスが残らないかも検証する。</p>
+    </article>
+  </main>
+</body>
+</html>

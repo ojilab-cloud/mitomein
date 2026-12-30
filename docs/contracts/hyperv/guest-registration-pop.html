@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ゲスト登録専用の鍵所持証明とホスト観測</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V 登録の Console API と確定条件</a></nav>
+  <main>
+    <h1>ゲスト登録専用の鍵所持証明とホスト観測</h1>
+    <p>ゲスト登録に使う鍵所持証明（PoP）と、登録専用ホスト観測の入出力、署名対象、照合条件を定める。登録の API は<a href="index.html#guest-registration-api">ゲストの登録 API</a>、本人が確認することは<a href="../../requirements/hyperv/index.html#guest-registration-confirmation">ゲスト登録で本人が確認すること</a>に置く。</p>
+    <article id="pop-scope" data-kind="contract" data-status="draft">
+      <h2>登録 PoP が示すことと示さないこと</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>Broker の内部検証部品は、この署名と期待した対象の一致だけを確認する。返す <code>GuestRegistrationPoP</code> 自体は <code>HypervGuestEnrollment</code> や登録用の <code>Evidence</code> ではない。</p>
+      <p>本人の認証、challenge の単回消費、親ホスト登録の現在有効性を誰が担うかは <a href="../../architecture/hyperv/index.html#guest-registration-pop-cli">CLI と検証部品の責務</a>が定める。</p>
+    </article>
+    <article id="pop-input" data-kind="contract" data-status="draft">
+      <h2>CLI の入力</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>CLI は、<a href="index.html#guest-registration-api">本人 Console の challenge 発行と登録</a>に使う7メンバーの入力を受け取る。</p>
+      <p>標準入力は最大4096バイトの JSON オブジェクトである。許可するメンバーは次の七つだけで、未知のメンバー、任意の署名対象、UID や公開鍵の指定は受け付けない。</p>
+      <table>
+        <thead>
+          <tr><th>メンバー</th><th>制約</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>brokerOrigin</td><td>正規の HTTPS origin。資格情報、パス、クエリー、fragment を含まない</td></tr>
+          <tr><td>challenge</td><td>32バイト乱数のパディングなし正規 Base64url</td></tr>
+          <tr><td>issuedAt</td><td>非負整数の Unix 秒。署名時刻以下</td></tr>
+          <tr><td>expiresAt</td><td>issuedAt より後かつ署名時刻より後。期間は最大300秒。JavaScript の安全な整数範囲</td></tr>
+          <tr><td>host</td><td>親ホスト登録 ID。空白を除く ASCII、1〜256バイト</td></tr>
+          <tr><td>vm</td><td>VM ID。同上</td></tr>
+          <tr><td>workload</td><td>Workload 識別子。同上。CLI Session を作成しない</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="pop-payload" data-kind="contract" data-status="draft">
+      <h2>PoP の署名対象</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>署名対象は次の固定順の UTF-8 JSON 配列である。オブジェクトを含まず、検証側は受領 bytes 自体を検証する。ML-DSA-65 の pure モード、空 context、OS 乱数を使う hedged 署名に固定する。domain は利用時の環境証言や HTTP 要求署名とは異なる。</p>
+      <table>
+        <thead>
+          <tr><th>位置</th><th>値</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>0</td><td>mitomein-hyperv-guest-registration-v1</td></tr>
+          <tr><td>1〜4</td><td>brokerOrigin、challenge、issuedAt、expiresAt</td></tr>
+          <tr><td>5〜6</td><td>host、vm</td></tr>
+          <tr><td>7</td><td>実 UID。0〜4294967295の整数</td></tr>
+          <tr><td>8</td><td>workload</td></tr>
+          <tr><td>9</td><td>既存鍵から導出した1952バイトの ML-DSA-65 公開鍵の正規 Base64url</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="pop-output" data-kind="contract" data-status="draft">
+      <h2>CLI の出力</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>標準出力は payload、signature、uid、thumbprint の四メンバーである。payload は署名対象 bytes、signature は3309バイトの署名を、それぞれ正規 Base64url で表す。thumbprint は RFC 9964 AKP の RFC 7638 Thumbprint である。検証側は公開鍵をこの用途に固定した公開 JWK へ変換し、指紋を再計算する。秘密鍵や seed、CLI の認証情報は出力しない。packet は登録先と識別情報を含むため、永続ログや URL へ転記しない。</p>
+    </article>
+    <article id="host-observation-match" data-kind="contract" data-status="draft">
+      <h2>登録専用ホスト観測の照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>照合する入力と、返値を登録用の確認情報へ変換する条件は<a href="../../architecture/hyperv/index.html#guest-observation-matcher">照合部品の責務</a>が定める。署名対象、digest、時刻の条件はこの文書の後続の項目が定める。</p>
+      <p>照合部品は全入力を非同期処理の前に複製し、検証と digest に同じ snapshot を使う。返値には最短期限と検査時刻を残す。</p>
+    </article>
+    <article id="host-observation-payload" data-kind="contract" data-status="draft">
+      <h2>ホスト観測の署名対象</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>署名対象は次の固定順の UTF-8 JSON 配列である。受信した原 bytes を P-256 ECDSA/SHA-256、64バイトの P1363 署名で検証し、再シリアライズした bytes へ置き換えない。</p>
+      <table>
+        <thead>
+          <tr><th>位置</th><th>値</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>0</td><td>mitomein-hyperv-guest-observation-v1</td></tr>
+          <tr><td>1〜4</td><td>brokerOrigin、親ホスト登録 ID、観測した VM ID、challenge</td></tr>
+          <tr><td>5</td><td>popDigest</td></tr>
+          <tr><td>6〜7</td><td>observedAt、validUntil。非負整数の Unix 秒</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="pop-digest" data-kind="contract" data-status="draft">
+      <h2>popDigest の計算</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>popDigest は固定配列 <code>[用途文字列, payload, signature]</code> の JSON UTF-8 bytes の SHA-256 を小文字64桁 hex で表す。用途文字列は <code>mitomein-hyperv-guest-pop-digest-v1</code>、残り二つは上記 PoP 検証が受理した正規 Base64url 文字列そのものである。</p>
+    </article>
+    <article id="observation-timing" data-kind="contract" data-status="draft">
+      <h2>観測時刻と期限の判定</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>観測時刻は challenge 発行以降かつ検証開始時刻以前、期限は観測時刻より後、観測から最大300秒かつ challenge 期限以内とする。暗号処理と親登録照会の後にも時計を読み、最短期限に達していた場合や時計が戻った場合は拒否する。</p>
+    </article>
+    <article id="trial-format-separation" data-kind="contract" data-status="draft">
+      <h2>試験用の形式を流用しない</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>#146 の試験用 host・用途・一時鍵ピンをこの契約へ流用しない。実機結合の成功と、本部品による現在登録への照合・本人の最終確認・保存の成立は別々の検証範囲である。</p>
+    </article>
+  </main>
+</body>
+</html>

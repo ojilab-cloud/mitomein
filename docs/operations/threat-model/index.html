@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>脅威への対応</title>
+</head>
+<body>
+  <nav><a href="../index.html">運用と障害復旧</a></nav>
+  <main>
+    <h1>脅威への対応</h1>
+    <p><a href="../../requirements/threat-model/scenarios.html">脅威シナリオ</a>のうち、委譲の後に人が確認し取り消す必要がある脅威について、担う主体と停止の効果を定める。</p>
+
+    <article id="privilege-persistence-response" data-kind="operation" data-status="accepted">
+      <h2>権限の永続化（T14）への対応</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../requirements/threat-model/scenarios.html#t14-privilege-persistence">権限の永続化</a>に対し、場面ごとに次の主体が判断する。</p>
+      <table>
+        <thead>
+          <tr><th>判断する場面</th><th>担う主体と判断の範囲</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>委譲の可否を決める</td><td>Human が、利用先で新たなアクセス手段を作れることを考慮し、<a href="../../requirements/permissions/index.html">その操作を含む権限</a>を Workload に渡してよいか判断する</td></tr>
+          <tr><td>認証情報を渡す</td><td>Broker が、実効権限を委譲権限と承認範囲の両方に照らして確認する。範囲を超える場合と、実効権限を確定できない場合は引き渡さない</td></tr>
+          <tr><td>作業後のアクセスを確認する</td><td>利用先の管理者が、実際に追加された鍵やアクセス権を調べ、不要なものを取り消す</td></tr>
+        </tbody>
+      </table>
+      <p>利用先の管理者は、監査ログを継続的に保全して追加・削除の経緯をたどる。現存する鍵やアクセス権を定期的に棚卸しし、認めていないものを取り消す。</p>
+    </article>
+
+    <article id="approval-phishing-response" data-kind="operation" data-status="accepted">
+      <h2>承認誘導（T17）が疑われるときの停止</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../requirements/threat-model/scenarios.html#t17-approval-phishing">承認誘導</a>が疑われるときに以後の発行を止めるには、CLI Human Session または委譲権限を取り消す必要がある。取り消しの対象ごとに効果が異なる。</p>
+      <ul>
+        <li>Policy の取り消しは、その Policy による以後の発行を止める。セッション認証の失効とも、既発行トークンの即時無効化とも異なる。</li>
+        <li>セッションを停止できない場合は、期限切れまで認証状態が残る。</li>
+      </ul>
+    </article>
+
+    <article id="approval-phishing-stop-means" data-kind="operation" data-status="accepted">
+      <h2>承認誘導に対するセッションの停止手段</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>想定外のセッションを止める手段は、現行の契約である <a href="../../contracts/workload/index.html#session-lifecycle">Workload Session の継続・再認証・失効</a>が定める。本人が Console で完全な Workload Session ID を指定して失効させる。鍵を保持できる場合は CLI の <code>logout</code> も使える。Broker は、そのセッションからの新規発行、再発行、未引き渡し分の取得を止める。セッションの失効だけでは、配信済みの GitHub トークンを失効済みとして扱わない。</p>
+      <p>以前の脅威モデルは、MVP に本人が Console から CLI セッションを取り消す経路も、管理者の取り消し手段もないことを前提に、停止手段を未決としていた。この前提は Console からの個別失効を契約に定める前のものであり、現行の未決事項として扱わない。</p>
+      <p>個別失効の検査結果は<a href="../../evidence/workspace/2026-12-28-console-cli-session-revocation.md">ローカルの合成環境での観測記録</a>が示す。判定基準は <a href="../../verification/testing/local-checks.html#console-cli-session-revocation">Console からの CLI セッション個別失効の検査</a>が定める。実 Google、実 GitHub、リモートの D1 と Workers、実端末を紛失した後の操作は確認していない。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Console の構成</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Console の構成</h1>
+    <p>Console が <a href="../../requirements/console/index.html">Console の要件</a>を満たすために採用する原則、技術、部品ごとの責務を定める。画面と URL、配信方式を変更するときは<a href="routing.html">ルーティング</a>を読む。Broker との入出力は <a href="../../contracts/console/index.html">Console と Broker の契約</a>が定める。</p>
+
+    <article id="web-standards-first" data-kind="architecture" data-status="accepted">
+      <h2>Web Standards First</h2>
+      <p>適用範囲：全形態。</p>
+      <p>Console は、<a href="../../requirements/console/index.html#standard-browser-operations">本人がブラウザの標準操作で確認と判断ができること</a>を優先する。ライブラリを採用する基準は、標準機能を使うために自分たちで管理する状態や処理をどれだけ減らせるかである。ライブラリ同士の接続には Web 標準のインターフェースを使う。</p>
+      <ol>
+        <li><strong>Native HTML First</strong>：標準要素が提供する意味、振る舞い、アクセシビリティを優先する。画面への移動にはリンクを、承認や拒否にはボタンを使う。別タブで開く操作や URL のコピーを妨げない。</li>
+        <li><strong>CSS Before JavaScript</strong>：CSS で完結する表示制御に JavaScript を使わない。サイドバーの幅やラベルの表示は CSS で決め、フォーカス移動や本文の操作制限とは分けて扱う。</li>
+        <li><strong>Minimal JavaScript</strong>：局所的なイベント処理には標準 Web API を使う。標準要素に備わっている操作を独自のイベント処理で作り直さない。</li>
+        <li><strong>Web Components for Encapsulation</strong>：再利用や独立した動作のために公開インターフェースが必要な場合に Web Components を使う。外観を揃えるためだけに標準要素を置き換えない。</li>
+        <li><strong>Reactivity on Demand</strong>：SolidJS のリアクティブな状態管理は、ポリシーの編集や申請の送信など、状態と表示の依存関係が複雑な箇所に限る。詳細欄の開閉は標準要素に任せる。</li>
+        <li><strong>Single Source of Truth</strong>：状態ごとに所有者を一つに決める。通常画面は URL から選び、表示中のページや選択中のナビ項目を別々に管理しない。</li>
+        <li><strong>Explicit Client–Server Boundary</strong>：Console と Broker の間には明示的な API 契約を設ける。Console は応答の形式と対象を検証し、Broker が認可と状態変更の可否を判定する。</li>
+        <li><strong>Framework Independence</strong>：再利用する部品の公開インターフェースは Web 標準で定義する。利用側に特定のフレームワークの型や実行環境を要求しない。</li>
+      </ol>
+    </article>
+
+    <article id="technology-selection" data-kind="architecture" data-status="accepted">
+      <h2>採用する技術</h2>
+      <p>適用範囲：全形態。</p>
+      <p>Console は SolidJS で画面を構成する。実行時の依存は <a href="../../../apps/console/package.json">Console のパッケージ定義</a>が定める。依存を許可する範囲は<a href="../platform/index.html#third-party-dependencies">サードパーティ依存の方針</a>に従う。</p>
+      <table>
+        <thead>
+          <tr><th>責務</th><th>技術</th><th>選定理由</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>型検査とビルド</td><td>TypeScript、Vite</td><td>既存の API クライアントと検証・配布の仕組みを引き続き使える</td></tr>
+          <tr><td>複数の表示が同じ状態に依存する画面</td><td><a href="https://docs.solidjs.com/">SolidJS</a>、JSX、Signals</td><td>申請一覧や選択した Policy・集合が変わったとき、依存する表示の更新を個別に記述せずに済む</td></tr>
+          <tr><td>独立した UI 部品</td><td><a href="https://lit.dev/docs/">Lit</a>、Custom Elements</td><td>テンプレートの更新や要素の接続・切断を扱いながら、呼び出し側には DOM の契約だけを公開できる</td></tr>
+          <tr><td>表示とレイアウト</td><td>標準 CSS、CSS Custom Properties</td><td>ページと部品で色や余白を共有し、内部の DOM 構造に依存せずに外観を揃えられる</td></tr>
+          <tr><td>通信</td><td>Fetch API、AbortController</td><td>画面を離れたときに不要な読み取りを中断できる</td></tr>
+          <tr><td>検証</td><td>Vitest、実ブラウザ</td><td>状態の変化と、ブラウザが処理する履歴・フォーカス・イベントをそれぞれ検証できる</td></tr>
+        </tbody>
+      </table>
+      <p>PWA は Console の提供形態である。画面の切り替えには<a href="routing.html#screens-and-urls">標準リンクと Navigation API</a> を使う。現時点では SSR、外部の状態管理ライブラリ、UI キットを前提にしない。</p>
+    </article>
+
+    <article id="drawer" data-kind="architecture" data-status="accepted">
+      <h2>共通の Drawer</h2>
+      <p>適用範囲：全形態。</p>
+      <p>作成と編集には<a href="../../../apps/console/src/components/drawer/index.tsx">共通の Drawer</a> を使う。<a href="../../../apps/console/src/components/drawer/element.ts">Lit で実装した要素</a>は、標準の dialog、見出し、閉じるボタンを同じ Shadow DOM に置く。</p>
+      <p>要素は、見出しを heading、処理中かどうかを busy で受け取る。閉じる操作は、要素自身の dismiss イベントで通知する。フォームは slot に渡す。ラベルと入力欄、承認対象のデータは画面側が管理する。</p>
+    </article>
+
+    <article id="state-and-dom-ownership" data-kind="architecture" data-status="accepted">
+      <h2>状態と DOM の所有者</h2>
+      <p>適用範囲：全形態。</p>
+      <p>SolidJS は、どの申請を表示するか、どの Policy や集合の作成内容を入力中か、判断を送信中かといったページの状態を管理する。Broker への問い合わせと変更の送信もページ側の責務である。表示用に計算できる値は元の状態から導出し、別の書き換え可能な状態として保持しない。</p>
+      <p>Lit は、独自の表示と操作を一つの要素として扱う必要がある場合に使う。部品が管理するのは、内部の開閉状態など、ページ側が判断に使わない表示状態である。申請の承認状態や編集内容を SolidJS と Lit の双方で更新すると、本人が見た内容と送信する内容が食い違う。そのため、更新する側を一つに決める。</p>
+      <table>
+        <thead>
+          <tr><th>方向</th><th>契約</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>ページから部品</td><td>構造化した値は DOM プロパティとして渡す。部品は受け取ったオブジェクトを変更しない。属性は文字列や真偽値で表せる設定に使う</td></tr>
+          <tr><td>部品からページ</td><td>標準イベントで表せない操作を CustomEvent で通知する。通知する値、バブリングの有無、Shadow DOM の境界を越えるかを部品ごとに定める</td></tr>
+        </tbody>
+      </table>
+      <p>部品の公開インターフェースには Signal や Lit のテンプレートを含めない。ページは部品の内部 DOM を直接操作しない。部品はルーターや Broker API を呼び出さない。部品が外部のイベントを購読する場合は、要素の切断時に解除し、再接続時に重複させない。</p>
+    </article>
+
+    <article id="html-css-boundary" data-kind="architecture" data-status="accepted">
+      <h2>HTML と CSS の境界</h2>
+      <p>適用範囲：全形態。</p>
+      <p>Shadow DOM は、部品の内部構造とスタイルを隔離する必要がある場合に使う。フォームへの参加、ラベルと入力欄の対応、キーボードによる操作を標準要素のまま保てる場合は、その構造を優先する。隔離した場合は、フォーカスの移動、読み上げ用の名前、フォーム送信時の値をブラウザで確認する。</p>
+      <p>部品の外から変更できる値は CSS Custom Properties で定める。内部の一部を外から装飾する必要がある場合にだけ CSS Shadow Parts を公開する。部品の描画に合わせて既存の Content Security Policy を緩めない。</p>
+    </article>
+
+    <article id="audit-read-model" data-kind="architecture" data-status="accepted">
+      <h2>発行・判断履歴の読み取りモデル</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>履歴の参照関係は既存の <a href="../../../apps/broker/src/store/audit.ts">AuditStore</a> が所有する。<a href="../../../apps/broker/src/http/console-audit.ts">Console 用の API</a> は、本人の所有範囲を指定して同じ読み取りモデルを利用し、公開項目だけを投影する。公開する範囲は<a href="../../contracts/console/audit.html">履歴の読み取り API</a> が定める。</p>
+      <p>Policy は decision_policies の不変の参照から取得する。現在の Policy 一覧や評価器で根拠を差し替えない。詳細の参照関係は一つの SELECT で取得し、Policy の件数に比例する追加クエリーを発行しない。申請内容のハッシュ照合だけは、不変の本文を別に読み取って行う。</p>
+    </article>
+  </main>
+</body>
+</html>

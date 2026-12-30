@@ -1,0 +1,3 @@
+[MD033]
+# Knowledge records use stable anchors independent of Japanese heading text.
+allowed-elements = ["a"]

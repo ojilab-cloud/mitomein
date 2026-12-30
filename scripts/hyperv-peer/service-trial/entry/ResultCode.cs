@@ -3,7 +3,8 @@ using System;
 // The condition that was being checked when the start was refused.
 internal enum Refusal { None, Argument, Platform, Elevation, Location, Environment, Payload, Output }
 
-// The result as an exit code, for a starter that cannot read the console. The layout is in README.md.
+// The result as an exit code, for a starter that cannot read the console.
+// See docs/contracts/hyperv-peer/service-trial.html#manager-exit-code.
 // Every number is spelled out: the order of an enum may change, this format may not.
 internal static class ResultCode
 {

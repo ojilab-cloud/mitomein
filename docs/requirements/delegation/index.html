@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>主体と権限委譲の要件</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>主体と権限委譲の要件</h1>
+    <p>権限委譲では、申請する主体、承認の根拠、権限を使う主体を区別する。この区別により、申請を受け付けた理由と、最終的に権限を渡した理由を後からたどれる。</p>
+    <ul>
+      <li>Policy の作成、評価、取り消しを判断するときは <a href="policy.html">Delegation Policy の要件</a>を読む。</li>
+      <li>不変条件を保護する部分と DA の責務は<a href="../../architecture/delegation/index.html">委譲の責務境界</a>、申請・承認・Grant の記録は<a href="../../contracts/delegation/index.html">委譲の契約</a>、製品未導入の DA 経路は <a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明の契約</a>が定める。</li>
+    </ul>
+    <article id="principals-and-roles" data-kind="requirement" data-status="accepted">
+      <h2>主体と役割</h2>
+      <p>適用範囲：全形態。表の「MVP で担う主体」は現行 MVP を記す。</p>
+      <p>認証・認可の対象となる主体を Principal と呼ぶ。Human と Workload はそれぞれ独立した Principal である。AI エージェント、CI ジョブ、自動化されたプロセスはいずれも Workload に含む。</p>
+      <p><a href="../system/index.html#single-human-instance">1 インスタンスにつき 1 人の Human</a> が、MVP では Delegator と Approver を兼ねる。将来の <a href="../../architecture/delegation/index.html#da-roles">DA 経路</a>では親 Workload も Delegator になるが、権限の起点と本人の意思決定は変わらない。役割は別の利用者を表さない。</p>
+      <table>
+        <thead>
+          <tr><th>役割</th><th>責任または関係</th><th>MVP で担う主体</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Requester</td><td>権限を申請する</td><td>Workload</td></tr>
+          <tr><td>Delegator</td><td>自身に認められた範囲で権限を委譲する</td><td>CLI にログインしてセッションを開始した Human</td></tr>
+          <tr><td>Approver</td><td>個々の申請または委譲条件を審査し、承認または拒否する</td><td>事前承認も個別承認も Delegator 本人</td></tr>
+          <tr><td>Delegatee</td><td>権限の委譲を受ける</td><td>申請元の Workload</td></tr>
+          <tr><td>Credential Recipient</td><td>外部サービスの Credential を受け取る</td><td>申請元の Workload</td></tr>
+        </tbody>
+      </table>
+      <p>MVP では、Broker が <a href="../../architecture/workload/index.html#identity-session-key-grant">Workload Session</a> ごとに一時的な Workload Principal を作成する。同じ Human が複数のセッションを開始しても、それぞれの申請者と Grant は独立している。</p>
+      <p>将来構想の <a href="../proxy/index.html#recipient-binding">Proxy 連携</a>では、Delegatee と Credential Recipient が別の主体になり得る。</p>
+    </article>
+    <article id="identity-assurance-vs-delegation" data-kind="requirement" data-status="accepted">
+      <h2>身元の保証と委譲権限</h2>
+      <p>適用範囲：全形態。</p>
+      <p>申請者の身元を保証する主体は、どの Workload が申請したかを判断する根拠を提供する。Delegator は、どの権限をその Workload に渡すかを決める主体である。両者の関係は Mitomein の認可規則で定める。</p>
+      <p>MVP では、CLI でログインした人が開始したセッションから Delegator を特定できる。将来、<a href="../../architecture/workload-identity/index.html#trusted-key-models">実行基盤の証明</a>から Workload を識別する場合は、その Workload からの申請を本人が認めているかを別途判定する。実行基盤を信頼しただけで、その配下の全 Workload に委譲を認めることはない。</p>
+    </article>
+    <article id="delegable-upper-bound" data-kind="requirement" data-status="accepted">
+      <h2>委譲可能な権限の上限</h2>
+      <p>適用範囲：全形態。</p>
+      <p>本人が現に持つすべての権限の和集合が、委譲可能な権限の上限である（<a href="../system/index.html#delegation-upper-bound">総和の定義</a>）。Mitomein が本人に権限を付与し直すことはない。本人の権限を超える操作を、Policy や個別承認で許可することもできない。</p>
+      <p>本人が持つ権限を H、Workload が申請した権限を R、本人が承認した権限を A、実際に委譲する権限を D とすると、D ⊆ H ∩ R ∩ A を満たす必要がある。各権限には対象と操作に加え、利用できるアカウントや条件も含む。</p>
+      <p>Broker は発行・再発行時に、申請対象について本人が現在持つ権限を確認する。すべてのサービスの権限を事前に列挙する必要はない。本人の権限を確認できない場合や、発行する認証情報の実効権限を上限内に制限できない場合は発行を拒否する。</p>
+    </article>
+    <article id="approval-and-grant" data-kind="requirement" data-status="accepted">
+      <h2>承認の対象と Grant の成立</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>承認（Approval）は、承認権限を持つ主体が、特定の対象について委譲を認めた記録である。Broker は、承認者がその判断を行う権限と、Delegator が対象の権限を委譲できる根拠を確認する。</p>
+      <table>
+        <thead>
+          <tr><th>承認</th><th>対象</th><th>MVP での承認者</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Policy の作成・確定</td><td>一つの Condition、一つの Permission Set、一つの Rule からなる不変の <a href="policy.html#policy-definition">Delegation Policy</a>。Console の作成を最終承認とする。同じ Policy を複数の申請に適用できるが、作成だけで個々の Grant は成立しない。CLI からは提案だけを作れる</td><td>Delegator 本人</td></tr>
+          <tr><td>個別承認（Request Approval）</td><td>対象と実効権限を確定した一件の権限申請（Permission Request）。Broker が個別承認を求めたときに、本人が申請全体を審査する</td><td>CLI にログインした Delegator 本人</td></tr>
+        </tbody>
+      </table>
+      <p>Policy に版、置き換え関係、独立した Policy Approval オブジェクトはない。</p>
+      <p>Broker は条件に一致する Policy を <a href="policy.html#policy-evaluation">Policy Evaluation</a> の規則で合算し、GitHub アダプターが申請全体の評価結果である <a href="policy.html#request-decision">Decision</a> を返す。Permit なら確定済み Policy と評価結果が委譲の根拠となり、RequireApproval ならその申請に対する個別承認も必要である。Provider 必須承認は省略できない。委譲が成立したときに、その内容を Grant として記録する。</p>
+      <pre class="mermaid">
+flowchart TB
+    H["本人が Console で作成・確定"] --&gt; P["有効な Delegation Policy の集合"]
+    P --&gt; E["申請全体の評価（Policy Evaluation）"]
+    R["署名を検証した申請"] --&gt; E
+    E --&gt;|"Permit"| G["申請ごとに Grant を作成"]
+    E --&gt;|"Require Approval"| A["本人が Console で審査"]
+    E --&gt;|"Deny"| X["発行せずに終了"]
+    A --&gt;|"Request Approval"| G
+    A --&gt;|"拒否・期限切れ"| X
+    G --&gt; C["Credential 発行時の再確認"]
+</pre>
+      <p>同じ Workload でも申請ごとに独立した Grant を使う。追加の権限を申請したときも同じ規則で評価する。委譲の根拠を確認できない場合は発行を止める。</p>
+    </article>
+    <article id="accountability-and-trace" data-kind="requirement" data-status="accepted">
+      <h2>意思決定の責任と追跡の範囲</h2>
+      <p>適用範囲：全形態。追跡の起点は現行 MVP の Grant で記す。</p>
+      <p>委譲を認めた Human は、自分の判断について説明責任（Accountability）を負う。本人が Policy を事前承認し、個別承認が必要な申請も自分で審査する。</p>
+      <p>Grant から、依存した Policy と Permission Set、各 Policy が支えた具体的な権限、必要な個別承認をたどり、それぞれについて次の二点を確認できれば、追跡は完了する。</p>
+      <ul>
+        <li>どの Human が、いつ、どの対象に何を認めたか。</li>
+        <li>その Human が当時、その判断を行う権限を持っていた根拠は何か。</li>
+      </ul>
+      <p>導入時にそのインスタンスを利用する本人を登録する。導入を代行した人には、本人に代わって承認する権限はない。<a href="policy.html#policy-change-and-revocation">Policy の見直しや取り消し</a>も本人が行う。</p>
+    </article>
+    <article id="escalation-checkpoints" data-kind="requirement" data-status="accepted">
+      <h2>権限昇格を防ぐ時点ごとの上限</h2>
+      <p>適用範囲：全形態。再委譲の行は確定済み・製品未導入の DA 経路を記す。</p>
+      <p>Broker は対象リソースと操作の組ごとに、次の上限を確認する。あるリソースに対して許可された操作を別のリソースにも適用するには、その組に対する委譲の根拠が必要である。</p>
+      <table>
+        <thead>
+          <tr><th>判断する時点</th><th>超えてはならない範囲</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>承認</td><td>本人が委譲できる範囲と本人が承認した範囲の両方</td></tr>
+          <tr><td>Grant の作成</td><td>申請の実効権限と Policy が認める範囲の両方。個別承認が必要な場合は、その承認範囲にも限る</td></tr>
+          <tr><td>Credential の発行・再発行</td><td>現在も有効な委譲の根拠と Grant が認める範囲。Provider 側の権限が増えても既存の Grant は広がらない</td></tr>
+          <tr><td><a href="../../contracts/delegation/authority.html#parent-child-delegation">再委譲（DA 経路、製品未導入）</a></td><td>親 Delegation が明示的に再委譲を認めた範囲と期限。自身と全祖先の採用根拠も確認し、Workload に発行・署名権限は渡さない</td></tr>
+        </tbody>
+      </table>
+      <p>権限を行使できることと、その権限を他の主体に委譲できることは別々に確認する。既存の Grant を超える権限が必要になった場合は、新しい申請について改めて委譲の根拠を確認する。</p>
+    </article>
+    <article id="blast-radius-units" data-kind="requirement" data-status="accepted">
+      <h2>影響範囲を確認する単位</h2>
+      <p>適用範囲：全形態。</p>
+      <p>すべての申請に有効な根拠があり、権限昇格が起きなくても、委譲した範囲で機微情報の流出や成果物の改変は起こり得る。そこで、委譲を認める範囲を次の単位で確認する。</p>
+      <table>
+        <thead>
+          <tr><th>単位</th><th>確認する範囲</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Credential</td><td>利用先で操作できる対象と操作の種類、有効期間</td></tr>
+          <tr><td>Grant</td><td>同じ申請に基づいて Credential を発行できる回数、期間、受領者</td></tr>
+          <tr><td>Workload Session</td><td>別々に申請すれば個別承認なしで取得できる権限の全体と、既に取得した権限</td></tr>
+          <tr><td>実行環境と利用先</td><td>別のセッションや認証経路、共有データ、後続の自動処理、<a href="../threat-model/scenarios.html#t14-privilege-persistence">利用先で新たに付与できるアクセス権</a>を通じて影響が及ぶ範囲</td></tr>
+        </tbody>
+      </table>
+      <p>Broker は申請ごとに Grant の上限を確かめる。本人は <a href="policy.html#multi-request-impact">Policy の承認</a>時に複数の申請を通じた影響を確認する。実行環境と外部サービスの管理者は、<a href="../../verification/threat-model/index.html#evaluation-scope">Mitomein を経由しない経路</a>も含めて分離や保護の範囲を決める。</p>
+    </article>
+  </main>
+</body>
+</html>

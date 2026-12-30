@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V 登録の Console API と確定条件</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>Hyper-V 登録の Console API と確定条件</h1>
+    <p>本人が Console からホストとゲストを登録・解除する API、署名対象、確定条件、現在の鍵の解決を定める。守る条件は<a href="../../requirements/hyperv/index.html">登録の要件</a>、部品の責務と D1 が保持する事実は<a href="../../architecture/hyperv/index.html">責務境界</a>に置く。ゲストが作る鍵所持証明とホスト観測の形式は<a href="guest-registration-pop.html">ゲスト登録専用の鍵所持証明とホスト観測</a>、直接 IAT 発行の内部試作は<a href="direct-iat.html">試作の契約</a>で扱う。</p>
+    <article id="console-api-common" data-kind="contract" data-status="accepted">
+      <h2>ホストとゲストの handler に共通の条件</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>ホストとゲストの HTTP パスは Broker の router に接続されている。両者の handler は次の条件を共有する。</p>
+      <p>Cookie は既存の本人専用 Console セッションを使い、sole Human であることを確認する。POST には同一 origin の Origin と application/json を要求し、CSRF を検査する。クエリーは拒否し、未定義パスとメソッド違いは認証前に404・405を返す。応答は no-store、no-referrer である。</p>
+      <p>POST 本文は、宣言された Content-Length と、読み取る実際の UTF-8 バイト数の双方で制限する。上限は、ゲストの登録 POST だけ32 KiB、ホストの POST とゲストの challenge・解除は10 KiBである。超過と不正な JSON は400で拒否する。PoP payload の16384文字、署名3309バイト、観測 payload の4096バイトと署名64バイトの上限は変えない。</p>
+      <p>変更の自動再送は行わない。</p>
+    </article>
+    <article id="host-registration-api" data-kind="contract" data-status="accepted">
+      <h2>ホストの登録・一覧・解除の API</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <table>
+        <thead>
+          <tr><th>method とパス</th><th>入力と出力</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>POST /v1/console/hyperv/hosts/challenges</td><td>空オブジェクト。challenge、brokerOrigin、issuedAt、expiresAt を返す</td></tr>
+          <tr><td>POST /v1/console/hyperv/hosts</td><td>payload、signature、fingerprint、confirmedPhysicalTpm。成功時201と登録 id</td></tr>
+          <tr><td>GET /v1/console/hyperv/hosts</td><td>本人の hosts。一件ごとに id、fingerprint、createdAt、revokedAt。解除済みも含む</td></tr>
+          <tr><td>POST /v1/console/hyperv/hosts/removals</td><td>明示した id と confirmed。成功時200と id、revoked</td></tr>
+        </tbody>
+      </table>
+      <p>payload と signature はパディングなしの正規 Base64url である。fingerprint は65バイトの raw P-256 公開点の SHA-256 を小文字64桁 hex で表す。本人が物理ホストで得た指紋と全桁を照合し、confirmedPhysicalTpm を true にして確定する。解除では confirmed を true にして明示した登録 ID だけを対象とし、同じ本人の現在有効なセッションを必要とする。未ログインは401、CSRF 等の拒否は403、不正・未確認・競合の登録または解除は409、設定や認証依存の利用不可は503である。</p>
+    </article>
+    <article id="host-registration-console-flow" data-kind="contract" data-status="accepted">
+      <h2>Console 画面でのホスト登録の確認</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../requirements/console/screens.html#hyperv-host-enrollment">Console のホスト登録・解除画面</a>は、本人の既存 Console セッションで challenge を取得し、専用サービスの署名付き packet と全桁指紋、物理ホスト上で保護報告を確認した明示同意を提示する操作を提供する。challenge と packet は本人が手動で転送し、Agent に預ける必要はない。画面は署名対象の raw 公開点から SHA-256 を計算して64桁を表示し、別経路の指紋を空欄に入力して全桁照合し、既定 off の確認欄を選ぶまで送信しない。候補変更後は照合と同意を破棄し、変更前の非同期計算結果を反映しない。packet を保存領域、ログ、URL に出力しない。</p>
+      <p>登録時点にも同じ有効セッション、CSRF、challenge の対応と期限を確認する。</p>
+    </article>
+    <article id="host-registration-payload" data-kind="contract" data-status="accepted">
+      <h2>ホスト登録の署名対象</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>登録の署名対象は UTF-8 JSON の固定長配列である。受領 bytes 自体を P-256 ECDSA/SHA-256、64バイトの P1363 署名で検証する。オブジェクトを含めず、同じキーの重複による解釈差を避ける。証言用の用途とは分離する。</p>
+      <table>
+        <thead>
+          <tr><th>位置</th><th>型と値</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>0</td><td>文字列 mitomein-hyperv-host-registration-v1</td></tr>
+          <tr><td>1</td><td>設定した Broker origin と完全一致する文字列</td></tr>
+          <tr><td>2</td><td>Console の32バイト乱数 challenge の Base64url 文字列</td></tr>
+          <tr><td>3</td><td>issuedAt。非負整数の Unix 秒</td></tr>
+          <tr><td>4</td><td>expiresAt。整数の Unix 秒。発行から300秒と Console セッション期限の早い方</td></tr>
+          <tr><td>5</td><td>raw P-256 非圧縮公開点の Base64url 文字列</td></tr>
+          <tr><td>6</td><td>次の固定順のローカル Windows 保護報告配列</td></tr>
+        </tbody>
+      </table>
+      <p>検証は <a href="../../../apps/broker/src/domain/hyperv-registration.ts">Broker の登録検証</a>が実装する。</p>
+    </article>
+    <article id="host-protection-report" data-kind="contract" data-status="accepted">
+      <h2>ローカル Windows 保護報告</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>署名対象の位置6は、次の固定順の配列である。受理する値は <a href="../../../apps/broker/src/domain/hyperv-registration.ts">Broker の登録検証</a>の <code>HYPERV_PROTECTION_REPORT</code> と一致する。</p>
+      <table>
+        <thead>
+          <tr><th>報告の位置</th><th>型と受理する値</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>0</td><td>文字列 windows-pcp-tpm2-v1</td></tr>
+          <tr><td>1</td><td>文字列 Microsoft Platform Crypto Provider</td></tr>
+          <tr><td>2</td><td>boolean true。provider の hardware 属性を確認</td></tr>
+          <tr><td>3</td><td>整数2。ローカルの TPM 2.0 を確認</td></tr>
+          <tr><td>4</td><td>boolean true。PCP TPM2 name の取得成功を確認</td></tr>
+          <tr><td>5</td><td>boolean true。machine 鍵を確認</td></tr>
+          <tr><td>6</td><td>整数0。export policy を確認</td></tr>
+          <tr><td>7</td><td>整数2。sign-only の key usage を確認</td></tr>
+          <tr><td>8</td><td>boolean true。専用サービス用の鍵アクセス制限を確認</td></tr>
+        </tbody>
+      </table>
+      <p>専用サービスは、自身のサービス権限で固定 provider と専用 machine 鍵を調べ、上記の全条件を確認した場合だけ登録署名を作成する。公開報告に SID、DACL、OS 識別子、PCP name 本体を含めない。この報告は信頼する Windows とサービスのローカル申告であり、本人の物理確認は別の明示同意である。第三者の TPM 証明、起動 PCR、TPM 真正性を Broker が独立に確認したとは主張しない。</p>
+    </article>
+    <article id="host-registration-commit" data-kind="contract" data-status="accepted">
+      <h2>ホストの登録と解除の確定</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>登録と actor 監査は D1 の原子的 batch、解除と actor 監査は単一 INSERT の trigger で確定する。監査または audit_events の書き込み失敗では変更を残さない。確定時にも本人セッションと challenge を検査し、同じ challenge の並行使用、解除後の再送、REPLACE による監査の消去を拒否する。解除は本人の未確定 challenge もすべて取り消すため、解除前に重複として拒否した packet や別タブの古い確認を使って再登録できない。別タブで続ける場合も新しい challenge を取得する。既存登録と同じ鍵でも新しい challenge と再確認で新規登録 ID を作るため、旧 ID は復活しない。</p>
+    </article>
+    <article id="guest-registration-api" data-kind="contract" data-status="accepted">
+      <h2>ゲストの登録・一覧・解除の API</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <table>
+        <thead>
+          <tr><th>method とパス</th><th>入力と出力</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>GET /v1/console/hyperv/guests</td><td>本人の guests。id、host、vm、正規十進文字列 uid、workload、thumbprint、createdAt、revokedAt、hostRevokedAt。公開鍵や packet は返さない</td></tr>
+          <tr><td>POST /v1/console/hyperv/guests/challenges</td><td>host、vm、数値 uid、workload、別経路の thumbprint。challenge、brokerOrigin、issuedAt、expiresAt を201で返す</td></tr>
+          <tr><td>POST /v1/console/hyperv/guests</td><td>target、challenge、issuedAt、expiresAt、pop、observation、confirmed。201と新規 id</td></tr>
+          <tr><td>POST /v1/console/hyperv/guests/removals</td><td>id と confirmed。200と id、revoked</td></tr>
+        </tbody>
+      </table>
+      <p>登録の target は challenge 発行時の5メンバーと同一である。pop は CLI が返す4メンバー、observation は payload と signature の正規 Base64url とする。confirmed は true を必要とする。未ログインは401、本人や CSRF の拒否は403、設定・認証依存・一覧取得の利用不可は503である。認証後の challenge 発行・登録・解除は、未確認・対象不一致・期限切れ・競合に加え、検証や保存中の依存失敗も409になる。409だけでは拒否と結果不明を区別できないため、同じ操作を自動再送せず、一覧を読み直して現在の登録状態を確認する。CLI 署名による代替認証や、packet 内のホスト鍵を信頼する経路は設けない。</p>
+    </article>
+    <article id="guest-registration-console-flow" data-kind="contract" data-status="accepted">
+      <h2>Console 画面でのゲスト登録の確認</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../requirements/console/screens.html#hyperv-guest-enrollment">本人のゲスト画面</a>は有効な親登録 ID・ホスト指紋を示し、別経路のゲスト指紋・VM・UID・Workload を本人が入力して固定する。CLI に渡す JSON は既存7メンバーだけである。対象を変更すると、Console が保持する challenge と packet、確認を破棄する。Broker 側の challenge は対象の変更では取り消されず、使用や解除による取消しがなければ期限（最長300秒）で失効する。一覧は親解除済みを利用不能と表示し、再登録でも旧 ID を復活させない。Windows 用署名サービスは未接続と明示し、署名済みの正規観測なしには登録しない。</p>
+    </article>
+    <article id="guest-registration-commit" data-kind="contract" data-status="accepted">
+      <h2>ゲストの登録と解除の確定</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>ゲストの保存は、登録行と登録 action の二つの INSERT を、D1 の一つの原子的 batch で確定する。登録行の INSERT は、親ホストが未解除であることを検査する。action の trigger は、現在有効な同一本人の Console Session、未解除の親、challenge の所有・親・対象 digest・期間、照合後から確定までの期限を検査し、単回消費と audit event を行う。action が拒否された場合と監査に失敗した場合は、登録行も残らない。この保証は batch の原子性に依存するため、2文を個別に実行しない。</p>
+      <p>registry は暗号処理後に必須の時計を再読し、SQL もその確定時刻で検査する。親照会や検証開始時の時刻を有効性の予約には使わない。</p>
+      <p>個別解除は actor action の単一 INSERT と trigger により guest の解除と監査を確定する。本人の Session と期限を登録と同様に再検査し、その本人の未確定ゲスト challenge をすべて取り消す。既に親が解除済みでも、同一本人は子の明示解除を記録できる。どちらの解除でも監査失敗時は取消しを含めてロールバックする。</p>
+      <p>同じ challenge の並行利用は一件だけ確定し、重複として失敗した packet も解除後には使えない。再登録は新 challenge・再確認・新 ID を必要とし、旧 ID と旧個別 Policy を復活させない。親の解除が登録より先に確定すれば、登録を拒否する。登録が先に保存されても、親の解除後は子を解決できない。</p>
+    </article>
+    <article id="current-key-resolution" data-kind="contract" data-status="accepted">
+      <h2>現在の鍵の解決</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>ホストの解決は本人 ID とホスト登録 ID、ゲストの解決は本人 ID と親ホスト登録 ID とゲスト登録 ID で行う。session を使い回さず、D1Database の primary への操作を毎回使い、ゲストと未解除の親ホストを一度の JOIN で読む。別人、別ホスト、解除済み登録、DB 障害では検証済みの値を返さない。</p>
+      <p>ホストの解決結果は既存のホスト証言検証器へ渡せる公開点を含む。ゲストの解決結果は VM・OS 利用者・Workload・公開 JWK と提示鍵 Thumbprint を含み、後続の要求署名アダプターが照合に使える。登録 ID だけで要求を認証せず、申請元と鍵の所持、challenge の消費は要求検証者の責務として残す。</p>
+      <p>解決結果は有効性の予約ではない。<a href="../../requirements/hyperv/index.html#registration-non-guarantees">登録と鍵解決が保証しないこと</a>に従う。</p>
+    </article>
+    <article id="registration-id-in-policy" data-kind="contract" data-status="accepted">
+      <h2>登録 ID と Policy の照合</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>個別ゲストの解除と再登録も別の登録 ID になる。内部の個別 Hyper-V Policy はゲスト登録 ID を必須とし、信頼済み現在状態の有効なゲスト登録 ID と等値照合する。ホスト・VM・Workload・鍵が同じでも、新規登録 ID は旧個別 Policy に一致しない。全 VM Policy も現在有効なゲスト登録を必須とするが、特定の登録 ID には限定しない。どちらも登録の有効性と委譲許可を別に要求する。D1 registry からこの現在状態を構成する製品の認証器は未接続である。</p>
+      <p>対象の照合は <a href="../../requirements/authentication-freshness/index.html#hyperv-policy-target">Policy の Hyper-V 対象</a>が定める。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>全体仕様の要件</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>全体仕様の要件</h1>
+    <p>Mitomein のすべての利用形態が従う不変条件と原則を定める。主体と承認の条件は<a href="../delegation/index.html">主体と権限委譲の要件</a>、期限と失効は<a href="../credentials/index.html">Credential の管理の要件</a>、構成要素の分担は<a href="../../architecture/system/index.html">全体の構成</a>、境界ごとの確認は<a href="../../contracts/system/index.html">境界の契約</a>が定める。</p>
+    <article id="single-human-instance" data-kind="requirement" data-status="accepted">
+      <h2>1 インスタンスにつき 1 人の Human</h2>
+      <p>適用範囲：全形態。</p>
+      <p>Human が Workload に権限（Permissions）を委譲する。各インスタンスを利用できる Human は、そのインスタンスにあらかじめ登録した本人 1 人だけである。</p>
+      <ul>
+        <li>委譲する権限の起点は常にその本人である。MVP の委譲元は本人である。将来の <a href="../../architecture/delegation/index.html#da-roles">DA 経路</a>（確定済み・製品未導入）は親 Workload から子への再委譲も認める。別の Human の権限は加えない。</li>
+        <li>別の人が利用するには、その人専用のインスタンスを別途デプロイする。デプロイを代行した者は、そのインスタンスの利用者にも承認者にもならない。</li>
+        <li>本人が委譲ポリシーを定め、個々の申請を承認または拒否する。本人に委譲権限を付与する別の Mitomein 管理者は設けない。</li>
+      </ul>
+      <p>Console と CLI は、登録済みの Human が 1 人に定まらない場合に利用を拒否する。本人のポリシーが未設定でも CLI をペアリングできる。</p>
+    </article>
+    <article id="delegation-upper-bound" data-kind="requirement" data-status="accepted">
+      <h2>委譲できる権限の上限</h2>
+      <p>適用範囲：全形態。</p>
+      <p>Mitomein を通じて委譲できる権限の上限は、その Human が現に持つすべての権限の総和である。総和とは、サービス・アカウント・対象・操作・適用条件の対応を保った和集合である。異なる対象で持つ権限を組み合わせて、本人が持たない権限を作ることはできない。</p>
+      <p>本人確認や端末のペアリングだけでは、Workload に権限を付与しない。個々の委譲は、本人が持つ権限のうち、申請された範囲と本人が認めた範囲の両方に限る。外部サービスの制約によって、この範囲がさらに狭まることはある。判定式と確認の時点は<a href="../delegation/index.html#delegable-upper-bound">委譲可能な権限の上限</a>が定める。</p>
+      <p>外部サービスの権限は申請時と発行時に確認する。現行 MVP の GitHub で対応するのは、<a href="../github/index.html#owner-only-delegation">連携した Organization の owner</a> である。</p>
+    </article>
+    <article id="three-principles" data-kind="requirement" data-status="accepted">
+      <h2>三つの原則</h2>
+      <p>適用範囲：全形態。</p>
+      <ul>
+        <li>すべての権限行使には、有効な権限委譲の根拠が存在し、その根拠を権限を有する主体の意思決定まで遡ることができる。</li>
+        <li>委譲を通じた権限昇格（Privilege Escalation）を許さない。委譲先が得る権限は、委譲元が委譲できる範囲と、今回の承認範囲の両方に収まる。</li>
+        <li>侵害時の影響範囲を限定する（Blast Radius Reduction）。一つの Workload が侵害されても、行使できる権限を作業に必要な対象・操作・期間に絞り、他の業務や利用者への波及を抑える。</li>
+      </ul>
+      <p>この三つの原則に沿って、個々の申請と、同じ環境で複数の申請を続けたときの影響を確認する。</p>
+    </article>
+    <article id="traceability" data-kind="requirement" data-status="accepted">
+      <h2>権限行使から意思決定まで遡る範囲</h2>
+      <p>適用範囲：全形態。</p>
+      <p>Human が Workload に権限を委譲する。Workload は独立した主体であり、起動した人の権限を自動的には引き継がない。</p>
+      <table>
+        <thead>
+          <tr><th>たどる対象</th><th>確かめること</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>外部サービスでの権限行使</td><td>いつ、どのリソースに、どの操作が行われたか。その操作に使われた認証情報を特定できるか</td></tr>
+          <tr><td>認証情報（Credential）</td><td>どの委譲に基づき、誰に、どの実効権限と有効期間で認証情報を渡したか</td></tr>
+          <tr><td>個々の権限委譲（Grant）</td><td>どの Workload のどの申請に対して、誰の権限を、どの範囲と条件で委譲したか</td></tr>
+          <tr><td>委譲の根拠</td><td>誰が何をいつ承認したか。委譲と承認に必要な権限は当時有効だったか。申請は承認範囲に収まっていたか</td></tr>
+        </tbody>
+      </table>
+      <p><a href="../delegation/index.html#accountability-and-trace">意思決定の責任を負う Human</a> が、委譲の妥当性と見直しの要否を判断する。Broker は現在有効な決定に従う。<a href="../delegation/policy.html#decision-evidence-and-audit">監査記録</a>から当時の判断をたどれる。過去の判断との違いだけで今回の認可結果が変わることはない（<a href="../delegation/policy.html#history-independence">履歴に依存しない認可判断</a>）。</p>
+      <p>行使時に確認できる範囲は接続先によって変わる。Workload が Credential を直接使う場合、操作と発行記録の対応を確かめるには、利用先で両者を結び付けられる監査情報が必要である。Grant を取り消しても、発行済みの Credential が有効な間は利用が続く可能性がある。発行を止められる時点と、実際に操作できなくなる時点は区別する（<a href="../credentials/index.html#revocation-meaning">失効の意味</a>）。</p>
+    </article>
+    <article id="privilege-escalation-prevention" data-kind="requirement" data-status="accepted">
+      <h2>権限昇格を防ぐ上限</h2>
+      <p>適用範囲：全形態。確認の時点は現行 MVP の Grant と Credential で記す。</p>
+      <p>委譲を受けた Workload は、それまで持っていなかった権限を行使できるようになる。その上限は、委譲元に認められた委譲範囲と、今回の申請に対して有効な承認の両方で決まる。Broker や GitHub App がより広い権限を持っていても、Workload に渡せる範囲は広がらない。</p>
+      <p>Broker は Grant の作成時に委譲の上限を確認する（<a href="../delegation/index.html#escalation-checkpoints">時点ごとの上限</a>）。Credential の発行時には、Grant とその根拠が有効であることを再確認し、外部サービスが暗黙に付与する権限まで含めて照合する（<a href="../credentials/index.html#provider-guarantees">Provider が保証できること</a>）。実効権限が Grant を超える場合や、範囲を確定できない場合は Credential を引き渡さない。</p>
+    </article>
+    <article id="blast-radius-limitation" data-kind="requirement" data-status="accepted">
+      <h2>侵害時の影響範囲の限定</h2>
+      <p>適用範囲：全形態。</p>
+      <p>一件の申請が正当でも、同じ環境で複数の申請を行えると被害が広がることがある。非公開の情報を読む権限と、外部に公開する権限を別々に取得できれば、両方を同時に持たなくても情報は流出し得る。</p>
+      <p>本人は <a href="../delegation/policy.html#multi-request-impact">Delegation Policy の事前承認</a>にあたり、同じセッションから個別承認なしで取得できる権限の全体を確認する。Broker は申請ごとに対象と権限を絞る。開発組織は、<a href="../../verification/threat-model/index.html#evaluation-scope">同じ端末から使える別の認証経路や、変更が及ぶ配布先</a>も含めて影響を評価する。確認する単位は<a href="../delegation/index.html#blast-radius-units">影響範囲を確認する単位</a>が定める。</p>
+      <p>短命な認証情報でも、利用先で別のアクセス手段を作れる場合がある。<a href="../threat-model/scenarios.html#t14-privilege-persistence">元の認証情報が失効した後もアクセスが続くリスク（T14）</a>を踏まえ、Human がその操作を Workload に委譲してよいか判断する。</p>
+    </article>
+    <article id="delegation-decision-owner" data-kind="requirement" data-status="accepted">
+      <h2>委譲を認める意思決定</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>MVP の委譲者（Delegator）は、インスタンスに登録した本人である。本人がどの GitHub Organization やリポジトリのどの操作を Workload に認めるかを決める。Google Workspace による本人確認は、GitHub 上の権限の根拠にならない。</p>
+      <p>本人が Policy を確定する操作と、具体的な申請への個別承認は区別する。二つの承認の対象と承認者は<a href="../delegation/index.html#approval-and-grant">承認の対象と Grant の成立</a>、複数の Policy の合算は <a href="../delegation/policy.html#policy-evaluation">Policy Evaluation</a>、申請全体への Permit・RequireApproval・Deny は<a href="../delegation/policy.html#request-decision">申請全体の Decision</a> が定める。GitHub の権限ごとに事前承認を適用できる作業と個別承認を要する作業は、<a href="../permissions/index.html">権限ごとの承認方針</a>が定める。</p>
+      <p>同じ Workload Session でも、ある申請への個別承認が他の Grant の範囲を広げることはない。</p>
+      <p>CLI のログインセッションが終了すると、Broker はそのセッションに基づく新たな発行を止める。<a href="../github/index.html#stop-is-not-revocation">発行済みの GitHub トークン</a>は、失効が成功するか、GitHub が定めた期限に達するまで利用できる可能性がある。</p>
+    </article>
+  </main>
+</body>
+</html>

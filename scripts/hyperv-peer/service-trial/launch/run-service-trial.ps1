@@ -31,7 +31,7 @@ $PreparationSteps = @('Host', 'Protection', 'Artifacts', 'Place', 'Recheck')
 # The two functions with a param block decide the exit code. They use their parameters only and call
 # nothing, so that tests/check-exit-codes.ps1 can run them without running this script.
 
-# True only for a result that the manager may report. See README.md for the bits.
+# True only for a result that the manager may report. See docs/contracts/hyperv-peer/service-trial.html#launch-exit-code.
 function Test-ManagerExitCode {
     param([int] $Code)
     if (($Code -shr 24) -ne 0x53) { return $false }

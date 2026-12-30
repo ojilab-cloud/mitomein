@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 
 // One supervised trial of the service: create, restrict, start once, one signature with a new key, stop, remove.
-// Trial only; it does not replace the staged approvals of HOST-SETUP.md.
+// Trial only; staged approvals still apply (docs/operations/hyperv-peer/index.html#setup-stages).
 // The first failure ends the flow. Only a run without any failure deletes something, and only
 // through the handles of what it created. The key has its own rules, behind ITrialKeyChannel.
 internal sealed class ServiceTrial

@@ -1,6 +1,6 @@
 # Mitomein
 
-Mitomein（認印）は、1 人の Human が自分の権限を Workload に委譲するためのシステムです。**[1 インスタンスにつき利用者は 1 人](docs/README.md#コア仕様1-インスタンスにつき-1-人の-human)** です。別の人が使う場合は、その人専用のインスタンスをデプロイします。
+Mitomein（認印）は、1 人の Human が自分の権限を Workload に委譲するためのシステムです。**[1 インスタンスにつき利用者は 1 人](docs/requirements/system/index.html#single-human-instance)** です。別の人が使う場合は、その人専用のインスタンスをデプロイします。
 
 **委譲できる権限の上限は、本人が現に持つすべての権限の総和です。** Workload が使えるのは、そのうち本人が委譲を認めた範囲だけです。
 
@@ -30,7 +30,7 @@ Broker は条件に一致する Policy の権限を具体的な対象と操作�
 
 ## 最初の目標
 
-MVP の対象は GitHub CLI を使う開発作業です。現在は[開発の土台](docs/mvp/engineering.md)があり、Console から Broker の疎通を確認できます。以下の認証・委譲・発行の流れは MVP の完成時に目指す動作です。
+MVP の対象は GitHub CLI を使う開発作業です。現在は[開発の土台](docs/development/workspace/index.html)があり、Console から Broker の疎通を確認できます。以下の認証・委譲・発行の流れは MVP の完成時に目指す動作です。
 
 開発者は Google Workspace で Mitomein CLI にログインします。本人が事前に承認した範囲では、コードの参照や通常の Push、Pull Request の作成・マージ、既存の GitHub Actions Workflow の実行を、個別承認を待たずに進められます。
 
@@ -40,7 +40,7 @@ Broker は GitHub App を通じて、申請ごとに対象と権限を限定し�
 
 ## 開発を始める
 
-[開発環境と検証](docs/mvp/engineering.md)に、pnpm と Cargo のセットアップ、ローカルでの起動方法、CI と同じ検査をまとめています。[開発時の判断基準](AGENTS.md)から設計思想と各コンポーネントの契約を確認できます。
+[開発手順](CONTRIBUTING.md)に、ツールの準備と、CI と同じ共通検査をまとめています。Mitomein に固有の起動方法と再現手順は[開発環境と再現手順](docs/development/index.html)にあります。[開発時の判断基準](AGENTS.md)から設計思想と各コンポーネントの契約を確認できます。
 
 ## ライセンス
 
@@ -48,11 +48,13 @@ OJILab が権利を持つコードと文書は [MIT No Attribution（MIT-0）](L
 
 - HTTPWG の Structured Fields テストベクターには、[同梱のライセンスと著作権表示](packages/structured-fields/test/httpwg/LICENSE.md)が適用されます。
 - NIST ACVP から抽出した [Rust 用フィクスチャ](fixtures/httpsig/README.md#acvp)と [TypeScript 用フィクスチャ](packages/http-message-signatures/test/acvp/README.md)には、[NIST の通知全文](fixtures/httpsig/acvp/LICENSE.md)が適用されます。出典と抽出内容は各 README に記録しています。
-- 依存ライブラリのライセンスは各配布元で確認してください。標準パッケージの移植元は[開発環境と検証](docs/mvp/engineering.md#標準パッケージの来歴)に記録しています。
+- 依存ライブラリのライセンスは各配布元で確認してください。標準パッケージの移植元は `packages/` の各 README に記録しています。
 
 ## ドキュメント
 
-- [導入背景と脅威モデル](docs/threat-model/README.md) — 開発組織が防ぎたい被害と、導入前後で比較すること
-- [全体設計](docs/README.md) — 権限の行使から委譲を認めた主体の意思決定まで、何を根拠にたどるか
-- [MVP](docs/mvp/README.md) — GitHub の権限ごとの承認条件、セッションの有効範囲、完了条件
-- [今後の拡張](docs/extensions/README.md) — GitHub Actions のジョブからの権限申請、再委譲、利用回数の制限、隔離環境での利用
+[文書の索引](docs/README.md)に、分野ごとの入口と、項目の状態・適用範囲の読み方をまとめています。
+
+- [導入背景と脅威モデル](docs/requirements/threat-model/index.html) — 開発組織が防ぎたい被害と、導入前後で比較すること
+- [要件と不変条件](docs/requirements/index.html) — 権限の行使から委譲を認めた主体の意思決定まで、何を根拠にたどるか
+- [MVP の範囲](docs/requirements/mvp/index.html) — GitHub の権限ごとの承認条件、セッションの有効範囲、[完了条件](docs/verification/mvp/index.html)
+- [構成と責務境界](docs/architecture/index.html)と[境界を越える契約](docs/contracts/index.html) — 各コンポーネントが保証する範囲。製品未導入の契約、内部試作、将来構想は項目ごとの適用範囲で区別します

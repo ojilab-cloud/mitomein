@@ -151,7 +151,8 @@ internal static class ManagerChecks
         return outcome;
     }
 
-    // The format once more, written from README.md: the exit code must say what the output says.
+    // Decode independently per docs/contracts/hyperv-peer/service-trial.html#manager-exit-code.
+    // The exit code must say what the output says.
     private static int ExpectedExitCode(Outcome outcome)
     {
         if (outcome["result"] == "NotRun")

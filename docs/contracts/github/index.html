@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub 連携の契約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>GitHub 連携の契約</h1>
+    <p>Broker と GitHub、Broker と Console、CLI と対象コマンドの境界で、利用側が依存してよい振る舞いを定める。提供側は Broker と CLI、利用側は Human、Console、Workload である。経路の一覧は <a href="../../../apps/broker/src/app.ts">Broker の経路表</a>、モジュール内部の条件は <a href="../../../apps/broker/src/github/README.md">GitHub モジュールの説明</a>が定める。</p>
+    <section>
+      <h2>詳細を分けた契約</h2>
+      <ul>
+        <li><a href="webhook.html">Installation の Webhook と Queue の契約</a>：Webhook の受信経路を変えるとき、Queue の再試行や欠落の扱いを判断するときに読む。</li>
+        <li><a href="app-tool.html">mitomein-github-app の契約</a>：App の登録、照会、定義の差分確認を行うとき、ツールの入出力や終了コードに依存するときに読む。</li>
+      </ul>
+    </section>
+
+    <article id="identity-link" data-kind="contract" data-status="accepted">
+      <h2>本人連携は、登録済みの GitHub user ID と一致した場合だけ成立する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人連携は、Google Workspace で確認した Human と、導入時に登録した本人の GitHub user ID を対応付ける。Broker は GitHub App の Web 認可で取得した <code>/user</code> の不変 ID を、登録済みの期待 ID と照合し、一致した場合だけ連携済みにする。App のインストールは要らない。</p>
+      <p>期待 ID が未登録または不一致のとき、Broker は連携を成立させない。保護されたページに観測した <code>id</code> と <code>login</code> を示し、拒否を監査に記録する。</p>
+      <p>認可の試行は、開始した Console セッションと専用の Cookie に束縛され、一度だけ使える。callback は試行を原子的に消費してからコードを交換し、保存したセッションを確かめ直す。試行と監査の定義は <a href="../../../apps/broker/src/store/migrations/0008_github_identity.sql">本人連携の SQL</a> にある。</p>
+      <p>連携は本人の観測を更新するだけで、<a href="../../requirements/github/index.html#linking-creates-no-authority">権限を与えない</a>。発行は本人連携を前提の一つとし、現在の owner 権限を別に確かめる。</p>
+    </article>
+
+    <article id="identity-unlink" data-kind="contract" data-status="accepted">
+      <h2>本人連携の解除は GitHub の再認可を要しない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人は Console の本人欄の「解除」から、GitHub で再認可せずに本人連携を解除できる。Broker は <code>github_identity_unlinked</code> として操作者と時刻を監査に残す。定義は <a href="../../../apps/broker/src/store/migrations/0010_github_identity_unlink.sql">本人連携解除の SQL</a> にある。</p>
+      <p>解除は既存の組織連携、委譲、Grant を変更しない。組織の新規連携と再連携には本人連携を要する。自分が作成した組織連携の解除は、本人連携を外した後もできる。組織連携の解除との順序は問わない。</p>
+      <p>再び連携するには、本人欄の「連携」から新しい GitHub OAuth 認可で期待 ID の一致を示す。</p>
+      <p>Console の本人欄は期待 ID を表示しない。未連携のときは、見出し、未連携の表示、連携ボタンだけを表示し、再読込後も期待 ID を表示しない。この表示は、登録済みの期待 ID と Broker の照合条件を変えない。</p>
+    </article>
+
+    <article id="organization-binding" data-kind="contract" data-status="accepted">
+      <h2>組織連携は、本人 ID と admin membership を新しい認可で示したときだけ確定する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>組織の新規連携と再連携は同じ手順を使う。本人連携済みの Human が新しい GitHub OAuth 認可で、本人 ID の一致と、対象組織の active な admin membership を示す。Broker は callback が成功したときだけ連携を確定する。App に Members の読み取り権限があっても、操作者が admin であることの確認は省かない。</p>
+      <p>Broker は、有効な Organization の観測と、App JWT による Installation の現在値の読み取りを、認可の前と callback の両方で要求する。保存したセッション、期限、本人連携も callback で確かめ直す。証拠の欠落、不正、取得不能では連携を変更しない。</p>
+      <p>本人 ID または membership が条件を満たさないとき、Broker は見出しと、観測した login・role だけを示す保護されたページを返し、拒否を監査に記録する。</p>
+      <p>連携の確定（<code>github_installation_bound</code>）、監査、試行の結果は一つの SQL 操作で記録する。成功した試行は権限と監査の証拠として残り、期限切れの不成功の試行だけを定期の掃除で削除する。同じ組織に別の Installation を連携するには、古い連携を先に明示的に解除する。定義は <a href="../../../apps/broker/src/store/migrations/0007_github_installations.sql">連携の SQL</a> と<a href="../../../apps/broker/src/store/migrations/0009_github_binding_attempts.sql">連携試行の SQL</a> にある。</p>
+    </article>
+
+    <article id="organization-unbinding" data-kind="contract" data-status="accepted">
+      <h2>組織連携の解除は、作成者本人の現在の Console セッションだけで確定する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>作成者本人が現在の Console セッションで対象の組織を開き、「解除」を選んで確認画面で確定する。GitHub の再認可も画面遷移も行わない。</p>
+      <p>Broker は同一オリジンの JSON 操作を必須とする。更新時に、対象の binding ID、作成者、未解除の状態、有効な本人の Console セッションを照合する。解除と監査（<code>github_installation_unbound</code>、操作者、時刻）を原子的に記録する。</p>
+      <p>他人の連携、解除済みの ID、再連携後の別の binding は解除できない。Installation が停止済み、削除済み、未検出のいずれでも、自分の連携は解除できる。本人連携、OAuth、App の認証情報は要らない。</p>
+      <p>解除後は、その連携に基づく申請と発行が止まる。<a href="../../requirements/github/index.html#stop-is-not-revocation">発行済みトークンの失効は別の操作</a>である。</p>
+    </article>
+
+    <article id="user-token-handling" data-kind="contract" data-status="accepted">
+      <h2>連携で取得した User Access Token は保存せず、個別失効を一度だけ試みる</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人連携と、組織の新規連携・再連携は GitHub の Web 認可を使う。本人連携の解除と、自分が作成した組織連携の解除には使わない。認可は scope もオフラインアクセスも要求しない。</p>
+      <p>Broker は取得した User Access Token を保存しない。認可ごとに個別失効を一度だけ試み、その結果を連携の判断結果とは別に記録する。grant 全体の削除は行わない。</p>
+      <p>失効済みと扱うのは、失効の要求に GitHub が 204 を返した場合だけである。それ以外の結果は <code>unknown</code> として残し、再試行しない。<code>unknown</code> を失効済みとは扱わない。失効結果が <code>unknown</code> でも、照合済みの本人 ID は無効にしない。</p>
+      <p>トークン、認可コード、Client secret、GitHub のエラー本文は、保存もログ出力もしない。認可の手順と結果の型は <a href="../../../apps/broker/src/github/user-oauth.ts">Web 認可の実装</a>が定める。</p>
+    </article>
+
+    <article id="installation-listing" data-kind="contract" data-status="accepted">
+      <h2>一覧は連携済みの組織だけを示し、候補は連携の操作でだけ示す</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console の通常の一覧は、連携済みの組織だけを表示する。未連携の有効な Installation は「組織を連携」を開いたときだけ候補に表示し、初回の連携と再連携に使う。新規のインストールと既存の Installation は、同じ一覧に並び、同じ方法で連携する。解除した組織は通常の一覧から外れ、再読込後も表示しない。</p>
+      <p>検出は <a href="../../architecture/github/index.html#installation-observation">Webhook と定期同期</a>に任せる。インストールの完了、Setup URL への復帰、戻り先の <code>installation_id</code> は連携を成立させない。観測の表示は、その Installation を現在利用できることを意味しない。</p>
+      <p>一覧の応答、未検出の連携の表示名、インストール URL の生成は <a href="../../../apps/broker/src/http/console-github-bindings.ts">連携の経路の実装</a>が定める。Console の表示は <a href="../../requirements/console/index.html">Console の仕様</a>が定める。</p>
+    </article>
+
+    <article id="permission-catalog" data-kind="contract" data-status="accepted">
+      <h2>権限候補の一覧は表示用であり、認可の根拠にしない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は、認証済みの Human が作成した未解除の連携について、Installation の現在の権限を GitHub から読み、権限候補の一覧を返す。他の Human の連携は無視する。削除済み、停止中、種別が Organization でない、組織 ID が一致しない Installation は、候補に含めない。</p>
+      <p>リダイレクト、不正な証拠、取得不能、期限超過のいずれでも、一覧全体を拒否し、部分的な結果を返さない。</p>
+      <p>一覧は権限を与えず、本人の現在の owner 権限も確かめない。申請時と発行時の確認と、発行応答の照合は別に要する。項目の型は <a href="../../../apps/broker/src/github/permissions.ts">権限候補の実装</a>が定める。</p>
+    </article>
+
+    <article id="repository-group" data-kind="contract" data-status="accepted">
+      <h2>組織の全リポジトリを指す Resource は、申請した具体的なリポジトリへ解決する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../requirements/permissions/index.html">Permission Set</a> の Resource に組織の全リポジトリを指定し、必要な Operation を選べる。対象には、現在のリポジトリと、今後その組織に作成または移管されるリポジトリを含む。</p>
+      <p>集合だけでは委譲は成立しない。その集合を参照する Policy の Condition と Rule を、本人が Console で確認して作成する。作成が最終承認であり、版も追加の承認段階もない。CLI からの要求は、本人が受理するまで提案である。Policy の作成と評価は <a href="../../requirements/delegation/policy.html">Delegation Policy</a> が定める。</p>
+      <p>Broker は申請した全リポジトリの所有組織を GitHub で確かめ、集合の対象を申請の具体的なリポジトリへ解決する。解決に使うのは申請内の確認済みの ID だけであり、Installation 全体の一覧は使わない。組織の権限と、明示したリポジトリの指定は、解釈し直さない。</p>
+      <p>複数の Policy を具体的な権限ごとに合算する。同じ権限では Permit が ApprovalRequest より優先する。Provider 必須承認は省略できず、集合の指定で Workflow の編集や管理操作を事前承認にはできない。未委譲または上限外の権限が一つでもあれば、申請全体を拒否する。</p>
+      <p>Grant とトークンは申請したリポジトリに限定する。組織単位の指定を GitHub に送ることはない。組織自体の管理操作は別の Resource として扱う。展開の定義は <a href="../../../apps/broker/src/github/repository-policy.ts">リポジトリ規則の解決</a>にある。</p>
+    </article>
+
+    <article id="request-scope" data-kind="contract" data-status="accepted">
+      <h2>申請は権限とリポジトリを明示し、未対応の内容があれば全体を拒否する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は発行の要求で権限を明示し、リポジトリの一覧も指定する。GitHub の発行仕様では、<a href="../../knowledge/github.md#installation-access-token">省略した項目が App のインストールに認められた全範囲に広がり得る</a>ためである。</p>
+      <p>1 件の申請は、重複のない正の整数のリポジトリ ID を 1 件以上、<a href="../../../apps/broker/src/github/scope.ts">上限</a>以下で指定する。組織の権限だけを求める申請でも、リポジトリの指定は空にできない。</p>
+      <p>Broker は、空の申請、解決できない対象、未対応の権限、未対応の水準を拒否する。拒否は申請全体に及び、未対応の権限だけを除いて続行することはない。</p>
+      <p>組織の管理権限は組織単位で評価し、リポジトリへの付随的なアクセスも照合する。組織の権限の効力は、指定したリポジトリだけには限定されない。</p>
+      <p>リポジトリの権限を含む申請は、Metadata の読み取りを明示する。Broker は補わず、欠けていれば申請全体を拒否する。委譲権限と Policy は、他の権限と同じく Metadata も対象に含めなければならない。</p>
+      <p>権限の分類と対応する水準は<a href="../../../apps/broker/src/github/scope.ts">発行範囲の実装</a>、意図して拒否する入力は <a href="../../../apps/broker/src/github/README.md">GitHub モジュールの説明</a>が定める。この分類は承認方針を表し、GitHub のコマンドとの互換性を検証した結果ではない。承認方針は<a href="../../requirements/permissions/index.html">権限ごとの承認方針</a>が定める。</p>
+    </article>
+
+    <article id="target-resolution" data-kind="contract" data-status="accepted">
+      <h2>申請時と発行時に、連携と Installation の現在の状態を確かめる</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は申請時と発行時に、<a href="../../architecture/github/index.html#trust-root">未解除の連携</a>を確認し、App JWT で Installation の現在値を読む。次のすべてを満たす場合だけ、対象を解決済みとする。</p>
+      <ul>
+        <li>応答の installation ID と組織 ID が、申請と連携に一致する。</li>
+        <li>アカウントの種別が Organization である。</li>
+        <li>Installation が停止されていない。</li>
+        <li>申請した権限を Installation が持つ。</li>
+        <li>連携の作成者が認証済みの Delegator であり、その本人連携が登録済みの期待 ID と一致する。</li>
+        <li><a href="#owner-verification">本人が現在も組織の owner である</a>。</li>
+      </ul>
+      <p>Broker は GitHub の読み取りの後に、連携と本人連携が読み取りの前と変わっていないことを確かめ直す。</p>
+      <p>リポジトリごとの読み取りは行わない。リポジトリが Installation に含まれることは、GitHub が発行時に強制する。</p>
+      <p>Broker は GitHub のリダイレクトを追わない。失敗、不正な応答、タイムアウト、例外、証拠の不足のいずれでも対象を利用不可とし、再試行しない。解決全体の期限は <a href="../../../apps/broker/src/github/resolver.ts">対象解決の実装</a>が定める。</p>
+      <p>Installation が停止または削除されても、連携は自動では解除しない。この確認が新規の発行を止める。</p>
+    </article>
+
+    <article id="owner-verification" data-kind="contract" data-status="accepted">
+      <h2>本人の owner 権限は、範囲を絞った確認用トークンで確かめる</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は、連携した GitHub user ID と組織 ID から現在の名前を解決し、GitHub API で両方の ID と、active な admin membership を照合する。App の権限だけでは、個人の権限を確立しない。</p>
+      <p>この照合には、申請したリポジトリだけをすべて指定し、Metadata と Members の読み取りに絞った確認用 Installation Access Token を使う。応答の範囲は要求と完全に一致しなければならない。Broker はこのトークンを保存せず、Workload に渡さず、確認の成否にかかわらず失効を要求する。</p>
+      <p>確認用トークンは、申請時と発行時の両方で作る。申請時は承認の前である。用途は owner 資格の照合に限り、Workload へ渡すトークンとは別である。Workload へ渡すトークンは、Grant が成立した後の本発行でだけ発行し、<a href="#issuance-verification">Grant と照合</a>してから引き渡す。</p>
+      <p>申請時と発行時に本人連携と owner 資格を確かめることは <a href="https://github.com/ojilab-cloud/mitomein/pull/81">#81</a>（<code>a190752</code>）、申請した全リポジトリを確認用トークンの対象にすることは <a href="https://github.com/ojilab-cloud/mitomein/pull/82">#82</a>（<code>8732332</code>）で定めた。承認の前に確認用トークンを作らないとしていた以前の条件は、これらに置き換えた。</p>
+      <p>確認用トークンの応答は、<a href="#repository-group">組織の全リポジトリを指す規則</a>に使う、リポジトリの所属の証拠にもなる。手順は <a href="../../../apps/broker/src/github/owner.ts">owner 確認の実装</a>が定める。</p>
+    </article>
+
+    <article id="issuance-verification" data-kind="contract" data-status="accepted">
+      <h2>発行応答が Grant と一致しないトークンは引き渡さない</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>承認後の本発行で、Broker は応答のリポジトリ ID 集合と権限を Grant と厳密に照合する。全リポジトリの所有者 ID が申請の組織 ID と等しいことを必須にする。名前は照合しない。</p>
+      <p>所有者 ID の欠落または不一致、リポジトリや権限の不一致、不完全な応答のいずれでも、Broker はトークンを引き渡さず、失効を要求する。申請にない権限が応答に加わった場合も拒否する。Metadata を含め、暗黙の権限を例外にしない。省略された項目を申請から推定しない。</p>
+      <p>リポジトリの移管や App の再インストールで ID が変わった場合は、新しい申請を要する。</p>
+      <p>発行に成功した応答は、引き渡しの許可ではない。Grant の有効性、発行回数、受領者、期限、失効の確認は、この照合とは別に行う。照合の定義は<a href="../../../apps/broker/src/github/scope.ts">発行範囲の実装</a>、発行と失効の応答の分類は <a href="../../../apps/broker/src/github/installation-token.ts">発行クライアントの実装</a>にある。Credential の発行と引き渡しの共通条件は <a href="../../contracts/credentials/index.html#issuance-and-delivery">Credential の管理</a>が定める。</p>
+    </article>
+
+    <article id="cli-handoff" data-kind="contract" data-status="accepted">
+      <h2>CLI はトークンを対象コマンドの環境変数にだけ渡す</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI は <a href="../../knowledge/github.md#github-cli">GitHub CLI の環境変数による認証</a>を使い、対象コマンドの起動時にトークンを渡す。親シェルにも、GitHub CLI の永続的なログイン情報にも保存しない。発行に失敗した場合、既存の個人用資格情報でコマンドを続行させない。</p>
+      <p>Git の Push には Git 自身の認証経路がある。<a href="../../knowledge/github.md#installation-access-token">HTTPS の Git 認証</a>に Installation Access Token を使う場合の設定と解除は <a href="../../contracts/cli/github.html">Git HTTPS と gh の利用</a>が定める。</p>
+      <p>引き渡した後に防げない利用は<a href="../../requirements/github/index.html#handoff-limits">引き渡しの限界</a>、終了時の失効は<a href="../../requirements/github/index.html#revocation-on-exit">終了時の失効要求</a>が定める。</p>
+    </article>
+  </main>
+</body>
+</html>

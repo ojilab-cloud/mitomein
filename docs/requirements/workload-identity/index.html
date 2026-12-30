@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>実行基盤と Workload Identity の連携</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>実行基盤と Workload Identity の連携</h1>
+    <p>実行基盤が確認した Workload の身元を受け入れる場合に守る条件を定める。信頼範囲と方式の比較は<a href="../../architecture/workload-identity/index.html">構成</a>が定める。</p>
+
+    <article id="identity-proof-decisions" data-kind="requirement" data-status="draft">
+      <h2>Workload のどの性質を証明するか</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>外部の実行基盤が管理する Workload を識別するには、身元を保証する発行者と、その発行者を信頼する範囲を決める。さらに、要求を送った主体が特定の鍵を使えることまで必要かを判断する。これらの判断と、外部サービスの権限を与える判断は分けて扱う。</p>
+      <table>
+        <thead>
+          <tr><th>課題</th><th>検討する仕組み</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>別の実行基盤が確認した身元を受け入れる</td><td>Workload Identity Federation（WIF）</td></tr>
+          <tr><td>身元の証明と要求の署名鍵を結び付ける</td><td>WIMSE の Workload Identity Token と HTTP 署名</td></tr>
+          <tr><td>個々の Workload を OAuth クライアントとして登録せずに権限を取得する</td><td>Workload Authorization Grant（WAG）</td></tr>
+        </tbody>
+      </table>
+      <p>課題ごとに必要な仕組みを選べる。MVP の <a href="../../contracts/workload/index.html#pairing-login">CLI から始める認証</a>、事前承認の適用、<a href="../human/index.html#request-approval">Delegator 本人による個別承認</a>は、いずれにも依存しない。</p>
+    </article>
+
+    <article id="hyperv-invariants" data-kind="requirement" data-status="accepted">
+      <h2>登録 VM の経路で守る条件</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>ホストの登録だけでは、配下の VM に GitHub の権限を与えない。</p>
+      <p><a href="../authentication-freshness/index.html">認証の鮮度と現在状態</a>は発行時にも確認する。鍵を失った場合は本人が再登録し、同じ表示名を使っても旧登録に対する許可を移さない。環境認証に失敗した場合は、CLI Session や個人の GitHub 認証に自動で切り替えない。</p>
+    </article>
+
+    <article id="reauthentication-continuation" data-kind="requirement" data-status="draft">
+      <h2>再認証による委譲の継続</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>再認証で旧セッションの委譲を続ける案は、同一性の根拠に加え、継続を認める期間、侵害後の停止保証、既存 Grant への影響について Human の合意が必要である。表示名、自己申告、過去の監査記録から継続許可を推定しない。方式を選ぶまでは、<a href="../../contracts/workload/index.html#session-lifecycle">現行 CLI</a>の新規セッションと旧委譲の非継承を維持する。</p>
+    </article>
+  </main>
+</body>
+</html>

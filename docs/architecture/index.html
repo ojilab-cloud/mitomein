@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>構成と責務境界</title>
+</head>
+<body>
+  <nav><a href="../README.md">文書の索引と分割の基準</a></nav>
+  <main>
+    <h1>構成と責務境界</h1>
+    <p><a href="../requirements/index.html">要件</a>を満たすために、どの構成要素がどの事実を所有し、何を保証するかを定める。構成要素の間の入出力は<a href="../contracts/index.html">契約</a>が定める。</p>
+    <p>話題は主な適用範囲ごとに並べる。個々の項目の<a href="../README.md#項目の適用範囲">適用範囲</a>と<a href="../README.md#項目の状態">採用状況</a>は、各項目の記載に従う。</p>
+    <section>
+      <h2>全体の前提</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="system/index.html">全体の構成</a></td><td>四つのコンポーネントの責務、MVP で権限が渡る経路、状態を追加する前の判断基準を確認する</td></tr>
+          <tr><td><a href="delegation/index.html">委譲の責務境界</a></td><td>委譲の評価、Grant、監査のうち、どの責務をどこが持つかを確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>現行 MVP</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="human/index.html">Human の認証の責務</a></td><td>OIDC の認証結果と Console・CLI の本人確認を、どの構成要素が扱うかを確認する</td></tr>
+          <tr><td><a href="workload/index.html">Workload の識別とセッションの構成</a></td><td>Workload の識別、セッションの作成・継続・失効を担う構成を変更する</td></tr>
+          <tr><td><a href="cryptography/index.html">暗号方式の選定と鍵の責務</a></td><td>接続先ごとに信頼する鍵と署名方式の選び方、移行と停止の責務を確認する</td></tr>
+          <tr><td><a href="storage/index.html">Broker の保存の責務</a></td><td>Broker が保存する事実と、D1 の条件付き更新で競合を制御する範囲を変更する</td></tr>
+          <tr><td><a href="platform/index.html">技術選定と依存の境界</a></td><td>実行基盤、サードパーティ依存、標準規格の実装を共有する範囲、ビルドとデプロイの権限の分け方を確認する</td></tr>
+          <tr><td><a href="console/index.html">Console の構成</a></td><td>Console の技術選定、状態と DOM の所有者、ルーティングを変更する</td></tr>
+          <tr><td><a href="cli/index.html">CLI の構成と責務</a></td><td>CLI の内部の責務分担を変更する</td></tr>
+          <tr><td><a href="github/index.html">GitHub 連携の構成と責務</a></td><td>GitHub App、組織連携、Installation の検出のうち、どの構成要素が何を保持し、何を確かめるかを確認する</td></tr>
+          <tr><td><a href="release/index.html">リリースの責務分担</a></td><td>ビルド、署名、公開の責務の分け方を確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>製品未導入の契約と内部試作</h2>
+      <p>製品の発行・交換経路には接続していない。現行 MVP の保証に含めない。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="delegation-issuance/index.html">DA の発行判定と検証者の内部試作</a></td><td>Delegation Authority の発行判定と検証者の試作が、本番の経路とどう分かれているかを確認する</td></tr>
+          <tr><td><a href="hyperv/index.html">Hyper-V 登録の責務境界</a></td><td>Hyper-V 登録と直接発行の試作で、登録、鍵解決、権限付与をどこが担うかを確認する</td></tr>
+          <tr><td><a href="hyperv-peer/index.html">Hyper-V ホスト側試作の構成</a></td><td>Windows ホスト側の試作の部品と、その間の責務を確認する</td></tr>
+          <tr><td><a href="webauthn/index.html">WebAuthn 登録 store の保証範囲</a></td><td>WebAuthn 登録 store が保証する範囲と、呼び出し側に残る照合を確認する</td></tr>
+          <tr><td><a href="authentication-freshness/index.html">環境認証の検証者と現在状態の権威</a></td><td>環境認証の証拠を誰が検証し、現在状態を誰が決めるかを確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>将来構想</h2>
+      <p>各拡張の導入順は未定である。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="policy-extensions/index.html">委譲証明と利用回数の責務区分</a></td><td>委譲証明と利用回数の制限を、どの主体が担うかを検討する</td></tr>
+          <tr><td><a href="github-actions/index.html">GitHub Actions のジョブに対する委譲の構成</a></td><td>ジョブの身元確認と実行時の委譲を、どの構成で行うかを検討する</td></tr>
+          <tr><td><a href="proxy/index.html">Proxy の信頼境界と処理の分担</a></td><td>Proxy を導入する場合の信頼境界と処理の分担を検討する</td></tr>
+          <tr><td><a href="wag/index.html">Workload Authorization Grant（WAG）との連携</a></td><td>外部の OAuth 認可サーバーと WAG で連携する場合の、Mitomein の役割を検討する</td></tr>
+          <tr><td><a href="workload-identity/index.html">Workload Identity の信頼範囲</a></td><td>Windows ホスト、Hyper-V、Linux ゲストのそれぞれを、どこまで信頼するかを検討する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <article id="write-architecture" data-kind="authoring-instruction" data-status="template">
+      <h2>作成指示：どの部分が何を保証するかを示す</h2>
+      <p><a href="../requirements/index.html">要件</a>から一つの操作を選び、入力から結果までをたどる。実装がある場合は実際の経路と照合する。</p>
+      <ol>
+        <li>各事実を決定する<a href="../philosophy/system-design/single-source-of-truth.md">唯一の所有者</a>と、不変条件を守る仕組みを特定する。</li>
+        <li>どの変更や障害を局所化するために<a href="../philosophy/system-design/loose-coupling-and-high-cohesion.md">責務を分けるか</a>を説明する。境界を越える部分は<a href="../contracts/index.html">契約</a>を参照する。</li>
+        <li>状態を追加する前に、保存せずに満たせない不変条件と、保持する主体と期間を示す。別の仕組みを設けると所有権が重複する場合は、<a href="../philosophy/system-design/deletion-and-deliberate-absence.md">意図的に設けない理由</a>を残す。</li>
+        <li>特定の部分を変更するときだけ必要な内部設計は、全体の責務と依存関係から分ける。どの変更で詳細を読む必要があるかを、この入口の表に添える。</li>
+      </ol>
+      <p>一つの部分で要件を満たせる場合は、将来の利用を想定して分割しない。構成が既存の定義から分かるなら、部品の一覧を転記しない。製品に接続していない試作の構成は、現行 MVP の構成と項目を分ける。</p>
+    </article>
+  </main>
+</body>
+</html>

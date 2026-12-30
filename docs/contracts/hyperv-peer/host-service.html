@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>登録用ホストサービス試作の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の契約</a></nav>
+  <main>
+<h1>登録用ホストサービス試作の契約</h1>
+<p>固定サービスのライフサイクル、終了コード、実行主体の確認、稼働照会、ホスト鍵による署名の条件を定める。どの部品も製品には接続していない。</p>
+<article id="lifecycle" data-kind="contract" data-status="draft">
+<h2>サービスの開始から停止まで</h2>
+<p>適用範囲：内部試作。</p>
+<p>この試作にはインストーラ、対話モード、引数、設定、通信、鍵の操作、署名がない。サービスの登録、配置、起動は<a href="../../operations/hyperv-peer/index.html#deployment-approvals">実配備時の承認</a>の対象である。</p>
+<ol>
+<li>開始処理は START_PENDING を報告し、プロセスのトークンを確認する。不合格なら RUNNING を報告せずに停止する。</li>
+<li>SCM が RUNNING の報告を受理した後に、初めてワーカーを作る。<a href="https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptopenstorageprovider">NCryptOpenStorageProvider</a> はサービスの開始処理からの呼び出しを禁じており、デッドロックの恐れがあるためである。</li>
+<li>ワーカーは PCP を開き、provider の Impl Type を読んで、成否によらずハンドルを解放する。hardware bit があり software bit がない場合だけ合格とし、別の provider には切り替えない。</li>
+<li>確認できた場合、ワーカーはハンドルを持たずに停止要求を待つ。確認できなければサービスを停止する。</li>
+<li>停止要求またはシャットダウンを受けると STOP_PENDING を報告し、ワーカーの終了を待ってから STOPPED を報告する。</li>
+</ol>
+<p>PCP の確認が 30 秒以内に終わらない場合と、停止要求から 20 秒以内にワーカーが終わらない場合は、STOPPED を報告せずにプロセスを終了する。応答しない CNG 呼び出しは取り消せず、ハンドルを持つワーカーを残したまま停止済みと報告できないためである。SCM からは予期しない終了に見える。</p>
+</article>
+<article id="signing-window" data-kind="contract" data-status="draft">
+<h2>署名の時間制限</h2>
+<p>適用範囲：内部試作。</p>
+<p>このサービス本体は署名しない。<a href="../../../scripts/hyperv-peer/service-host/README.md">登録ワーカー</a>を動かす場合に備え、<a href="../../../scripts/hyperv-peer/service-runtime/SigningWindow.cs">SigningWindow.cs</a> が署名を一度に一件だけ許し、主スレッドが所要時間を監視する。SigningWindow は ServiceLifecycle だけが作り、実行中の処理にだけ渡す。<a href="../../../scripts/hyperv-peer/service-signer/README.md">二つの署名器</a>はこれを必須の引数とするため、監視のない署名はコンパイルできない。処理が終わるか終了を要求した時点で閉じ、保持していても以後の署名には使えない。</p>
+<ul>
+<li>上限は、主体の確認から鍵ハンドルを解放する処理まで、署名器の呼び出し全体で30秒である。実際の TPM での所要時間は未測定のため、暫定の固定値とし、変更する設定は設けない。</li>
+<li>単調時計で測り、上限に達した時点で拒否する。完了と超過が競合しても、成立するのは一方だけである。</li>
+<li>超過すると、停止要求がなくても STOP_PENDING を報告し、STOPPED を報告せずにプロセスの終了を要求する。</li>
+<li>停止要求を受けても署名の期限は延びない。停止要求から20秒と署名の期限のうち、早い方で終了を要求する。</li>
+<li>超過後と終了の要求後は、同じプロセスで署名を再開できない。遅れて得た署名は捨てる。</li>
+</ul>
+<p>主スレッドは約250ミリ秒以内に署名の開始を把握し、その署名の期限に合わせて待つ。保証するのは、遅れた署名を返さないことと、終了を要求することだけである。実際にプロセスが終わる時刻と、応答しない呼び出しが持つ鍵ハンドルの解放は保証しない。TPM に渡った処理が、TPM 内で完了する可能性もある。</p>
+</article>
+<article id="exit-codes" data-kind="contract" data-status="draft">
+<h2>状態と終了コードの読み方</h2>
+<p>適用範囲：内部試作。</p>
+<p>固有コードの値は <a href="../../../scripts/hyperv-peer/service-runtime/StopCode.cs">StopCode.cs</a> が定義する。</p>
+<p><strong>RUNNING は PCP の確認成功を意味しない。</strong> SCM の制約により、確認より先に RUNNING を報告する必要がある。確認が成功したと判断できるのは、停止要求の後に終了コード 0 で STOPPED になったときだけである。この 0 も、鍵、署名、登録、接続の準備が整ったことは示さない。</p>
+<p>失敗時の Win32 終了コードは 1066 で、サービス固有の終了コードに理由を入れる。</p>
+<table>
+<thead><tr><th>固有コード</th><th>理由</th></tr></thead>
+<tbody>
+<tr><td>E0980001</td><td>固定アカウント名の SID またはトークンを取得できない</td></tr>
+<tr><td>E0980002</td><td>TokenUser が専用 virtual account ではない</td></tr>
+<tr><td>E0980003 / E0980004</td><td>許可しないグループ / 特権がある</td></tr>
+<tr><td>E0980011</td><td>PCP を確認する前に停止要求を受けた</td></tr>
+<tr><td>E0980012 / E0980013</td><td>Impl Type の長さが不正 / hardware bit がないか、software bit がある</td></tr>
+<tr><td>E0980021</td><td>ワーカーで例外が発生した</td></tr>
+<tr><td>E0980022</td><td>SCM が RUNNING の報告を受理しなかった</td></tr>
+<tr><td>E0980031 / E0980032</td><td><a href="../../../scripts/hyperv-peer/service-host/README.md">登録ワーカー</a>の待ち受け / 署名の失敗。このサービス本体では発生しない</td></tr>
+<tr><td>それ以外</td><td>CNG が返した値。開く、読む、解放するのどの段階かは区別できない</td></tr>
+</tbody>
+</table>
+<p>ログやファイルには何も書かない。トークンの SID、特権、provider の属性値も出力しない。</p>
+</article>
+<article id="identity-check" data-kind="contract" data-status="draft">
+<h2>実行主体の確認</h2>
+<p>適用範囲：内部試作。</p>
+<ul>
+<li>Windows に <code>NT SERVICE\MitomeinHyperVHostEvidence</code> を解決させ、その SID がプロセスの TokenUser と完全に一致することを求める。LocalSystem、NetworkService、対話ユーザー、別サービスのアカウントは受け入れない。</li>
+<li>グループは、Users 以外の BUILTIN グループ、ローカルまたはドメインのアカウント領域のグループ、SYSTEM を拒否する。Administrators と Hyper-V Administrators もここに含まれる。無効または拒否専用の所属も拒否する。</li>
+<li>特権は許可リスト方式である。<a href="https://learn.microsoft.com/en-us/windows/win32/services/networkservice-account">NetworkService の既定値</a>から SeImpersonate と SeAssignPrimaryToken を除いたものと、一般利用者の権利だけを認める。無効な特権も、保有者が有効にできるため同じ条件で拒否する。virtual account が実際に持つ特権は未実測で、一覧にないものがあれば E0980004 で停止する。その場合は、実測値を見て本人が判断するまで一覧を広げない。</li>
+</ul>
+<p>SeImpersonate と SeAssignPrimaryToken は、ゲストの入力を解析するプロセスから別のアカウントへ昇格する手段になるため認めない。サービスの既定のトークンには含まれると見込まれる。その場合、配備時に <a href="../../requirements/hyperv-peer/index.html#required-privileges">SCM の必要特権</a>で除かなければ、このサービスは E0980004 で停止する。トークンから特権を除く処理は、このサービスにはない。</p>
+<p>この確認は、サービスの登録内容、実行ファイルの真正性、配置先や鍵の ACL を証明しない。</p>
+</article>
+<article id="worker-refusal-and-stop" data-kind="contract" data-status="draft">
+<h2>登録ワーカーの拒否と停止</h2>
+<p>適用範囲：内部試作。</p>
+<p>要求の拒否、受け付けた接続での切断、期限切れでは、完全な応答を返さずに接続を閉じ、次の接続を待つ。受け付ける前の接続の失敗は、<a href="registration-frame.html#accept-failures">10053 と 10054</a>に限って次の接続を待つ。</p>
+<p>ゲストの操作がほかのエラーを起こさないことは、実際の AF_HYPERV で確認していない。ほかのエラーが起きた場合はサービスが停止し、本人が起動し直すまで、すべての VM の登録を受け付けない。</p>
+<p>次の場合はホスト側の異常として停止し、<a href="#exit-codes">固有コード</a>で理由を示す。</p>
+<table>
+<thead><tr><th>固有コード</th><th>理由</th></tr></thead>
+<tbody>
+<tr><td>E0980031</td><td>待ち受けを開始できない</td></tr>
+<tr><td>E0980032</td><td>署名器が例外を投げた、署名の長さが不正、または時間の上限を過ぎて署名が戻った</td></tr>
+</tbody>
+</table>
+<p>待ち受け開始後のその他の例外は E0980021 になる。待ち受け自体の失敗と、接続1件の失敗に分類できないエラーを含む。照会中の停止は、照会が戻るか5秒の上限に達するまで待つ。署名器が<a href="#signing-window">署名の時間制限</a>の30秒、または停止要求から20秒のうち早い方までに戻らなければ、STOPPED を報告せずにプロセスの終了を要求する。遅れた署名は送らず、次の接続も受けない。署名器は、戻る前に鍵ハンドルを解放する必要がある。</p>
+<p>接続ごとの結果は記録しない。拒否の監査や件数が必要なら、保存する主体と期間を決めてから追加する。</p>
+</article>
+<article id="running-vm-inventory" data-kind="contract" data-status="draft">
+<h2>稼働状態の照会と受理条件</h2>
+<p>適用範囲：内部試作。</p>
+<h3>照会と受理の条件</h3>
+<p><code>RunningVmInventory.RequireRunning</code> は、ローカルの <code>root\virtualization\v2</code> にある <a href="https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem">Msvm_ComputerSystem</a> を、VM ID と Name の一致を条件に照会する。条件に入る可変値は GUID の正規表記だけで、ほかの VM は列挙しない。次をすべて満たすときだけ、VM ID を返す。</p>
+<table>
+<thead><tr><th>項目</th><th>条件</th></tr></thead>
+<tbody>
+<tr><td>入力</td><td>ゼロではない GUID</td></tr>
+<tr><td>件数</td><td>ちょうど一件</td></tr>
+<tr><td>CreationClassName / Name</td><td>Msvm_ComputerSystem / 入力の GUID と全桁一致</td></tr>
+<tr><td>EnabledState</td><td>2（Enabled）</td></tr>
+<tr><td>HealthState</td><td>5（OK）</td></tr>
+<tr><td>OperationalStatus</td><td>値が 2（OK）の一件だけ</td></tr>
+</tbody>
+</table>
+<p>EnabledState だけでは、移行、チェックポイントの適用、重大な異常などが重なった稼働を区別できないため、残りの二項目も求める。正常に稼働していても、チェックポイントの作成中などは拒否する。RequestedState は実際の値を確認していないので、判定に使わない。</p>
+<h3>拒否</h3>
+<p>条件を満たさなければ <code>VmInventoryRefusedException</code> を投げる。例外に含めるのは次の理由だけで、VM ID や WMI のメッセージは含めない。</p>
+<table>
+<thead><tr><th>理由</th><th>状況</th></tr></thead>
+<tbody>
+<tr><td>Target</td><td>VM ID がゼロ</td></tr>
+<tr><td>TimedOut</td><td>待ち合わせを含めて 5 秒以内に終わらない</td></tr>
+<tr><td>AccessDenied</td><td>WMI が権限不足を返した</td></tr>
+<tr><td>NotVisible</td><td>該当する VM が見えない</td></tr>
+<tr><td>Ambiguous</td><td>二件以上返った</td></tr>
+<tr><td>Malformed</td><td>値の欠落、型の不一致、ID やクラスの不一致</td></tr>
+<tr><td>NotRunning</td><td>停止、一時停止、移行中、異常など</td></tr>
+<tr><td>QueryFailed</td><td>その他の例外</td></tr>
+</tbody>
+</table>
+<p><strong>権限が足りない場合に WMI がエラーではなく 0 件を返す可能性がある。</strong> そのため NotVisible を、VM が存在しない証拠として扱わない。どの理由でも、再試行、権限の昇格、ゲストの申告や別の API による補完はしない。</p>
+<p>応答しない WMI 呼び出しは取り消せない。スレッドが溜まらないよう照会は一度に一件とし、後続は制限時間まで順番を待つ。呼び出しが戻らない間は、後続もすべて TimedOut になる。遅れて届いた結果は使わない。</p>
+</article>
+<article id="signing-conditions" data-kind="contract" data-status="draft">
+<h2>ホスト鍵による署名の入力と条件</h2>
+<p>適用範囲：内部試作。</p>
+<h3>入力</h3>
+<ul>
+<li>共通部品の署名の入口は、<code>GuestRegistrationObservation</code> と <code>HostRegistrationChallenge</code> を受け取る二つだけである。どちらの型も任意のバイト列からは作れない。ハッシュや payload を直接渡す入口はない。どちらも、実行中のサービスだけが渡す <a href="#signing-window">SigningWindow</a> を必須とし、主体の確認から鍵ハンドルの解放までをその中で行う。</li>
+<li>署名器の生成時に、本人が独立に確認した公開点の SHA-256 を小文字 hex で一つ受け取る。信頼する設定から渡す値であり、鍵自身、ゲスト、challenge、応答から得た値を渡してはいけない。</li>
+<li>鍵名、provider、専用アカウントは固定である。変更する引数はない。</li>
+</ul>
+<h3>署名の条件</h3>
+<p>署名のたびに鍵を開き直し、次のすべてを確認できた場合だけ、確認に使ったものと同じ鍵ハンドルで署名する。取得できない値や想定外の値は拒否し、別の鍵や provider には切り替えない。条件の判定は共通部品（PlatformHostKey.cs）だけにあり、二つの署名器で同じである。</p>
+<table>
+<thead><tr><th>対象</th><th>条件</th></tr></thead>
+<tbody>
+<tr><td>実行主体</td><td><a href="#identity-check">サービスの主体確認</a>に合格する</td></tr>
+<tr><td>provider</td><td>Microsoft Platform Crypto Provider で、Impl Type が hardware を示し、software を示さない</td></tr>
+<tr><td>鍵の属性</td><td>Key Type が machine だけ、Export Policy が 0、Key Usage が署名だけの 2</td></tr>
+<tr><td>owner、group、DACL</td><td><a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">候補の構成</a>と完全に一致し、許可が専用 SID の一件だけ</td></tr>
+<tr><td>TPM 2.0</td><td>鍵の PCP Name が SHA-256 形式の34バイトで、ローカル TPM の版が 2.0</td></tr>
+<tr><td>公開鍵</td><td>P-256 の公開点の SHA-256 が、登録済みの値と一致する</td></tr>
+</tbody>
+</table>
+<p>署名後は、一致を確認した公開鍵を Windows の標準ソフトウェア provider に読み込み、署名を検証する。その後、鍵と provider のハンドルの解放も成功した場合だけ、64バイトの署名を返す。解放に失敗すれば、署名できていても、先に別の理由で拒否していても、Release として拒否する。</p>
+<p>失敗時の例外が示すのは、拒否した段階と、そのハンドルの公開点が登録値と一致したかどうかだけである。鍵、SID、payload の値を含まない。鍵を開けない場合、公開点を読めない場合、ハンドルの解放に失敗した場合は、一致も不一致も示さない。</p>
+</article>
+<article id="signing-non-guarantees" data-kind="contract" data-status="draft">
+<h2>署名器が保証しないこと</h2>
+<p>適用範囲：内部試作。</p>
+<ul>
+<li>属性は provider と OS の申告である。鍵がこの TPM で作られたこと、物理 TPM と vTPM の区別、過去に export 可能でなかったことは証明しない。</li>
+<li>TPM の版は装置の情報で、鍵ハンドルから取得した値ではない。鍵ハンドルから得られる TPM 2.0 の手掛かりは PCP Name だけで、その Name と公開点の対応は確認できない。</li>
+<li>確認と署名の間に、SYSTEM などの信頼する主体が DACL を変えた場合は検出しない。公開鍵は同じハンドルで固定されるため、別の鍵で署名することはない。</li>
+<li>CNG の呼び出しは取り消せない。上限を過ぎると、遅れた署名を捨て、サービスがプロセスの終了を要求する。</li>
+</ul>
+</article>
+<article id="host-registration-signing" data-kind="contract" data-status="draft">
+<h2>初回ホスト登録専用の署名の入力と確認</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>入力</th><th>出所</th><th>確認</th></tr></thead>
+<tbody>
+<tr><td>Broker origin</td><td>本人が構成時に固定した値</td><td>正規の HTTPS origin だけを受理する。challenge から採用しない</td></tr>
+<tr><td>公開点の指紋</td><td>本人が、この署名とは別の経路で確認した値</td><td>開いた鍵の公開点と一致しなければ署名しない。鍵自身、challenge、Console から得た値を渡してはいけない</td></tr>
+<tr><td>challenge</td><td>本人が Console から手動で転送する JSON</td><td>Console が表示する表記だけを受理する。origin の完全一致、正規表記の32バイト、最大300秒の期限を要求する</td></tr>
+<tr><td>時計</td><td>ホストの Unix 秒</td><td>署名の直前と直後に読み、発行前と期限到達後を拒否する。署名中に期限へ達した場合、できた署名は捨てる</td></tr>
+</tbody>
+</table>
+<p>任意のバイト列、ハッシュ、保護報告、確認済みのフラグを受け取る引数はない。例外は拒否した段階だけを示し、challenge、鍵、SID の値を含まない。</p>
+</article>
+<article id="protection-report-sources" data-kind="contract" data-status="draft">
+<h2>保護報告の出所</h2>
+<p>適用範囲：内部試作。</p>
+<p>保護報告と公開点は、<a href="../../../scripts/hyperv-peer/service-signer/PlatformHostKey.cs">PlatformHostKey</a> が鍵を開き、<a href="#signing-conditions">すべての条件</a>を確認した後にだけ得られる。署名対象はこの型からしか作れず、同じハンドルでそのまま署名する。別に読み取った属性や、呼び出し側の申告を報告に入れる経路はない。</p>
+<p>報告の各項目の出所は次のとおりである。</p>
+<table>
+<thead><tr><th>報告の位置</th><th>出所</th></tr></thead>
+<tbody>
+<tr><td>1、2</td><td>鍵を開くために使った provider の名前と、その provider ハンドルの Impl Type</td></tr>
+<tr><td>3</td><td>TBS が返すローカル装置の TPM の版。鍵ハンドルの属性ではなく、鍵との対応も確認できない</td></tr>
+<tr><td>4〜8</td><td>署名に使う鍵ハンドルの PCP Name、Key Type、Export Policy、Key Usage、owner・group・DACL</td></tr>
+</tbody>
+</table>
+</article>
+  </main>
+</body>
+</html>

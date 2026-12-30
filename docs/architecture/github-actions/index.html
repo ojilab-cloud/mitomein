@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub Actions のジョブに対する委譲の構成</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>GitHub Actions のジョブに対する委譲の構成</h1>
+    <p><a href="../../requirements/github-actions/index.html">ジョブからの権限申請</a>で、ジョブ、GitHub OIDC、Broker、承認者、Credential Provider が担う処理を定める。</p>
+
+    <article id="runtime-delegation-flow" data-kind="architecture" data-status="draft">
+      <h2>実行時の委譲</h2>
+      <p>適用範囲：将来構想。</p>
+      <pre class="mermaid">
+sequenceDiagram
+    participant J as Actions ジョブ
+    participant I as GitHub OIDC
+    participant B as Broker
+    participant H as 承認者
+    participant C as Credential Provider
+    J-&gt;&gt;I: Broker 宛ての身元証明を要求
+    I--&gt;&gt;J: OIDC トークン
+    J-&gt;&gt;B: 身元証明と権限申請
+    B-&gt;&gt;B: 証明を検証し、申請に対して Policy を評価
+    opt Require Approval
+        B-&gt;&gt;H: 実行元と実効権限を提示
+        H--&gt;&gt;B: 承認または拒否
+    end
+    alt 有効な委譲の根拠がある
+        B-&gt;&gt;B: 申請したジョブに Grant を作成
+        B-&gt;&gt;C: 許可された範囲で発行を依頼
+        C--&gt;&gt;B: 短命な認証情報
+        B--&gt;&gt;J: 申請元へ引き渡し
+    else 拒否・期限切れ・検証失敗
+        B--&gt;&gt;J: 発行せずに結果を通知
+    end
+      </pre>
+      <p><a href="https://docs.github.com/en/actions/reference/security/oidc">GitHub Actions OIDC</a> を使って、<a href="../workload-identity/index.html#wif-acceptance">WIF</a> による身元確認を行う方針である。ジョブは id-token の書き込み権限を使って OIDC トークンを取得する。外部サービスに対して何を許すかは、Broker が改めて判断する。</p>
+    </article>
+
+    <article id="job-trust-checks" data-kind="architecture" data-status="draft">
+      <h2>Broker がジョブについて確認すること</h2>
+      <p>適用範囲：将来構想。</p>
+      <table>
+        <thead>
+          <tr><th>判断</th><th>Broker が確認すること</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>証明を受け入れられるか</td><td>信頼する発行者、署名、Broker を示す宛先、有効期間、証明の再利用の有無</td></tr>
+          <tr><td>どこから実行されたか</td><td>組織とリポジトリの識別子、イベント、参照先、コミット、必要に応じて Environment</td></tr>
+          <tr><td>どの定義を実行したか</td><td>呼び出し元の Workflow とその版。再利用可能な Workflow を信頼する場合は呼び出し先と承認済みの版</td></tr>
+          <tr><td>誰が何を委譲できるか</td><td>検証済みの属性に対応する Delegator、対象リソース、許可する操作、適用する Policy、個別承認を求める相手</td></tr>
+        </tbody>
+      </table>
+      <p><a href="https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows">再利用可能な Workflow</a> では、呼び出し先を示す job_workflow_ref と job_workflow_sha を、呼び出し元の情報と区別する。承認済みの定義でも、呼び出し元が変更できるコードや入力が委譲範囲に及ぼす影響を確認する。</p>
+    </article>
+  </main>
+</body>
+</html>

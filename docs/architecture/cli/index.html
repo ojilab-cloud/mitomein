@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CLI の構成と責務</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>CLI の構成と責務</h1>
+    <p>CLI（<a href="../../../apps/cli/Cargo.toml">apps/cli</a>）の内部で、どのモジュールが何を保証するかを定める。外部から依存できる振る舞いは <a href="../../contracts/cli/index.html">CLI の契約</a>が定める。システム全体での CLI の位置は<a href="../system/index.html#components">四つのコンポーネント</a>にある。</p>
+
+    <article id="modules" data-kind="architecture" data-status="accepted">
+      <h2>モジュールの責務</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>モジュール</th><th>責務</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><a href="../../../apps/cli/src/main.rs">main.rs</a></td><td>HTTPS Transport と <code>command</code>・<code>config</code>・<code>session</code> を接続する。設定、申請、トラストアンカーを検証してから実行する</td></tr>
+          <tr><td><a href="../../../apps/cli/src/command.rs">command.rs</a>、<a href="../../../apps/cli/src/config.rs">config.rs</a></td><td>引数と設定の解析。環境とファイルシステムに触れず、既定値を補わない</td></tr>
+          <tr><td><a href="../../../apps/cli/src/session.rs">session.rs</a></td><td>一回完結と名前付きのセッションの確立、保存、ログアウト</td></tr>
+          <tr><td><a href="../../../apps/cli/src/flow.rs">flow.rs</a></td><td>申請から実行、失効、報告までの合成。待機上限、照会間隔、Provider の振る舞いは呼び出し側が与える</td></tr>
+          <tr><td><a href="../../../apps/cli/src/exec.rs">exec.rs</a></td><td>子プロセスへの引き渡しと失効アダプターの呼び出し。認証と通信は持たない</td></tr>
+          <tr><td><a href="../../../apps/cli/src/broker/mod.rs">broker/</a></td><td>Broker プロトコルクライアント、ペアリング、HTTPS Transport。通信、時刻、乱数、待機は trait で注入する</td></tr>
+          <tr><td><a href="../../../apps/cli/src/github.rs">github.rs</a></td><td>受領者としての GitHub トークン失効。Broker 用とは別の Transport で固定オリジンだけに送る</td></tr>
+          <tr><td><a href="../../../apps/cli/src/report.rs">report.rs</a></td><td>秘密を含まない要約の生成</td></tr>
+          <tr><td><a href="../../../apps/cli/src/delegation.rs">delegation.rs</a></td><td>委譲設定の参照と提案。適用は Console だけが行う</td></tr>
+          <tr><td><a href="../../../apps/cli/src/standard.rs">standard.rs</a>、<a href="../../../apps/cli/src/git.rs">git.rs</a></td><td>Git・gh adapter。CLI は申請を選ぶだけで、Grant を選ばない</td></tr>
+        </tbody>
+      </table>
+      <p>期限が欠落している、不正である、または経過済みの Credential は、型の境界により失効アダプター以外へ渡せない。<code>ProviderRevoker</code> は注入する境界であり、本番では設定に応じて CLI の GitHub 失効アダプターを使う。</p>
+    </article>
+
+    <article id="https-dependencies" data-kind="architecture" data-status="accepted">
+      <h2>HTTPS 実装の依存</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../../apps/cli/Cargo.toml">apps/cli/Cargo.toml</a> は <code>ureq</code>、<code>rustls</code>、<code>log</code> を <code>=</code> で固定する。版と feature は同ファイルが定義する。</p>
+      <ul>
+        <li>選定理由：<code>ureq</code> は <code>std</code> の同期 API と整合し、ルート証明書を呼び出し側の集合に限定でき、リダイレクト、プロキシ、接続再利用、圧縮を設定で無効化できる。HTTP/1.1 の応答と分割転送の解析を自前で実装・検証する費用を避けた。</li>
+        <li>情報露出の対策：暗号プロバイダーは <code>ring</code> 一つに限定する。<code>log</code> は <code>max_level_off</code> でコンパイル時に無効化し、<code>ureq</code> と <code>rustls</code> の内部診断からヘッダーや TLS の詳細が漏れないようにする。</li>
+        <li>推移的依存：導入時に <a href="../../../Cargo.lock">Cargo.lock</a> へ 29 個のクレートを追加した。<code>build.rs</code> を持つ新規クレートは、<code>ring</code>（<code>cc</code> で C・アセンブリの暗号実装をビルド）、<code>httparse</code>（<code>rustc</code> の版と SIMD 設定を検出）、<code>rustls</code>（有効機能では空処理）、Windows 向けの <code>windows_*</code> 群である。この確認はビルド時処理の特定であり、独立した暗号監査でも供給網全体の監査でもない。</li>
+        <li>境界検査：<a href="../../../scripts/check-boundaries.mjs">check-boundaries.mjs</a> は、CLI の通常依存に <code>webpki-roots</code>、<code>rustls-native-certs</code>、<code>rustls-platform-verifier</code>、<code>openssl-probe</code> が現れると失敗する。</li>
+        <li><code>ring</code> の非推奨注記：固定した <code>rustls</code> は、耐量子鍵交換を持たないことを理由に <code>rustls::crypto::ring::default_provider</code> を非推奨としている。証明書検証の欠陥ではない。<a href="../../../apps/cli/src/broker/https.rs">https.rs</a> の一箇所で明示的に許可する。HTTP 署名側の ML-DSA-65 には影響しない。本番での評価は<a href="../../requirements/cli/index.html#open-tls-cipher-suites">未決</a>である。</li>
+      </ul>
+    </article>
+
+    <article id="git-helper-division" data-kind="architecture" data-status="accepted">
+      <h2>起動側と credential helper の分担</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Git・gh adapter は、起動時に操作を区別して申請する権限を選ぶ。credential helper は、対象の照合と引き渡しだけを担う。Git が helper の get に渡す情報では操作を区別できないためである。根拠の観測は<a href="../../knowledge/cli.md">外部知識</a>にある。</p>
+    </article>
+  </main>
+</body>
+</html>

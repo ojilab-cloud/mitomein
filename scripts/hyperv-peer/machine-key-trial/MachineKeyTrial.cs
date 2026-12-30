@@ -144,7 +144,7 @@ internal sealed class MachineKeyTrial
         stage = KeyTrialStage.Protect;
         SetProperty(key, "Export Policy", BitConverter.GetBytes(0u), Persist | Silent);
         SetProperty(key, "Key Usage", BitConverter.GetBytes(SignOnly), Persist | Silent);
-        // The flags whose effect on an unfinished PCP key was observed in PRE-FINALIZE.md.
+        // The flags whose effect on an unfinished PCP key was observed in docs/evidence/hyperv-peer/pre-finalize.md.
         SetProperty(key, "Security Descr", descriptor, OwnerGroupDacl | Silent);
         RequireProtection(key);
     }

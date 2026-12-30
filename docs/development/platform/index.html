@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>依存とツールの管理</title>
+</head>
+<body>
+  <nav><a href="../index.html">開発環境と再現手順</a></nav>
+  <main>
+    <h1>依存とツールの管理</h1>
+    <article id="dependency-pinning" data-kind="development" data-status="accepted">
+      <h2>依存の固定と更新時の確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>開発・配布用のツールも依存管理の対象である。TypeScript のパッケージ管理には pnpm を使う。pnpm と Cargo の外部直接依存はバージョンを固定し、推移的依存はロックファイルで固定する。更新時には依存の追加理由、変更差分、ビルド時に実行される処理を確認する。</p>
+    </article>
+  </main>
+</body>
+</html>

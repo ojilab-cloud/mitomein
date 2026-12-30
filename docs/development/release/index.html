@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>配布アーカイブの生成</title>
+</head>
+<body>
+  <nav><a href="../index.html">開発環境と再現手順</a></nav>
+  <main>
+    <h1>配布アーカイブの生成</h1>
+    <p><code>pnpm run release:bundle</code> で <code>dist/release.tar</code> を生成する前提を定める。定義は <a href="../../../scripts/build-release.mjs">scripts/build-release.mjs</a> にある。形式と入力の制限は<a href="../../contracts/release/index.html#release-tar-format">tar の契約</a>が定める。</p>
+
+    <article id="bundle-generation" data-kind="development" data-status="accepted">
+      <h2>生成の前提と出力の置き換え</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>リポジトリの指定版 Node.js、pnpm と lockfile の依存、および GNU tar を使う。依存は <code>pnpm install --frozen-lockfile --ignore-scripts</code> で準備する。リリース対象のクリーンなチェックアウトで <code>pnpm run check</code> を成功させる。対象コミットと検査結果はアーカイブの外に記録する。</p>
+      <p>生成に成功すると <code>dist/release.tar</code> を原子的に置き換える。過去の成果物を保持する場合は先に退避する。<code>pnpm run test:release</code> と、それを含む <code>pnpm run check</code> も、このパスのアーカイブを再生成する。</p>
+    </article>
+  </main>
+</body>
+</html>

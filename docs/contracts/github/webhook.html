@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Installation 検出の Webhook・Queue・定期同期の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">GitHub 連携の契約</a></nav>
+  <main>
+    <h1>Installation 検出の Webhook・Queue・定期同期の契約</h1>
+    <p>GitHub から Broker への Webhook の配送、Broker 内の Queue、定期の全件同期について、配送元と運用者が依存してよい応答と、失敗時の状態を定める。検出は<a href="../../architecture/github/index.html#installation-observation">観測値だけを更新</a>し、認可には関与しない。資源の準備と GitHub App 側の設定は <a href="../../operations/github/webhook.html">Webhook と Queue の配布</a>、検査の範囲は<a href="../../verification/github/index.html#webhook-local">ローカル検査</a>が定める。</p>
+
+    <article id="receive" data-kind="contract" data-status="accepted">
+      <h2>Webhook の受信は、署名を検証した対象イベントだけを Queue に送る</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>受信は <code>POST /v1/github/webhook</code> の公開経路であり、Console セッションも CLI の署名も要求しない。Broker は生の本文を Web Crypto の HMAC-SHA256 検証に渡し、検証に成功した後にだけ JSON を解析する。秘密は <code>GITHUB_WEBHOOK_SECRET_STORE</code> だけから取得する。</p>
+      <p>Broker は本文、秘密、認証ヘッダーを Queue、D1、ログに保存しない。受信の経路は D1 に書き込まず、連携を作らない。</p>
+      <table>
+        <thead><tr><th>状態</th><th>HTTP 応答</th></tr></thead>
+        <tbody>
+          <tr><td>秘密または Queue の欠落、Queue への送信の失敗</td><td>503</td></tr>
+          <tr><td>宣言された長さ、または実際の本文が上限を超える</td><td>413</td></tr>
+          <tr><td>署名の欠落、形式の不正、不一致</td><td>401</td></tr>
+          <tr><td>署名済みの対象外イベント（ping を含む）</td><td>204</td></tr>
+          <tr><td>対象イベントの JSON が不正、または Installation ID が正の安全な整数でない</td><td>400</td></tr>
+          <tr><td>Queue への送信の成功</td><td>202</td></tr>
+        </tbody>
+      </table>
+      <p>202 は Queue への投入の成功だけを示す。観測の更新は <a href="#consume">consumer</a> が行う。対象イベントと本文の上限は <a href="../../../apps/broker/src/github/webhook.ts">受信の実装</a>が定める。</p>
+    </article>
+
+    <article id="queue-message" data-kind="contract" data-status="accepted">
+      <h2>Queue には配送を識別する最小限の項目だけを送る</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>メッセージは、版、Installation ID、配送 ID、イベント名、action だけを持つ。配送 ID と action は任意のメタデータであり、長さを制限する。型と制限は<a href="../../../apps/broker/src/github/webhook.ts">受信の実装</a>の <code>GithubEvent</code> が定める。</p>
+    </article>
+
+    <article id="consume" data-kind="contract" data-status="accepted">
+      <h2>consumer は配送ごとに GitHub の現在値を読み、失敗したメッセージだけを再試行する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>consumer は配送ごとに、App JWT で固定の GitHub API から対象の Installation の現在値を読む。リダイレクトには従わない。</p>
+      <p>200 応答のときは、要求した installation ID と一致することを確かめ、現在値を条件付きで保存する。404 応答のときは、既存の観測に削除時刻を設定する。どちらも保存に成功してから ack する。</p>
+      <p>配送の本文の差分は適用しない。配送が重複しても、順序が逆でも、結果は読み取った現在値で決まる。古い読み取りが新しい観測を上書きすることはない。</p>
+      <p>タイムアウト、429、5xx、設定の不備、保存の失敗では、該当するメッセージだけを遅延させて再試行し、他のメッセージの処理を続ける。版または ID が不正なメッセージは、GitHub に問い合わせずに ack する。</p>
+      <p>再試行の遅延は <a href="../../../apps/broker/src/github/installation-events.ts">consumer の実装</a>、読み取りの期限は <a href="../../../apps/broker/src/github/installation-read.ts">Installation の読み取り</a>、バッチの大きさと再試行の上限は <a href="../../../apps/broker/cloudflare.config.ts">Worker の構成</a>が定める。DLQ は設けない。</p>
+    </article>
+
+    <article id="scheduled-sync" data-kind="contract" data-status="accepted">
+      <h2>定期の全件同期は、一覧をすべて検証してから観測を更新する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>全件同期は App JWT で Installation の一覧を読み、全ページを検証してから観測を書き込む。要求の失敗、リダイレクト、不正な観測、ID の重複、タイムアウト、ページ数の上限への到達のいずれでも、以前の観測を変えず、一覧にない行を削除済みにもしない。</p>
+      <p>検証に成功した一覧をもとに、現在の値を更新し、観測した ID の削除時刻を消し、一覧にない ID を削除済みにする。条件付きの書き込みは一覧の開始時刻を使うため、古い一覧が新しい観測を上書きすることはない。保存に失敗すると実行は失敗する。書き込み済みの観測は残り得るが、削除済みの設定は、すべての観測の書き込みに成功した後にだけ行う。</p>
+      <p>App 秘密鍵の Store バインディングがないモードでは、外部への要求を出さずに検出を省く。App の認証情報が一部だけ設定されている場合と、取得できない場合は、期限切れの掃除の後で定期実行を失敗させる。旧 Worker secret は使わない。</p>
+      <p>同期は連携を作成も解除もせず、トークンを発行せず、認可に関与しない。ページの扱いと期限は<a href="../../../apps/broker/src/github/installation-sync.ts">同期の実装</a>、実行の間隔は <a href="../../../apps/broker/cloudflare.config.ts">Worker の構成</a>が定める。</p>
+    </article>
+
+    <article id="loss-recovery" data-kind="contract" data-status="accepted">
+      <h2>欠落または破棄された配送は、定期の全件同期で回復する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>再試行の上限に達したメッセージは破棄する。GitHub は<a href="../../knowledge/github.md#webhook">失敗した Webhook を自動では再送しない</a>。欠落した配送と、本文の上限を超えた配送は、<a href="#scheduled-sync">定期の全件同期</a>で回復する。</p>
+      <p>全件同期が失敗した場合、次に成功するまで古い観測が残る。観測は認可の根拠に使わない。</p>
+    </article>
+  </main>
+</body>
+</html>

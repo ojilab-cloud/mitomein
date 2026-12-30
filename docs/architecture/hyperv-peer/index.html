@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V ホスト側試作の構成</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+<h1>Hyper-V ホスト側試作の構成</h1>
+<p><a href="../../../scripts/hyperv-peer/README.md">scripts/hyperv-peer/</a> の部品が何を受け持ち、どこで接続していないかを示す。各部品の入出力は<a href="../../contracts/hyperv-peer/index.html">契約</a>、Broker 側の構成は<a href="../hyperv/index.html">Hyper-V の登録の責務境界</a>に置く。</p>
+<article id="registration-worker" data-kind="architecture" data-status="draft">
+<h2>登録ワーカーの処理順</h2>
+<p>適用範囲：内部試作。</p>
+<p>先行する4部品を、一つのサービスの処理としてつなぐ試作である。<a href="../../../scripts/hyperv-peer/service-host/RegistrationWorker.cs">RegistrationWorker.cs</a> は、サービスのワーカースレッドで次の順に動く。</p>
+<ol>
+<li>サービスのライフサイクルが、専用 virtual account のトークンを確認し、RUNNING の受理後に鍵を使わず PCP を確認する。どちらかに失敗すると、待ち受けを始めない。</li>
+<li>AF_HYPERV で待ち受け、接続を1件ずつ受ける。VM ID は accept が返した値だけを使う。</li>
+<li>PoP の形式と対象を<a href="../../requirements/hyperv-peer/index.html#guest-registration-approval">本人の許可</a>と照合した後、その VM だけを WMI で照会する。例外、0 件、Running 以外は拒否する。</li>
+<li>検証済みの観測と、サービスの SigningWindow を署名器に渡す。署名後に停止要求、接続の期限、challenge の期限を確認してから応答する。</li>
+<li>停止要求を受けると待ち受けと接続を閉じる。ワーカーの終了後にサービスが STOPPED を報告する。</li>
+</ol>
+</article>
+<article id="not-enabled" data-kind="architecture" data-status="draft">
+<h2>登録ワーカーを有効化できない構造</h2>
+<p>適用範囲：内部試作。</p>
+<p>サービス本体の <code>Main</code> が渡す処理は、停止を待つだけのものである。登録ワーカー、ソケット、WMI、署名器の型は、サービス本体のビルドに含めない。有効化する引数、設定、テストモードもない。<a href="../../../scripts/hyperv-peer/service-runtime/tests/check.sh">ライフサイクルの検査</a>は、ビルドした実行ファイルが取り込むネイティブ API を固定の一覧と照合するため、ソケットや署名の API が加わると失敗する。</p>
+<p>登録ワーカーを作るには、固定設定（Broker origin、親ホスト登録 ID、port、接続の期限）、本人の許可、署名器が必要である。許可を渡す製品側の経路はない。署名器の実装は検査専用の目印だけで、製品側にはない。鍵の配置と信頼設定を本人が承認した後に、署名器の実装、設定の読み込み、<code>Main</code> からの接続を別の変更として追加する。</p>
+</article>
+<article id="signer-separation" data-kind="architecture" data-status="draft">
+<h2>ゲスト観測の署名とホスト登録の署名の分離</h2>
+<p>適用範囲：内部試作。</p>
+<p>二つの署名器は、鍵の検査と署名の処理を共用するが、受け取る型と用途文字列が別である。ゲスト用はゲスト観測の型だけを、ホスト用は登録の challenge だけを受け取る。登録ワーカーが受け取る署名処理の型にはゲスト用だけが合うため、ホスト登録用の署名器をワーカーに渡すことはできない。</p>
+</article>
+<article id="inventory-integration" data-kind="architecture" data-status="draft">
+<h2>稼働照会と登録用観測の接続</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="https://github.com/ojilab-cloud/mitomein/blob/d0842fbc9237510a893880b1601efce75d41376e/scripts/hyperv-peer/service-wire/GuestRegistrationObservation.cs">コミット d0842fb の GuestRegistrationObservation</a> は、VM ID を渡すと <code>HyperVInventoryEntry</code> を返す関数を求め、ID の一致と State が文字列 <code>Running</code> であることを確認する。統合時は、稼働照会の部品（RunningVmInventory）が返した ID と <code>Running</code> から entry を作る関数を渡す。型の重複を避けるため、ここでは entry を定義しない。拒否の例外はそのまま呼び出し元へ伝わるので、統合側で Inventory の拒否として扱う必要がある。</p>
+<p>結果は照会した時点の観測である。その後の稼働継続や、復元の前後で同じ VM であることは保証しない。</p>
+</article>
+<article id="trial-adapter-requirements" data-kind="architecture" data-status="draft">
+<h2>試験フローが Windows のアダプターに求めること</h2>
+<p>適用範囲：内部試作。</p>
+<p>次の三つは実装し、偽の Windows API で検査した。実機での挙動は未確認である。</p>
+<ul>
+<li>配置先とサービスを、既存のものを開かずに新規作成すること。作成したファイルとディレクトリを、差し替えられない共有設定で開き続けること</li>
+<li>作成できなかったことが確かな場合だけ、その結果を返すこと。それ以外は例外にして不明と扱わせること</li>
+<li>起動したプロセスのハンドルを、プロセス番号の再利用と取り違えずに取得すること。すぐに終了したサービスでは取得できず、終了未確認として何も削除せず、残ったものをすべて Investigate とする</li>
+</ul>
+<p>次は未実装である。</p>
+<ul>
+<li>応答しない Windows API を打ち切ること。試験フローの時間制限は、呼び出しが戻ることを前提とする</li>
+<li>自動での昇格。管理 EXE は手動で昇格した起動元に、成果物の保護と CLR 起動前の環境変数の制限を求める</li>
+</ul>
+<p>親ディレクトリとサービスの ACL の判定は、Windows の既定値についての想定に基づく。試験用ディレクトリとファイルには作成時に ACL を明示し、読み戻して照合する。実際の値が違えば、変更せずに終わるか、起動せずに残存を報告する。</p>
+</article>
+<article id="trial-join" data-kind="architecture" data-status="draft">
+<h2>試験フローと Windows 用部品の結合</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>問い・操作</th><th>渡す先</th></tr></thead>
+<tbody>
+<tr><td>サービス、プロファイル、ログオン権利</td><td>事前照会</td></tr>
+<tr><td>配置先の有無、親の保護、ディレクトリの新規作成</td><td>配置</td></tr>
+<tr><td>サービスの新規作成</td><td>SCM アダプター</td></tr>
+<tr><td>試験鍵、サービスへの署名の依頼</td><td><a href="#trial-signing-layout">署名の部品</a></td></tr>
+<tr><td>経過時間と待機</td><td>結合部</td></tr>
+</tbody>
+</table>
+<ul>
+<li><strong>判断を加えない</strong>：部品の答えと例外を、そのままフローへ渡す。作成の有無が分からない場合の例外も、「作っていない」には変えない。</li>
+<li><strong>承認の値を中継する</strong>：承認された SHA-256 と実行ファイルの絶対パスを必須の引数で受け取り、そのままフローへ渡す。</li>
+<li><strong>親ディレクトリを保持する</strong>：Program Files は、配置先について最初に尋ねられたときに開き、残存の最終確認が終わるまで保持する。保護を確かめた対象と作成場所を同じにするためである。先に開いていなければ、ディレクトリの作成を拒否する。開けない場合も例外で終わらず、変更なしの結果を返す。</li>
+<li><strong>解放の順序を固定する</strong>：ホストを作れるのは <code>Run</code> だけである。フローがサービスとディレクトリを解放し、残存を確かめた後に、親ディレクトリを閉じる。</li>
+<li><strong>スリープを数えない</strong>：経過時間にはスリープ中の時間を含めない。含めると、動作を観察していない時間が観察時間に数えられる。</li>
+</ul>
+<p>結合部は、昇格、権限や ACL の変更、プロセスの強制終了、再起動をしない。</p>
+</article>
+<article id="trial-signing-layout" data-kind="architecture" data-status="draft">
+<h2>試験鍵による署名の部品の配置</h2>
+<p>適用範囲：内部試作。</p>
+<p>専用サービスが試験鍵を独立に開いて一回だけ署名し、管理側がその署名を検証する部分は、<a href="../../../scripts/hyperv-peer/service-trial/signing/README.md">scripts/hyperv-peer/service-trial/signing/</a> の三つの場所に分ける。</p>
+<table>
+<thead><tr><th>場所</th><th>入る EXE</th><th>役割</th></tr></thead>
+<tbody>
+<tr><td><code>shared/</code></td><td>両方</td><td>固定長の要求と返答、署名対象、パイプの読み書き</td></tr>
+<tr><td><code>manager/</code></td><td>管理 EXE</td><td>パイプの作成、接続元の確認、署名の検証、鍵部品の呼び出し</td></tr>
+<tr><td><code>service/</code></td><td>サービス本体</td><td>試験用の入口、鍵の確認、一回の署名と返答</td></tr>
+</tbody>
+</table>
+<p>管理 EXE だけに<a href="../../../scripts/hyperv-peer/machine-key-trial/README.md">試験鍵を作成・削除する部品</a>を組み込む。署名の部品は、その型と呼び出し方だけに依存する。サービス本体には、鍵の作成と削除の部品を入れない。運用の <code>ServiceHost.cs</code> と <code>PlatformHostKey.cs</code> は変更せずに使う。入口は <code>TrialServiceHost</code> とし、鍵名と署名対象の型は <a href="../../../scripts/hyperv-peer/service-trial/signing/service/TrialKeyTypes.cs">TrialKeyTypes.cs</a> で定義する。</p>
+<p>順序、パイプの条件、返答の意味は<a href="../../contracts/hyperv-peer/service-trial.html#trial-signing">試験鍵による一回だけの署名</a>が定める。</p>
+</article>
+<article id="placement-handles" data-kind="architecture" data-status="draft">
+<h2>配置部品のハンドルの保持と共有</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>対象</th><th>保持中のアクセス</th><th>他者に許す共有</th></tr></thead>
+<tbody>
+<tr><td>Program Files</td><td>読取</td><td>読取・書込み</td></tr>
+<tr><td>作成したディレクトリ</td><td>読取・削除</td><td>読取</td></tr>
+<tr><td>書込み中のファイル</td><td>読取・書込み</td><td>なし</td></tr>
+<tr><td>書込み後のファイル</td><td>読取</td><td>読取</td></tr>
+</tbody>
+</table>
+<p>ファイルでは、書込みや削除の権利を持ったままにすると、それを共有しない読取側や実行時の読込みが失敗する。そのため、書込みの完了後と清掃の直前に、名前を使わずハンドルから同じ対象を開き直して権利を入れ替える。</p>
+<p>ディレクトリは開き直さない。作成時に削除の権利も得て、同じハンドルを清掃まで保持する。<a href="../../../scripts/hyperv-peer/service-trial/placement/probe/README.md">清掃プローブ</a>を Windows で動かしたとき、ディレクトリの開き直しがアクセス拒否で失敗したためである。拒否の理由と、管理 EXE の清掃が失敗した原因が同じかどうかは確定していない。保持中は、削除を共有せずにディレクトリ自体を読取で開く操作が共有違反になる。中のファイルを開く操作は、ディレクトリの共有条件の対象ではないと想定している。</p>
+<p>ファイルの入れ替えの間には、管理者権限を持つ他者が割り込める。属性だけを読むハンドルで対象を見失わないようにし、入れ替え後に全項目を照合し直す。</p>
+</article>
+  </main>
+</body>
+</html>

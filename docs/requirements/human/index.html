@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Human の認証と承認の要件</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Human の認証と承認の要件</h1>
+    <p>本人の識別、セッションの有効範囲、Console での個別承認と CLI ログインの確認を定める。OIDC と応答の形式は <a href="../../contracts/human/index.html">Human の認証の契約</a>、責務の分担は <a href="../../architecture/human/index.html">Human の認証の責務</a>が定める。</p>
+    <article id="human-identification" data-kind="requirement" data-status="accepted">
+      <h2>本人の識別</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>MVP の Human 認証には Google Workspace だけを使う。ログインには GitHub 個人アカウントとの紐付けは不要であるが、GitHub の権限を委譲するには本人連携が必要である。<a href="../system/index.html#single-human-instance">このインスタンスに登録した 1 人</a>だけを、検証済みの <code>iss</code> と <code>sub</code> の組で識別する。所属ドメインの一致だけではログインできない。<a href="../delegation/policy.html">委譲可能範囲と事前承認の条件</a>は本人確認とは別に、権限の申請時に照合する。</p>
+    </article>
+    <article id="independent-sessions" data-kind="requirement" data-status="accepted">
+      <h2>独立した CLI と Console のセッション</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI と Console は独立したセッションを使う。CLI にログインするときは、別の端末のブラウザで Console を開き、CLI が開始した手続きを確認して承認する。CLI のセッションを確立した後は、事前承認の範囲内で作業する限り Console の操作は不要である。個別承認が必要なときも、開発端末とは別の端末から本人が判断できる。</p>
+      <table>
+        <thead>
+          <tr><th>場面</th><th>役割</th><th>Broker が確認すること</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>CLI でログインするとき</td><td>Delegator</td><td>Console の有効なセッションが登録した本人のものか、端末の確認コードが一致するか</td></tr>
+          <tr><td>Console で申請を判断するとき</td><td>Approver</td><td>申請元の Delegator 本人か、対象の権限を委譲できるか</td></tr>
+        </tbody>
+      </table>
+      <p>Broker は、申請元のセッションに記録した Delegator と、Console で認証した人の <strong>Human Principal</strong> を照合する。同じ組織で同等の委譲権限を持つ別人でも、その申請を承認・拒否することはできない。本人が一致しても、対象の委譲権限がなければ承認は成立しない。</p>
+    </article>
+    <article id="session-scope" data-kind="requirement" data-status="accepted">
+      <h2>セッションの有効範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI の Human Session は、そこから開始した Workload Session と Grant の有効期間の上限である。Console への再ログインでこの期限は延びない。CLI からログアウトすると、そのセッションを根拠にした新しい発行と再発行を止める。</p>
+      <p>Google Workspace と Mitomein は<a href="https://pages.nist.gov/800-63-4/sp800-63b.html">それぞれセッションを管理する</a>。Google Workspace 側のログアウトだけで Mitomein のセッションや GitHub トークンが直ちに失効するとは限らない。</p>
+      <p>CLI ログインを承認するときに有効な Console セッションが既にある場合は、そのセッションを再利用し、Google Workspace での再認証は求めない。未ログインまたはセッションが無効な場合だけ、既存の Console ログインを経て確認画面へ進む。</p>
+      <p>本人は確認画面で 1〜24 の整数時間を選ぶ。初期値は毎回 6 時間である。Broker は運用上限を検証し、選択を承認に固定して、確立時から CLI Human Session と Workload Session の双方に適用する。既存セッションや通常の Console ログイン、Grant、トークンの期限は変更しない。<a href="../../contracts/cli/session.html#expiries-and-cleanup">時間未指定の互換動作と移行</a>は別に定める。</p>
+    </article>
+    <article id="request-approval" data-kind="requirement" data-status="accepted">
+      <h2>Console での個別承認（Request Approval）</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <pre class="mermaid">
+sequenceDiagram
+    participant H as Human
+    participant U as Console
+    participant B as Broker
+    participant O as OpenID Provider
+    H-&gt;&gt;U: 申請を開く
+    opt Console でのログインが必要
+        U-&gt;&gt;B: ログインを開始
+        B--&gt;&gt;H: ブラウザを OP へ誘導
+        H-&gt;&gt;O: 本人確認
+        O--&gt;&gt;B: ブラウザ経由で認可コードを返す
+        B-&gt;&gt;O: コードを交換
+        O--&gt;&gt;B: ID トークン
+        B-&gt;&gt;B: 認証結果と本人の対応を検証
+        B--&gt;&gt;U: セッションを確立
+    end
+    U-&gt;&gt;B: 最新の申請を取得
+    B--&gt;&gt;U: 承認対象を提示
+    H-&gt;&gt;U: 承認または拒否
+    U-&gt;&gt;B: 対象を指定して判断を送信
+    B-&gt;&gt;B: Delegator との一致、委譲権限、申請状態を再確認
+</pre>
+      <p>Broker が Require Approval と判定した申請は、Console へのログインが完了しても審査待ちのままである。本人が申請内容を確認し、明示的に承認した場合に限り、Broker はその申請に対する個別承認を記録する。</p>
+    </article>
+    <article id="request-approval-screen" data-kind="requirement" data-status="accepted">
+      <h2>個別承認画面に表示する情報</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>人が最初に確認するのは、誰にどの権限が渡り、いつまで使えるかである。</p>
+      <table>
+        <thead>
+          <tr><th>表示する情報</th><th>判断の根拠</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>申請者、委譲先、受領者</td><td>Broker が確認した Workload Session と Delegator の対応</td></tr>
+          <tr><td>作業の目的、未検証の実行環境情報</td><td>Workload の自己申告であることを明示</td></tr>
+          <tr><td>対象と権限、付随するアクセス</td><td>Provider が実際に付与する範囲</td></tr>
+          <tr><td>Workflow 編集による影響</td><td><a href="../permissions/index.html#classification-basis">GitHub で許可する編集範囲</a>、ジョブが利用し得る Secrets や外部権限、確認できていない影響</td></tr>
+          <tr><td><a href="../threat-model/scenarios.html#t14-privilege-persistence">利用先で新しいアクセス手段を作れる操作</a></td><td>実効権限に含まれる鍵の登録やメンバーの追加と、その影響が元の認証情報の失効後も続き得ること</td></tr>
+          <tr><td>申請期限、取得可能な期間、取得後の有効期限</td><td>それぞれの期限と、早期失効を保証できるかどうか</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="cli-login-confirmation" data-kind="requirement" data-status="accepted">
+      <h2>CLI ログインの確認画面</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>2026-12-19 の本人の判断により、本人専用の Console は説明文を表示しない。CLI ログインの確認画面には、未検証の自己申告端末名、エッジが付与した開始元 IP と国、開始時刻と 10 分後の期限、CLI のログイン有効期間の選択（CLI 指定時は希望・上限制限・承認する時間）、確認コード入力、承認・拒否の操作、短い状態・エラーだけを表示する。承認の効果や注意書きは表示しない。</p>
+      <p>本人の意思を確認するため、Console へのログイン、推測できない手続き固有の URL、端末に表示された 8 文字の確認コードの入力、承認操作の四つを要求する。誤った確認コードを 5 回入力すると手続きはロックされ、以後は正しいコードでも承認できない。ペアリングの承認に委譲権限や Policy は不要である。</p>
+    </article>
+    <article id="approval-induction-residual-risk" data-kind="requirement" data-status="accepted">
+      <h2>承認誘導の残余リスク</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>SSH 先の CLI と別端末のブラウザが物理的に近くにあることを確かめる手段はないため、攻撃者が自分の端末で開始した手続きの URL と確認コードを本人に送り、誤って入力・承認させるフィッシング（<a href="../threat-model/scenarios.html#t17-approval-phishing">承認誘導</a>）は構造的に防げない。開始元情報の表示、確認コード入力と 5 回の誤入力でのロック、10 分の期限を対策とし、警告文には依存しない。これらをすべて満たしても承認誘導は防げず、残る危険は本人が受け入れる残余リスクとして扱う。</p>
+    </article>
+    <article id="production-session-lifetime-open" data-kind="requirement" data-status="draft">
+      <h2>未決：本番のセッション有効期間と公開経路</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI Human Session と Workload Session の本番有効期間、および本番公開経路の配備は未決である。手続きの期限と経路の応答は<a href="../../contracts/human/index.html#cli-pairing-route-availability">CLI ペアリング経路の有効化条件</a>が定める。</p>
+    </article>
+  </main>
+</body>
+</html>

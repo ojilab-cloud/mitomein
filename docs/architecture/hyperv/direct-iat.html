@@ -19,8 +19,8 @@
     <article id="permit-confirmation-port" data-kind="architecture" data-status="draft">
       <h2>許可の確定と撤回を認証する境界</h2>
       <p>適用範囲：内部試作。</p>
-      <p>登録検証者とは別の信頼済み本人確認ポートが、対象・期間を含む確定と撤回を認証する。実装が提供するのはその境界であり、製品の本人確認器は未接続である。Console セッションによる確定と撤回は、<a href="../../contracts/hyperv/direct-iat.html#permit-confirmation">別の内部試作</a>で検査している。</p>
-      <p>#190 の製品接続に先立ち、<a href="../../../apps/broker/src/http/console-hyperv-permits.ts">未公開の handler</a>と<a href="../../../apps/broker/src/store/hyperv-direct-permits.ts">専用の台帳</a>で、本人の Console Cookie セッションによる許可の確定と撤回を試作した。handler はどの製品 router にも登録していない。<a href="../../../apps/broker/test/support/hyperv-direct-permit-actions.sql">操作の記録用 schema</a>は、直接発行の検査用 schema に重ねて適用する検査専用のもので、製品 migration には含まない。</p>
+      <p>許可の確定と撤回は、<a href="../../../apps/broker/src/http/console-hyperv-permits.ts">Console 用の handler</a> が本人の Console Cookie セッションで認証し、<a href="../../../apps/broker/src/store/hyperv-direct-permits.ts">専用の台帳</a>が記録する。handler は製品の router に接続し、schema は製品 migration の <a href="../../../apps/broker/src/store/migrations/0016_hyperv_direct_permits.sql">0016</a> が定める。発行器、challenge の検証器、発行台帳は接続していない。入出力は<a href="../../contracts/hyperv/direct-iat.html#permit-console-api">許可の操作の Console API</a> が定める。</p>
+      <p>Console セッションは判断を認証するだけで、発行の根拠にはしない。</p>
       <p>許可の変更、操作の記録、<code>audit_events</code> は、すべて確定するか、すべて取り消される。この schema の下では、操作の記録がない許可の作成と撤回を拒否するため、合成の本人確認による経路は使えない。</p>
       <p>操作の記録だけを直接の SQL で追加しても、対応する許可がなければ commit できない。ローカルの workerd はこの拒否を内部エラーとして返すため、通常の拒否はそれより前の trigger で判定する。</p>
     </article>
@@ -40,7 +40,7 @@
           <tr><td>確認 version</td><td>本人がどの内容の確認に同意したかを示す</td></tr>
         </tbody>
       </table>
-      <p>確認した binding と GitHub ユーザーは確定時の照合にだけ使い、記録しない。Cookie、要求本文、GitHub のログイン名、鍵、トークンも記録しない。記録から現在の許可を推定することはなく、発行は従来どおり許可の行と現在の登録・連携で判断する。記録は変更も削除もできない。</p>
+      <p>確認した binding、GitHub ユーザー、本人の解除履歴の件数は、操作の記録ではなく許可の行に保存する。解除と再連携の後に、以前の許可を区別するためである。Cookie、要求本文、GitHub のログイン名、鍵、トークンも記録しない。記録から現在の許可を推定することはなく、発行は従来どおり許可の行と現在の登録・連携で判断する。記録は変更も削除もできない。</p>
     </article>
     <article id="challenge-ledger" data-kind="architecture" data-status="draft">
       <h2>challenge の行が保持する事実と削除</h2>

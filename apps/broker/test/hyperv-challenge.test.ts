@@ -137,13 +137,15 @@ it('issues at most one challenge per guest signature, across claim, cleanup, clo
       await expect(db.prepare(sql).run(), sql).rejects.toThrow('SQLITE_CONSTRAINT_TRIGGER');
     }
 
-    // An unlink and relink does not free an accepted signature. One not yet
-    // delivered is still accepted on the new link: a documented trial limit.
+    // After an unlink and relink neither an accepted signature nor one not yet
+    // delivered is accepted: the permit it names ended with the old link.
     const accepted = await signed(), undelivered = await signed();
     expect(await send(accepted)).not.toBeNull();
     expect(await command('relink', now)).toEqual([true, 'linked']);
     expect(await send(accepted)).toBeNull();
-    expect(await send(undelivered)).not.toBeNull();
+    expect(await send(undelivered)).toBeNull();
+    await confirm();
+    expect(await send(await signed())).not.toBeNull();
 
     // Withdrawal committed after verification and before issuance wins.
     const refusedAfter = async (action: () => Promise<unknown>) => {

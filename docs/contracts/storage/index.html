@@ -84,6 +84,12 @@
       <p>登録行と監査は D1 の原子的 batch、解除と監査は単一 INSERT の trigger で確定する。確定時の SQL は、本人のセッション、親の未解除、challenge との対応と期限を再検査する。対象については challenge と監査の digest が一致することだけを確認し、登録行の内容と digest の対応は内部検証者が保証する。</p>
       <p>0015 の適用後は、ホスト解除の確定時にも本人の未確定のゲスト challenge を取り消す。いずれの操作も、監査に失敗すれば登録・解除・取り消しを残さない。</p>
     </article>
+    <article id="hyperv-direct-permit-records" data-kind="contract" data-status="draft">
+      <h2>ゲストへの読み取り許可の記録</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/store/migrations/0016_hyperv_direct_permits.sql">0016</a> は、許可の表と、不変な操作記録の表を追加する。発行の台帳は含まない。許可の行は撤回時刻以外を変更できず、削除もできない。期間は制約でも最大3600秒に限る。操作記録が持つ項目は<a href="../../architecture/hyperv/direct-iat.html#permit-action-record">確定と撤回の操作の記録</a>が定める。</p>
+      <p>許可の変更、操作記録、監査は D1 の一つの transaction で確定し、監査に失敗すればどれも残さない。保存期間は未決で、定めるまで削除しない。本番への 0016 の適用と配布は、ローカル検査と区別して確認する。</p>
+    </article>
   </main>
 </body>
 </html>

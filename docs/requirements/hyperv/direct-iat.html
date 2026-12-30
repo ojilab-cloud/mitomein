@@ -14,23 +14,23 @@
     <article id="prototype-scope" data-kind="requirement" data-status="draft">
       <h2>試作が接続する範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。製品の router、設定、CLI には接続していない。専用の schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>にだけ置き、製品 migration には追加していない。発行には <a href="../../../apps/broker/test/support/webauthn-registration-schema.sql">WebAuthn 登録の検査用 schema</a> も必要である。</p>
+      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。発行器は製品の router、設定、CLI に接続していない。発行用の schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>にだけ置き、製品 migration には追加していない。製品の router と migration にあるのは、許可の対象確認、一覧、確定、撤回だけである。発行には <a href="../../../apps/broker/test/support/webauthn-registration-schema.sql">WebAuthn 登録の検査用 schema</a> も必要である。</p>
       <p>扱うのは、Human から登録 VM 上の Workload への直接利用だけである。DA の確定記録、Assertion、CLI の Grant と Session は作らない。別の Policy や CLI Policy へフォールバックしない。合成ポートや未検証のフラグを製品認証へ変換する実装はない。</p>
     </article>
     <article id="permit-scope" data-kind="requirement" data-status="draft">
       <h2>本人が確定する許可の上限</h2>
       <p>適用範囲：内部試作。</p>
-      <p>本人が明示的に確定した一つの許可を<a href="../../../apps/broker/src/store/hyperv-direct.ts">専用台帳</a>に保存する。登録や設定値だけではこの許可を作らない。許可が認める範囲は次の表を上限とする。</p>
+      <p>本人が明示的に確定した一つの許可を<a href="../../../apps/broker/src/store/hyperv-direct-permits.ts">専用台帳</a>に保存する。登録や設定値だけではこの許可を作らない。許可が認める範囲は次の表を上限とする。</p>
       <table>
         <thead>
           <tr><th>対象</th><th>上限</th></tr>
         </thead>
         <tbody>
           <tr><td>主体</td><td>インスタンスの本人、登録ホスト ID 一つ、ゲスト登録 ID 一つ。その登録が固定する VM・Workload・提示鍵</td></tr>
-          <tr><td>GitHub</td><td>owner の Organization ID、Installation ID、repository ID 各一つ。名前では照合しない</td></tr>
+          <tr><td>GitHub</td><td>owner の Organization ID、Installation ID、repository ID 各一つ。名前は本人への表示にだけ使い、照合には使わない</td></tr>
           <tr><td>実効権限</td><td><code>contents:read</code> と付随する <code>metadata:read</code> だけ</td></tr>
           <tr><td>受領者</td><td>登録した Workload 自身。直接利用だけ</td></tr>
-          <tr><td>委譲条件</td><td>有限の許可期間と1〜3600秒の申請上限。親、再委譲、Proxy、個別承認、全 VM 条件は扱わない</td></tr>
+          <tr><td>委譲条件</td><td>許可期間と申請上限は、どちらも承認済みの <code>MAX_GRANT_DURATION_SECONDS</code> 以下かつ最大3600秒。有効な許可はインスタンス全体で同時に一件。親、再委譲、Proxy、個別承認、全 VM 条件は扱わない</td></tr>
           <tr><td>UV</td><td>同一 Human・ホスト・ログイン世代に対応し、検証に使った WebAuthn 登録の ID を伴う通常 UV。操作ごとの UV は消費器未接続のため拒否する</td></tr>
         </tbody>
       </table>
@@ -38,14 +38,14 @@
     <article id="permit-and-console-session" data-kind="requirement" data-status="draft">
       <h2>Console セッション終了後の許可の継続（製品では未決）</h2>
       <p>適用範囲：内部試作。</p>
-      <p>Console セッションは、許可についての判断を認証するだけで、発行の根拠にはならない。この試作では、セッションが終了しても許可は撤回されない。発行には、セッションの状態にかかわらず、ゲスト署名、ホスト証言、UV、現在の環境の認証が必要である。</p>
+      <p>Console セッションは、許可についての判断を認証するだけで、発行の根拠にはならない。この試作では、セッションが終了しても許可は撤回されず、満了まで残る。発行には、セッションの状態にかかわらず、ゲスト署名、ホスト証言、UV、現在の環境の認証が必要である。</p>
       <p>この継続は試作に限って承認されたものである。製品の仕様としては未決である。</p>
     </article>
     <article id="permit-after-relink" data-kind="requirement" data-status="draft">
-      <h2>連携の解除と再連携の後の許可の継続（未承認）</h2>
+      <h2>連携の解除と再連携による許可の失効</h2>
       <p>適用範囲：内部試作。</p>
-      <p>許可は、GitHub 連携を解除して再連携した後も有効で、新しい challenge を発行できる。解除前に発行した challenge は<a href="../../contracts/hyperv/direct-iat.html#link-generation">連携の世代の照合</a>により使えない。一方、未着だった challenge 要求の署名は、期限内で許可が有効なら、再連携後の新しい連携で受理される。</p>
-      <p>この継続は内部試作に限った挙動であり、本人が承認した仕様ではない。製品化の前に、解除で許可も失効させるかどうかを本人と合意する必要がある。</p>
+      <p>許可は、本人が確認した GitHub 連携と組織連携に結び付く。どちらかを解除すると、その許可は使えなくなり、同じユーザーや同じ組織へ再連携しても戻らない。解除前に受け取った challenge も、未着だった challenge 要求の署名も受理しない。利用を続けるには、本人が新しい許可を確定する。</p>
+      <p>解除を伴わない連携の再確認では、許可は失効しない。</p>
     </article>
     <article id="revocation-effects" data-kind="requirement" data-status="draft">
       <h2>撤回と解除が発行と引き渡しに及ぼす効果</h2>
@@ -74,11 +74,8 @@
       <p>適用範囲：内部試作。</p>
       <p>次の項目は未決または未実装である。</p>
       <ul>
-        <li>許可期間の上限</li>
-        <li>同時に持てる許可の数</li>
-        <li>許可の一覧</li>
-        <li>repository 名の表示</li>
-        <li>確定・撤回操作の記録の保存期間。製品移行時に定める</li>
+        <li>検証範囲として限定した許可期間と同時一件の上限を、製品の仕様としてどう定めるか</li>
+        <li>確定・撤回操作の記録の保存期間。定めるまで削除しない</li>
         <li>発行台帳の記録の保持期間と巻き戻し防止。製品移行時に定める</li>
       </ul>
     </article>

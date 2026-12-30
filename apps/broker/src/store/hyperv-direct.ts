@@ -2,8 +2,8 @@ import { base64urlEncode } from '@mitomein/base64url';
 import type { Evidence } from '../domain/policy.js';
 import type { StoreDatabase } from './index.js';
 
-/** Internal #128 trial only. The dedicated schema is supplied by tests, not by
- * production migrations. Registration alone never creates this permission. */
+/** Internal #128 issuance trial only. Its ledger schema is supplied by tests, not by
+ * production migrations. Only the Human's Console decision creates a permit. */
 export interface HypervDirectPermit {
   readonly id: string;
   readonly humanId: string;
@@ -18,10 +18,6 @@ export interface HypervDirectPermit {
   readonly authorityReference: string;
 }
 export interface HypervDirectAuthority {
-  /** Must authenticate this instance's Human and their explicit decision for the
-   * exact registration IDs, fixed read scope and period. Not a JSON parser. */
-  confirm(candidate: unknown): Promise<Evidence<HypervDirectPermit>>;
-  withdraw(candidate: unknown): Promise<Evidence<{ readonly humanId: string; readonly permitId: string }>>;
   /** Must authenticate which exact permission and registrations are requested;
    * an unsigned client selector is not evidence. */
   challenge(candidate: unknown, now: number): Promise<Evidence<HypervDirectChallengeRequest>>;
@@ -57,36 +53,6 @@ const id = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
 
 export class HypervDirectStore {
   constructor(private readonly db: StoreDatabase, private readonly authority: HypervDirectAuthority) {}
-
-  async confirm(candidate: unknown): Promise<boolean> {
-    const confirmed = structuredClone(await this.authority.confirm(structuredClone(candidate)));
-    if (confirmed.status !== 'verified') return false;
-    const p = confirmed.value;
-    if (![p.id, p.humanId, p.host, p.guest, p.authorityReference].every(text)
-      || ![p.organizationId, p.installationId, p.repositoryId].every(id)
-      || !time(p.validFrom) || !time(p.validUntil) || p.validUntil <= p.validFrom
-      || !id(p.maxTtl) || p.maxTtl > 3600) return false;
-    const result = await this.db.prepare(`INSERT INTO hyperv_direct_permits
-      (id, human_id, host_id, guest_id, organization_id, installation_id, repository_id,
-        valid_from, valid_until, max_ttl, authority_reference)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
-        SELECT 1 FROM hyperv_guests g JOIN hyperv_hosts h ON h.id = g.host_id
-        WHERE g.id = ? AND h.id = ? AND h.human_id = ? AND g.revoked_at IS NULL AND h.revoked_at IS NULL
-          AND h.created_at <= ? AND g.created_at <= ? AND (SELECT count(*) FROM humans) = 1
-      ) RETURNING id`).bind(p.id, p.humanId, p.host, p.guest, p.organizationId, p.installationId, p.repositoryId,
-        p.validFrom, p.validUntil, p.maxTtl, p.authorityReference, p.guest, p.host, p.humanId, p.validFrom, p.validFrom).all();
-    return result.results.length === 1;
-  }
-
-  async withdraw(candidate: unknown, now: number): Promise<boolean> {
-    if (!time(now)) return false;
-    const confirmed = structuredClone(await this.authority.withdraw(structuredClone(candidate)));
-    if (confirmed.status !== 'verified') return false;
-    const result = await this.db.prepare(`UPDATE hyperv_direct_permits SET revoked_at = ?
-      WHERE id = ? AND human_id = ? AND revoked_at IS NULL RETURNING id`)
-      .bind(now, confirmed.value.permitId, confirmed.value.humanId).all();
-    return result.results.length === 1;
-  }
 
   /** Requires a live basis when issued. A later withdrawal, removal or unlink is
    * caught by the lookup and claim, not by this statement. The same statement

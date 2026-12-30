@@ -1,5 +1,6 @@
 import { createConsoleHypervHostHandlers } from './http/console-hyperv-hosts.js';
 import { createConsoleHypervGuestHandlers } from './http/console-hyperv-guests.js';
+import { createConsoleHypervPermitHandlers } from './http/console-hyperv-permits.js';
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleAdminHandlers } from './http/console-admin.js';
 import { createConsoleOverviewHandlers } from './http/console-overview.js';
@@ -17,7 +18,7 @@ import { createConsoleAuditHandlers } from './http/console-audit.js';
 import { createCredentialHandlers } from './http/credentials.js';
 import type { RequestLimits } from './config/limits.js';
 import type { ConsoleLoginConfig } from './config/oidc.js';
-import type { GithubScopeResolver } from './github/resolver.js';
+import type { GithubScopeResolver, GithubTargetResolver } from './github/resolver.js';
 import { createConsoleLoginHandlers } from './http/console-login.js';
 import { createConsoleRequestHandlers } from './http/console-requests.js';
 import { normalizeProblem, problem } from './http/problem.js';
@@ -49,6 +50,7 @@ export interface BrokerDependencies {
   githubUser?: GithubUserConfig;
   githubAppSlug?: string;
   resolveGithubScope?: GithubScopeResolver;
+  resolveGithubTarget?: GithubTargetResolver;
   githubWebhookSecret?: unknown;
   githubEvents?: unknown;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
@@ -103,7 +105,15 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const consoleHypervGuests = dependencies.database ? createConsoleHypervGuestHandlers({ database: dependencies.database,
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
+  const consoleHypervPermits = dependencies.database ? createConsoleHypervPermitHandlers({ database: dependencies.database,
+    ...(dependencies.limits ? { limits: dependencies.limits } : {}),
+    ...(dependencies.resolveGithubTarget ? { resolveGithubTarget: dependencies.resolveGithubTarget } : {}),
+    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.permits(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.confirm(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/permits/targets', auth: 'cookie', handle: request => consoleHypervPermits?.target(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/hyperv/permits/withdrawals', auth: 'cookie', handle: request => consoleHypervPermits?.withdraw(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.guests(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/guests/challenges', auth: 'cookie', handle: request => consoleHypervGuests?.challenge(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.register(request) ?? problem(503) },

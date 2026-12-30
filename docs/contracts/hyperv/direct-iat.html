@@ -10,14 +10,45 @@
   <nav><a href="index.html">Hyper-V 登録の Console API と確定条件</a></nav>
   <main>
     <h1>直接 IAT 発行の内部試作の契約</h1>
-    <p>登録 VM への直接 IAT 発行の内部試作について、許可の確定と撤回、challenge の要求、発行の確定と引き渡し、ゲスト側の申請の入出力と失敗時の扱いを定める。どれも製品の router には接続していない。許可の上限と未決事項は<a href="../../requirements/hyperv/direct-iat.html">試作の要件</a>、台帳が保持する状態は<a href="../../architecture/hyperv/direct-iat.html">試作の構成</a>に置く。</p>
+    <p>登録 VM への直接 IAT 発行の内部試作について、許可の対象確認、一覧、確定、撤回、challenge の要求、発行の確定と引き渡し、ゲスト側の申請の入出力と失敗時の扱いを定める。製品の router に接続しているのは許可の操作だけで、challenge の要求、発行、引き渡しは接続していない。許可の上限と未決事項は<a href="../../requirements/hyperv/direct-iat.html">試作の要件</a>、台帳が保持する状態は<a href="../../architecture/hyperv/direct-iat.html">試作の構成</a>に置く。</p>
+    <article id="permit-console-api" data-kind="contract" data-status="draft">
+      <h2>許可の操作の Console API</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>認証と要求の検査は<a href="index.html#console-api-common">ホストとゲストの handler に共通の条件</a>に従い、本文の上限は10 KiBである。余分なメンバーと欠けたメンバーは400で拒否する。</p>
+      <table>
+        <thead>
+          <tr><th>method とパス</th><th>入力と出力</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>GET /v1/console/hyperv/permits</td><td>now、limits、permits。permits は終了した許可も含み、一件ごとに id、host、guest、organizationId、installationId、repositoryId、bindingId、githubUserId、validFrom、validUntil、maxTtl、revokedAt、state を持つ</td></tr>
+          <tr><td>POST /v1/console/hyperv/permits/targets</td><td>organizationId、installationId、repositoryId。同じ三つの ID と organizationLogin、repositoryName、bindingId、githubUserId を200で返す</td></tr>
+          <tr><td>POST /v1/console/hyperv/permits</td><td>confirmation、permitId、host、guest、organizationId、installationId、repositoryId、bindingId、githubUserId、validUntil、maxTtl。201と id、validFrom、validUntil</td></tr>
+          <tr><td>POST /v1/console/hyperv/permits/withdrawals</td><td>confirmation と permitId。200と id、revoked、tokenRevocation。tokenRevocation は常に unconfirmed</td></tr>
+        </tbody>
+      </table>
+      <p>permitId は呼び出し側が作る32バイト乱数の Base64url である。confirmation は、確定では <code>explicit-direct-read-permit-v1</code>、撤回では <code>explicit-direct-permit-withdrawal-v1</code> に固定する。</p>
+      <p>limits は、確定で受け付ける上限 maxDurationSeconds、maxTtl、maxActive を返す。上限の設定または GitHub の確認を使えない構成では null であり、確定は503になる。一覧と撤回はその場合も使える。now は Broker の時刻で、画面が validUntil を求める基準にする。</p>
+      <p>state は Broker が判定する。active、withdrawn（撤回済み）、expired（満了）、invalidated（登録または連携が確認時と異なる）のいずれかで、active 以外から active には戻らない。active は発行できることを保証しない。</p>
+      <p>未ログインは401、CSRF の拒否、別の本人、確定までのセッション終了は403、対象の不一致、GitHub で確認できない対象、競合、時間の超過は409、利用不可または結果不明は503である。応答を失った場合は再送せず、一覧を読み直す。</p>
+    </article>
+    <article id="permit-target-verification" data-kind="contract" data-status="draft">
+      <h2>GitHub の現在の対象との照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>対象確認と確定は、それぞれ既存の <a href="../../../apps/broker/src/github/resolver.ts">GitHub resolver</a> で現在の状態を照会する。Installation の所有 Organization と停止の有無、App の権限、本人が現在の owner であること、指定した repository ID がその Installation から見え、Organization に属することを確認する。対象確認の結果を、確定の根拠として使い回さない。</p>
+      <p>Organization と repository の名前は表示だけに使い、保存しない。同一性は数値 ID と binding で判定する。確定では、照合に使われた binding と GitHub ユーザーが、本人が確認したものと一致しなければ拒否する。対象確認では、照会の後に時計とセッションを読み直し、セッションが終了していれば照会の結果を返さず401とする。照会用の短命なトークンは返さず、保存もせず、照会後に失効を要求する。確認できない理由は区別せず、409を返す。</p>
+    </article>
+    <article id="permit-not-issuance-basis" data-kind="contract" data-status="draft">
+      <h2>既存の許可を発行の根拠へ昇格させない規則</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>製品には発行の経路がないため、確定した許可から IAT を取得することはできない。発行を製品に接続するときは、発行することを本人に示す新しい確認 version を必須とし、<code>explicit-direct-read-permit-v1</code> で確定した許可を根拠にしない。この拒否は、発行を接続する変更で実装し、検査する。</p>
+    </article>
     <article id="permit-confirmation" data-kind="contract" data-status="draft">
       <h2>Console セッションによる許可の確定</h2>
       <p>適用範囲：内部試作。</p>
       <p>認証、Origin、本文サイズは、登録操作と同じ既存の部品で検査する。確定の要求には、固定の確認 version、許可 ID、登録、GitHub の各 ID、確認した組織 binding と GitHub ユーザー、満了、申請上限をすべて含める。権限は指定できない。</p>
-      <p>Broker は要求本文を読み終えた時刻を台帳上の確定時刻とし、許可の開始にも使う。認証時の時計と比べて60秒以上経過した場合や、時計が後退した場合は拒否する。この判定には、本人が画面を見てから要求を送るまでの時間も、台帳への書き込みが完了するまでの待ち時間も含まない。</p>
-      <p>確定時には、同じ transaction で、有効な Console セッション、唯一の本人、有効な登録の組、確認した内容と同じ連携を検査する。</p>
-      <p>確定時には GitHub へ照会せず、repository と owner 権限は発行時に確認する。</p>
+      <p>Broker は GitHub への照合を終えた時刻を台帳上の確定時刻とし、許可の開始にも使う。認証時の時計と比べて60秒以上経過した場合や、時計が後退した場合は拒否する。この判定には、本人が画面を見てから要求を送るまでの時間も、台帳への書き込みが完了するまでの待ち時間も含まない。</p>
+      <p>確定時には、同じ transaction で、有効な Console セッション、唯一の本人、有効な登録の組、確認した内容と同じ連携、有効な許可がほかにないことを検査する。照合の後に連携や登録が解除された場合も、ここで拒否する。撤回済み、満了、失効の許可は件数に含めない。</p>
+      <p>確定時の照合は、その後の発行時の確認を省く根拠にはならない。</p>
     </article>
     <article id="permit-revocation" data-kind="contract" data-status="draft">
       <h2>許可の撤回</h2>

@@ -47,4 +47,5 @@
 | hyperv-peer | [専用サービスの一回限りの試験の記録](hyperv-peer/service-trial.md) | 専用サービスの試験 |
 | hyperv-peer | [通常 UV のログオン束縛試作の記録](hyperv-peer/user-verification.md) | UV とログオンの束縛 |
 | hyperv-peer | [Windows のログオン、本人確認、管理情報の観測記録](hyperv-peer/logon.md) | ログオンと管理情報の観測 |
+| hyperv-peer | [試験鍵の所有者エラーの事後調査](hyperv-peer/key-owner.md) | Windows のイベント記録と後日の昇格セッションの照会 |
 | hyperv-peer | [未完成の PCP 鍵へのアクセス制御設定の観測記録](hyperv-peer/pre-finalize.md) | PCP 鍵のアクセス制御の観測 |

@@ -38,6 +38,7 @@
 <h2>稼働照会と登録用観測の接続</h2>
 <p>適用範囲：内部試作。</p>
 <p><a href="https://github.com/ojilab-cloud/mitomein/blob/d0842fbc9237510a893880b1601efce75d41376e/scripts/hyperv-peer/service-wire/GuestRegistrationObservation.cs">コミット d0842fb の GuestRegistrationObservation</a> は、VM ID を渡すと <code>HyperVInventoryEntry</code> を返す関数を求め、ID の一致と State が文字列 <code>Running</code> であることを確認する。統合時は、稼働照会の部品（RunningVmInventory）が返した ID と <code>Running</code> から entry を作る関数を渡す。型の重複を避けるため、ここでは entry を定義しない。拒否の例外はそのまま呼び出し元へ伝わるので、統合側で Inventory の拒否として扱う必要がある。</p>
+<p>個別登録では、本人の承認した既存の昇格起動側へ<a href="../../contracts/hyperv-peer/host-service.html#once-inventory">一回限りのローカル照会</a>を依頼できる。登録ワーカーの既定の直接照会は維持し、サービスの権限は増やさない。承認と accept の接続への束縛、観測の生成と署名はサービス側の責務のままである。</p>
 <p>結果は照会した時点の観測である。その後の稼働継続や、復元の前後で同じ VM であることは保証しない。</p>
 </article>
 <article id="trial-adapter-requirements" data-kind="architecture" data-status="draft">

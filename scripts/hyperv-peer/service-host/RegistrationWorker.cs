@@ -13,6 +13,7 @@ internal sealed class RegistrationWorker
     private readonly int port;
     private readonly int connectionSeconds;
     private readonly Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign;
+    private readonly Func<Guid, HyperVInventoryEntry> readInventory;
 
     /// <param name="approval">The only registration this worker can sign, at most once. Never
     /// taken from a guest or an arbitrary local process.</param>
@@ -20,13 +21,22 @@ internal sealed class RegistrationWorker
     /// window or the stop limit ends the process instead of reporting STOPPED.</param>
     public RegistrationWorker(GuestRegistrationApproval approval, int port, int connectionSeconds,
         Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign)
+        : this(approval, port, connectionSeconds, sign, ReadInventory) { }
+
+    // The individual-registration entry may delegate one lookup to its approved elevated
+    // launcher. The observation still checks this approval/accepted VM before calling it.
+    public RegistrationWorker(GuestRegistrationApproval approval, int port, int connectionSeconds,
+        Func<ServiceLifecycle.SigningWindow, GuestRegistrationObservation, byte[]> sign,
+        Func<Guid, HyperVInventoryEntry> readInventory)
     {
+        if (readInventory == null) throw new ArgumentNullException("readInventory");
         if (approval == null) throw new ArgumentNullException("approval");
         if (sign == null) throw new ArgumentNullException("sign");
         this.approval = approval;
         this.port = port;
         this.connectionSeconds = connectionSeconds;
         this.sign = sign;
+        this.readInventory = readInventory;
     }
 
     /// <summary>Serves one connection at a time until stop. A refused guest does not end it.
@@ -50,7 +60,7 @@ internal sealed class RegistrationWorker
                 HyperVRegistrationPeer peer;
                 try { peer = listener.Accept(stop); }
                 catch (OperationCanceledException) { return StopCode.None; }
-                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, approval, ReadInventory, UnixSeconds, signer);
+                GuestRegistrationResult result = GuestRegistrationExchange.Answer(peer, approval, readInventory, UnixSeconds, signer);
                 // Only a checked observation reaches the signer, so this is a host fault.
                 if (result.Outcome == GuestRegistrationOutcome.SignerFailed) return StopCode.RegistrationSignerFailed;
             }

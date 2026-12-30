@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub Actions のジョブからの権限申請</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>GitHub Actions のジョブからの権限申請</h1>
+    <p>GitHub Actions のジョブを独立した Workload として扱う将来構想の要件を定める。Broker の確認事項は<a href="../../architecture/github-actions/index.html">構成</a>、導入前に確かめる事項は<a href="../../verification/github-actions/index.html">検証</a>が定める。</p>
+
+    <article id="job-as-workload" data-kind="requirement" data-status="draft">
+      <h2>ジョブを独立した Workload として扱う</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>MVP では、<a href="../permissions/index.html">Workflow を変更するための権限</a>を CLI 配下の Workload に委譲する。将来は、GitHub Actions で実行されるジョブも独立した Workload として Mitomein に権限を申請できるようにする。</p>
+      <p>ジョブの実行時には、開発者のセッションがすでに終了していることもある。ジョブは自身の身元を証明し、利用するリソースと必要な権限について新しい Grant を取得する。Workflow を変更した人や実行を開始した人の権限、CLI の Grant は引き継がない。</p>
+    </article>
+
+    <article id="per-request-decision" data-kind="requirement" data-status="draft">
+      <h2>申請ごとの判断と発行の停止</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><a href="../delegation/policy.html#policy-definition">共通の Delegation Policy</a> をジョブの申請ごとに評価する。Permit なら事前承認を適用し、Require Approval なら Policy で特定した承認者に判断を求める。個別承認が必要なときに承認者を特定できなければ、発行を止める。Deny、必須の証明の欠落、期限切れの場合も発行しない。</p>
+      <p>同じ Workflow の再実行で権限を申請するときも、新しい証明と判断が必要である。</p>
+    </article>
+
+    <article id="audit-linkage" data-kind="requirement" data-status="draft">
+      <h2>監査で関連付ける項目</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>監査ではリポジトリ、実行 ID、実行の試行番号、申請元ジョブ、適用した不変の Policy と Permission Set、具体的な権限の根拠と本人による作成・確定、評価結果、個別承認を求めた場合の回答、Grant、発行結果を関連付ける。一つの実行に複数のジョブが含まれるため、実行 ID だけで受領者を決めない。</p>
+    </article>
+
+    <article id="control-scope" data-kind="requirement" data-status="draft">
+      <h2>Mitomein が制御できる範囲</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Broker による判断が直接及ぶのは、Broker を経由して取得する権限である。GitHub がジョブに渡す <a href="https://docs.github.com/en/actions/concepts/security/github_token">GITHUB_TOKEN</a>、<a href="https://docs.github.com/en/actions/reference/security/secrets">Secrets</a>、Runner 自身の権限、クラウドが GitHub OIDC を直接信頼する経路は別に管理される。</p>
+    </article>
+  </main>
+</body>
+</html>

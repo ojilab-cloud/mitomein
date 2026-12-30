@@ -1,5 +1,7 @@
 # GitHub scope checks and offline-tested client
 
+This README explains the module locally. The canonical documents are the [requirements](../../../../docs/requirements/github/index.html), [contracts](../../../../docs/contracts/github/index.html), [verification scope](../../../../docs/verification/github/index.html#broker-offline) and [operations](../../../../docs/operations/github/index.html).
+
 `scope.ts` implements permission classification, request preparation, and exact issuance-scope comparison. `resolver.ts` checks explicit D1 bindings, linked identity, live organization ownership and installation scope; `owner.ts` obtains the live owner evidence independently from App permissions. Production configuration connects resolution to request and credential routes, and `installation-token.ts` provides issuance and revocation.
 
 ## Caller obligations
@@ -58,7 +60,7 @@ Console normally shows only bound organizations. Eligible unbound installations 
 
 ## Webhook-triggered installation detection
 
-`webhook.ts` verifies HMAC-SHA256 over at most 1 MiB of raw request bytes before interpreting JSON. Its public route only sends bounded metadata to `GITHUB_EVENTS`; it neither writes D1 nor creates bindings. Secrets come exclusively from `GITHUB_WEBHOOK_SECRET_STORE`. See the [deployment contract](../../../../docs/mvp/github-webhook.md) for responses and provisioning.
+`webhook.ts` verifies HMAC-SHA256 over at most 1 MiB of raw request bytes before interpreting JSON. Its public route only sends bounded metadata to `GITHUB_EVENTS`; it neither writes D1 nor creates bindings. Secrets come exclusively from `GITHUB_WEBHOOK_SECRET_STORE`. See the [webhook contract](../../../../docs/contracts/github/webhook.html) for responses and [provisioning](../../../../docs/operations/github/webhook.html).
 
 `installation-events.ts` reads the current installation for each queue message with an App JWT and a fixed GitHub URL. The shared observation parser validates 200 responses, including matching the requested installation ID; 404 marks an existing observation removed. Each read has a 10-second deadline. Configuration, provider and storage failures retry only that message after 60 seconds. Successful persistence precedes ack. Invalid message versions or IDs are acknowledged without requests. Duplicate and reverse-order events never apply event deltas, and older reads cannot overwrite newer observations. The deployment allows five retries with no DLQ; scheduled detection recovers discarded or missing deliveries.
 

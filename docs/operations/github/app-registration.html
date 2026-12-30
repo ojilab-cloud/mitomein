@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ブラウザでの GitHub App の登録とインストール</title>
+</head>
+<body>
+  <nav><a href="index.html">GitHub App の登録と運用</a></nav>
+  <main>
+    <h1>ブラウザでの GitHub App の登録とインストール</h1>
+    <p><a href="index.html#human-decisions">Human の決定</a>の後に、担当者が実環境で行う登録、インストール、接続確認の手順を定める。manifest で登録する場合は<a href="app-tool.html">開発ツールの手順</a>を使い、この文書の設定を照合する。</p>
+
+    <article id="form-settings" data-kind="operation" data-status="accepted">
+      <h2>登録フォームの設定</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../knowledge/github.md#app-registration">公式の登録手順</a>に従い、所有 Organization の New GitHub App を開く。山括弧の値は環境ごとに Human が決める入力であり、そのまま登録する値ではない。</p>
+      <table>
+        <thead><tr><th>フォームの項目</th><th>入力値と設定</th></tr></thead>
+        <tbody>
+          <tr><td>GitHub App name</td><td>Human が選んだ識別名。試験用と分かる名前にする</td></tr>
+          <tr><td>Description</td><td><code>Mitomein の GitHub 権限委譲を検証するための App。</code></td></tr>
+          <tr><td>Homepage URL</td><td><code>https://github.com/ojilab-cloud/mitomein</code>。公開リポジトリを使い、未配布の Console の URL を稼働済みとして登録しない</td></tr>
+          <tr><td>Callback URL</td><td>本人連携は <code>https://&lt;Console のオリジン&gt;/v1/console/github/callback</code>、組織の新規連携・再連携は同じオリジンの <code>/v1/console/github/bindings/callback</code>。両方を登録し、wildcard matching は無効にする。Google 用の <code>/v1/console/callback</code> は登録しない</td></tr>
+          <tr><td>Expire user authorization tokens</td><td>表示される場合は有効のままにする。無期限にしない</td></tr>
+          <tr><td>Request user authorization (OAuth) during installation</td><td>無効。インストールと本人認可を分ける</td></tr>
+          <tr><td>Enable Device Flow</td><td>初期登録では無効。Issue #27 で Device Flow の利用を Human が認めた場合だけ有効にする</td></tr>
+          <tr><td>Setup URL</td><td><code>https://&lt;Console のオリジン&gt;/</code>。戻り先の <code>installation_id</code> は信頼せず、Console も Broker も使わない</td></tr>
+          <tr><td>Redirect on update</td><td>無効</td></tr>
+          <tr><td>Webhook — Active</td><td>無効。架空の Webhook URL は登録しない</td></tr>
+          <tr><td>Webhook URL / Webhook secret</td><td>空欄。Webhook 用の秘密もこの段階では生成しない</td></tr>
+          <tr><td>Subscribe to events</td><td>追加の購読なし。Webhook が無効なため、イベントの受信を前提にしない</td></tr>
+          <tr><td>Where can this GitHub App be installed?</td><td>Human が選んだ<a href="index.html#installability">公開範囲</a></td></tr>
+        </tbody>
+      </table>
+      <p>作成の前に、表の設定と実画面を照合する。Human の決定と異なる場合は中止する。<code>Create GitHub App</code> の後も、編集画面で保存された設定を確認し直す。</p>
+    </article>
+
+    <article id="initial-permissions" data-kind="operation" data-status="accepted">
+      <h2>最初の接続確認に使う権限</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../knowledge/github.md#app-registration">権限の選び方と REST API の権限表</a>を照合する。登録する権限は App 全体の上限であり、申請ごとに渡す権限ではない。</p>
+      <table>
+        <thead><tr><th>権限の分類</th><th>初期の候補</th></tr></thead>
+        <tbody>
+          <tr><td>Repository permissions — Metadata</td><td>Read-only。GitHub が必須とする基本情報</td></tr>
+          <tr><td>Repository permissions — Contents</td><td>Read-only。private repository のコードの参照と、Git HTTPS の読み取りを試す場合に限る</td></tr>
+          <tr><td>その他の Repository permissions</td><td>No access</td></tr>
+          <tr><td>Organization permissions — Members</td><td><a href="linking.html#members-read">組織連携を行う運用構成</a>では Read-only。App JWT だけの接続確認では No access</td></tr>
+          <tr><td>その他の Organization permissions</td><td>No access</td></tr>
+          <tr><td>Account permissions</td><td>すべて No access。本人認可のためだけに、メールやプロフィールの権限を追加しない</td></tr>
+        </tbody>
+      </table>
+      <p>App JWT で installation を確認するだけなら、Contents の権限は要らない。Issue #27 の Git HTTPS と gh での参照試験を同じ App で行う場合は、Contents の Read-only を Human が認めてから選ぶ。Push などの書き込みの試験は、追加の承認まで行わない。</p>
+    </article>
+
+    <article id="permission-additions" data-kind="operation" data-status="accepted">
+      <h2>権限は一括で有効にせず、必要になった時点で個別に審査する</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../../requirements/permissions/index.html">権限ごとの承認方針</a>に載る全権限を、一括では有効にしない。通常の Push とマージなら Contents、PR の操作なら Pull requests、Issue の操作なら Issues、既存 Workflow の実行なら Actions について、必要な水準を個別に確認する。Checks と Commit statuses は読み取りだけとする。</p>
+      <p>Workflows の書き込み、Administration、Members の書き込み、Secrets、Webhooks、Runner の管理は、初期構成に含めない。必要になったら付随する操作も審査し、<a href="app-tool.html#definition-change">権限の変更とインストール先の承認</a>を行う。</p>
+    </article>
+
+    <article id="install" data-kind="operation" data-status="accepted">
+      <h2>承認済みの組織へ、選択したリポジトリだけを対象にインストールする</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>以下は承認の後に担当者が行う実環境の操作である。ブラウザの操作だけで完結する部分と、秘密を扱う接続試験を分ける。</p>
+      <ol>
+        <li>App 設定の Install App から、承認済みのテスト組織を選ぶ。<code>Only select repositories</code> でテスト対象だけを指定し、<code>All repositories</code> は選ばない。提示された権限と所有者を照合してインストールする。</li>
+        <li>組織の Installed GitHub Apps で、選択したリポジトリと権限を確認し直す。</li>
+        <li>管理者が、組織 ID、正式な組織名、installation ID、リポジトリ ID と正式名を、アクセスを制限した別の作業記録に控える。名前から ID を推測しない。</li>
+      </ol>
+      <p>Setup URL への復帰だけでは、検出も連携も完了しない。</p>
+    </article>
+
+    <article id="private-key" data-kind="operation" data-status="accepted">
+      <h2>秘密鍵と Client ID を Broker の設定に対応付ける</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li>秘密の受領者の承認の後、App 設定で秘密鍵を生成する。開発ツールで作成した場合は、受領した JSON の <code>credentials.privateKeyPkcs8Pem</code> をそのまま使えるため、別の鍵の生成と変換は要らない。</li>
+        <li>手動で取得した PKCS#1 の鍵は、<a href="../../operations/deploy/index.html#secrets-store-registration">Secrets の登録手順</a>に従い、制限された一時領域で PKCS#8 PEM に変換する。</li>
+        <li>どちらの方法でも <code>MITOMEIN_GITHUB_APP_PRIVATE_KEY</code> として Secrets Store に登録する。鍵の受理条件は <a href="../../../apps/broker/src/github/app-auth.ts">App 認証の実装</a>が定める。</li>
+        <li>App の Client ID を <code>GITHUB_APP_CLIENT_ID</code> に対応付ける。App ID、Client secret、installation ID と取り違えない。</li>
+      </ol>
+      <p>鍵のダウンロード、変換前後のファイル、不要な鍵の削除は担当者が管理する。App JWT だけの確認なら Client secret は要らない。Console の本人連携と、組織の新規連携・再連携では <a href="linking.html#identity-link">Client secret</a> を使う。解除には使わない。</p>
+    </article>
+
+    <article id="connection-check" data-kind="operation" data-status="accepted">
+      <h2>App JWT で installation を照会し、連携へ進む</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li><a href="../../contracts/github/app-tool.html#status">開発ツールの <code>status</code></a> で App と installation の一覧を照会し、対象の installation の応答も確認する。</li>
+        <li><a href="../../verification/github/index.html#connection-check">接続確認の判定基準</a>に従って照合する。</li>
+        <li>確認の結果を基に、本人連携済みの組織管理者が <a href="linking.html#organization-binding">Console で連携を操作</a>する。D1 の連携表がその判断を保存する。インストールを検出しただけでは、組織との連携も委譲も許可しない。</li>
+        <li>現在の発行方式の配布を行う場合も、<a href="../../operations/deploy/index.html#scope-and-approval">配布手順</a>の入口、設定、失効担当の承認を別に満たす。</li>
+      </ol>
+      <p>App JWT を使った確認では、Installation Access Token の発行は要らない。発行、引き渡し、失効の確認へ進む条件は<a href="../../verification/github/index.html#issuance-check">発行の確認</a>が定める。</p>
+    </article>
+  </main>
+</body>
+</html>

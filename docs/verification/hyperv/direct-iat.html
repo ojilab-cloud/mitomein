@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>直接 IAT 発行の内部試作の検査</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V 登録の検査と未検証の範囲</a></nav>
+  <main>
+    <h1>直接 IAT 発行の内部試作の検査</h1>
+    <p>登録 VM への直接 IAT 発行の内部試作について、検査が確かめる内容と未検証の範囲を定める。実行条件は<a href="../../development/hyperv/index.html">個別検査の実行条件</a>、版と環境つきの結果は<a href="../../evidence/hyperv/local-integration.md">ローカル結合検査の記録</a>に置く。</p>
+    <article id="direct-issuance-tests" data-kind="verification" data-status="draft">
+      <h2>発行器の結合検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/hyperv-direct.test.ts">結合検査</a>は実 workerd・ローカル D1、生成した試験鍵、偽 GitHub を使う。外向き通信を拒否し、実際のゲスト署名とホスト署名から、許可された単一 repository の read IAT の一回発行を確認する。並行再送、結果不明からの再発行、別登録・鍵・対象・書き込み、UV・世代の不一致、元の Attestation の再作成、発行中の失効・満了による拒否と保留を対象にする。発行中のロックまたは解除だけでは配送を妨げず、同時に他の入力変化、未検証の応答、満了があれば保留して失効を一回要求することも確認する。結果の保存に失敗した行への失効の記録と、記録済みの結果・期限・配送・保留・失効を直接の SQL（<code>OR REPLACE</code> と NULL の指定を含む）で書き換えられないことも確認する。challenge については、すり替え、期限と時計の巻き戻り、別登録、再送と並行使用、使用済みの申請 ID の再提出、発行後から claim までの撤回と撤回後の発行拒否、発行から claim まで、および claim から delivery までの解除・再連携（同じ秒の再連携を含む）を確認する。解除を伴わない再確認は、台帳の検索前、claim の直前、delivery の前では発行を妨げず、GitHub への照会中ではその試行だけを拒否することを確認する。</p>
+    </article>
+    <article id="webauthn-race-tests" data-kind="verification" data-status="draft">
+      <h2>WebAuthn 登録の解除と再登録の割り込み</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>WebAuthn 登録の解除と同じ鍵の再登録は、実際の登録 store で行う。claim の直前と、並行再送した申請の GitHub の応答待ちに割り込ませ、前者では発行を要求しないこと、後者では発行と失効が各1回で IAT を渡さないことを確認する。環境ポートの代役は以前の ID を返し続けるため、拒否は確定文の照合によるものである。別の本人の登録は store では作れないため、現在の登録を表す view を差し替えて確認する。登録の検証と UV は合成で、認証器の応答は使わない。</p>
+    </article>
+    <article id="challenge-request-tests" data-kind="verification" data-status="draft">
+      <h2>署名による challenge の要求の検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>この検査の challenge の要求は、認証を省いた試験用の代役が作る。代役も台帳の nonce と時刻の検査は迂回しない。実際の署名による要求は<a href="../../../apps/broker/test/hyperv-challenge.test.ts">専用の結合検査</a>で確認する。対象は、改変・別用途・別の ID・未登録の鍵・期限外の拒否、同じ署名の並行再送、同じ秒の別要求、消費・掃除・時計の後退後の再送、検証から発行までの解除、再連携と再登録である。</p>
+    </article>
+    <article id="permit-tests" data-kind="verification" data-status="draft">
+      <h2>Console セッションによる確定と撤回の検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/hyperv-direct-permits.test.ts">専用の結合検査</a>は、実 workerd とローカル D1 で確定と撤回の拒否、競合、rollback を確認する。</p>
+    </article>
+    <article id="guest-fetch-request-tests" data-kind="verification" data-status="draft">
+      <h2>ゲスト申請の結合検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><code>pnpm run test:guest-fetch-request</code> は、実 CLI が一時領域に作った鍵とゲスト側の部品で challenge の要求と申請に署名し、内部発行器までをローカル workerd・D1 で結合する。正しい申請から一回だけ発行されること、署名・本文・URL・メソッドの改変、未登録の鍵、別の対象、別の challenge、期限切れ、再送を拒否することを確認する。ホスト鍵、UV、本人の確定、GitHub は合成である。署名済みの申請は検査用のパイプとローカルの通信で渡し、ファイルや検査ログに残さない。入力の拒否と満了の計算は Rust のテストで確認する。</p>
+    </article>
+    <article id="guest-git-fetch-tests" data-kind="verification" data-status="draft">
+      <h2>git fetch までの結合検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><code>pnpm run test:guest-git-fetch</code> は、署名した二つの要求のループバック HTTPS による送信から、合成発行、実 git fetch、失効までを結合する。偽 GitHub は試験専用 CA の TLS と実 <code>git http-backend</code> で構成する。取得した commit の一致、別 repository、redirect、認証拒否、信頼しない CA、ホスト名の不一致、失効結果の区別、発行応答の喪失、git を起動できない場合の失効を確認する。実行中の git と並行して起動した別の子に、IAT のパイプが渡らないことも確認する。Broker との通信では、二つの要求それぞれについて、切断、redirect、異常応答、信頼しない CA、ホスト名の不一致で再送や先の処理をしないことを確認する。中継については、制御用のパスと header の拒否、期待値と異なる正規の署名済み申請を証言しないこと、未登録の鍵の申請を証言があっても Broker が拒否することを確認する。IAT、署名、申請本文が git と子孫の引数・環境、ファイル、出力、D1 にないことも調べる。発行に至った申請では、走査で探す本文が、台帳に記録された申請ダイジェストと一致することを確かめる。引数・環境は、偽 GitHub が git の要求を処理する間だけ調べ、短命な credential helper は対象に含まない。</p>
+    </article>
+    <article id="direct-iat-unverified" data-kind="verification" data-status="draft">
+      <h2>試作で未検証の範囲</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>リモート D1、実 GitHub、実ブラウザーは未確認である。</p>
+      <p>時計は両端とも固定値で、実時間での満了は確認していない。Miniflare 自体は同じ network namespace 内に平文のポートを開くため、中継の制限は同じ namespace の別プロセスからの直接接続を防がない。応答の形式とホスト証言の渡し方は試験用で、製品の通信契約ではない。VM からの送信、Windows ホスト、実 GitHub は未確認である。</p>
+      <p>復元・複製・移行時の世代の識別、リモート D1 の競合、実 GitHub の利用と失効は未検証である。</p>
+    </article>
+  </main>
+</body>
+</html>

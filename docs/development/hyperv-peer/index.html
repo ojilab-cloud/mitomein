@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hyper-V ホスト側試作の環境と再現手順</title>
+</head>
+<body>
+  <nav><a href="../index.html">開発環境と再現手順</a></nav>
+  <main>
+<h1>Hyper-V ホスト側試作の環境と再現手順</h1>
+<p>試作の実行と確認に必要な環境を示す。部品ごとの合成検査の起動方法と必要な道具は<a href="../../verification/hyperv-peer/index.html">検証項目</a>に置く。</p>
+<article id="environment" data-kind="development" data-status="draft">
+<h2>接続元確認の必要環境と権限</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>操作</th><th>権限・前提</th></tr></thead>
+<tbody>
+<tr><td>Linux の構文・help 検査と一回の送信</td><td>通常ユーザー。Python 3 と AF_VSOCK/hv_sock が必要。sudo や権限変更で失敗を回避しない</td></tr>
+<tr><td>C# のコンパイルだけ</td><td>ホストの 64 bit Windows PowerShell 5.1 の Add-Type。通常ユーザー。SDK や追加パッケージは不要。Windows 11 Pro でコンパイル確認済み</td></tr>
+<tr><td>Get-VM の読み取りとホストの一時実行</td><td>既存の Hyper-V 管理権限が必要。既に権限を持つ本人が実行する。今回のためにグループへの追加や ACL の変更はしない</td></tr>
+<tr><td>サービスキーの手動作成・削除</td><td>本人による管理者操作。試作専用の未使用 GUID のキー一つに限定する</td></tr>
+</tbody>
+</table>
+<p>PowerShell の実行ポリシー、WDAC、Constrained Language Mode などで拒否された場合は未検証として止める。ExecutionPolicy Bypass、保護の解除、サービス化、ファイアウォールの変更はしない。</p>
+</article>
+<article id="no-communication-checks" data-kind="development" data-status="draft">
+<h2>通信なしで実行できる確認</h2>
+<p>適用範囲：内部試作。</p>
+<h3>Linux 側の確認</h3>
+<p>Linux では <code>node scripts/hyperv-peer/guest-signed.mjs --help</code> と <code>python3 scripts/hyperv-peer/guest.py --help</code> と <code>python3 -m py_compile scripts/hyperv-peer/guest.py</code> を通信なしで実行できる。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できる。不正な port/timeout も接続前に拒否する。これらの検査だけでは Windows 側の動作や通信の成立は確認できない。</p>
+<h3>コンパイルだけの安全な確認</h3>
+<p>本人が通常権限の Windows PowerShell 5.1 x64 で対象コミットと転送ファイルの SHA-256 を照合し、既存の <code>host.ps1 -CompileOnly</code> を実行する。新しい CNG 宣言もコンパイルするが、鍵生成、Get-VM、署名、ソケット、設定変更は行わない。成功は compiled-only と終了コードで確認し、拒否された場合は保護設定を変更せず中止する。</p>
+</article>
+<article id="frame-trial-preparation" data-kind="development" data-status="draft">
+<h2>登録フレーム実機試験の実行前の条件</h2>
+<p>適用範囲：内部試作。</p>
+<ul>
+<li>対象のコミットをチェックアウトしたツリーで、依存関係の導入と <code>cargo build --locked -p mitomein</code> を済ませておく。試験中にはビルドしない。照合部品を読むため、Git の履歴に <code>17aeb05</code> が必要である。</li>
+<li>Node.js は <code>.node-version</code> の版、Python 3 は <code>AF_VSOCK</code> に対応した版を使う。対話しない SSH では Node.js の版管理ツールが読み込まれないことがあるため、実行ファイルを絶対パスで指定する。</li>
+<li>事前に同じ利用者、同じ SSH の条件で <code>--offline-only</code> が成功することを確かめる。</li>
+<li>ホストの時計がゲストより進んでいると、入力の時点か照合の時点で拒否する。条件を緩めないため、事前に時刻の同期を確かめる。発行時刻を過去にずらすと、入力の時点でずれを見つけられず、一回の接続を使ってしまう。</li>
+<li>ホストは SSH で入力を送る前に待ち受けを始める。接続から応答の終了までの上限は60秒で、期限までの残りがそれより短ければ、その残りを使う。</li>
+</ul>
+</article>
+<article id="manager-build" data-kind="development" data-status="draft">
+<h2>管理 EXE のビルド</h2>
+<p>適用範囲：内部試作。</p>
+<p>C# 5、x64 の実行ファイルとして、既存の 15 ファイルと<code>scripts/hyperv-peer/service-trial/entry/</code> 直下の 4 ファイルを一緒にコンパイルする。15 ファイルの内訳は <a href="../../../scripts/hyperv-peer/service-trial/entry/tests/check.sh"><code>scripts/hyperv-peer/service-trial/entry/tests/check.sh</code></a> にある。ビルドは作業先とは別の保護された場所で行う。</p>
+</article>
+  </main>
+</body>
+</html>

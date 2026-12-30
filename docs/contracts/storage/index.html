@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>保存層の確定点と記録</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>保存層の確定点と記録</h1>
+    <article id="management-atomicity" data-kind="contract" data-status="accepted">
+      <h2>管理操作の原子性</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console の直接操作と提案受理は、対象の作成・取り消し・廃止、操作者の Human と Console セッション、時刻、監査の対応を一つの原子操作で確定する。監査の挿入が失敗した場合に状態変更だけを残さない。</p>
+      <p>CLI の署名付き POST は提案だけを保存する。受理時は提案の期限、未受理状態、提案元の有効な Workload Session、本人との対応、現在の入力制約と参照先を再確認する。一つの提案を同時に受理しても成功は一回である。古い画面や応答喪失から自動的に再送しない。</p>
+    </article>
+    <article id="decision-evidence" data-kind="contract" data-status="accepted">
+      <h2>Decision と具体的な根拠</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Decision は状態、結果、理由、評価時刻、申請との対応を保存する。Policy 参照は Policy ID と、その Policy が支えた具体的な Resource と Operation の集合を持つ不変スナップショットである。Policy 全体を申請に使ったとみなす参照ではない。</p>
+      <p>Permit と RequireApproval には、申請全体を覆う有効な根拠が必要である。Deny と評価失敗は根拠を得られなくても記録でき、評価失敗と本人による拒否を区別する。どちらからも Grant を作成しない。</p>
+      <p>Policy 評価器は決定的で十分な参照を選び、不要な依存を残さない。保存層は後から根拠を追加・削除・別 Policy へ差し替えない。取り消された Policy の代わりに新しい Policy が同じ権限を覆っても、既存 Grant を復活させない。</p>
+    </article>
+    <article id="confirmation-points" data-kind="contract" data-status="accepted">
+      <h2>承認、発行、引き渡しの確定点</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>確定点</th><th>保護する条件</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>個別承認</td><td>申請と内容ハッシュの一致、審査待ち状態、期限、本人、元の根拠の有効性</td></tr>
+          <tr><td>Grant 作成</td><td>Decision と申請の対応、具体的な権限の包含、必要な Request Approval、一意な Grant</td></tr>
+          <tr><td>発行枠の確保</td><td>元の Policy と集合、セッション、受領者、Grant の期限と残り回数</td></tr>
+          <tr><td>引き渡し</td><td>発行成功、実効権限と期限の一致、保留・失効要求がないこと、元の根拠が現在も有効であること</td></tr>
+        </tbody>
+      </table>
+      <p>本人と Installation の現在の権限、署名、Provider 応答の検証は呼び出し元の責務である。保存層だけで GitHub の現在の状態を証明することはできない。Grant の期間は参照した Policy の期限と maxGrantDuration、セッションなどの上限を超えない。</p>
+      <p>承認・拒否・期限切れ・取り消しが競合した場合、審査待ちから確定できる結果は一つである。承認と Grant 作成の片方だけを残さず、同じ承認から重複した Grant を作らない。RequireApproval の Grant は一回だけ発行枠を確保できる。</p>
+      <p>発行枠の確保から Provider 応答までに根拠が失効した場合も、引き渡しを止める。発行が成功したか分からない場合は unknown として記録し、二つ目のトークンを自動発行しない。</p>
+    </article>
+    <article id="issuance-and-revocation-records" data-kind="contract" data-status="accepted">
+      <h2>発行と失効の記録</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>発行状態は claimed、issued、delivered、unknown、failed を区別する。引き渡しを保留した場合は理由と時刻を不変で残し、保留した資格情報を後から渡さない。Provider の発行期限、結果時刻、引き渡し時刻は一度設定したら変更しない。</p>
+      <p>失効要求と失効確認は別の状態である。not_requested から requested、そこから confirmed、failed、unknown を記録し、失敗や結果不明からの再試行には新しい requested が必要である。confirmed は終端である。報告元は Broker と受領者を区別し、受領者の報告で Broker の確認を上書きしない。</p>
+      <p>引き渡しの更新は Broker 内での確定点であり、受領者が実際に応答を受け取った証明ではない。応答喪失時の再配送や再取得は行わない。既発行分が利用できなくなる時点は <a href="../../requirements/credentials/index.html">Provider の仕様</a>に依存する。</p>
+      <p>状態と遷移の定義は<a href="../../../apps/broker/src/store/migrations/0004_issuance_tracking.sql">発行追跡のスキーマ</a>にある。</p>
+    </article>
+    <article id="audit-readout" data-kind="contract" data-status="accepted">
+      <h2>監査と読み出し</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>作成、提案受理、廃止、取り消し、Decision、個別承認・拒否、Grant、発行枠の確保、Provider 結果、引き渡し・保留、失効結果を関連付ける。本人の管理操作には操作者、Console セッション、時刻を残し、過去の時刻だけから主体を推定しない。</p>
+      <p><a href="../../../apps/broker/src/store/audit.ts">監査読み出し</a>は、申請または発行から当時の Policy と Permission Set、具体的な根拠、Decision、必要な個別承認、Grant、各発行へ遡る。期限切れ・取り消し済みの根拠も調査対象から除かない。読み出しは認可には使わず、保存状態を変更しない。</p>
+      <p>監査に秘密鍵、トークン、Cookie、認証ヘッダーやセッションの秘密情報を含めない。</p>
+    </article>
+    <article id="audit-retention-open" data-kind="contract" data-status="draft">
+      <h2>未決：監査の公開範囲、保存期間、改変対策</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>監査の公開範囲と認可、保存期間、改変対策は Human が決める。</p>
+    </article>
+    <article id="hyperv-host-enrollment-records" data-kind="contract" data-status="accepted">
+      <h2>Hyper-V ホストの登録確認の記録</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../hyperv/index.html">ホスト登録</a>の Console 用 handler は、既存の本人セッションで短命 challenge を発行し、登録専用署名と指紋照合・物理ホスト確認への同意を検証する。challenge 表は hash と本人セッション、発行時刻と期限だけを保持し、新しい登録待ちセッションは作らない。次の challenge 発行で期限切れを最大 100 件削除し、期限検査は削除の実行に依存しない。</p>
+      <p>0014 の不変な登録操作監査は actor、対象登録 ID、種類、時刻、署名した payload の digest、challenge hash、確認根拠の version を保持する。署名全文、生 challenge、報告全文、OS 識別子や DACL は保存しない。解除では payload と challenge の hash は null である。登録行と同じく期限を定めず保持し、現在の許可の根拠にはしない。</p>
+      <p>登録と監査は D1 の原子的 batch、解除と監査は単一 INSERT の trigger で確定し、現在有効な本人セッションを確定時にも検査する。challenge の単回消費と hash の一意性により、競合やホスト解除後の再送で登録を復活させない。監査失敗時は登録・解除だけを残さず、REPLACE による過去記録の差し替えも拒否する。公開 router は既存の Console Cookie 認証で登録・解除の handler に接続する。本番への 0013・0014 の適用と配布は、ローカル検査と区別して確認する。</p>
+    </article>
+    <article id="hyperv-guest-enrollment-records" data-kind="contract" data-status="accepted">
+      <h2>Hyper-V ゲストの登録確認の記録</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../../apps/broker/src/store/migrations/0015_hyperv_guest_enrollment.sql">0015</a> は、ホスト用と分離したゲスト用の challenge 表と、不変な登録操作監査を追加する。<a href="../../architecture/hyperv/index.html#guest-registration-verifier">内部検証者</a>が本人の確認と署名を検証し、保存層は検証済みの結果だけを受け取る。</p>
+      <table>
+        <thead>
+          <tr><th>状態</th><th>保持する内容</th><th>期間</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>hyperv_guest_challenges</td><td>challenge の hash、本人、Console セッション、親ホスト登録 ID、固定対象の digest、発行時刻、期限</td><td>有効期間は最大 300 秒かつセッション期限以内。登録で消費し、同じ本人のゲストまたはホストの解除で未確定分をすべて取り消す。期限切れの行は次の発行時に最大 100 件削除する</td></tr>
+          <tr><td>hyperv_guest_actions</td><td>操作した本人と Console セッション、対象登録 ID、種類、確定・確認時刻、確認の期限、確認根拠の version。登録では challenge の hash と、対象・PoP・ホスト観測の digest も持つ</td><td>登録行と同じく期限を定めず保持する。更新・削除はできず、現在の許可の根拠にはしない</td></tr>
+        </tbody>
+      </table>
+      <p>登録行と監査は D1 の原子的 batch、解除と監査は単一 INSERT の trigger で確定する。確定時の SQL は、本人のセッション、親の未解除、challenge との対応と期限を再検査する。対象については challenge と監査の digest が一致することだけを確認し、登録行の内容と digest の対応は内部検証者が保証する。</p>
+      <p>0015 の適用後は、ホスト解除の確定時にも本人の未確定のゲスト challenge を取り消す。いずれの操作も、監査に失敗すれば登録・解除・取り消しを残さない。</p>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>概要とトークン一覧の読み取り API</title>
+</head>
+<body>
+  <nav><a href="index.html">Console と Broker の契約</a></nav>
+  <main>
+    <h1>概要とトークン一覧の読み取り API</h1>
+    <p>Console の概要画面とトークン画面が使う読み取り専用の API と、画面遷移の前に認証状態だけを確かめる軽量な HEAD を定める。応答を生成する処理は <a href="../../../apps/broker/src/http/console-overview.ts">Broker の handler</a>、Console 側の厳格な解析は <a href="../../../apps/console/src/requests/model.ts">Console の解析器</a>にある。検査は<a href="../../verification/console/index.html#read-api">読み取り API の検査</a>が定める。</p>
+
+    <article id="authentication-and-transport" data-kind="contract" data-status="accepted">
+      <h2>認証と通信</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>GET /v1/console/overview</code> と <code>GET /v1/console/tokens</code> は、一意に定まる既存の HttpOnly の Console セッション Cookie と、設定済みの Console オリジンを要求する。セッションは現在有効で、登録された唯一の Human のものである必要がある。どちらの経路もクエリーパラメーターを受け付けない。応答には <code>Cache-Control: no-store</code> を付ける。時刻は Unix 秒である。</p>
+      <p>これらの経路は読み取り専用である。申請の期限切れを永続化しない。Credential の発行も失効も行わない。GitHub を呼び出さない。監査記録から認可を推定しない。</p>
+      <p>依存の欠落と、保存層または検証の失敗には、理由を区別しない 503 を返す。不正な認証は 401、別のオリジンは 403、クエリーパラメーターは 400、未対応のメソッドは 405 を返す。</p>
+    </article>
+
+    <article id="overview" data-kind="contract" data-status="accepted">
+      <h2>概要</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>概要のオブジェクトは <code>now</code>、<code>requests</code>、<code>tokens</code> だけを持つ。</p>
+      <p><code>requests</code> は、その Human の元の CLI セッションに属する個別承認の申請を最大 5 件含む。作成時刻の降順、次に ID の降順で並べる。選択は、承認待ち一覧の先頭 5 件と一致する。対象は、評価済みの <code>require_approval</code> の Decision のうち、状態が <code>pending</code> で、承認期限が <code>now</code> より厳密に後のものである。各項目は <code>id</code>、<code>intent</code>、<code>state</code>、<code>createdAt</code>、<code>approvalExpiresAt</code> だけを持つ。intent は Workload の元の申告であり、Provider が検証した事実ではない。</p>
+      <p><code>tokens</code> は次の三つだけを持つ。</p>
+      <ul>
+        <li><code>count</code>：配信済みで期限内、かつ失効が要求されていない Provider トークンの件数。</li>
+        <li><code>uncertain</code>：それ以外の、存在する可能性があり、失効が確認されていない Credential すべての件数。保留中の claim、発行結果が不明なもの、発行済みだが未配信または引き渡しを保留したもの、配信済みで失効が要求中・失敗・不明のものを含む。</li>
+        <li><code>nextExpiry</code>：<code>count</code> に数えたトークンについて記録された Provider の期限のうち、最も早いもの。<code>count</code> がゼロの場合は null。</li>
+      </ul>
+    </article>
+
+    <article id="token-inventory" data-kind="contract" data-status="accepted">
+      <h2>トークン一覧</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>一覧のオブジェクトは <code>now</code> と <code>tokens</code> だけを持つ。項目は <code>issuedAt</code> の降順、次に ID の降順で並べる。各項目は次のフィールドだけを持つ。</p>
+      <table>
+        <thead>
+          <tr><th>フィールド</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>発行（Issuance）の ID。トークンの実体やトークンのハッシュではない</td></tr>
+          <tr><td><code>requestId</code></td><td>元の権限申請の ID</td></tr>
+          <tr><td><code>intent</code></td><td>Workload の元の申告</td></tr>
+          <tr><td><code>repositoryIds</code></td><td>ハッシュで束縛された元の Grant と申請のリポジトリ ID</td></tr>
+          <tr><td><code>permissions</code></td><td>ハッシュで束縛された元の Grant と申請の権限。値は <code>read</code> または <code>write</code></td></tr>
+          <tr><td><code>issuedAt</code></td><td>記録された Provider の結果時刻。Provider の結果がない場合は claim の時刻</td></tr>
+          <tr><td><code>expiresAt</code></td><td>記録された Provider の期限。確認できていない場合は null</td></tr>
+          <tr><td><code>status</code></td><td>概要の <code>count</code> に当たる区分は <code>active</code>、それ以外は <code>uncertain</code></td></tr>
+        </tbody>
+      </table>
+      <p>要確認（uncertain）の項目では、元の範囲は、実際の Provider Credential の範囲の証明ではない。特に、範囲の不一致で引き渡しを保留した結果を、検証済みの一致した Credential として提示しない。</p>
+      <p><code>active</code> の項目が記録するのは、Broker での配信遷移である。ネットワーク上の受領者が受け取ったことや、GitHub が直前に受理したことの証明ではない。</p>
+    </article>
+
+    <article id="token-visibility" data-kind="contract" data-status="accepted">
+      <h2>一覧に載せる範囲と期限の扱い</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>一覧は、発行に失敗したもの、失効を確認したもの、Provider 上の寿命が終わり得たものを除く。発行または配信を確認した Credential には、記録された Provider の期限を使う。</p>
+      <p>発行結果が不明なものは、<code>provider_result_at + 3600</code> より厳密に前まで表示し続ける。その <code>expiresAt</code> は null のままである。これは不確実性の上限であり、確認済みの期限ではないためである。</p>
+      <p>Provider の結果がない claim には、安全な期限の上限がない。そのため、無期限に要確認のまま残る。claim の時刻は、遅延した Provider 呼び出しがいつ起きたかを確定しない。</p>
+      <p>Grant、Policy、CLI セッション、Workload Session の期限切れや失効は、存在し得る Provider トークンを一覧から除かない。これらのローカルな変更は新規発行を止めるが、Provider での失効を証明しない。</p>
+      <p>所有関係は、共有される Policy や自己申告の内容ではなく、元の CLI セッションから導く。Credential の実体、acquisition の識別子、セッションの識別子、監査記録、申請内容の全文は返さない。</p>
+    </article>
+
+    <article id="navigation-probe" data-kind="contract" data-status="accepted">
+      <h2>画面遷移用の軽量な HEAD</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>HEAD /v1/console/delegation</code> は、<code>GET /v1/console/delegation</code> と同じ設定、オリジン、クエリー、現在の Cookie セッション、唯一の Human の検査を適用する。成功時は 200、それ以外は GET と同じ拒否ステータスを返す。どちらの場合も応答本文はない。</p>
+      <p>HEAD は委譲状態を読まず、権限候補の探索も行わない。既存の GET と POST の契約は変わらない。</p>
+    </article>
+  </main>
+</body>
+</html>

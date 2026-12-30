@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>委譲の責務境界</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>委譲の責務境界</h1>
+    <p>委譲の不変条件を保護する部分と、製品未導入の DA 経路で各主体が担う責務を定める。要件は<a href="../../requirements/delegation/index.html">主体と権限委譲の要件</a>、DA 経路の入出力は <a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明の契約</a>が定める。</p>
+    <article id="invariant-owners" data-kind="architecture" data-status="accepted">
+      <h2>不変条件と責任境界</h2>
+      <p>適用範囲：全形態。責務の割当は現行 MVP の Broker の構成で記す。</p>
+      <p>#80 の不変条件は、特定の版管理方式ではなく、保護すべき振る舞いとして維持する。</p>
+      <table>
+        <thead>
+          <tr><th>不変条件</th><th>保護する責務</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>有効な委譲の根拠を本人の意思決定まで遡れる</td><td>管理層が作成・受理と本人の監査を原子的に確定し、Decision と Grant が具体的な根拠を保持する</td></tr>
+          <tr><td>委譲先の権限が本人、申請、Provider の上限を超えない</td><td>Provider アダプターが対象と実効権限を解決し、評価器と発行・引き渡し境界が照合する</td></tr>
+          <tr><td>同じ現在状態と申請から同じ判断を得る</td><td>純粋な評価器が現在の有効なスナップショットだけを評価し、監査の順序に依存しない</td></tr>
+          <tr><td>確定済みの決定を後から書き換えない</td><td>保存層が Policy・集合・Decision の不変性と、不可逆な取り消し・廃止を保つ</td></tr>
+          <tr><td>未承認の提案から権限を得られない</td><td>管理層が Console の本人操作と受理時の再検証を必須にする</td></tr>
+          <tr><td>別セッションや新しい根拠へ Grant を転用しない</td><td>保存・発行境界が元のセッション、受領者、Policy と具体的な権限を再確認する</td></tr>
+        </tbody>
+      </table>
+    </article>
+    <article id="da-roles" data-kind="architecture" data-status="accepted">
+      <h2>DA、Workload、検証者の責務</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>#60 では、委譲を成立させて証明する Delegation Authority（DA、権限委譲局）と、Provider 固有の Credential を扱う Broker / Proxy を分ける。この文書は確定済みの設計契約である。DA 経路は製品に未導入であり、稼働中の MVP の GitHub 経路と Grant の契約は変更しない。</p>
+      <p><a href="../../requirements/system/index.html#single-human-instance">1 インスタンスの Human は 1 人</a>である。本人が Policy と必要な個別承認を確定し、撤回する。Workload が再委譲できるのは認められた権限だけである。委譲の発行・署名権限は渡さず、そのインスタンスの DA だけが担う。</p>
+      <table>
+        <thead>
+          <tr><th>主体</th><th>責務</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>DA</td><td>申請元の認証結果と委譲判断を分け、有効な根拠を評価する。Delegation を確定・記録し、その内容だけから署名する</td></tr>
+          <tr><td>Workload</td><td>指定された検証者に Assertion を提示し、委譲先自身の提示鍵の所持を証明する</td></tr>
+          <tr><td>Broker / Proxy（検証者）</td><td>事前に信頼した DA の署名と提示鍵の所持を確認する。サービス固有の対象・実効権限・期限を解決し、ローカル上限内で強制できる場合だけ交換・Credential 発行または代理実行を行う</td></tr>
+        </tbody>
+      </table>
+      <p>DA は、Provider 固有の秘密の保管、Credential 発行、API 転送を各 Broker / Proxy に委ねる。検証者は DA と独立して配備できる。同一基盤内で Delegation を直接参照できる Managed Proxy では、署名付き表現への変換は任意である。</p>
+      <p>本人が確定した Policy・個別承認とその撤回は DA が記録し、一回交換の使用済み記録は検証者が Delegation 本体と分けて管理する。</p>
+    </article>
+    <article id="da-terms" data-kind="architecture" data-status="accepted">
+      <h2>DA 経路の用語</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <table>
+        <thead>
+          <tr><th>用語</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Delegator</td><td>委譲元。初回は Human、再委譲時は親 Workload</td></tr>
+          <tr><td>Delegatee</td><td>委譲先の Workload。再委譲時は子 Workload</td></tr>
+          <tr><td>Permission Set</td><td>対象と操作からなる権限の集合</td></tr>
+          <tr><td>Delegation Policy</td><td>委譲可能な範囲と個別承認が必要になる条件を定める不変の規則</td></tr>
+          <tr><td>Approval</td><td>個別申請への承認の不変記録。根拠として利用できる期間と撤回を別に扱う</td></tr>
+          <tr><td>Delegation</td><td>条件付きで成立した委譲の不変の事実。DA 経路での名称で、旧称は Grant</td></tr>
+          <tr><td>Delegation Assertion</td><td>DA が検証者に Delegation の内容を表明する文書</td></tr>
+          <tr><td>Signed Delegation Assertion</td><td>DA が署名した Assertion。旧称は Signed Grant</td></tr>
+        </tbody>
+      </table>
+      <p>Assertion は Delegation の表現であり、同じ Delegation ID と有効期限を使う。署名者は DA、権限の委譲元は Delegator である。DA の署名は、個々の発行時に Human が操作したことを意味しない。事前に本人が確定した Policy に基づく発行もある。MVP の実装・API 名の Grant を一括して改名するものではない。</p>
+    </article>
+  </main>
+</body>
+</html>

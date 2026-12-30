@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Delegation Policy と委譲証明の拡張</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>Delegation Policy と委譲証明の拡張</h1>
+    <p>MVP の <a href="../delegation/policy.html#policy-definition">Delegation Policy</a> に対する拡張の要件を定める。証明の種類と利用回数の制御主体は<a href="../../architecture/policy-extensions/index.html">構成</a>、参照する外部仕様は<a href="../../knowledge/policy-extensions.md">外部知識</a>が扱う。</p>
+
+    <article id="mvp-boundary" data-kind="requirement" data-status="accepted">
+      <h2>MVP に含む範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>MVP では、CLI でログインした人と、そのセッションから届く申請に <a href="../delegation/policy.html#policy-definition">Delegation Policy</a> を適用する。</p>
+      <p>MVP では、本人が Console で確定した不変の Policy を、本人の全 CLI セッションまたは特定の Workload Session ID に適用する。複数 Policy の具体的な権限を合算する評価は MVP の範囲である。外部属性による条件、署名付きの委譲証明、再委譲は含まない。</p>
+      <p>MVP に Assertion や外部属性評価を先行実装しない。</p>
+    </article>
+
+    <article id="extension-direction" data-kind="requirement" data-status="draft">
+      <h2>拡張の方向と導入順</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>今後は、実行基盤が証明した属性から委譲先を選ぶ場合や、実行基盤に再委譲を認める場合にも、意思決定の根拠をたどれるようにする。各拡張の導入順は未定である。</p>
+      <p><a href="../../knowledge/policy-extensions.md">参照する仕様</a>や汎用的な Policy 言語、外部認可サービスの採否は未定である。</p>
+    </article>
+
+    <article id="session-independent-preapproval" data-kind="requirement" data-status="draft">
+      <h2>CLI のログインに依存しない事前承認</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Software Factory が次々と起動する Workload には、開発者の CLI セッションが存在しない場合がある。そこで、信頼する実行基盤が証明した主体と属性を <a href="index.html#attribute-conditions">Policy の適用条件</a> に使う構成を検討する。</p>
+      <p>この場合も、Broker は申請ごとに Policy を評価し、Permit、Require Approval、Deny のいずれかを判定する。実行基盤の証明を受け入れる条件と、誰のどの権限を渡してよいかの判断は区別する。</p>
+    </article>
+
+    <article id="attribute-conditions" data-kind="requirement" data-status="draft">
+      <h2>実行基盤の属性を Policy の条件に使う</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Software Factory では、本人がログインしていない間にも Workload が生まれる。将来は、信頼する実行基盤が証明した発行者、テナント、実行条件から、委譲先の集合を選べるようにする。個々の Workload ID が分からなくても、Human は信頼する範囲と Permission Set を指定できる。</p>
+      <p><a href="../../architecture/workload-identity/index.html#wif-acceptance">WIF</a> の属性対応付けを参考にするが、身元の確認と権限の委譲は別の判断である。発行者を登録しただけで委譲は成立しない。署名された属性でも Workload が自由に指定できる値は事実とみなさず、出所と意味を確認する。自己申告の Intent から権限を増やさない。</p>
+      <p>条件を拡張するときも、どの Human のどの不変な Policy を適用したかを記録する。信頼する属性や発行者を変更して委譲先が広がる場合は、新たな本人の決定を必要とする。証明や登録の期限と取り消しも発行停止条件へ反映する。</p>
+    </article>
+
+    <article id="eligibility-and-necessity" data-kind="requirement" data-status="draft">
+      <h2>申請資格と申請の妥当性</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><strong>申請資格（Eligibility）</strong> は、Workload ごとに、申請できるサービス、リソース、権限の上限を定める。対象外の要求を人に回す前に判定できれば、承認者が本来扱う必要のない申請を減らせる。</p>
+      <p><strong>申請の妥当性（Necessity）</strong> は、今回の Intent を達成するために、要求された権限が必要十分かを評価する。申請資格の範囲内にも、今回の目的には過剰な権限や、作業に必要な権限が不足した申請があり得る。</p>
+      <p>最初は、目的から説明できる権限と、必要性が不明な権限を、その判断の根拠とともに人に提示する形が候補である。規則や AI による推定を取り入れる場合も、申請者の自己申告、検証した事実、推定結果を区別する。</p>
+    </article>
+
+    <article id="review-assistance" data-kind="requirement" data-status="draft">
+      <h2>本人の判断を補助する審査</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>外部グループを使った審査、個別申請の代理判断、複数人の審査、高権限の申請に対する再認証は、本人の意思決定を補助する将来の候補である。外部グループを使う場合、属性の出所、更新の遅延、所属変更が保留中の申請や既存 Grant に及ぼす影響を定める。</p>
+      <p>1 インスタンスにつき Human は引き続き本人 1 人である。代理や外部の審査を導入する場合も、本人の Policy 作成・確定と具体的な申請への個別承認を区別し、新しい権限を誰に認めるかは Human が決める。Policy に版や独立した Policy Approval オブジェクトを追加することは前提にしない。</p>
+    </article>
+
+    <article id="assertion-coexistence" data-kind="requirement" data-status="draft">
+      <h2>Assertion の採用後も維持する判定</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>将来 Assertion を採用しても、Policy の和集合、本人の現在の権限と利用先の上限、Provider 必須承認、具体的な申請への個別承認を維持する。証明の検証成功だけで、未委譲の権限や新しい受領者を追加できない。</p>
+    </article>
+
+    <article id="cross-request-effects" data-kind="requirement" data-status="draft">
+      <h2>複数の申請にまたがる影響</h2>
+      <p>適用範囲：将来構想。</p>
+      <p><a href="../../verification/threat-model/index.html#combined-permissions">同じ実行環境で異なる権限を使える場合</a>、一件の申請に表れないデータ移動や下流への影響が生じる。MVP では本人が Policy の和集合を確認して委譲範囲を決める。将来の自動評価には、同じ作業の範囲、データを共有できる主体、その関係の保証元を定める必要がある。</p>
+      <p>取得済みデータは Grant の終了後も残り得る。発行履歴からデータの消去や移動を推定しない。制限を導入する場合も、<a href="../delegation/policy.html#history-independence">現在の認可状態に対する決定</a>と過去の監査を区別する。</p>
+    </article>
+
+    <article id="redelegation" data-kind="requirement" data-status="accepted">
+      <h2>実行基盤による再委譲</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../contracts/delegation/authority.html#parent-child-delegation">DA の再委譲契約</a>に従い、実行基盤も権限だけを再委譲する。子の Delegation を発行・署名するのは DA である。Policy の登録や Assertion の所持だけでは再委譲を認めない。</p>
+      <p>採用規則は ancestorEvidence である。自身と全祖先の採用した Policy・個別承認の撤回後は、依存する子孫の新規発行も止める。既発行分の満了までの交換とは区別する。</p>
+    </article>
+
+    <article id="redelegation-open-decisions" data-kind="requirement" data-status="draft">
+      <h2>未決：再委譲の深さ、失効の伝播、利用方式の変更</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>再委譲の運用上の深さと許可範囲、親セッションの期限前失効の伝播、利用方式変更の条件は Human の判断として留保する。</p>
+    </article>
+
+    <article id="usage-limits" data-kind="requirement" data-status="draft">
+      <h2>利用回数の制限と発行の停止</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>MVP では個別承認を経て成立した Grant からの発行を一回に限る。任意の上限を設定する場合は、どの段階で回数を数えるかを決める必要がある。</p>
+      <p>回数を数える場合は、消費が確定する時点、同時要求の扱い、通信失敗時に再試行できる範囲を定める。取得が一度に限られていても、取得したトークンが何度使えるかは変わらない。GitHub の Installation Access Token には利用回数の設定がない。</p>
+      <p>このほか、権限を持つ Human が対象を指定して Grant を取り消したり、セッションや主体ごとに発行を一括停止したりする手段を検討する。発行済み Credential の失効確認は別に扱う。</p>
+      <p>数える段階と制御する主体は<a href="../../architecture/policy-extensions/index.html#usage-count-units">利用回数を数える段階</a>が定める。</p>
+    </article>
+
+    <article id="provider-expansion" data-kind="requirement" data-status="draft">
+      <h2>接続先を追加するときの調査</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>本人確認には <a href="../../contracts/human/index.html#oidc-rp-requirements">OIDC の共通要件</a> を満たす OP を追加できる。Credential Provider の候補には AWS、Google Cloud、Microsoft Entra、Cloudflare、1Password がある。</p>
+      <p>接続先ごとに発行主体、対象と権限の粒度、期限、取り消し方法、監査上の操作主体を調べる。申請時に指定できる条件と発行後に保証できる条件を整理し、承認者に説明できる範囲を対応対象とする。</p>
+    </article>
+  </main>
+</body>
+</html>

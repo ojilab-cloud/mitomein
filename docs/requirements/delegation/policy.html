@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Delegation Policy の要件</title>
+</head>
+<body>
+  <nav><a href="index.html">主体と権限委譲の要件</a></nav>
+  <main>
+    <h1>Delegation Policy の要件</h1>
+    <p>本人が確定する Delegation Policy の内容、申請ごとの評価、取り消し、履歴に依存しない認可判断を定める。Policy の入力と応答の形式は<a href="../../contracts/console/delegation.html#changes">委譲管理 API の契約</a>、不変条件を保護する部分は<a href="../../architecture/delegation/index.html#invariant-owners">不変条件と責任境界</a>、保存時の確定は<a href="../../contracts/storage/index.html#management-atomicity">管理操作の原子性</a>が定める。将来の拡張は<a href="../policy-extensions/index.html#mvp-boundary">Policy の拡張</a>が扱う。</p>
+    <article id="policy-definition" data-kind="requirement" data-status="accepted">
+      <h2>Delegation Policy の内容</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Delegation Policy は、Human が Workload に委譲する権限と条件を定めた、不変の独立した決定である。1 人の Human が複数の Policy を持てる。Policy に版、置き換え関係、独立した Policy Approval オブジェクトはない。</p>
+      <p>Policy は一つの Condition、一つの Permission Set 参照、一つの Rule を持つ。名前と説明は本人が見分けるための情報であり、認可の根拠に使わない。型は<a href="../../../apps/broker/src/domain/policy.ts">評価器の定義</a>、入力の許容範囲と既定値は<a href="../../../apps/broker/src/domain/authority.ts">入力検証</a>と<a href="../../contracts/console/delegation.html#validation">委譲管理 API の検証規則</a>、保存時の制約は <a href="../../../apps/broker/src/store/migrations/0011_delegation.sql">0011 のスキーマ</a>が定める。</p>
+      <table>
+        <thead>
+          <tr><th>項目</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Condition</td><td>委譲先となる Workload の条件。MVP では CLI または CLI Session（<a href="#policy-conditions">条件の意味</a>）</td></tr>
+          <tr><td>Permission Set</td><td>Resource と Operation の組である Permission の不変な集合（<a href="../permissions/index.html">Permission Set</a>）</td></tr>
+          <tr><td>Rule</td><td>個別承認なしで委譲する Permit、または具体的な申請への判断を求める ApprovalRequest</td></tr>
+          <tr><td>expiresAt</td><td>Policy 自身の期限。null は Policy に期限を設けないことを表す</td></tr>
+          <tr><td>maxGrantDuration</td><td>この Policy を根拠にする Grant の最大期間。秒で表す</td></tr>
+        </tbody>
+      </table>
+      <p>明示的な Deny Rule はない。どの Policy にも一致しない権限は「委譲されていない」として扱う。Permission Set を保存しただけでも、ログインやペアリングを行っただけでも、権限は委譲されない。</p>
+    </article>
+    <article id="policy-confirmation" data-kind="requirement" data-status="accepted">
+      <h2>本人による作成と確定</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console で本人が内容を確認して作成すると、その操作を最終承認として Policy が有効になる。保存後に別の承認を行う段階はない。CLI からの作成要求は提案にとどまり、Console で本人が明示的に受理するまで有効にならない。提案の期限と受理の回数は<a href="../../contracts/delegation/index.html#delegation-management-api">委譲の管理</a>が定める。</p>
+    </article>
+    <article id="policy-conditions" data-kind="requirement" data-status="accepted">
+      <h2>CLI と CLI Session の条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI 条件は、この Human が認証して開始したすべての有効な CLI Workload Session に一致する。将来開始するセッションも対象である。</p>
+      <p>CLI Session 条件は、本人の現在有効な Workload Session の ID 一つに一致する。Console の Human Session ID、端末名、CLI のローカル保存名ではない。同じ名前でログインし直しても別の ID となり、以前の Policy は新しいセッションに一致しない。CLI の self 指定も、提案時に実際の Workload Session ID へ解決する。</p>
+      <p>期限なしの Policy でも、セッションや Grant の期限は延びない。失効したセッションを、Policy によって復活させることもできない。</p>
+    </article>
+    <article id="policy-evaluation" data-kind="requirement" data-status="accepted">
+      <h2>申請ごとの評価（Policy Evaluation）</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Broker は署名、セッション、本人の現在の権限、Installation の上限を確認し、Provider が実際に付与する権限を具体的な Resource と Operation の組へ解決する。異なる対象の権限を組み合わせて、本人が持たない権限を作ることはない。</p>
+      <p>Policy の評価は、具体的な権限ごとの加算的な和集合である。一つの権限に Permit と ApprovalRequest の両方が一致する場合は Permit を採用する。異なる Policy がそれぞれ支える権限も合算できる。ある Policy の追加によって、すでに委譲された権限が取り消されることはない。</p>
+      <p>ただし Provider が必須とする個別承認は、この和集合より優先する。GitHub の Workflow 編集や管理操作を含む Permission Set に Permit を指定した Policy は、作成全体を拒否する。評価時にも必須承認を維持する。</p>
+    </article>
+    <article id="request-decision" data-kind="requirement" data-status="accepted">
+      <h2>GitHub トークン申請全体の Decision</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>権限ごとの評価と、トークン一つを渡せるかの判断は別の責務である。現在の GitHub アダプターは従来の申請・資格情報の通信形式を維持し、次の Decision を申請全体へ返す。GitHub アダプターは Provider 必須承認と、本人・Installation・セッションの上限を保つ。結果の型は<a href="../../../apps/broker/src/domain/policy.ts">評価器の定義</a>が定める。</p>
+      <table>
+        <thead>
+          <tr><th>Decision</th><th>条件</th><th>処理</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Permit</td><td>全実効権限が Permit で許可され、必須承認もない</td><td>確定済み Policy と評価結果を根拠に、申請範囲の Grant を作成する</td></tr>
+          <tr><td>RequireApproval</td><td>全実効権限に委譲の根拠があり、一部に ApprovalRequest または Provider 必須承認がある</td><td>申請全体を本人に提示し、本人が Console でその申請を個別承認した後に Grant を作成する</td></tr>
+          <tr><td>Deny</td><td>委譲されていない権限、未対応の権限、上限外の権限などを含む</td><td>申請全体を拒否する。本人に承認を求めることも、Grant を作成することもない。例外承認や一部だけの発行は行わない</td></tr>
+        </tbody>
+      </table>
+      <p>必須情報の取得や評価に失敗した場合も発行を止める。評価失敗は Deny や本人による拒否と区別し、失敗を個別承認で回避しない。</p>
+    </article>
+    <article id="approval-scope-and-issuance-count" data-kind="requirement" data-status="accepted">
+      <h2>申請ごとの承認範囲と発行回数</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>ApprovalRequest は、その権限を具体的な申請へ含めるたびに本人の判断を求める Rule である。Policy 作成時の確定は個々の申請への承認を兼ねない。</p>
+      <p>RequireApproval の Grant は一回の発行に限る。Permit の Grant は同じ申請範囲で再発行できるが、取得要求ごとに元の根拠を再確認する（<a href="../../contracts/credentials/index.html#reissuance">再発行時の判断</a>）。新しい対象や操作には新しい申請が必要である。発行回数は GitHub API の操作回数を制限しない。</p>
+      <p>Grant の期間は、根拠となる Policy の maxGrantDuration と有効期限、セッションの期限、Provider の制約を超えない。Policy が持つ全権限をまとめて渡すこともない。</p>
+    </article>
+    <article id="policy-change-and-revocation" data-kind="requirement" data-status="accepted">
+      <h2>変更と失効</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Policy の内容は変更できない。条件を変える場合は別の Policy を作成し、不要な Policy を本人が明示的に取り消す。新しい Policy の作成が古い Policy を自動的に置き換えたり失効させたりすることはない。</p>
+      <p>取り消しは不可逆である。Broker は判断、個別承認、発行、引き渡しで元の根拠の有効性を確認する。Grant が依存する Policy の取り消しや期限切れ、セッション終了、本人や Installation の権限縮小があれば、その根拠に基づく新規発行・再発行・未引き渡し分の取得を止める。別の Policy を追加しても、既存 Grant の根拠へ差し替えない。</p>
+      <p>引き渡し済みの Credential が利用できなくなる時点は、<a href="../credentials/index.html#revocation-meaning">Provider の失効条件</a>に従う。</p>
+    </article>
+    <article id="history-independence" data-kind="requirement" data-status="accepted">
+      <h2>履歴に依存しない認可判断</h2>
+      <p>適用範囲：全形態。現在の認可状態の構成は現行 MVP の Policy モデルで記す。</p>
+      <p>現在有効な認可状態、申請内容、評価条件が同じなら、履歴が異なっても Broker は同じ認可判断を行う。これは #80 の不変条件を、版を持たないモデルへ適用したものである。</p>
+      <p>現在の認可状態は、有効な Policy と Permission Set、セッション、本人と Installation の現在の権限、具体的な申請への承認を含む。発行時は Grant の期限と残り発行回数も照合する。過去の作成・取り消しの順序や監査イベントから、許可や取り消しを推定しない。</p>
+    </article>
+    <article id="decision-evidence-and-audit" data-kind="requirement" data-status="accepted">
+      <h2>Decision の根拠と監査記録</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Decision には、根拠となった Policy ID と、その Policy が支えた具体的な権限を記録する。根拠は決定的に選択し、不要な Policy へ依存させない。Policy の全権限を申請に使ったとみなすこともない。保存する形は <a href="../../contracts/storage/index.html#decision-evidence">Decision と具体的な根拠</a>が定める。</p>
+      <p>監査では、不変な Policy と Permission Set、作成・取り消しを行った Human と Console セッション、時刻、Decision、必要な Request Approval、Grant、各発行を関連付ける。Permit に Request Approval はない。監査記録の読み出しは認可状態を変更しない。</p>
+    </article>
+    <article id="multi-request-impact" data-kind="requirement" data-status="accepted">
+      <h2>複数の申請を通じた影響</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人は、条件に一致する Policy の和集合で、同じセッションから個別承認なしに取得できる範囲を確認する。情報の読み出し元と公開先、変更できるコードと後続ジョブの権限、<a href="../threat-model/scenarios.html#t14-privilege-persistence">別のアクセス手段を作れる操作</a>も考慮する。</p>
+      <p>MVP の Broker は、複数の申請を通じたデータ移動や環境全体の権限の組み合わせを自動判定しない。委譲の妥当性と見直しの範囲を判断するのは Human である。</p>
+    </article>
+  </main>
+</body>
+</html>

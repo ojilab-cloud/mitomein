@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>要件と不変条件</title>
+</head>
+<body>
+  <nav><a href="../README.md">文書の索引と分割の基準</a></nav>
+  <main>
+    <h1>要件と不変条件</h1>
+    <p>Human と Workload が観測できる結果と、拒否や失敗の際にも守る条件を定める。条件を満たす仕組みは<a href="../architecture/index.html">構成</a>、境界の入出力は<a href="../contracts/index.html">契約</a>が定める。</p>
+    <p>権限委譲の流れを追う場合は、<a href="delegation/index.html">主体と権限委譲</a>で誰が何を決めるか、<a href="delegation/policy.html">Delegation Policy</a> で各申請の判断方法、<a href="credentials/index.html">Credential の管理</a>で委譲と発行の効力を確認する。</p>
+    <p>話題は主な適用範囲ごとに並べる。個々の項目の<a href="../README.md#項目の適用範囲">適用範囲</a>と<a href="../README.md#項目の状態">採用状況</a>は、各項目の記載に従う。</p>
+    <section>
+      <h2>全体の前提</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="system/index.html">全体仕様の要件</a></td><td>すべての作業の前提として読む。本人 1 人の委譲上限、三つの原則、権限行使から意思決定まで遡る範囲を確認する</td></tr>
+          <tr><td><a href="threat-model/index.html">導入背景と脅威モデル</a></td><td>守る資産、侵害が被害に変わる経路、脅威シナリオと照らして、要件の過不足を判断する</td></tr>
+          <tr><td><a href="delegation/index.html">主体と権限委譲の要件</a></td><td>誰が委譲を認めるか、Policy と個別承認がどの申請に効力を持つか、Grant がいつ成立し失効するかを確認・変更する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>現行 MVP</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="mvp/index.html">MVP の範囲</a></td><td>初期リリースが保証する範囲、含めない機能、実装前に Human が決める未決事項を確認する</td></tr>
+          <tr><td><a href="permissions/index.html">Permission Set と権限ごとの承認方針</a></td><td>GitHub の権限を事前承認と個別承認のどちらで扱うか、Permission Set に何を含めるかを判断する</td></tr>
+          <tr><td><a href="github/index.html">GitHub での委譲の要件</a></td><td>GitHub で誰の権限を委譲できるか、発行・失効・追跡にどの限界があるかを確認する</td></tr>
+          <tr><td><a href="human/index.html">Human の認証と承認の要件</a></td><td>本人確認、セッションの有効範囲、個別承認に求める条件を確認・変更する</td></tr>
+          <tr><td><a href="workload/index.html">Workload の認証の要件</a></td><td>Workload の識別とセッションに求める保証、信頼できる範囲を確認する</td></tr>
+          <tr><td><a href="credentials/index.html">Credential の管理の要件</a></td><td>Credential の期限、発行と失効で保証できる範囲、Provider に依存する範囲を確認する</td></tr>
+          <tr><td><a href="console/index.html">Console の要件</a></td><td>本人の判断を扱う画面を変更する。国際化とアクセシビリティの品質目標を確認する</td></tr>
+          <tr><td><a href="cli/index.html">CLI が保証する範囲と保証しない範囲</a></td><td>CLI が利用者に保証する範囲と、保証しない範囲を確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>製品未導入の契約と内部試作</h2>
+      <p>製品の発行・交換経路には接続していない。現行 MVP の保証に含めない。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="hyperv/index.html">Hyper-V ホストとゲストの登録</a></td><td>Hyper-V ホストとゲストの登録、登録 VM への直接発行の試作が、何を確かめ、何を権限付与と分けるかを確認する</td></tr>
+          <tr><td><a href="hyperv-peer/index.html">Hyper-V ホスト側試作の要件</a></td><td>Windows ホスト側の試作を実行・変更する前に、試作が守る条件を確認する</td></tr>
+          <tr><td><a href="webauthn/index.html">WebAuthn 登録の内部試作</a></td><td>WebAuthn 登録の試作が保証する範囲と未決事項を確認する</td></tr>
+          <tr><td><a href="authentication-freshness/index.html">Attestation と UV の独立した鮮度判定</a></td><td>Attestation と UV の有効期間、再利用、失効の扱いを確認する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>将来構想</h2>
+      <p>各拡張の導入順は未定である。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="policy-extensions/index.html">Delegation Policy と委譲証明の拡張</a></td><td>実行基盤の属性を条件に使う Policy、複数の申請にまたがる影響、再委譲を検討する</td></tr>
+          <tr><td><a href="github-actions/index.html">GitHub Actions のジョブからの権限申請</a></td><td>GitHub Actions のジョブに実行時の権限を委譲する案を検討する</td></tr>
+          <tr><td><a href="proxy/index.html">Proxy と Phantom Token</a></td><td>隔離環境に実 Credential を渡さずに権限を行使する案と、導入時の判断事項を検討する</td></tr>
+          <tr><td><a href="workload-identity/index.html">実行基盤と Workload Identity の連携</a></td><td>実行基盤の証明から Workload の身元と要求鍵を結び付ける案と、採用を判断する条件を検討する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <article id="write-requirements" data-kind="authoring-instruction" data-status="template">
+      <h2>作成指示：Human と Workload に保証する結果を特定する</h2>
+      <p><a href="system/index.html">全体の要件</a>を確認し、依頼者が選んだ手段と、達成したい結果を区別する。</p>
+      <ol>
+        <li>誰がどの条件で何を達成できるかを、利用者が観測できる結果で記述する。拒否や失敗の際にも守る条件を含める。</li>
+        <li>その結果に必要な<a href="../philosophy/system-design/requirements-and-invariants.md">不変条件</a>を特定する。条件を満たす実装方法まで要件として固定しない。</li>
+        <li>結果を判定できる根拠を探す。既存の<a href="../verification/index.html">検証方法</a>が該当する場合は、その項目を参照する。</li>
+        <li>既存の話題に収まる要件はその話題に追記する。新しい話題は<a href="../README.md#話題の配置">話題の配置</a>に従って作り、この入口の表に読む場面を加える。</li>
+        <li>項目の最初の段落に適用範囲を書く。すべての利用形態に及ぶ不変条件を、現行 MVP に限る項目として書かない。</li>
+      </ol>
+      <p>優先順位や許容損失が決まっていない場合は、選択によって利用者の結果がどう変わるかを示し、下書きにとどめる。実装の現在値を根拠に目標値を決めない。権限の上限、承認条件、信頼の起点、秘密の受領者、失効保証を変える要件は、Human の判断を得るまで採用済みにしない。</p>
+    </article>
+  </main>
+</body>
+</html>

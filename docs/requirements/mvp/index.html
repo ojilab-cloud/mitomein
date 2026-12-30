@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MVP の範囲</title>
+</head>
+<body>
+  <nav><a href="../index.html">要件と不変条件</a></nav>
+  <main>
+    <h1>MVP の範囲</h1>
+    <p>MVP が GitHub への委譲で保証する結果と、対象外にする機能を定める。全形態に及ぶ原則は<a href="../system/index.html">全体仕様</a>が定め、この文書は MVP で対応する範囲だけを扱う。合否の判定基準は <a href="../../verification/mvp/index.html">MVP の完了条件</a>が定める。</p>
+
+    <article id="goal" data-kind="requirement" data-status="accepted">
+      <h2>MVP の目標</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>開発端末に長命な GitHub 認証情報を置かずに、日常の開発を事前承認で進められる。Workflow を編集するときと管理作業に入るときは、本人が申請ごとに判断できる。</p>
+      <p>GitHub CLI での一連の作業に複数の申請がある場合、Broker は一件ずつ Delegation Policy を評価する。</p>
+    </article>
+
+    <article id="prior-approval" data-kind="requirement" data-status="accepted">
+      <h2>本人の事前承認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub Organization の管理者は、GitHub App にアクセスを認めるリポジトリと権限を選ぶ。インスタンスに登録した本人は、自分が委譲できる範囲内で、不変な <a href="../permissions/index.html#permission-set-definition">Permission Set</a> と独立した Policy を作成する。本人を 1 インスタンスにつき 1 人とする原則は<a href="../system/index.html#single-human-instance">全体仕様</a>が定める。</p>
+      <p>Console での作成を最終承認とする。CLI からは<a href="../../contracts/cli/delegation.html#proposal">提案</a>だけを作成できる。Policy の版、置き換え、独立した Policy Approval オブジェクトはない。</p>
+      <p>Policy は一つの Condition、一つの Permission Set、一つの Rule からなる。MVP の Condition は本人の全 CLI セッション、または特定の有効な Workload Session ID である。Rule は Permit または ApprovalRequest である。Broker は複数の Policy を具体的な権限ごとに合算し、同じ権限では Permit を優先する。一致しない権限は未委譲とする。Provider 必須承認と、本人・Installation・セッションの上限は維持する。評価規則の定義は <a href="../delegation/policy.html#policy-evaluation">Delegation Policy</a> に従う。</p>
+      <p>取り消しは不可逆である。新しい Policy を作成しても古い Policy は自動的に失効しない。取り消された根拠に依存する既存 Grant からは、新規発行、再発行、未引き渡し分の取得のいずれもできない。</p>
+    </article>
+
+    <article id="decision-by-request" data-kind="requirement" data-status="accepted">
+      <h2>申請内容ごとの評価結果</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>申請の内容</th><th>評価結果（Decision）</th><th>開発者の操作</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>対象リポジトリで事前承認されたコードの参照、通常の Push、Issue、PR、マージ、既存の Workflow の実行・再実行</td><td>Permit</td><td>CLI から申請し、Console を開かずに作業を続ける</td></tr>
+          <tr><td>Workflow ファイルの作成・変更・削除、リポジトリ、組織、メンバー、Secrets、Webhook、Self-hosted Runner の管理</td><td>Require Approval</td><td>CLI でログインした本人が Console で申請全体を承認または拒否する</td></tr>
+          <tr><td>未対応、上限外、または委譲の根拠がない権限を含む申請</td><td>Deny</td><td>申請全体を拒否する。個別承認や一部発行で回避しない</td></tr>
+        </tbody>
+      </table>
+      <p>Broker は実効権限の全体を評価する。通常の Push と Workflow の編集をまとめて申請した場合も、申請全体に個別承認が必要である。権限ごとの分類は<a href="../permissions/index.html#classification-basis">権限ごとの承認方針</a>が定める。</p>
+      <p>個別承認の際、本人は別のアクセス手段を作れる操作（<a href="../threat-model/scenarios.html#t14-privilege-persistence">脅威モデルの T14</a>）も考慮し、申請全体について委譲の可否を判断する。利用先の制約で承認範囲を守れない場合、Broker は発行を止める。</p>
+    </article>
+
+    <article id="work-lifecycle" data-kind="requirement" data-status="accepted">
+      <h2>一つの作業が終わるまでの流れ</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li>委譲者（Delegator）が CLI から Google Workspace でログインする。Broker は本人を確認し、CLI が生成した公開鍵を <a href="../workload/index.html#workload-scope">Workload Session</a> に紐付ける。ログインだけでは外部サービスの権限は発生しない。</li>
+        <li>Workload が目的、対象、必要な権限を申請する。CLI はセッション鍵で署名する。Broker はセッション、委譲権限、実効権限、Policy を確認する。</li>
+        <li>Permit の場合、Broker は事前承認と評価結果を根拠に Grant を作成する。Require Approval の場合、Console で本人の個別承認（Request Approval）を得てから Grant を作成する。Deny の場合と本人が拒否した場合は Grant を作成しない。</li>
+        <li>Broker は Grant ごとに対象と権限を絞って Installation Access Token を取得する。CLI は申請元のセッションで受け取り、対象コマンドに渡す。GitHub CLI は GitHub に直接アクセスする。</li>
+        <li>CLI はコマンドの終了を検知したら、そのトークンの失効を要求する。次の作業に別の権限が必要な場合は、新たに申請する。</li>
+      </ol>
+    </article>
+
+    <article id="issuance-and-session-limits" data-kind="requirement" data-status="accepted">
+      <h2>再発行、発行回数、セッション終了の扱い</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Permit と判定した申請について同じ範囲のトークンを再発行するときも、Broker は条件を再評価する。個別承認に基づく Grant からの発行は一回に限る。Workflow の編集や管理操作を承認または拒否しても、開発作業に使う Grant の範囲と期限は変わらない。</p>
+      <p>CLI のログアウトまたはセッションの期限切れにより、Broker はそのセッションからの新規発行、再発行、取得を止める。</p>
+      <p>GitHub が発行するトークンの有効期間は発行から 1 時間である。早期失効に失敗した場合、セッション終了後もトークンを使える可能性がある。発行を一回に限っても、GitHub API の呼び出し回数は制限できない。GitHub 側の制約は <a href="../github/index.html">GitHub での委譲</a>が定める。</p>
+    </article>
+
+    <article id="guaranteed-behaviors" data-kind="requirement" data-status="accepted">
+      <h2>MVP が保証する範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>領域</th><th>必須の振る舞い</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Human</td><td>Google Workspace で本人を確認する。GitHub への発行には、本人連携と、本人が owner である組織への連携が必要である</td></tr>
+          <tr><td>Workload</td><td>事前登録を求めず、セッションごとに一時的な Principal を作成する。署名、本文、再送を検証する</td></tr>
+          <tr><td>Broker</td><td>申請内容を固定し、有効な Policy の加算的な和集合を評価する。承認の競合、範囲外の発行、重複発行を防ぐ</td></tr>
+          <tr><td>Console</td><td>個別承認が必要な申請の一覧、詳細、承認、拒否、判断の履歴を提供する</td></tr>
+          <tr><td>CLI</td><td>署名付き申請、必要な場合の承認待ち、取得、コマンド実行、終了時の失効要求を扱う</td></tr>
+          <tr><td>GitHub</td><td>対象と権限を限定し、付随する権限、実際の期限、失効結果を伝える</td></tr>
+          <tr><td>監査</td><td>各発行から、適用した Policy と具体的な権限の根拠、評価結果、必要な承認、判断時点の委譲権限と承認権限の根拠まで遡れる。秘密情報を残さずに、引き渡しと失効の結果を追跡する</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article id="managed-scope" data-kind="requirement" data-status="accepted">
+      <h2>Broker が管理する範囲と管理外の要因</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>MVP の Broker が管理するのは、CLI 配下の Workload に対する GitHub の権限委譲とトークンの引き渡しである。</p>
+      <p>開発環境や依存関係が侵害された場合の被害は、同じ環境から使える別の認証情報と、変更を受け取るジョブの権限にも左右される。侵害の経路は<a href="../threat-model/index.html">脅威モデル</a>が定める。</p>
+    </article>
+
+    <article id="out-of-scope" data-kind="requirement" data-status="accepted">
+      <h2>MVP に含めない機能</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Web Push は任意とする。次の機能は MVP に含めず、将来の拡張とする。</p>
+      <ul>
+        <li>GitHub Actions のジョブ自身が Broker に申請する仕組み</li>
+        <li>目的と権限の自動照合</li>
+        <li>外部の実行基盤による身元証明</li>
+        <li>再委譲</li>
+        <li>Proxy</li>
+        <li>#60 の Delegation Assertion による委譲証明</li>
+      </ul>
+      <p>MVP は Assertion の発行と検証を実装しない。現在の GitHub 資格情報と Broker 向けセッション認証は、それぞれの用途に固有であり、汎用の委譲証明ではない。</p>
+    </article>
+
+    <article id="decision-ownership" data-kind="requirement" data-status="accepted">
+      <h2>実装前に詰める判断の分担</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>コンポーネント間の契約を基準に、権限の範囲、期限、信頼の起点、障害時に許す振る舞いは Human が決める。実装者は互換性と最小権限を実測し、その根拠を示す。確定した条件を満たすデータ配置、内部構造、テスト方法は実装者が選ぶ。</p>
+      <p>未決の判断は、この文書の <code>open-</code> で始まる各項目に分けて示す。最終的な合否は <a href="../../verification/mvp/index.html">MVP の完了条件</a>で判断する。</p>
+    </article>
+
+    <article id="open-session-establishment" data-kind="requirement" data-status="draft">
+      <h2>未決：セッションの確立</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>未決の判断は二つある。一つは、登録済み本人と信頼する OP の配備先設定である。もう一つは、名前付きセッションで同じ UID のプロセス（子を含む）が保存ファイルを読める性質を受け入れるかである。この性質は<a href="../cli/index.html#stored-session-exposure">名前付きセッションの保存記録に同じ UID から届く範囲</a>が定める。</p>
+      <p>ペアリングの本番入口への接続は実装済みである。</p>
+    </article>
+
+    <article id="open-delegation-and-policy" data-kind="requirement" data-status="draft">
+      <h2>未決：委譲と Policy</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>未決の判断は、GitHub 側の保護設定の変更を把握する方法と、実環境での発行と取り消しの競合確認である。</p>
+      <p>Policy の作成、提案の受理、取り消しの契約は確定済みである。</p>
+    </article>
+
+    <article id="open-github-integration" data-kind="requirement" data-status="draft">
+      <h2>未決：GitHub 連携</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>未決の判断は、対応するコマンド、各操作に必要な最小権限、付随する権限を検証できる範囲である。</p>
+    </article>
+
+    <article id="open-signature" data-kind="requirement" data-status="draft">
+      <h2>未決：署名</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>未決の判断は、必須の署名対象、時刻の許容差、再送の判定範囲である。</p>
+      <p>CLI と Worker の間の ML-DSA-65 相互運用はローカル検査済みである。</p>
+    </article>
+
+    <article id="open-validity-period" data-kind="requirement" data-status="draft">
+      <h2>未決：有効期間</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Human は配備先の既定期間と上限を決め、申請と Grant の期限、終了時の処理を確認する。この決定と確認が未了である。</p>
+      <p>CLI の期間選択は、初期値 6 時間、運用上限内で最大 24 時間として実装済みである。再認証による委譲の自動継続は採用していない。</p>
+    </article>
+
+    <article id="open-state-management" data-kind="requirement" data-status="draft">
+      <h2>未決：状態管理</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>未決の判断は、D1 と Durable Objects の分担、CLI への結果通知、引き渡し中断時の再取得と重複防止である。</p>
+    </article>
+
+    <article id="open-operations" data-kind="requirement" data-status="draft">
+      <h2>未決：運用</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>未決の判断は、鍵の交換、失効処理の担当と失敗時の扱い、監査記録の保存期間と改変対策である。</p>
+    </article>
+  </main>
+</body>
+</html>

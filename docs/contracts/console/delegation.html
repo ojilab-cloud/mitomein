@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>委譲の管理 API</title>
+</head>
+<body>
+  <nav><a href="index.html">Console と Broker の契約</a></nav>
+  <main>
+    <h1>委譲の管理 API</h1>
+    <p>Console と CLI が Permission Set、Policy、提案、CLI セッションを読み書きする Broker の API を定める。提供側は Broker、利用側は Console と署名付きの CLI である。オブジェクトと Change の型は <a href="../../../apps/broker/src/domain/authority.ts">Broker の定義</a>、Console 側の厳格な解析は <a href="../../../apps/console/src/authority/model.ts">Console の解析器</a>が定める。この文書は、型だけでは読み取れない意味、制約、失敗時の状態を定める。</p>
+
+    <article id="authentication-and-transport" data-kind="contract" data-status="accepted">
+      <h2>認証と通信</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console は <code>/v1/console/delegation</code> と <code>/v1/console/permissions</code> に、既存の HttpOnly セッション Cookie を使う。Console からの変更には、設定済みの Origin、JSON の Content-Type、既存の CSRF 検査を要求する。CLI は <code>/v1/delegation</code> と <code>/v1/permissions</code> に、既存の署名付き要求の認証を使う。</p>
+      <p>すべての経路は、登録された唯一の Human を要求する。応答には <code>Cache-Control: no-store</code> と <code>Referrer-Policy: no-referrer</code> を付ける。</p>
+      <p>これらの経路はクエリーパラメーターを受け付けない。この API は、認証、GitHub の本人連携、Installation の選択、申請の承認、Credential の各プロトコルを変更しない。権限候補の取得は独立した要求であり、その失敗は委譲状態の読み込みを妨げない。</p>
+    </article>
+
+    <article id="delegation-catalog" data-kind="contract" data-status="accepted">
+      <h2>委譲状態の読み取り</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>GET /v1/console/delegation</code> と <code>GET /v1/delegation</code> は、現在時刻、本人、集合、Policy、セッション、提案だけを持つオブジェクトを返す。時刻はすべて Unix 秒である。</p>
+      <p>集合と Policy の一覧は、不変の過去のオブジェクトを含む。<code>retiredAt</code>、<code>revokedAt</code>、Policy の <code>expiresAt</code> は null になり得る。</p>
+      <p>セッションの一覧は、その Human の現在有効な Workload Session だけを含む。実効期限は、Workload Session と CLI Human Session の期限のうち早い方である。セッション ID を表示名として使わない。</p>
+      <p>保留中の提案は、提案元のセッションと提案の両方が有効な間だけ一覧に載る。</p>
+      <p>認証済みの概要、トークン一覧、軽量な <code>HEAD /v1/console/delegation</code> は<a href="read.html#navigation-probe">読み取り API</a> が定める。HEAD は GET と同じ検査を適用し、本文を返さず、カタログを読み込まない。</p>
+    </article>
+
+    <article id="permission-discovery" data-kind="contract" data-status="accepted">
+      <h2>権限候補の取得</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>GET /v1/console/permissions</code> と <code>GET /v1/permissions</code> は、<code>permissions</code> だけを持つオブジェクトを返す。値は既存の <a href="../github/index.html#permission-catalog">GitHub の権限候補</a>の配列である。</p>
+      <p>この配列は表示用の候補であり、認可の根拠ではない。リソースの選択肢は、既存の GitHub Installation API が提供する。</p>
+    </article>
+
+    <article id="changes" data-kind="contract" data-status="accepted">
+      <h2>変更と提案</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>POST /v1/console/delegation</code> は一件の Change を受け付ける。Change は、集合の作成と廃止、Policy の作成と取り消しのいずれかである。作成は Human の最終的かつ明示的な委譲の判断であり、未承認の下書きではない。成功時は HTTP 201 で、対象の <code>id</code> だけを返す。</p>
+      <p><code>POST /v1/delegation</code> は同じ Change を受け付けるが、保留中の提案だけを作成する。HTTP 202 で、提案の <code>id</code> だけを返す。この要求は Permission Set も Policy も変更しない。提案は 15 分で失効し、提案元の Workload Session に束縛されたままである。</p>
+    </article>
+
+    <article id="proposal-acceptance" data-kind="contract" data-status="accepted">
+      <h2>提案の受理</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Console は Change の代わりに、<code>proposalId</code> だけを持つ <code>proposal_accept</code> を送信できる。Broker は受理の際に、提案元のセッション、提案の期限、現在の入力を再検証する。</p>
+      <p>Broker は、変更の適用、Human の Console セッションと監査イベントの記録、提案の受理済みへの更新を原子的に行う。応答は HTTP 201 で、結果の対象 <code>id</code> だけを返す。受理を再送しても、並行して受理しても、同じ提案は二回適用されない。</p>
+    </article>
+
+    <article id="identifiers-and-immutability" data-kind="contract" data-status="accepted">
+      <h2>ID の生成と不変性</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>作成時の ID は、Broker が 32 バイトの乱数から生成し、43 文字の base64url で符号化する。クライアントは作成時の ID を指定できない。</p>
+      <p>オブジェクトの更新、置き換え、版の付与、取り消しの撤回、廃止の撤回はできない。複製とは、新しい名前で新たな作成の Change を送信することである。</p>
+    </article>
+
+    <article id="cli-session-management" data-kind="contract" data-status="accepted">
+      <h2>CLI セッションの管理</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p><code>GET /v1/console/cli-sessions</code> は <code>sessions</code> だけを返す。委譲状態の読み取りと同じ有効な Session オブジェクトと実効期限を使う。委譲状態の読み取りと同じ、唯一の Human、Cookie、Origin、クエリー禁止の検査を適用し、Policy と提案は読み込まない。</p>
+      <p><code>POST /v1/console/cli-sessions</code> は <code>sessionId</code> だけを受け付ける。値は、本人が所有する有効な Workload Session を指す。Console の変更時の検査と、既存の追記専用の失効境界を使う。</p>
+      <p>失効に成功すると、Broker は判断した Human、Console セッション、監査イベントを原子的に記録する。HTTP 200 で <code>sessionId</code>、<code>sessionRevoked: true</code>、<code>tokenRevocation: unconfirmed</code> を返す。再送、期限切れ、存在しない対象、他人の対象には、対象の存在を明かさずに 409 を返す。監査の記録に失敗した場合は、失効を巻き戻す。</p>
+      <p>失効するのは、その Workload Session だけである。既存の根拠確認により、そのセッションからの新規発行、再発行、未引き渡しの Credential の取得が止まる。同じ表示名を持つものを含め、他のセッションは変わらない。</p>
+      <p>Console は送信前に、共通の確認 Drawer で完全な ID と影響を表示する。表示名は未検証の手がかりであり、対象の識別子ではない。</p>
+    </article>
+
+    <article id="delivered-token-non-revocation" data-kind="contract" data-status="accepted">
+      <h2>配信済みトークンを失効しない範囲</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI セッションの失効は、配信済みの GitHub トークンを失効させない。失効したとも主張しない。配信済みのトークンは、Provider が失効を確認するか、GitHub の期限に達するまで利用できる可能性がある。</p>
+      <p>変更の応答が欠落または不正な場合、結果は不明であり、成功ではない。クライアントは自動で再送せず、読み直しを提示する。</p>
+    </article>
+
+    <article id="validation" data-kind="contract" data-status="accepted">
+      <h2>入力の検証と不変条件</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>名前は前後の空白を除いて空でなく、100 文字以下である。説明は 500 文字以下である。どちらも制御文字と不正な Unicode を拒否する。未知のフィールドと旧 Policy 文法を拒否する。</p>
+      <p>Permission Set は 1〜256 件の相異なる Permission を持つ。各 Permission は Provider 固有の Resource と Operation の組であり、条件も効果も持たない。現在受け付ける Provider は <code>github</code> だけである。Resource の形式は <code>github:repository:&lt;id&gt;</code>、<code>github:repositories:&lt;organization-id&gt;</code>、<code>github:organization:&lt;id&gt;</code> で、ID は正の安全な整数である。Operation は <code>github:</code> の接頭辞を持ち、対応するリソース種別について GitHub の scope adapter が対応している必要がある。リポジトリと組織の権限は一つの集合に共存できる。</p>
+      <p>Policy は Condition、Permission Set、Rule をちょうど一つずつ持つ。Condition は、追加フィールドのない <code>cli</code> か、<code>sessionId</code> だけを持つ <code>cli-session</code> である。セッションを指定する Policy は、この Human が所有する現在有効な Workload Session を指定する必要がある。<code>cli</code> は、この所有者の認証済みの全 CLI Workload Session を意味する。他の Human や匿名の Workload は含まない。</p>
+      <p>Rule は <code>Permit</code> か <code>ApprovalRequest</code> である。明示的な Deny の Rule は受け付けない。Provider が個別承認を必須とする Permission が一つでもあれば、<code>Permit</code> の作成全体を拒否する。<code>ApprovalRequest</code> 自体は、具体的な Credential の申請を承認しない。</p>
+      <p><code>expiresAt</code> は null か、未来の安全な整数のタイムスタンプである。<code>maxGrantDuration</code> は 1〜3600 秒の安全な整数で、省略時は 600 である。Policy の期限が null であることも、この期間も、セッションや既存の Grant を延長しない。</p>
+      <p>Policy は、本人が所有する未廃止の集合を参照する必要がある。未取り消しで、期限がないか期限が未来にある Policy が集合を参照している間、Broker はその集合の廃止を拒否する。一つの Policy の取り消しは、同じ集合を共有する独立した Policy に影響しない。廃止と取り消しは不可逆である。</p>
+    </article>
+
+    <article id="atomicity-and-audit" data-kind="contract" data-status="accepted">
+      <h2>変更と監査の原子性</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>変更は、追記専用の <code>delegation_actions</code> の SQL 境界を通る。定義は<a href="../../../apps/broker/src/store/migrations/0011_delegation.sql">委譲のマイグレーション</a>にある。操作の挿入、対象の変更、提案の消費、監査の永続化は、すべて成功するか、すべて巻き戻る。保存層の責務は<a href="../storage/index.html#management-atomicity">管理操作の原子性</a>が定める。</p>
+      <p>作成の場合、操作 ID は対象 ID である。操作の <code>change</code> は検証済みの Change そのものを保持する。省略可能な <code>proposal_id</code> は不変の提案に結び付く。監査記録は操作を特定する。操作の不変の actor フィールドが、判断した Human と Console セッションを保持する。</p>
+    </article>
+
+    <article id="failures" data-kind="contract" data-status="accepted">
+      <h2>失敗時の応答</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <table>
+        <thead>
+          <tr><th>ステータス</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>400</td><td>通信形式の不正、未対応の Permission、期限切れの Policy、禁止された Permit</td></tr>
+          <tr><td>401</td><td>認証の欠落、不正、期限切れ</td></tr>
+          <tr><td>403</td><td>アクセス、Origin、CSRF、Content-Type の検査による拒否</td></tr>
+          <tr><td>409</td><td>対象の状態が古い、参照中の集合の廃止、無効なセッション、消費済みまたは期限切れの提案</td></tr>
+          <tr><td>503</td><td>設定、Provider、保存層が利用できない</td></tr>
+        </tbody>
+      </table>
+      <p>原因不明の保存層の失敗は、利用不可のエラーのままとし、競合として扱わない。失敗を理由に、変更や提案の受理を自動で再送しない。クライアントは状態を読み直してから、新しい変更を送信するかを判断する。</p>
+    </article>
+  </main>
+</body>
+</html>

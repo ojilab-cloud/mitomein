@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>開発環境と再現手順</title>
+</head>
+<body>
+  <nav><a href="../README.md">文書の索引と分割の基準</a></nav>
+  <main>
+    <h1>開発環境と再現手順</h1>
+    <p><a href="../../CONTRIBUTING.md">共通手順</a>に加えて、構成要素を手元で起動し、検査を再現するために必要な環境と手順を定める。検査が何を判定するかは<a href="../verification/index.html">検証</a>が定める。</p>
+    <p>話題は主な適用範囲ごとに並べる。個々の項目の<a href="../README.md#項目の適用範囲">適用範囲</a>と<a href="../README.md#項目の状態">採用状況</a>は、各項目の記載に従う。</p>
+    <section>
+      <h2>現行 MVP</h2>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="workspace/index.html">開発環境とローカルでの確認</a></td><td>Broker、Console、CLI を手元で起動する。ローカルで確かめられる動作の範囲を確認する</td></tr>
+          <tr><td><a href="platform/index.html">依存とツールの管理</a></td><td>依存やツールを追加・更新する</td></tr>
+          <tr><td><a href="console/index.html">Console の開発環境と再現手順</a></td><td>Console をブラウザで確認する環境を用意する</td></tr>
+          <tr><td><a href="github/index.html">GitHub App 管理ツールの開発手順</a></td><td>GitHub App 管理ツールを開発・検査する</td></tr>
+          <tr><td><a href="release/index.html">配布アーカイブの生成</a></td><td>配布アーカイブを生成する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>製品未導入の契約と内部試作</h2>
+      <p>製品の発行・交換経路には接続していない。現行 MVP の保証に含めない。</p>
+      <table>
+        <thead><tr><th>話題</th><th>読む場面</th></tr></thead>
+        <tbody>
+          <tr><td><a href="delegation-issuance/index.html">DA 発行モデルと内部試作の再現手順</a></td><td>Lean による発行モデルの再検証と、内部試作の検査を再現する</td></tr>
+          <tr><td><a href="hyperv/index.html">Hyper-V 関連の個別検査の実行条件</a></td><td>Hyper-V 関連の個別検査を実行する条件を確認する</td></tr>
+          <tr><td><a href="hyperv-peer/index.html">Hyper-V ホスト側試作の環境と再現手順</a></td><td>Windows ホストと Linux ゲストで試作を再現する環境を用意する</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <article id="write-development" data-kind="authoring-instruction" data-status="template">
+      <h2>作成指示：初めて参加する人が同じ結果を得られるようにする</h2>
+      <p>新しい作業領域で<a href="../../CONTRIBUTING.md">共通手順</a>を試す。個人の設定や、以前の実行で残ったデータが必要になった箇所を調べる。</p>
+      <ol>
+        <li>対象の起動に必要な環境とデータを特定する。ツールのバージョンやコマンドの実体は<a href="../../mise.toml">タスク定義</a>、<a href="../../package.json">pnpm のスクリプト</a>などの所有元を参照する。</li>
+        <li>最初に試す操作と、正常に動いたと利用者が判断できる結果を記す。起動したプロセスの停止とデータの後始末も確認する。</li>
+        <li>外部環境が必要な機能は、ローカルで確かめられる範囲と分ける。認証情報そのものは残さない。</li>
+        <li>特定の環境でだけ必要な準備が増えたら、その環境を使う条件をこの入口の表に残し、追加手順へ案内する。</li>
+      </ol>
+      <p>共通手順で十分なら、この分野に同じ内容を複製しない。実行できなかった手順は、<a href="../philosophy/approach/oracle-first.md">動作確認済み</a>として扱わない。実行した結果は<a href="../evidence/README.md">観測記録</a>に置く。</p>
+    </article>
+  </main>
+</body>
+</html>

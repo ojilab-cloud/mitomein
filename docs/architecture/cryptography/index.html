@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>暗号方式の選定と鍵の責務</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>暗号方式の選定と鍵の責務</h1>
+    <article id="per-boundary-selection" data-kind="architecture" data-status="accepted">
+      <h2>境界ごとの署名方式の選定</h2>
+      <p>適用範囲：全形態。</p>
+      <p>署名方式は検証する相手との境界ごとに選ぶ。CLI と Broker の両方を管理できる区間では、初期設計から耐量子署名を採用する。外部サービスとの接続では、それぞれが受け付ける方式を当該接続の中に限定する。</p>
+    </article>
+    <article id="github-app-key-risk" data-kind="architecture" data-status="accepted">
+      <h2>GitHub App 秘密鍵の漏洩リスク</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>GitHub App の秘密鍵が漏れれば、Mitomein の承認経路を通らずに App の権限を使われる可能性がある。Workload の署名を強化しても、このリスクは残る。App に付与する権限と秘密鍵を扱える主体を絞り、鍵の交換と緊急停止を可能にする。</p>
+    </article>
+    <article id="issuer-key-vs-request-key" data-kind="architecture" data-status="draft">
+      <h2>発行者の鍵と要求署名の鍵の分離</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>将来、実行基盤が署名した証明を受け入れる場合、発行者の署名を検証する鍵と、Workload の要求署名を検証する鍵は別々に管理する。発行者の署名を検証しただけでは、要求の送信者が Workload の秘密鍵を使えるかは分からない。<a href="../workload-identity/index.html#trusted-key-models">両者を結び付ける条件</a>を接続方式ごとに定める。</p>
+    </article>
+    <article id="pq-evaluation-scope" data-kind="architecture" data-status="accepted">
+      <h2>耐量子性を評価する単位</h2>
+      <p>適用範囲：全形態。</p>
+      <p>耐量子性の評価は署名、通信経路、外部 IdP、外部サービスごとに行う。Workload の要求署名を ML-DSA に移行しても、システム全体が同じ耐性を持つとは限らない。</p>
+    </article>
+  </main>
+</body>
+</html>

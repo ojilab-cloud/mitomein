@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GitHub 組織連携だけの配布</title>
+</head>
+<body>
+  <nav><a href="index.html">Broker の本番設定とデプロイ</a></nav>
+  <main>
+    <h1>GitHub 組織連携だけの配布</h1>
+    <p><code>github-org</code> モードを配布する前提、ビルド、反映、切り戻しを定める。モードの入力と宣言は<a href="../../contracts/deploy/index.html#mode-github-org">github-org モードの契約</a>、共通の準備と反映後の確認は<a href="index.html">デプロイ手順</a>が定める。</p>
+
+    <article id="github-org-prerequisites" data-kind="operation" data-status="accepted">
+      <h2>Human が決める前提</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本番への反映はこのモードの実装とは別の作業である。Human は App 秘密鍵の受領者、対象の Cloudflare アカウントと Store、Queue 名、Webhook Secret の生成者と有効化時期、App の公開範囲と最初にインストールする組織を決める。秘密鍵を受け取る Worker は App JWT を作れるため、発行経路が閉じていることだけで秘密の受領者を承認済みとは扱わない。</p>
+      <p><a href="index.html">通常のデプロイ手順</a>に従い、対象 D1 に 0009 までのマイグレーションが適用済みであること、採用済み HTTPS 経路、Console ログインと本人連携の前提を確認する。未適用なら、Human が適用時期と復旧点を認めてから進める。</p>
+    </article>
+
+    <article id="github-org-build" data-kind="operation" data-status="accepted">
+      <h2>ビルドと成果物の確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <ol>
+        <li><code>pnpm run check</code> を成功させ、<a href="../../contracts/deploy/index.html#mode-github-org"><code>github-org</code> の非秘密変数</a>を渡して <code>pnpm --filter @mitomein/broker exec cf build --mode github-org</code> を実行する。</li>
+        <li><code>pnpm run check:deploy --mode github-org</code> と <code>pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode github-org</code> を実行する。ローカル検査には合成値だけを使う。</li>
+        <li><code>apps/broker/.cloudflare/output/v0/config.json</code> の accountId と mode、<code>workers/default/worker.config.json</code> の<a href="../../contracts/deploy/index.html#mode-github-org">宣言</a>を確認し、成果物と対象 SHA を反映担当へ渡す。</li>
+      </ol>
+      <p>通常モードの再ビルドや <code>pnpm run check</code> は成果物を上書きする。反映前にモードと宣言を再確認する。</p>
+    </article>
+
+    <article id="github-org-rollout" data-kind="operation" data-status="accepted">
+      <h2>反映と確認</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>反映担当は Human の承認後にだけ、次を行う。秘密の登録と Queue の作成はビルドでは行わない。</p>
+      <ol>
+        <li><a href="../../contracts/github/webhook.html">Webhook 手順</a>に従って承認済み Queue を作り、App 秘密鍵と Webhook Secret を Store に <code>workers</code> scope で登録する。OIDC と GitHub Client secret も必要である。</li>
+        <li>検証済み成果物を <code>apps/broker</code> から <code>pnpm exec cf deploy --prebuilt --no-provision --mode github-org</code> で反映する。Queue が存在しない場合や名前が一致しない場合は配布を止め、旧版を維持する。</li>
+        <li><a href="../github/app-registration.html">App 登録手順</a>の Callback URL と Setup URL を確認し、Webhook を有効にする。承認済み組織に App をインストールし、検出後に Console で連携と解除を確認する。</li>
+        <li>CLI ペアリングの 4 経路と、申請・Credential 取得などの署名付き経路が 503 のままであることを確認する。CLI ログイン開始元の IP と国の保存も開始しない。</li>
+        <li>実行環境、対象 SHA、反映した版、連携・Webhook・Queue・cron の結果と未確認範囲を記録する。秘密、トークン、Cookie は残さない。</li>
+      </ol>
+      <p>検出は App JWT による GET だけを使い、Installation Access Token は発行しない。Webhook が無効でも cron が全件同期する。検出表は観測値であり、組織連携や委譲権限を自動で作らない。</p>
+    </article>
+
+    <article id="github-org-rollback" data-kind="operation" data-status="accepted">
+      <h2>失敗と切り戻し</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>Store の秘密が欠落・不正なら該当設定群を無効にし、対応する経路は 503 を返す。不正な秘密鍵では cron の同期が失敗するが、その前の期限切れ・nonce の掃除とは区別する。GitHub 障害時の Queue の個別再試行と欠落の回復は <a href="../../contracts/github/webhook.html#consume">Webhook 手順</a>に従う。</p>
+      <p><code>github-link</code> の検証済み成果物を再反映すると、Webhook と Installation 同期が止まり、組織の連携・解除は 503 に戻る。D1 の検出済み観測と明示的な連携は残る。切り戻しは連携の解除でも、秘密の削除でもない。スキーマと現設定の互換性を確認し、Human が認めた範囲で実施する。</p>
+    </article>
+  </main>
+</body>
+</html>

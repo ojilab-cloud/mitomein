@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>WAG を受け入れるときの制約</title>
+</head>
+<body>
+  <nav><a href="../index.html">境界を越える契約</a></nav>
+  <main>
+    <h1>WAG を受け入れるときの制約</h1>
+    <p>Broker が外部の WAG を<a href="../../architecture/wag/index.html#consumer">受け入れる</a>場合に検討する制約を定める。採否は未決であり、いずれも提案である。</p>
+
+    <article id="purpose-and-audience" data-kind="contract" data-status="draft">
+      <h2>用途と宛先</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>WAG の種類、発行者、署名、有効期間、宛先を検証し、他の JWT との取り違えを防ぐ。WAG の宛先は認可サーバー、取得したアクセストークンの利用先は対象の API である。</p>
+    </article>
+
+    <article id="key-possession" data-kind="contract" data-status="draft">
+      <h2>鍵の所持</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>草案第 02 版の WAG は Bearer 形式である。実行基盤による署名だけでは提示者の秘密鍵所持を証明できない。セッション鍵への紐付けを保証するには、<a href="../../architecture/workload-identity/index.html#wimse-binding">WIMSE の所持証明</a>などを使い、双方の主体と鍵の対応を検証する条件を別途定める。</p>
+    </article>
+
+    <article id="replay-prevention" data-kind="contract" data-status="draft">
+      <h2>再利用の防止</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>同じ登録に属する同一の JWT 識別子（jti）を有効期間中に再受理しない方針を検討する。WAG の再提示、HTTP 要求の再送、取得後のアクセストークンの利用回数はそれぞれ別に判定する。</p>
+    </article>
+
+    <article id="renewal-and-revocation" data-kind="contract" data-status="draft">
+      <h2>更新と失効</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>WAG に対する応答で Refresh Token は発行しない。更新には新たな WAG を求め、その時点の認可規則で判断する。特定の Workload への発行を止めた後も、既存のアクセストークンは利用先が失効を確認するか期限に達するまで有効な場合がある。</p>
+    </article>
+  </main>
+</body>
+</html>

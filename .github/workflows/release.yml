@@ -33,8 +33,12 @@ jobs:
           rustup show active-toolchain
           # Offline boundary checks need the locked registry metadata and crates first.
           cargo fetch --locked
-      - name: Verify boundaries, types, CLI and development tools, behavior and Cloudflare build
-        run: pnpm run check
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.11.5
+          cache: false
+      - name: Verify documentation, workflows and Mitomein
+        run: mise run check
 
   build:
     needs: ci
@@ -78,7 +82,7 @@ jobs:
             grep -q '(HTTP 404)' "$RUNNER_TEMP/api-error" || { cat "$RUNNER_TEMP/api-error"; exit 1; }
             gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
           fi
-          gh api --method POST "repos/$GH_REPO/releases" -f "tag_name=$tag" -F draft=true -f "name=$tag" -f "body=Source: $GITHUB_SHA. See docs/mvp/release.md for provenance verification." > "$RUNNER_TEMP/release.json"
+          gh api --method POST "repos/$GH_REPO/releases" -f "tag_name=$tag" -F draft=true -f "name=$tag" -f "body=Source: $GITHUB_SHA. See docs/verification/release/index.html#provenance-verification for provenance verification." > "$RUNNER_TEMP/release.json"
           release_id=$(jq -r .id "$RUNNER_TEMP/release.json")
           [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
           for name in release.tar release.tar.sigstore.json; do

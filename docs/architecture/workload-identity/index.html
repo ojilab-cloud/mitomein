@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Workload Identity の信頼範囲</title>
+</head>
+<body>
+  <nav><a href="../index.html">構成と責務境界</a></nav>
+  <main>
+    <h1>Workload Identity の信頼範囲</h1>
+    <p>誰の鍵を信頼し、Broker が何を確認できるかを方式ごとに定める。守る条件は<a href="../../requirements/workload-identity/index.html">要件</a>、実機で確認した範囲は<a href="../../verification/workload-identity/index.html">検証</a>、参照する草案は<a href="../../knowledge/workload-identity.md">外部知識</a>が扱う。</p>
+
+    <article id="trusted-key-models" data-kind="architecture" data-status="draft">
+      <h2>誰の鍵を信頼するか</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>MVP では、ログインした人が開始したセッションの中で Workload を識別する。CI や Software Factory が Workload を起動する環境では、実行基盤が確認した主体を Broker が受け入れる方式も候補になる。ここでは、その信頼関係と、要求の送信者を検証する方法を整理する。</p>
+      <table>
+        <thead>
+          <tr><th>方式</th><th>あらかじめ信頼するもの</th><th>Broker が確認できること</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Workload の公開鍵を事前登録</td><td>本人が確認した主体と公開鍵の対応</td><td>対応する秘密鍵を使える主体が要求に署名したこと</td></tr>
+          <tr><td>実行基盤の発行者を登録</td><td>Workload Identity Provider、対象テナント、発行者の検証鍵</td><td>信頼する基盤が、ある Workload の身元や属性を証明したこと</td></tr>
+        </tbody>
+      </table>
+      <p>公開鍵の事前登録は、鍵を持つ主体を個別に管理できる環境に適している。発行者を登録する方式では、生成と破棄を繰り返す Workload ごとに Broker へ公開鍵を登録する手間を省ける。その分、発行者がどのように Workload を識別し、誰に証明を発行するかが信頼の範囲を左右する。</p>
+      <p>HSM、TPM、vTPM による鍵の保護は、どちらの方式とも組み合わせられる。秘密鍵の取り出しを防げても、署名機能を呼び出せるプロセスが複数あると、署名から個々の実行主体を区別できない。鍵を使用できる主体の制限と実行環境の隔離を別途検討する。</p>
+    </article>
+
+    <article id="hyperv-trust-scope" data-kind="architecture" data-status="accepted">
+      <h2>Windows 11 Pro と Hyper-V で信頼する範囲</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>登録 VM から GitHub を利用する初期経路では、Windows OS、Hyper-V、ホスト側の証明サービスを信頼する。本人が Console で確認したホストと公開鍵の対応を、CLI Session とは別に登録する。</p>
+      <ul>
+        <li><strong>ホスト</strong>：物理 TPM 2.0 で保護された鍵を要求する。登録時には本人が別経路で公開鍵の指紋を照合し、登録対象の鍵が TPM で保護されていることも確認する。指紋の一致や署名の成功だけでは鍵の保護を証明できない。確認できない場合はソフトウェア鍵で代用しない。起動時の PCR や TPM Quote は初期の認証条件に含めない。正規ホストを侵害した攻撃者が署名機能を利用するリスクは残る。</li>
+        <li><strong>接続元</strong>：ホストが Hyper-V Socket から取得した VM ID と、Hyper-V の管理情報にある ID と稼働状態を照合する。ゲストの自己申告や VM の表示名では代用しない。通信時の一致だけでは、その後の稼働継続や復元前後の同一性は保証できない。</li>
+        <li><strong>ゲスト</strong>：登録したホスト上の VM、Linux の OS ユーザー、そのユーザーが管理する提示鍵の組を認証単位とする。ユーザー名の申告ではなく、登録した対応と今回の申請に対する鍵の所持証明を確認する。同じユーザーの Agent やスクリプトは同じ信頼範囲にあり、正規の CLI を通じて鍵を利用できる不正なプロセスや root からは隔離しない。環境認証を共有しても、別の Workload が受けた委譲は継承しない。</li>
+      </ul>
+    </article>
+
+    <article id="continuity-comparison" data-kind="architecture" data-status="draft">
+      <h2>継続的な識別と再認証の比較</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>以下は将来の選択肢の比較であり、採用決定でも現在の CLI の延長機能でもない。MVP は本人がペアリングを承認した鍵とセッションに限って要求を受け付ける。</p>
+      <table>
+        <thead>
+          <tr><th>方式</th><th>信頼の起点と確認できる範囲</th><th>本人が決めることと失効の課題</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>端末鍵の登録</td><td>本人が確認した端末・公開鍵の対応と、その秘密鍵を使えること。鍵が同じでも特定のプロセスやコードの同一性は保証しない</td><td>登録方法、鍵の使用者、保護方法、交換・復旧時の再確認。紛失時に登録と派生セッションを止める範囲を決める</td></tr>
+          <tr><td>Workload Identity Federation</td><td>信頼する発行者・テナント・検証鍵と、その管理範囲の不変な識別子。実行単位を区別できるかは発行者の保証による</td><td>発行条件、受理する宛先・属性、セッション鍵への束縛を決める。発行者の停止や証明の期限切れを既存セッションへ反映する時点を決める</td></tr>
+          <tr><td>実行環境の Attestation</td><td>信頼する検証者と測定の根拠により、証明時点の環境やコードが基準に合うこと。測定値の一致だけで同じ主体や継続実行とは判断しない</td><td>許容する測定値・更新元、証明の鮮度、要求鍵との束縛、再検証の間隔を決める。侵害・基準変更後の発行停止条件を決める</td></tr>
+        </tbody>
+      </table>
+      <p>これらは排他的ではない。端末鍵を TPM で保護し、Attestation で環境を確認した発行者が Federation 用の証明を出す構成も考えられる。ただし、どの方式でも認証が成立しただけで権限は発生しない。本人が委譲範囲と Policy の条件を別に確定する。</p>
+    </article>
+
+    <article id="wif-acceptance" data-kind="architecture" data-status="draft">
+      <h2>実行基盤の証明を受け入れる（WIF）</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Workload Identity Federation は、ある信頼領域で発行された証明を別の領域が検証し、自身の規則に従ってアクセスを認める仕組みである。Mitomein に適用する場合、Broker は次の判断を行う。</p>
+      <ol>
+        <li><strong>信頼する発行者を選ぶ。</strong> インスタンスの本人が発行者、必要なテナントの識別条件、検証鍵の取得元を登録する。提示された証明を一つの登録に対応付けられない場合は拒否する。</li>
+        <li><strong>証明の用途を確かめる。</strong> 署名、有効期間、証明の種類と宛先を方式ごとに検証する。基盤内の別のサービス向けに発行された証明を Broker で受け付けないようにする。</li>
+        <li><strong>主体を識別する。</strong> 発行者の登録と、その範囲での一意な主体識別子から Workload Principal を特定する。属性はその発行者について定めた規則で解釈する。</li>
+        <li><strong>申請の可否を判定する。</strong> 確認した主体と属性から、申請可能な対象や Delegator を判断する。</li>
+      </ol>
+      <p>Broker は申請ごとに、事前承認された <a href="../../requirements/delegation/policy.html#policy-definition">Delegation Policy</a> を評価する。評価結果が Require Approval の場合は、<a href="../../requirements/delegation/index.html#approval-and-grant">委譲の成立</a>にその申請への個別承認も必要である。実行基盤の登録と Policy の承認を同時に行う場合も、身元の保証をどこまで信頼したかと、どの権限の委譲を認めたかは別々に記録する。</p>
+      <p><a href="https://www.rfc-editor.org/rfc/rfc8693.html">RFC 8693</a> は OAuth のトークン交換を定義し、発行者を信頼する条件は導入側に委ねている。<a href="https://docs.cloud.google.com/iam/docs/workload-identity-federation">Google Cloud の WIF</a> はこの交換方式を使う。Mitomein では、接続先ごとに必要な交換手順と、Broker が主体を識別する規則を分けて扱う。</p>
+      <p>基盤側の候補には、CI が発行する OIDC トークンや、<a href="https://spiffe.io/docs/latest/spiffe-about/overview/">SPIFFE / SPIRE</a> が実行環境の検証を経て発行する証明がある。信頼を設定するときは、どの事実を基盤が確認し、どの値を Workload 自身が指定できるかを調べる。</p>
+    </article>
+
+    <article id="wimse-binding" data-kind="architecture" data-status="draft">
+      <h2>証明の提示者と署名者を結び付ける（WIMSE）</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>Bearer 形式の証明は、コピーを持つ別の主体も提示できる。提示者が任意の公開鍵を追加して署名しても、その鍵と証明に記された Workload の関係までは確認できない。</p>
+      <p>IETF の WIMSE（Workload Identity in Multi System Environments）では、発行者が Workload の公開鍵を含む Workload Identity Token（WIT）に署名し、提示者が対応する秘密鍵の所持を証明する方式を策定している。</p>
+      <pre class="mermaid">
+sequenceDiagram
+    participant I as Workload Identity Provider
+    participant W as Workload
+    participant B as Broker
+    I-&gt;&gt;W: 身元と公開鍵を結び付けた WIT を発行
+    W-&gt;&gt;B: WIT と対応する秘密鍵で署名した要求
+    B-&gt;&gt;B: 登録した発行者の鍵で WIT を検証
+    B-&gt;&gt;B: WIT 内の公開鍵で要求署名を検証
+    B-&gt;&gt;B: 署名の期限と再送を確認
+      </pre>
+      <p>この検証で確かめられるのは身元と鍵の関係である。権限委譲の根拠は別に記録する。WIT の有効期間と個々の要求署名の有効期間も独立して検証する。</p>
+    </article>
+
+    <article id="adoption-conditions" data-kind="architecture" data-status="draft">
+      <h2>未決：採用を判断する条件</h2>
+      <p>適用範囲：将来構想。</p>
+      <ul>
+        <li><strong>セッション鍵との関係</strong> — WIT に含まれる鍵をどのセッションで受け付けるかを決める。別のセッション鍵を使う場合は、その鍵への紐付けをどう証明するかを定める。</li>
+        <li><strong>相互運用性</strong> — MVP と共通する RFC 9421 のほかに、WIMSE 固有の署名対象やパラメーターの扱いを検証する。Workload Credentials 草案第 03 版は汎用実装に ES256 対応を求めている。MVP の ML-DSA-65 のみで相互運用できるとは仮定しない。</li>
+        <li><strong>失効と再評価</strong> — 発行者の鍵の交換、登録の停止、Workload の終了が、発行済みの証明、セッション、既存の Grant に及ぼす影響を個別に定める。新規発行の停止だけで既存の証明が無効になるとは限らない。</li>
+      </ul>
+    </article>
+  </main>
+</body>
+</html>

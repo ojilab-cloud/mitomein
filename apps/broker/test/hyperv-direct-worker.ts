@@ -1,12 +1,13 @@
 import { base64urlDecode, base64urlEncode } from '@mitomein/base64url';
 import { githubAppJwt, importGithubAppKey } from '../src/github/app-auth.js';
-import { createGithubScopeResolver } from '../src/github/resolver.js';
+import { createGithubScopeResolver, createGithubTargetResolver } from '../src/github/resolver.js';
 import { hypervChallengeTrial, verifyHypervChallengeRequest } from '../src/http/hyperv-challenge.js';
 import type { CurrentEnvironment, EnvironmentEvidence } from '../src/domain/environment-authentication.js';
-import { createConsoleHypervPermitHandlers } from '../src/http/console-hyperv-permits.js';
+import { createBroker } from '../src/app.js';
 import { createHypervDirectIssuer } from '../src/http/hyperv-direct.js';
 import type { StoreDatabase } from '../src/store/index.js';
-import { HypervDirectStore, type HypervDirectAuthority, type HypervDirectChallengeTarget, type HypervDirectPermit } from '../src/store/hyperv-direct.js';
+import { HypervDirectStore, type HypervDirectChallengeTarget } from '../src/store/hyperv-direct.js';
+import { HypervDirectPermitStore } from '../src/store/hyperv-direct-permits.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
 import webauthnRegistrationTrial from './webauthn-registration-worker.js';
@@ -33,22 +34,22 @@ interface EnvironmentChange {
 export default {
   async fetch(request: Request, env: { DB: D1Database; APP_PEM: string; LOOPBACK_ORIGIN?: string }): Promise<Response> {
     const signatureConfiguration = signatureConfigurationFor(env.LOOPBACK_ORIGIN);
-    const human: Pick<HypervDirectAuthority, 'confirm' | 'withdraw'> = {
-      async confirm(candidate) {
-        if (typeof candidate !== 'string') return { status: 'unavailable', reason: 'Missing fixture confirmation' };
-        return verified({ id: candidate, humanId: 'owner', host: 'host', guest: candidate === 'permit-reregistered' ? 'guest-new' : 'guest', organizationId: 29,
-          installationId: 17, repositoryId: 31, validFrom: candidate === 'scheduled' ? now + 1 : candidate === 'permit-reregistered' ? now : now - 60,
-          validUntil: candidate === 'short' ? now + 5 : now + 600,
-          maxTtl: 300, authorityReference: 'explicit-synthetic-human-decision' } satisfies HypervDirectPermit);
-      },
-      async withdraw(candidate) {
-        return typeof candidate === 'string' ? verified({ humanId: 'owner', permitId: candidate })
-          : { status: 'unavailable', reason: 'Missing fixture withdrawal' };
-      },
+    // The real permit ledger, decided by the seeded Console Session. The earliest start
+    // the ledger accepts leaves room for challenges issued before `now`.
+    const permits = new HypervDirectPermitStore(env.DB), actor = { sessionId: 'console', humanId: 'owner' };
+    const confirm = async (permitId: string) => {
+      const guest = permitId === 'permit-reregistered' ? 'guest-new' : 'guest';
+      const basis = await env.DB.prepare(`SELECT b.id AS bindingId, max(?, a.linked_at, b.bound_at, g.created_at) AS start
+        FROM github_installation_bindings b JOIN github_accounts a ON a.human_id = b.bound_by JOIN hyperv_guests g
+        WHERE b.installation_id = 17 AND b.unbound_at IS NULL AND a.linked_at IS NOT NULL AND g.id = ?`)
+        .bind(now - 60, guest).first<{ bindingId: string; start: number }>();
+      return basis !== null && await permits.confirm(actor, { permitId, host: 'host', guest, organizationId: 29, installationId: 17,
+        repositoryId: 31, bindingId: basis.bindingId, githubUserId: 7, validUntil: permitId === 'short' ? now + 5 : now + 600, maxTtl: 300 },
+        permitId === 'scheduled' ? now + 1 : basis.start, 100) === 'done';
     };
     // Stand-in for tests of later steps: selection is not authenticated, but every
     // request still passes the store's nonce and clock checks as a distinct one.
-    const store = new HypervDirectStore(env.DB, { ...human, async challenge(candidate, at) {
+    const store = new HypervDirectStore(env.DB, { async challenge(candidate, at) {
       return candidate === null ? { status: 'unavailable', reason: 'Missing fixture selection' }
         : verified({ ...candidate as HypervDirectChallengeTarget, signatureUntil: at + 60, nonceUntil: at + 90,
           nonceHash: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
@@ -60,27 +61,29 @@ export default {
     if (path === hypervChallengeTrial.path) {
       const skew = Number(request.headers.get('x-test-skew') ?? 0);
       const clocks = (request.headers.get('x-test-clock') ?? String(now)).split(',').map(Number);
-      const signed = new HypervDirectStore(env.DB, { ...human, async challenge(candidate, at) {
+      const signed = new HypervDirectStore(env.DB, { async challenge(candidate, at) {
         const result = await verifyHypervChallengeRequest(env.DB, candidate as Request, { ...signatureConfiguration, clockSkewSeconds: skew }, at);
         if (request.headers.has('x-test-pause')) await fetch('https://api.github.com/__test/before-claim');
         return result;
       } });
       return Response.json(await signed.challenge(request, () => clocks.length > 1 ? clocks.shift()! : clocks[0]!));
     }
-    // The real Console handlers; only the clock and one pause before commit are controlled.
-    if (path === '/test/console/confirm' || path === '/test/console/withdraw') {
+    // The real product router; only the clock and one pause before commit are controlled.
+    if (path.startsWith('/v1/console/hyperv/permits')) {
       const clocks = (request.headers.get('x-test-clock') ?? String(now)).split(',').map(Number);
       const database: StoreDatabase = { prepare: sql => env.DB.prepare(sql), async batch(statements) {
         if (request.headers.has('x-test-pause')) await fetch('https://api.github.com/__test/before-claim');
         return env.DB.batch(statements as D1PreparedStatement[]);
       } };
-      const handlers = createConsoleHypervPermitHandlers({ database, now: () => clocks.length > 1 ? clocks.shift()! : clocks[0]!,
-        config: { issuer: 'https://issuer.example', clientId: 'synthetic', clientSecret: 'synthetic', hostedDomain: 'example.test',
-          algorithms: ['RS256'], consoleOrigin: 'https://broker.example', sessionLifetimeSeconds: 600, loginLifetimeSeconds: 300 } });
-      return path === '/test/console/confirm' ? handlers.confirm(request) : handlers.withdraw(request);
+      return createBroker({ database,
+        ...(request.headers.has('x-test-unlimited') ? {} : { limits: { approvalDurationSeconds: 300, maxGrantDurationSeconds: 1200, permitMaxIssuances: 1 } }),
+        resolveGithubTarget: createGithubTargetResolver({ app: { key: await importGithubAppKey(env.APP_PEM), clientId: 'synthetic-client' },
+          store: new GitHubInstallationStore(env.DB), identityStore: new GithubIdentityStore(env.DB), fetch: globalThis.fetch, now: () => now }), now: () => clocks.length > 1 ? clocks.shift()! : clocks[0]!,
+        consoleLogin: { issuer: 'https://issuer.example', clientId: 'synthetic', clientSecret: 'synthetic', hostedDomain: 'example.test',
+          algorithms: ['RS256'], consoleOrigin: 'https://broker.example', sessionLifetimeSeconds: 600, loginLifetimeSeconds: 300 } }).fetch(request);
     }
-    if (path === '/test/confirm') return Response.json(await store.confirm(await request.json()));
-    if (path === '/test/withdraw') return Response.json(await store.withdraw(await request.json(), now));
+    if (path === '/test/confirm') return Response.json(await confirm(await request.json()));
+    if (path === '/test/withdraw') return Response.json(await permits.withdraw(actor, await request.json(), now) === 'done');
     if (path === '/test/relink' || path === '/test/reconfirm') {
       const at = await request.json<number>(), identity = new GithubIdentityStore(env.DB);
       const link = () => identity.link('owner', { userId: 7, login: 'synthetic-user' }, at);

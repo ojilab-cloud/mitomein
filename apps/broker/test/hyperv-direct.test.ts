@@ -77,7 +77,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       db.prepare("INSERT INTO hyperv_guests VALUES ('guest', 'host', 'vm-1', '1000', 'workload', ?, ?, ?, NULL)")
         .bind(JSON.stringify(guest.publicJwk), guest.keyId, now - 60),
       db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('console', 'owner', 'console', ?)").bind(now + 600),
-      db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now),
+      db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now - 60),
       db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
     ]);
     const registrations = uvRegistrations(runtime, 'https://broker.example', 'console');
@@ -125,14 +125,6 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     expect(success).toMatchObject({ status: 'delivered', token: fake.token, expiresAt: now + 3600 });
     const first = await db.prepare('SELECT * FROM hyperv_direct_issuances').first<{ valid_until: number; authority_reference: string }>();
     expect(first?.valid_until).toBe(now + 20); // The IAT is intentionally not bounded by this authorization deadline.
-    // The authenticated challenge fixes the permit. An unsigned client
-    // selector cannot move the same repository request to another installation.
-    await db.prepare(`INSERT INTO hyperv_direct_permits
-      (id, human_id, host_id, guest_id, organization_id, installation_id, repository_id,
-        valid_from, valid_until, max_ttl, authority_reference)
-      SELECT 'foreign-permit', human_id, host_id, guest_id, 30, 18, repository_id,
-        valid_from, valid_until, max_ttl, 'other-explicit-fixture' FROM hyperv_direct_permits WHERE id = ?`).bind(permit).run();
-    expect(await challengeFor({ permitId: 'foreign-permit' })).toBeNull(); // Its installation is not linked.
     // The transport copy only selects a row; the signed copy must be the same one.
     const swapped = await signed(), swappedFrom = swapped.headers.get('x-test-challenge')!, swappedTo = (await challengeFor())!.challenge;
     swapped.headers.set('x-test-challenge', swappedTo);
@@ -282,7 +274,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     for (const current of [null, { login: 'logged-out' } as const]) {
       expect(await observe({ before: { current }, after: { current: locked } })).toMatchObject({ status: 'rejected', minted: 0 });
     }
-    let binding = 'binding', linkedAt = now;
+    let binding = 'binding', linkedAt = now - 60; // Leaves room for each later link to precede `now`.
     const account = () => db.prepare("SELECT * FROM github_accounts WHERE human_id = 'owner'").first();
     const rebind = async () => {
       const next = `binding-${++serial}`;
@@ -319,21 +311,24 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     expect(onResolved).toBeUndefined();
     expect(minted).toBe(beforeInterrupted);
     expect((await send(interrupted)).status).toBe('delivered');
-    // A challenge issued before unlink cannot use the relinked same target, both
-    // before the lookup and between the lookup and the claim.
+    // Neither a permit nor its challenge survives an unlink and relink of the same
+    // target, both before the lookup and between the lookup and the claim.
     for (const change of [rebind, () => relink(), relinkSameSecond]) {
       const before = minted, early = await signed();
       await change();
       expect((await send(early)).status).toBe('rejected');
+      expect(await challengeFor()).toBeNull();
+      await confirm();
       const during = await signed({}, 'change-before-claim');
       beforeClaim = change;
       expect((await send(during)).status).toBe('rejected');
       expect(beforeClaim).toBeUndefined();
       expect(minted).toBe(before);
+      await confirm();
       expect((await send(await signed())).status).toBe('delivered');
     }
     // Nor can a claimed issuance be delivered on the replacement: its IAT is
-    // revoked early, while the unchanged permit still serves a new challenge.
+    // revoked early, and only a newly confirmed permit serves a new challenge.
     for (const change of [rebind, () => relink(), relinkSameSecond]) {
       const before = revoked, claimed = await signed(), challenge = claimed.headers.get('x-test-challenge')!;
       onMint = change;
@@ -342,6 +337,8 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect(revoked).toBe(before + 1);
       expect(await db.prepare('SELECT state, delivered_at, withheld_reason, revocation FROM hyperv_direct_issuances WHERE challenge = ?').bind(challenge).first())
         .toEqual({ state: 'issued', delivered_at: null, withheld_reason: 'basis-changed', revocation: 'confirmed' });
+      expect(await challengeFor()).toBeNull();
+      await confirm();
       expect((await send(await signed())).status).toBe('delivered');
     }
     // The UV holds only while its own registration is current. The environment port

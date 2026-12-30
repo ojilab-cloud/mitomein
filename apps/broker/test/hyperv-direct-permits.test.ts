@@ -21,7 +21,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
   const host = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const fake = fakeGithub({ installationId: 17, body: { repository_ids: [31], permissions } }, now, 'synthetic-client', 29);
   let minted = 0, revoked = 0;
-  let paused: (() => Promise<unknown>) | undefined, onMint: (() => Promise<unknown>) | undefined;
+  let paused: (() => Promise<unknown>) | undefined, onMint: (() => Promise<unknown>) | undefined, onRead: (() => Promise<unknown>) | undefined;
   const runtime = await startWorkerd(new URL('./hyperv-direct-worker.ts', import.meta.url), {
     env: { DB: { type: 'd1', id: 'isolated-hyperv-permits' }, APP_PEM: { type: 'text', value: fake.pem } },
     outboundService: { type: 'fetcher', async handler(request) {
@@ -33,8 +33,13 @@ it('records Console permit decisions atomically with their audit, and orders wit
         await action();
         return new MiniflareResponse(null, { status: 204 });
       }
-      if (url.pathname === '/app/installations/17' && request.method === 'GET') return MiniflareResponse.json({ id: 17,
-        account: { id: 29, type: 'Organization' }, suspended_at: null, permissions: { ...permissions, members: 'read' } });
+      if (url.pathname === '/app/installations/17' && request.method === 'GET') {
+        const action = onRead;
+        onRead = undefined;
+        await action?.();
+        return MiniflareResponse.json({ id: 17, account: { id: 29, type: 'Organization' }, suspended_at: null,
+          permissions: { ...permissions, members: 'read' } });
+      }
       const body = request.method === 'POST' ? await request.text() : null;
       const init = { method: request.method, headers: Object.fromEntries(request.headers), body, redirect: 'manual' as const };
       const issuing = body !== null && (JSON.parse(body) as { permissions: { members?: string } }).permissions.members !== 'read';
@@ -55,7 +60,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
   try {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
-    for (const file of ['webauthn-registration-schema.sql', 'hyperv-direct-schema.sql', 'hyperv-direct-permit-actions.sql']) {
+    for (const file of ['webauthn-registration-schema.sql', 'hyperv-direct-schema.sql']) {
       await db.batch(splitSql(await readFile(new URL(`./support/${file}`, import.meta.url), 'utf8')).map(sql => db.prepare(sql)));
     }
     const token = (name: string) => name.padEnd(43, '_');
@@ -73,7 +78,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
         .bind(base64urlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey))), now - 60),
       register('guest', 'workload'), register('retired'), register('future', 'future', now + 1),
       db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'retired'").bind(now),
-      session('console'), session('second'), session('third'), session('expired', now),
+      session('console'), session('second'), session('third'), session('fourth'), session('expired', now),
       db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'owner', 'cli', ?)").bind(now + 600),
       db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now), bind('binding'),
       db.prepare(`INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
@@ -90,8 +95,14 @@ it('records Console permit decisions atomically with their audit, and orders wit
       organizationId: 29, installationId: 17, repositoryId: 31, bindingId, githubUserId: 7, validUntil: now + 600, maxTtl: 300, ...changes });
     type Options = { as?: string; headers?: Record<string, string>; method?: string; query?: string };
     const decide = async (kind: 'confirm' | 'withdraw', body: object, { as = 'console', headers = {}, method = 'POST', query = '' }: Options = {}) => {
-      const response = await runtime.dispatchFetch(`${origin}/test/console/${kind}${query}`, { method, body: JSON.stringify(body),
+      const response = await runtime.dispatchFetch(`${origin}/v1/console/hyperv/permits${kind === 'withdraw' ? '/withdrawals' : ''}${query}`, { method, body: JSON.stringify(body),
         headers: { Cookie: `__Host-mitomein-session=${token(as)}`, Origin: origin, 'Content-Type': 'application/json', ...headers } });
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      return { status: response.status, body: await response.json() };
+    };
+    const list = async ({ as = 'console', headers = {}, query = '' }: Options = {}) => {
+      const response = await runtime.dispatchFetch(`${origin}/v1/console/hyperv/permits${query}`,
+        { headers: { Cookie: `__Host-mitomein-session=${token(as)}`, ...headers } });
       expect(response.headers.get('Cache-Control')).toBe('no-store');
       return { status: response.status, body: await response.json() };
     };
@@ -139,7 +150,10 @@ it('records Console permit decisions atomically with their audit, and orders wit
       ['other confirmation', 400, decision({ confirmation: 'explicit-direct-permit-withdrawal-v1' })],
       ['already ended', 400, decision({ validUntil: now })],
       ['unlimited', 400, decision({ validUntil: null })],
-      ['ttl', 400, decision({ maxTtl: 3601 })],
+      ['ttl above the approved Grant limit', 400, decision({ maxTtl: 1201 })],
+      ['period above the approved Grant limit', 400, decision({ validUntil: now + 1201 })],
+      ['no approved limit', 503, decision(), { headers: { 'x-test-unlimited': '1' } }],
+      ['repository the installation does not show', 409, decision({ repositoryId: 32 })],
       ['removed guest', 409, decision({ guest: 'retired' })],
       ['guest registered later', 409, decision({ guest: 'future' })],
       ['other host', 409, decision({ host: 'other' })],
@@ -175,12 +189,53 @@ it('records Console permit decisions atomically with their audit, and orders wit
     bindingId = 'binding-2';
 
     // Neither decision survives a failure to audit it.
-    const kept = await confirm();
-    await db.prepare("CREATE TRIGGER test_fault BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END").run();
+    const failAudit = () => db.prepare("CREATE TRIGGER test_fault BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END").run();
+    const restoreAudit = () => db.prepare('DROP TRIGGER test_fault').run();
+    await failAudit();
     await refusals([['confirm without audit', 503, decision()]]);
-    await refusals([['withdraw without audit', 503, withdrawal(kept)]], 'withdraw');
-    await db.prepare('DROP TRIGGER test_fault').run();
-    expect(await challengeFor(kept)).not.toBeNull();
+    await restoreAudit();
+    const audited = await confirm();
+    await failAudit();
+    await refusals([['withdraw without audit', 503, withdrawal(audited)]], 'withdraw');
+    await restoreAudit();
+    expect(await challengeFor(audited)).not.toBeNull();
+    await withdraw(audited);
+
+    // Names come from GitHub for the exact ID, and reading them records nothing.
+    const target = async (body: object, { as = 'console', headers = {} }: Options = {}) => {
+      const response = await runtime.dispatchFetch(`${origin}/v1/console/hyperv/permits/targets`, { method: 'POST', body: JSON.stringify(body),
+        headers: { Cookie: `__Host-mitomein-session=${token(as)}`, Origin: origin, 'Content-Type': 'application/json', ...headers } });
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      return { status: response.status, body: await response.json() };
+    };
+    const ids = { organizationId: 29, installationId: 17, repositoryId: 31 }, unread = await state();
+    expect(await target(ids)).toEqual({ status: 200, body: { ...ids, organizationLogin: 'current-org', repositoryName: 'repo-31',
+      bindingId: 'binding-2', githubUserId: 7 } });
+    for (const [status, body, options] of [[409, { ...ids, repositoryId: 32 }], [409, { ...ids, organizationId: 30 }], [400, { ...ids, name: 'x' }],
+      [401, ids, { as: 'missing' }], [403, ids, { headers: { Origin: 'https://other.example' } }]] as [number, object, Options?][]) {
+      expect((await target(body, options)).status).toBe(status);
+    }
+    // A Session that ends while GitHub answers sees neither the names nor the IDs.
+    onRead = () => db.prepare("UPDATE human_sessions SET revoked_at = ? WHERE id = 'fourth'").bind(now).run();
+    const ended = [await target(ids, { as: 'fourth' }), await target(ids, { headers: { 'x-test-clock': `${now},${now + 600}` } })];
+    expect(onRead).toBeUndefined();
+    for (const { status, body } of ended) {
+      expect(status).toBe(401);
+      expect(JSON.stringify(body)).not.toMatch(/repo-31|current-org|binding-2/);
+    }
+    expect((await target(ids, { headers: { 'x-test-clock': `${now},${now - 1}` } })).status).toBe(503);
+    // Another link than the one GitHub was checked with is refused before the commit.
+    for (const changes of [{ bindingId: 'binding' }, { githubUserId: 8 }]) {
+      const reached = async () => undefined;
+      paused = reached;
+      expect((await decide('confirm', decision(changes), pause)).status).toBe(409);
+      expect(paused).toBe(reached);
+      paused = undefined;
+    }
+    // The only new row is the audit of the Session this test itself revoked.
+    const seen = await state(), added = seen[2]!.pop();
+    expect(seen).toEqual(unread);
+    expect(added).toMatchObject({ event: 'human_session_revoked', entity_id: 'fourth' });
 
     // One decision per permit, also in parallel, and a withdrawn ID never returns.
     const contested = decision();
@@ -188,6 +243,17 @@ it('records Console permit decisions atomically with their audit, and orders wit
     expect(await statuses(() => decide('confirm', contested))).toEqual([201, 409, 409, 409]);
     expect(await statuses(() => decide('withdraw', withdrawal(contested.permitId)))).toEqual([200, 409, 409, 409]);
     await refusals([['revival', 409, contested]]);
+
+    // Only one permit holds at a time, also in parallel. Withdrawal, which needs no
+    // configured limit, frees its place.
+    const parallel = Array.from({ length: 4 }, () => decision());
+    const single = await Promise.all(parallel.map(body => decide('confirm', body)));
+    expect(single.map(r => r.status).sort()).toEqual([201, 409, 409, 409]);
+    await refusals([['second permit', 409, decision()]]);
+    await withdraw(parallel[single.findIndex(r => r.status === 201)]!.permitId, { headers: { 'x-test-unlimited': '1' } });
+    const kept = await confirm();
+    expect((await list()).body).toMatchObject({ now, limits: { maxDurationSeconds: 1200, maxTtl: 1200, maxActive: 1 } });
+    expect((await list({ headers: { 'x-test-unlimited': '1' } })).body).toMatchObject({ limits: null });
     await refusals([
       ['unknown permit', 409, withdrawal(permitId())],
       ['no session', 401, withdrawal(kept), { as: 'missing' }],
@@ -203,11 +269,8 @@ it('records Console permit decisions atomically with their audit, and orders wit
       .toEqual([['hyperv_direct_permit_confirm', now], ['hyperv_direct_permit_withdraw', now]]);
     expect(JSON.stringify([actions, events])).not.toContain(token('console'));
 
-    // No other path creates, withdraws or rewrites. The synthetic trial path has no record.
+    // No other path creates, withdraws or rewrites.
     const settled = await state();
-    for (const [path, body] of [['confirm', 'unaudited'], ['withdraw', kept]] as const) {
-      expect((await runtime.dispatchFetch(`${origin}/test/${path}`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.ok, () => false))).toBe(false);
-    }
     const act = (values: string, verb = 'INSERT') => `${verb} INTO hyperv_direct_permit_actions VALUES (${values})`;
     const version = "'explicit-direct-read-permit-v1'", withdrawn = "'explicit-direct-permit-withdrawal-v1'";
     for (const [sql, code] of [
@@ -217,19 +280,25 @@ it('records Console permit decisions atomically with their audit, and orders wit
       ["UPDATE hyperv_direct_permit_actions SET human_session_id = 'third'", 'immutable'],
       ['DELETE FROM hyperv_direct_permit_actions', 'immutable'],
       [`UPDATE hyperv_direct_permits SET revoked_at = ${now} WHERE id = '${kept}'`, 'missing withdrawal'],
+      [`UPDATE hyperv_direct_permits SET unlink_count = unlink_count + 1 WHERE id = '${kept}'`, 'immutable except withdrawal'],
+      [`DELETE FROM hyperv_direct_permits WHERE id = '${kept}'`, 'cannot be deleted'],
+      [`INSERT OR REPLACE INTO hyperv_direct_permits SELECT * FROM hyperv_direct_permits WHERE id = '${kept}'`, 'target conflict'],
       [`INSERT INTO hyperv_direct_permits SELECT 'copy', human_id, host_id, guest_id, organization_id, installation_id, repository_id,
-        valid_from, valid_until, max_ttl, authority_reference, NULL FROM hyperv_direct_permits WHERE id = '${kept}'`, 'missing confirmation'],
+        binding_id, github_user_id, unlink_count, valid_from, valid_until, max_ttl, authority_reference, NULL FROM hyperv_direct_permits WHERE id = '${kept}'`, 'missing confirmation'],
       // Refused at commit by the deferred key, which workerd reports as internal.
       [act(`'orphan', 'missing', 'console', 'confirm', ${now}, ${version}`), 'internal error'],
     ] as const) await expect(db.prepare(sql).run(), sql).rejects.toThrow(code);
-    // The schema refuses an unlinked installation without relying on the store.
-    await expect(db.batch([db.prepare(act(`'direct', 'direct', 'console', 'confirm', ${now}, ${version}`)),
-      db.prepare(`INSERT INTO hyperv_direct_permits VALUES ('direct', 'owner', 'host', 'guest', 29, 19, 31, ${now}, ${now + 1}, 1, 'direct', NULL)`)]))
-      .rejects.toThrow('target conflict');
+    // The schema refuses another installation or link generation without relying on the store.
+    for (const [installation, unlinks] of [[19, 1], [17, 0], [17, 2]]) {
+      await expect(db.batch([db.prepare(act(`'direct', 'direct', 'console', 'confirm', ${now}, ${version}`)),
+        db.prepare(`INSERT INTO hyperv_direct_permits VALUES ('direct', 'owner', 'host', 'guest', 29, ${installation}, 31, '${bindingId}', 7,
+          ${unlinks}, ${now}, ${now + 1}, 1, 'direct', NULL)`)])).rejects.toThrow('target conflict');
+    }
     expect(await state()).toEqual(settled);
 
     // The Session only authenticates the decision. Its end does not withdraw the
     // permit, and neither it nor the permit replaces the guest or environment proof.
+    await withdraw(kept);
     const lasting = await confirm({ as: 'third' });
     const cookieOnly = await runtime.dispatchFetch(origin + hypervChallengeTrial.path, { method: 'POST',
       headers: { Cookie: `__Host-mitomein-session=${token('third')}`, Origin: origin, 'Content-Type': 'application/json' },
@@ -263,17 +332,54 @@ it('records Console permit decisions atomically with their audit, and orders wit
     // A withdrawal that could not be audited did not happen: issuance continues.
     const failing = await confirm(), failingChallenge = (await challengeFor(failing))!.challenge;
     onMint = async () => {
-      await db.prepare("CREATE TRIGGER test_fault BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END").run();
+      await failAudit();
       expect((await decide('withdraw', withdrawal(failing))).status).toBe(503);
-      await db.prepare('DROP TRIGGER test_fault').run();
+      await restoreAudit();
     };
     expect(await issue(failingChallenge)).toBe('delivered');
     expect(onMint).toBeUndefined();
 
+    // Each unlink or unbind ends the permits confirmed on it for good. Linking the
+    // same user, even in the same second, or the same organization revives none.
+    const states = async (...ids: string[]) => {
+      const { permits } = (await list()).body as { permits: { id: string; state: string }[] };
+      return ids.map(id => permits.find(p => p.id === id)?.state);
+    };
+    expect(await states(failing, lasting)).toEqual(['active', 'withdrawn']);
+    expect(await command('relink', now)).toEqual([true, 'linked']);
+    expect(await states(failing)).toEqual(['invalidated']);
+    expect(await challengeFor(failing)).toBeNull();
+    // An ended permit no longer occupies the one place.
+    const lapsed = await confirm({}, { validUntil: now + 1 });
+    expect((await list({ headers: { 'x-test-clock': String(now + 1) } })).body).toMatchObject({
+      permits: expect.arrayContaining([expect.objectContaining({ id: lapsed, state: 'expired' })]) });
+    const later = decision();
+    expect((await decide('confirm', later, { headers: { 'x-test-clock': String(now + 1) } })).status).toBe(201);
+    for (const id of [lapsed, later.permitId]) await withdraw(id, { headers: { 'x-test-clock': String(now + 1) } });
+    const relinked = await confirm();
+    expect(await states(failing, relinked)).toEqual(['invalidated', 'active']);
+    expect(await challengeFor(relinked)).not.toBeNull();
+    // Reconfirming the link without an unlink ends nothing.
+    expect(await command('reconfirm', now)).toBe('linked');
+    expect(await states(relinked)).toEqual(['active']);
+    await db.batch([unbind('binding-2'), bind('binding-3')]);
+    bindingId = 'binding-3';
+    expect(await states(relinked)).toEqual(['invalidated']);
+    expect(await challengeFor(relinked)).toBeNull();
+    const final = await confirm();
+    expect((await list()).body).toMatchObject({ permits: expect.arrayContaining([{ id: final, host: 'host', guest: 'guest',
+      organizationId: 29, installationId: 17, repositoryId: 31, bindingId: 'binding-3', githubUserId: 7, validFrom: now,
+      validUntil: now + 600, maxTtl: 300, revokedAt: null, state: 'active' }]) });
+    for (const [status, options] of [[401, { as: 'missing' }], [401, { as: 'cli' }], [400, { query: '?a=1' }]] as const) {
+      expect((await list(options)).status).toBe(status);
+    }
+    await db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'guest'").bind(now).run();
+    expect(await states(final)).toEqual(['invalidated']);
+
     // Withdrawal needs neither a live link or registration nor a clock past the start.
-    await db.batch([unlink(), unbind('binding-2'), db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'guest'").bind(now),
+    await db.batch([unlink(), unbind('binding-3'),
       db.prepare("UPDATE hyperv_hosts SET revoked_at = ? WHERE id = 'host'").bind(now)]);
-    await withdraw(kept);
+    for (const id of [relinked, final]) await withdraw(id);
     await withdraw(failing, { headers: { 'x-test-clock': String(now - 1) } });
     expect(await db.prepare('SELECT count(*) AS n FROM hyperv_direct_permits WHERE revoked_at IS NULL').first('n')).toBe(0);
   } finally { await runtime.dispose(); }

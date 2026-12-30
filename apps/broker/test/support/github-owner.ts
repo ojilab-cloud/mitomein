@@ -7,7 +7,7 @@ export function githubOwnerResponse(url: string, init: RequestInit | undefined, 
   if (path === `/app/installations/${ids.installationId}/access_tokens` && init?.method === 'POST'
     && JSON.parse(String(init.body)).permissions.members === 'read') {
     return Response.json({ token, expires_at: '2030-01-01T00:00:00Z', repository_selection: 'selected',
-      repositories: ids.repositoryIds.map(id => ({ id, owner: { id: ids.organizationId } })), permissions: { metadata: 'read', members: 'read' } });
+      repositories: ids.repositoryIds.map(id => ({ id, name: `repo-${id}`, owner: { id: ids.organizationId } })), permissions: { metadata: 'read', members: 'read' } });
   }
   if (new Headers(init?.headers).get('Authorization') !== `Bearer ${token}`) return undefined;
   if (path === '/installation/token' && init?.method === 'DELETE') return new Response(null, { status: 204 });

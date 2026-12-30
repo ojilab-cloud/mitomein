@@ -3,6 +3,7 @@ import { createHostsApi } from "./hyperv/api.js";
 import { HostsPage } from "./hyperv/view.js";
 import { createGuestsApi } from "./hyperv/guests-api.js";
 import { GuestsPage } from "./hyperv/guests-view.js";
+import { createPermitsApi } from "./hyperv/permits-api.js";
 import { createSessionsApi } from "./sessions/api.js";
 import { SessionsPage } from "./sessions/view.js";
 import { Activity, createActivityApi, type ActivityApi } from "./Activity.js";
@@ -20,6 +21,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
   const sessions = createSessionsApi();
   const hosts = createHostsApi();
   const guests = createGuestsApi();
+  const permits = createPermitsApi();
   const [route, setRoute] = createSignal(initialRoute());
   const [session, setSession] = createSignal<"checking" | "active" | "login" | "leaving" | "failed">("checking");
   const [available, setAvailable] = createSignal(false);
@@ -84,7 +86,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
       case "request": return <RequestPage api={props.api} id={target.id} onLoggedOut={login} onState={setList} />;
       case "cli-login": return <CliLoginPage api={props.api} id={target.id} requestedHours={target.requestedHours} onLoggedOut={login} onDone={() => { finished = true; }} />;
       case "hyperv-hosts": return <HostsPage api={hosts} onLoggedOut={login} />;
-      case "hyperv-guests": return <GuestsPage api={guests} hostsApi={hosts} onLoggedOut={login} />;
+      case "hyperv-guests": return <GuestsPage api={guests} hostsApi={hosts} permitsApi={permits} githubApi={github} onLoggedOut={login} />;
       case "sessions": return <SessionsPage api={sessions} onLoggedOut={login} />;
       case "integrations": return <GithubPage api={github} onLoggedOut={login} navigate={url => { remember(paths.integrations); location.assign(url); }} />;
       case "policy": case "permission-sets": return <PolicyPage api={props.authority} githubApi={github} mode={target.kind} onLoggedOut={login} onDenied={denied} />;

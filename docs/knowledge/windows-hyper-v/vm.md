@@ -118,3 +118,4 @@
 
 - 設計：VM の停止や移行の後に再証明を求める条件は[認証の鮮度](../../requirements/authentication-freshness/index.html#state-change-effects)で定めている。内部判定だけで、製品には接続していない。
 - 仕様・実機：候補ごとの調査は[稼働世代の記録](../../evidence/hyperv/host-guest-authentication.md#vm-の稼働世代と停止復元の検出)、ソケット設定は `f6a1f44` と `5eebc72` の[観測](../../evidence/hyperv-peer/logon.md#一時停止と-hyper-v-socket-の接続)にある。VM の停止、復元、移行は試していない。
+- 実機：昇格プロセスがワーカープロセスのハンドルを保持し、約 10.5 秒間、プロセス番号と稼働時間を[照合した](../../evidence/hyperv-peer/logon.md#host-20-bvm-の実行プロセスの保持と照合)。状態を変えない観測なので、再起動や復元を検出できる根拠にはならない。

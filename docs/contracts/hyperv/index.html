@@ -125,9 +125,9 @@
       <p>解決結果は有効性の予約ではない。<a href="../../requirements/hyperv/index.html#registration-non-guarantees">登録と鍵解決が保証しないこと</a>に従う。</p>
     </article>
     <article id="registration-id-in-policy" data-kind="contract" data-status="accepted">
-      <h2>登録 ID と許可の対応</h2>
+      <h2>登録 ID と Policy の照合</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>個別ゲストの解除と再登録も別の登録 ID になる。ホスト・VM・Workload・鍵が同じでも、旧登録 ID に対する許可は新しい登録 ID に適用しない。登録の有効性と委譲許可は別に要求する。D1 registry から現在の登録状態を読む製品の認証器は未接続である。</p>
+      <p>個別のゲストを対象とする Policy は、現在有効なゲスト登録 ID と照合する。解除後に同じホスト・VM・Workload・鍵で再登録しても、登録 ID が変わるため旧 Policy には一致しない。ホスト上の全 VM を対象とする Policy も現在有効なゲスト登録を必要とするが、特定の登録 ID には限定しない。どちらも登録の有効性と委譲許可を別に要求する。製品の認証・認可処理には未接続である。</p>
     </article>
   </main>
 </body>

@@ -4,8 +4,9 @@ using System.Security.Principal;
 
 using System.Windows.Forms;
 
-// Local desktop trial. The user must opt in both at launch and in the owner
-// window. Do not convert the OS result into a product authorization.
+// One Windows verification of the person running this process. It needs a press in the owner
+// window. Main is the local desktop trial; UserConfirmationApp calls Verify. The result means
+// something to another process only if that process started and protected this one itself.
 public static class ConsentInteropProbe
 {
     [DllImport("combase.dll", ExactSpelling = true)]
@@ -31,19 +32,24 @@ public static class ConsentInteropProbe
         return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(pointer), slot * IntPtr.Size), type);
     }
 
-    private static int VerifyOnce(IntPtr factory)
+    // The raw verification result for 13, the HRESULT for 11 and 14.
+    internal static int Detail;
+
+    private static int VerifyOnce(IntPtr factory, string title, string prompt, string message, int seconds)
     {
         IntPtr operation = IntPtr.Zero, info = IntPtr.Zero;
         int exit = 10; // No request, cancelled locally, or no result.
         using (Form form = new Form())
         using (Timer timer = new Timer())
         {
-            form.Text = "Mitomein #98 - local test only";
+            form.Text = title;
             form.Width = 540;
             form.Height = 160;
             form.StartPosition = FormStartPosition.CenterScreen;
-            Button button = new Button { Dock = DockStyle.Fill, Text = "Request Windows verification ONCE\r\nNo enrollment or access. Close to skip." };
+            Button button = new Button { Dock = DockStyle.Fill, Text = prompt };
             form.Controls.Add(button);
+            // Windows does not give the foreground to a window that a service had started.
+            form.TopMost = true;
             bool attempted = false;
             var elapsed = new System.Diagnostics.Stopwatch();
             timer.Interval = 250;
@@ -51,10 +57,10 @@ public static class ConsentInteropProbe
                 if (attempted || !form.IsHandleCreated || Form.ActiveForm != form) return;
                 attempted = true;
                 button.Enabled = false;
-                button.Text = "Waiting for Windows - no access will be granted";
+                button.Text = "Waiting for Windows";
+                form.TopMost = false; // Must not cover the Windows prompt.
                 try
                 {
-                    const string message = "Mitomein #98 local test only - no enrollment or access";
                     IntPtr text;
                     Marshal.ThrowExceptionForHR(WindowsCreateString(message, message.Length, out text));
                     try
@@ -71,7 +77,7 @@ public static class ConsentInteropProbe
                     elapsed.Start();
                     timer.Start();
                 }
-                catch (Exception e) { Console.WriteLine("requestError=0x{0:X8}", e.HResult); exit = 11; form.Close(); }
+                catch (Exception e) { Console.WriteLine("requestError=0x{0:X8}", e.HResult); Detail = e.HResult; exit = 11; form.Close(); }
             };
             timer.Tick += delegate {
                 timer.Stop();
@@ -79,7 +85,7 @@ public static class ConsentInteropProbe
                 {
                     int status;
                     Marshal.ThrowExceptionForHR(((ReadValue)Method(info, 7, typeof(ReadValue)))(info, out status));
-                    if (status == 0 && elapsed.Elapsed.TotalSeconds < 120) { timer.Start(); return; }
+                    if (status == 0 && elapsed.Elapsed.TotalSeconds < seconds) { timer.Start(); return; }
                     Console.WriteLine("asyncStatus={0}", status);
                     exit = 12;
                     if (status == 1)
@@ -87,10 +93,11 @@ public static class ConsentInteropProbe
                         int result;
                         Marshal.ThrowExceptionForHR(((ReadValue)Method(operation, 8, typeof(ReadValue)))(operation, out result));
                         Console.WriteLine("verificationResult={0}", result);
+                        Detail = result;
                         exit = result == 0 ? 0 : 13;
                     }
                 }
-                catch (Exception e) { Console.WriteLine("resultError=0x{0:X8}", e.HResult); exit = 14; }
+                catch (Exception e) { Console.WriteLine("resultError=0x{0:X8}", e.HResult); Detail = e.HResult; exit = 14; }
                 form.Close();
             };
             try { Application.Run(form); return exit; }
@@ -106,12 +113,20 @@ public static class ConsentInteropProbe
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length != 1 || args[0] != "--local-verification-once") return 2;
+        return Verify("Mitomein #98 - local test only",
+            "Request Windows verification ONCE\r\nNo enrollment or access. Close to skip.",
+            "Mitomein #98 local test only - no enrollment or access", 120);
+    }
+
+    // Zero only if Windows verified the person. Needs an STA thread.
+    internal static int Verify(string title, string prompt, string message, int seconds)
+    {
         if (IntPtr.Size != 8 || Environment.OSVersion.Platform != PlatformID.Win32NT) return 2;
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
         {
             if (identity.IsSystem || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 2;
         }
-        if (args.Length != 1 || args[0] != "--local-verification-once") return 2;
         int hr = RoInitialize(0);
         Console.WriteLine("initialize=0x{0:X8}", hr);
         if (hr < 0) return 3;
@@ -128,7 +143,7 @@ public static class ConsentInteropProbe
                 IntPtr factory;
                 hr = RoGetActivationFactory(text, ref iid, out factory);
                 if (hr != 0 || factory == IntPtr.Zero) return 5;
-                try { return VerifyOnce(factory); }
+                try { return VerifyOnce(factory, title, prompt, message, seconds); }
                 finally { Marshal.Release(factory); }
             }
             finally { WindowsDeleteString(text); }

@@ -24,6 +24,10 @@
 - Console では [Internationalization by Design](docs/requirements/console/index.html#internationalization-by-design) に従い、表示文言をロジックから分け、言語・タイムゾーン・通貨を独立して扱う。
 - [Accessibility by Default](docs/requirements/console/index.html#accessibility-by-default) に従い、WCAG 2.2 Level AA を品質目標とする。
 
+## Windows 実機の調査
+
+`scripts/hyperv-peer/` や Host 担当者に渡す調査用スクリプトでは、未知の挙動を調べるための診断に回帰テストを書かない。想定した失敗を模擬して同じ分類が返ると確かめても、実機で何が起きたかは分からない。観測項目や値を仮説に合わせて絞らず、秘密情報を除いた実測値と未確認事項を残す。診断結果の確認と、鍵の保護・誤削除防止など既に定めた安全条件の検証は分ける。
+
 ## 完了の根拠
 
 - テストの追加・維持を判断する前に[テストで得る保証と復旧時間](docs/verification/testing/index.html#test-value-and-recovery-time)を読む。型や処理の流れ、既存の検証では防げない不具合と、CI の待ち時間が復旧に与える影響を比較する。

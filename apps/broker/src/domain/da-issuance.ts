@@ -8,14 +8,8 @@ export interface DaBinding {
   readonly useMode: 'direct' | 'proxy';
 }
 export interface DaContext extends DaBinding { readonly request: string }
-export type HypervTarget = { readonly host: string } & (
-  | { readonly kind: 'all-vms' }
-  | { readonly kind: 'vm'; readonly vm: string; readonly presenterKeyRef: string; readonly guestRegistrationId: string }
-);
 export interface DaPolicy {
-  readonly policy: Omit<DelegationPolicy, 'condition'> & {
-    readonly condition: DelegationPolicy['condition'] | { readonly kind: 'hyperv'; readonly target: HypervTarget };
-  };
+  readonly policy: DelegationPolicy;
   readonly binding: DaBinding;
   readonly allowsRedelegation: boolean;
 }
@@ -62,7 +56,7 @@ export interface DaIssueRequest {
 export interface DaIssuanceChecks {
   /** Authenticator binds the complete request context. Root actor is the delegatee;
    * child actor is the parent delegatee, not the child or a supplied parent ID. */
-  readonly authentication: Evidence<{ readonly context: DaContext; readonly actor: string; readonly sessionId: string; readonly sessionUntil: number; readonly environmentPolicyId?: string }>;
+  readonly authentication: Evidence<{ readonly context: DaContext; readonly actor: string; readonly sessionId: string; readonly sessionUntil: number }>;
   /** Trusted target-condition evaluation, not a requester-selected verifier. */
   readonly verifier: Evidence<{ readonly context: DaContext; readonly permissions: readonly Capability[]; readonly audience: string }>;
   /** Authenticator has verified the delegatee's own key for this request.
@@ -84,9 +78,6 @@ const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
 const withdrawn = (s: DaIssuanceState, kind: DaEvidenceReference['kind'], id: string): boolean => s.withdrawals.some(r => r.kind === kind && r.id === id);
 const policyLive = (s: DaIssuanceState, p: DaPolicy): boolean => !withdrawn(s, 'policy', p.policy.id)
   && p.policy.validFrom <= s.now && (p.policy.validUntil === null || s.now < p.policy.validUntil);
-const nonempty = (s: string): boolean => typeof s === 'string' && s.length > 0;
-const validHypervTarget = (t: HypervTarget): boolean => nonempty(t.host)
-  && (t.kind === 'all-vms' || (t.kind === 'vm' && nonempty(t.vm) && nonempty(t.presenterKeyRef) && nonempty(t.guestRegistrationId)));
 const approvalLive = (s: DaIssuanceState, a: DaApproval): boolean => !withdrawn(s, 'approval', a.id) && a.validFrom <= s.now && s.now < a.validUntil;
 
 /** Internal, offline pre-signing prototype. The confirmed snapshot is an A-03
@@ -102,8 +93,7 @@ export function createDaIssuanceState(config: { readonly human: string; readonly
       || (p.validUntil !== null && (!time(p.validUntil) || p.validUntil <= p.validFrom))
       || !time(p.maxGrantDuration) || p.maxGrantDuration < 1 || p.maxGrantDuration > 3600
       || (p.rule !== 'Permit' && p.rule !== 'ApprovalRequest')
-      || (p.condition.kind !== 'cli' && p.condition.kind !== 'cli-session' && p.condition.kind !== 'hyperv')
-      || (p.condition.kind === 'hyperv' && !validHypervTarget(p.condition.target)))
+      || (p.condition.kind !== 'cli' && p.condition.kind !== 'cli-session'))
     || approvals.some(a => !time(a.validFrom) || !time(a.validUntil) || a.validUntil <= a.validFrom)) throw new Error('Invalid confirmed evidence');
   return structuredClone({ ...config, serial: 0, policies, approvals, withdrawals: [], delegations: [] });
 }
@@ -166,9 +156,7 @@ export function issueDaDelegation(state: DaIssuanceState, request: DaIssueReques
   }
 
   const eligible = state.policies.filter(p => policyLive(state, p) && sameBinding(p.binding, request.context)
-    && (auth.environmentPolicyId === undefined
-      ? p.policy.condition.kind === 'cli' || (p.policy.condition.kind === 'cli-session' && p.policy.condition.sessionId === auth.sessionId)
-      : p.policy.condition.kind === 'hyperv' && p.policy.id === auth.environmentPolicyId)
+    && (p.policy.condition.kind === 'cli' || p.policy.condition.sessionId === auth.sessionId)
     && (!request.redelegates || p.allowsRedelegation));
   const evaluated = evaluateDelegatedCapabilities(request.permissions, eligible.map(p => p.policy));
   if (evaluated.decision === 'NotDelegated') return reject('policy');

@@ -58,7 +58,6 @@
         </thead>
         <tbody>
           <tr><td><code>startWorkerd</code> を使う検査スクリプト</td><td>取得しうる</td><td><a href="../../../apps/broker/test/support/workerd.ts">共通の起動処理</a>で <code>cf</code> を <code>false</code> にする</td></tr>
-          <tr><td>HTTP 署名の workerd 検査</td><td>取得しうる</td><td><a href="../../../scripts/check-httpsig-workerd.mjs">検査スクリプト</a>で <code>cf</code> を <code>false</code> にする</td></tr>
           <tr><td><code>pnpm run dev</code></td><td>取得しうる</td><td><a href="../../../apps/broker/package.json">Broker の <code>dev</code></a> で環境変数 <code>CLOUDFLARE_CF_FETCH_ENABLED</code> を <code>false</code> にする。Vite plugin に <code>cf</code> の設定項目がないためである</td></tr>
           <tr><td>Vitest</td><td><code>NODE_ENV</code> が <code>test</code> の間だけ取得しない</td><td><a href="../../../vitest.config.ts">Vitest の設定</a>で同じ環境変数を <code>false</code> にし、<code>NODE_ENV</code> に依存させない</td></tr>
         </tbody>

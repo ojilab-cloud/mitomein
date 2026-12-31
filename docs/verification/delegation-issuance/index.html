@@ -124,9 +124,9 @@
     </article>
 
     <article id="prototype-d1" data-kind="verification" data-status="draft">
-      <h2>ローカル D1 の撤回競合と計測</h2>
+      <h2>ローカル D1 の撤回競合</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/test/da-d1.test.ts">D1 検査</a>は実ローカル D1 で、古い読み取り後の自身・祖父・中間祖先の Policy／承認撤回、発行先行、並行発行、一意 ID、独立した発行の継続、再起動後の保持、失敗時の非発行を検査する。深さ 1・4・12・32・64 は各 5 回計測し、発行の statement 数、D1 の rows_read・rows_written・duration、呼び出し全体の実時間を実行した worktree の <code>target/da60-d1/measurements.json</code> に出力する。別 worktree の検査と出力先を共有しない。無関係な Policy・承認・発行記録を各 256 件追加しても、スナップショットの読み取り行数が増えないことを確認する。計測対象は発行だけで、初期化と撤回は含めない。撤回は設定の SELECT と撤回保存の INSERT の二つを使う。本番の性能・課金値とは区別する。</p>
+      <p><a href="../../../apps/broker/test/da-d1.test.ts">D1 検査</a>は実ローカル D1 で、古い読み取り後の自身・祖父・中間祖先の Policy／承認撤回、発行先行、並行発行、一意 ID、独立した発行の継続、再起動後の保持、失敗時の非発行を検査する。</p>
     </article>
 
     <article id="prototype-runtime" data-kind="verification" data-status="draft">

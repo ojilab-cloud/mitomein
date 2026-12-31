@@ -127,7 +127,7 @@ try {
     challenge.issuedAt, challenge.expiresAt, point.toString('base64url'), HYPERV_PROTECTION_REPORT]));
   assert.equal((await inspectPacket(good, challenge)).fingerprint, fingerprint, 'Console must accept the text and display the confirmed fingerprint');
 
-  for (const purpose of ['mitomein-hyperv-guest-observation-v1', 'mitomein-hyperv-host-evidence-v1'])
+  for (const purpose of ['mitomein-hyperv-guest-observation-v1', 'mitomein-hyperv-guest-registration-v1'])
     assert.equal(await register(await resign(hostKey, JSON.stringify(JSON.parse(payload).with(0, purpose)))), 409, purpose);
   assert.equal(await register(JSON.parse(misconfigured)), 409, 'another origin');
   assert.equal(await register(packet, otherFingerprint), 409, 'another fingerprint');

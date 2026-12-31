@@ -110,7 +110,7 @@
           <tr><td><code>delegation.id</code></td><td>DA の中で一意な Delegation の識別子</td></tr>
           <tr><td><code>delegation.delegator</code>、<code>delegation.delegatee</code></td><td>それぞれ <code>issuer</code> と <code>subject</code> の組。主体の種別は含めない</td></tr>
           <tr><td><code>delegation.permission</code></td><td><code>rprv</code>、<code>resource</code>、<code>operation</code> の組を一つ</td></tr>
-          <tr><td><code>delegation.conditions</code></td><td><code>type</code> と <code>value</code> の組の配列。条件がなければ空にする</td></tr>
+          <tr><td><code>delegation.conditions</code></td><td><code>type</code> と <code>value</code> の組の配列。条件がなければ空にする。<code>type</code> は空でない文字列、<code>value</code> は任意の JSON 値とし、値の形と意味は <code>type</code> ごとに検証者が判定する。未知の <code>type</code> や解釈できない値は拒否する</td></tr>
           <tr><td><code>delegation.approval</code></td><td>Mitomein の実証専用の項目で、共通仕様には含めない。事前の規則だけによる委譲は <code>policy</code>、申請への明示的な承認がある委譲は <code>request</code> とする</td></tr>
         </tbody>
       </table>

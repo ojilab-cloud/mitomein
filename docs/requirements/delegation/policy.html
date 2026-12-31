@@ -30,7 +30,7 @@
       </ul>
       <p>承認の再利用は申請ごとの再評価を省略しない。新たな Delegation と Assertion を発行するたびに、現在時刻が承認の有効期間内かつ未撤回であること、<strong>元の Policy が現在も有効</strong>（未撤回かつ期限内。別 Policy への差し替えは不可）であること、および検証済み Identity・Permission・適用条件・認証の鮮度を改めて確かめる。成立した Delegation には元の Policy と再利用した承認を根拠として関連付ける。</p>
       <p>Request Approval の撤回と元 Policy の撤回は別である。承認だけを撤回すると再利用による新規発行は止まるが、元 Policy は有効なまま残り、次の申請では再び個別承認を求められる。元 Policy を撤回すると、それを根拠とする承認の再利用も止まる。いずれも発行済みの Assertion や Credential を即時に失効させない（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）。</p>
-      <p>ApprovalRequest と Request Approval には特別な回数制限を設けない。再利用期間は短命を原則とし、具体値は導入時に決める（<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>）。</p>
+      <p>ApprovalRequest と Request Approval には特別な回数制限を設けない。再利用期間は Assertion の有効期間とは別に決める（<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>）。</p>
       <p>申請に添える自然言語の Intent は、本人の審査判断と監査を補助する任意の申告であり、認可条件や承認再利用の同一性判定には入れない。秘密情報や個人情報を含めない前提で扱う（<a href="#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。現行 MVP での一回限りの発行は<a href="#approval-scope-and-issuance-count">現行 MVP の規則</a>として区別する。</p>
     </article>
     <article id="policy-definition" data-kind="requirement" data-status="accepted">

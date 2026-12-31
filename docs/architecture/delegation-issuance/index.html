@@ -10,12 +10,13 @@
   <nav><a href="../index.html">構成と責務境界</a></nav>
   <main>
     <h1>DA の発行判定と検証者の内部試作</h1>
-    <p>#60 の <a href="../../contracts/delegation/authority.html">DA 契約</a>を、本番の経路と分離した TypeScript の部品で試作する。この文書は各部品の責務と、部品が保つ条件を定める。検査が確かめる範囲と未確認の範囲は<a href="../../verification/delegation-issuance/index.html">検証</a>、再実行の方法は<a href="../../development/delegation-issuance/index.html#prototype-rerun">再現手順</a>、発行確定の形式仕様は <a href="../../contracts/delegation/issuance/index.html">DA の発行モデル</a>が定める。内部試作の結果型は公開プロトコルではない。</p>
+    <p>#60 の<a href="../../contracts/delegation/authority.html#prior-design-status">旧 DA 設計の契約</a>を、本番の経路と分離した TypeScript の部品で試作する。この文書は各部品の責務と、部品が保つ条件を定める。検査が確かめる範囲と未確認の範囲は<a href="../../verification/delegation-issuance/index.html">検証</a>、再実行の方法は<a href="../../development/delegation-issuance/index.html#prototype-rerun">再現手順</a>、発行確定の形式仕様は <a href="../../contracts/delegation/issuance/index.html">DA の発行モデル</a>が定める。内部試作の結果型は公開プロトコルではない。</p>
 
     <article id="prototype-boundary" data-kind="architecture" data-status="draft">
       <h2>試作の範囲と製品経路との分離</h2>
       <p>適用範囲：内部試作。</p>
       <p>#60 の内部プロトタイプとして、<a href="../../../apps/broker/src/domain/da-issuance.ts">発行判定</a>から不変記録の保存、署名、独立した検証者での一回交換までを扱う。<a href="../../../apps/broker/test/da-issuance.test.ts">部品単位の検査</a>と<a href="../../../apps/broker/test/da-runtime.test.ts">workerd 上の垂直検証</a>を用意している。本番入口、HTTP API、製品の D1、認証器、Credential 発行には接続していない。MVP の GitHub 発行経路と、一つの個別承認済み Grant からの Credential 発行回数は変更しない。</p>
+      <p>この試作は旧 DA 設計に従う検討資料である。再委譲、DA による本人の現在権限の確認、一回交換など、<a href="../../contracts/delegation/authority.html#delegation-issuance">採用済みの DA のモデル</a>と異なる規則や未決の規則を含むため、そのモデルを満たす実装としては扱わない。</p>
     </article>
 
     <article id="responsibilities-and-inputs" data-kind="architecture" data-status="draft">

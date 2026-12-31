@@ -10,31 +10,32 @@
   <nav><a href="../index.html">検証方法と判定基準</a></nav>
   <main>
     <h1>DA 発行モデルと内部試作の検証</h1>
-    <p><a href="../../contracts/delegation/issuance/index.html">DA の発行モデル</a>を Lean で再検査する合格条件と、<a href="../../architecture/delegation-issuance/index.html">内部試作</a>の検査が確かめる範囲を定める。実行手順は<a href="../../development/delegation-issuance/index.html">再現手順</a>が定める。DA 契約と製品導入の境界は <a href="../delegation/index.html#da-demonstration-boundary">共通契約の実証と製品導入の境界</a>が定める。</p>
+    <p><a href="../../contracts/delegation/issuance/index.html">DA の発行モデル</a>を Lean で再検査する合格条件と、<a href="../../architecture/delegation-issuance/index.html">内部試作</a>の検査が確かめる範囲を定める。実行手順は<a href="../../development/delegation-issuance/index.html">再現手順</a>が定める。旧 DA 設計の契約と製品導入の境界は <a href="../delegation/index.html#da-demonstration-boundary">共通契約の実証と製品導入の境界</a>が定める。</p>
+    <p>発行モデルと内部試作は、どちらも<a href="../../contracts/delegation/authority.html#prior-design-status">旧 DA 設計</a>に従う検討資料である。この文書の検査は、採用済みの DA のモデルを検証しない。</p>
 
     <article id="lean-pass-criteria" data-kind="verification" data-status="accepted">
       <h2>Lean 再検証の合格条件</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>読み取り専用のソースから一時ディレクトリを作り、既存の <code>.olean</code> やホストのキャッシュを使わず、Lean のカーネルで全証明を作り直す。</p>
       <p>成功時は Lean の版、各モジュールの検査結果、各定理の公理依存、<code>Axiom audit passed</code>、<code>Verifier self-tests passed</code> を表示し、最後に <code>PASS: clean Lean proofs, examples, axiom audit, and verifier self-tests.</code> を出して終了コード 0 になる。検査した定理数は自動生成補題も含むため固定しない。</p>
     </article>
 
     <article id="axiom-audit" data-kind="verification" data-status="accepted">
       <h2>公理と検証器の検査</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>主要定理に <code>#print axioms</code> を実行する。さらに同じ Lean API <code>collectAxioms</code> で <code>DA</code> 名前空間の全定理を列挙し、例と自動生成補題を含めて推移的な依存を監査する。許可する論理公理は Lean 標準の <code>propext</code>、<code>Quot.sound</code>、<code>Classical.choice</code> だけである。業務上の仮定はこれとは別に <a href="../../contracts/delegation/issuance/index.html#external-assumptions">A-01〜08</a>で扱う。</p>
       <p>ソースガードは <code>sorry</code>、<code>admit</code>、独自 <code>axiom</code>、<code>native_decide</code>、<code>unsafe</code> などの回避手段を拒否する。警告もエラーにする。検証器の自己テストは、実際に独自公理と不完全な証明を一時モジュールへ注入し、前者を依存監査、後者を Lean が拒否することを確認する。正常例は <code>decide</code> が生成した証明項をカーネルで検査し、ネイティブ評価の結果を公理として取り込まない。</p>
     </article>
 
     <article id="lean-ci-scope" data-kind="verification" data-status="accepted">
       <h2>CI の検証範囲</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p><a href="../../../.github/workflows/formal.yml">専用ワークフロー</a>は PR、merge group、main 更新時にローカルの再検証と同じ Docker コマンドを実行する。本番の秘密や書き込み権限は使わない。MVP の <code>pnpm run check</code> とは独立している。</p>
     </article>
 
     <article id="proof-structure" data-kind="verification" data-status="accepted">
       <h2>定理と証明構造の対応</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <thead>
           <tr><th>証明要素</th><th>対応する性質</th></tr>
@@ -57,7 +58,7 @@
 
     <article id="named-histories" data-kind="verification" data-status="accepted">
       <h2>名前付きの履歴例と境界</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>すべて <a href="../../contracts/delegation/issuance/Examples.lean">Examples.lean</a> の名前付き定理である。正常系は非空の権限を持ち、実際の <code>Step</code> と <code>Reachable</code> で構成する。</p>
       <table>
         <thead>
@@ -89,7 +90,7 @@
 
     <article id="completion-mapping" data-kind="verification" data-status="accepted">
       <h2>#80 完了条件との対応</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <thead>
           <tr><th>完了条件</th><th>成果物と検証</th></tr>
@@ -106,9 +107,10 @@
 
     <article id="proof-limits" data-kind="verification" data-status="accepted">
       <h2>再検査の成功が示す範囲</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>要求の基点は #80 の INV-01〜05 と、#60 の発行契約である。対応は単一 Policy の DA 発行モデルについての対応である。#86 の複数 Policy 評価器、署名、交換、実装との一致へ証明範囲を広げない。</p>
       <p>ローカルの Docker 検証と CI の成功は、モデルの証明項が再検査できる証拠である。自然言語との意味対応、外部の仮定が実装で満たされること、未決事項の選択まで機械的に保証するものではない。</p>
+      <p>モデルが形式化するのは旧 DA 設計の発行規則である（<a href="../../contracts/delegation/issuance/index.html#adopted-model-differences">採用済みのモデルとの関係</a>）。再検査の成功は、採用済みの DA のモデルの規則が成り立つことも、製品や内部試作がそのモデルを満たすことも示さない。</p>
     </article>
 
     <article id="prototype-issuance" data-kind="verification" data-status="draft">

@@ -35,11 +35,11 @@ internal static class UseChecks
     private sealed class Scene
     {
         public Guid Peer = Vm;
-        public string Header = UseHeader, Generation = "run-1", LaterGeneration = "run-1";
+        public string Header = UseHeader, Generation = "run-1", LaterGeneration = "run-1", LastGeneration = "run-1";
         public byte[] Body = Encoding.ASCII.GetBytes("{\"challenge\":\"" + Key + "\",\"guest\":\"guest\",\"host\":\"host\",\"operation\":"
             + "{\"approvalId\":null,\"context\":{\"delegatee\":\"work\",\"delegator\":{\"id\":\"owner\",\"kind\":\"human\"},\"recipient\":\"work\","
             + "\"request\":\"r\",\"useMode\":\"direct\"},\"parentId\":null,\"permissions\":[],\"redelegates\":false,\"ttl\":20},"
-            + "\"purpose\":\"mitomein-hyperv-request-trial-v1\"}");
+            + "\"purpose\":\"mitomein-hyperv-request-v1\"}");
         public int? Length;
         public string Extra = "";
         public int End, Console = 2; // End: 0 closes, 1 stalls, 2 resets.
@@ -87,7 +87,7 @@ internal static class UseChecks
         UseServiceIdentity.Dedicated = scene.Dedicated;
         int reads = 0;
         attempt = new UseRequestAttempt(new GuestRuntimeRegistration("host", "guest", Vm, "work", Key), new SecurityIdentifier(Human),
-            id => reads++ == 0 ? scene.Generation : scene.LaterGeneration);
+            id => new[] { scene.Generation, scene.LaterGeneration, scene.LastGeneration }[reads++]);
         payload = null;
         string result;
         using (CancellationTokenSource stop = new CancellationTokenSource())
@@ -109,6 +109,100 @@ internal static class UseChecks
         UseRequestAttempt attempt;
         string payload;
         Expect(name, expected, Run(scene, out attempt, out payload));
+    }
+
+    // A VM whose uptime counts from its last start. Readings take arbitrary time within the limit.
+    private sealed class SyntheticVm
+    {
+        public readonly Random Random;
+        public double Now = 1e7, Start, Width = RunContinuity.MaximumWidth;
+        public double? RestartAt; // Between two readings, or during one.
+        public bool Fails;
+        public SyntheticVm(int seed) { Random = new Random(seed); }
+
+        // Extremes are as likely as everything between them.
+        public double Any(double limit)
+        {
+            int choice = Random.Next(4);
+            return choice == 0 ? 0 : choice == 1 ? limit : Random.NextDouble() * limit;
+        }
+
+        public RunSample Read()
+        {
+            if (Fails) throw new InvalidOperationException("Synthetic lookup failure.");
+            double before = Now, sampled = before + Any(Width), after = sampled + Any(before + Width - sampled);
+            if (RestartAt <= sampled) Start = RestartAt.Value;
+            Now = after;
+            return new RunSample(before, after, Math.Floor(sampled - Start));
+        }
+    }
+
+    private static string Refusal(Action action)
+    {
+        try { action(); return "None"; }
+        catch (RunRefusedException refused) { return refused.Refusal.ToString(); }
+        catch (InvalidOperationException) { return "Failed"; }
+    }
+
+    private static void RunChecks()
+    {
+        int lost = 0, missed = 0, revived = 0;
+        for (int seed = 0; seed < 20000; seed++)
+        {
+            SyntheticVm vm = new SyntheticVm(seed);
+            // Little more uptime than required is the hardest case for finding a restart.
+            vm.Start = vm.Now - 2 * RunContinuity.MaximumWidth - 5 - vm.Any(50);
+            RunContinuity run = new RunContinuity(vm.Read);
+            string name = run.Confirm();
+            for (int i = 0; i < 5; i++)
+            {
+                vm.Now += vm.Any(900);
+                if (Refusal(() => { if (run.Confirm() != name) lost++; }) != "None") lost++;
+            }
+            double originalStart = vm.Start;
+            vm.RestartAt = vm.Now + vm.Any(900);
+            vm.Now = vm.RestartAt.Value;
+            if (Refusal(() => run.Confirm()) != "Shifted") missed++;
+            vm.RestartAt = null;
+            vm.Start = originalStart; // Fitting values again must not bring the run back.
+            if (Refusal(() => run.Confirm()) != "Ended") revived++;
+        }
+        Expect("an uninterrupted run keeps its name", "0", lost.ToString());
+        Expect("every restart ends the run", "0", missed.ToString());
+        Expect("an ended run stays ended", "0", revived.ToString());
+
+        // Restart right after the first reading, with uptimes around the required minimum.
+        int early = 0;
+        missed = 0;
+        for (int seed = 0; seed < 20000; seed++)
+        {
+            SyntheticVm vm = new SyntheticVm(seed);
+            vm.Start = vm.Now - vm.Any(2 * RunContinuity.MaximumWidth + 10);
+            RunContinuity run = null;
+            if (Refusal(() => run = new RunContinuity(vm.Read)) == "Early") { early++; continue; }
+            vm.RestartAt = vm.Now;
+            if (Refusal(() => run.Confirm()) != "Shifted") missed++;
+        }
+        Expect("a restart after an accepted first reading", "0", missed.ToString());
+        Expect("too little uptime is refused", "True", (early > 0 && early < 20000).ToString());
+
+        Action<string, string, Action<SyntheticVm>> after = (name, expected, change) =>
+        {
+            SyntheticVm vm = new SyntheticVm(1) { Width = 20, Start = 0 };
+            RunContinuity run = new RunContinuity(vm.Read);
+            change(vm);
+            string first = Refusal(() => run.Confirm());
+            vm.Fails = false;
+            Expect(name, expected + " Ended", first + " " + Refusal(() => run.Confirm()));
+        };
+        after("unknown state", "Failed", vm => vm.Fails = true);
+        after("unwatched interval", "Gap", vm => vm.Now += RunContinuity.MaximumGap + 1);
+        after("pause", "Shifted", vm => { vm.Now += 200; vm.Start += 200; });
+        after("uptime ahead of the host clock", "Shifted", vm => vm.Start -= 200);
+
+        SyntheticVm other = new SyntheticVm(2);
+        Expect("each observation has its own name", "True",
+            (new RunContinuity(other.Read).Confirm() != new RunContinuity(other.Read).Confirm()).ToString());
     }
 
     public static int Main()
@@ -146,12 +240,15 @@ internal static class UseChecks
         Case("request expired", "Clock 1", s => s.Deadline = 1);
         Case("VM not running", "Inventory 1", s => s.Enabled = 3);
         Case("VM restarted", "Generation 1", s => s.LaterGeneration = "run-2");
+        Case("VM restarted after binding", "Generation 1", s => s.LastGeneration = "run-2");
 
         Case("another person afterwards", "Logon 1", s => s.After.Sid = "S-1-5-21-1-2-3-1002");
         Case("logged on again", "LogonChanged 1", s => s.After.Luid++);
         Case("logon time differs", "LogonChanged 1", s => s.After.LogonTime++);
         Case("signed out afterwards", "Logon 1", s => s.After.State = 4);
         Case("locked meanwhile", "bound 1", s => s.After.Flags = 0);
+
+        RunChecks();
 
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
         return failures == 0 ? 0 : 1;

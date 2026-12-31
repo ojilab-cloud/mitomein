@@ -22,7 +22,8 @@ set -- "$peer/service-binding/GuestRuntimeBinding.cs" "$peer/service-inventory/R
     "$peer/service-transport/GuestRegistrationExchange.cs" "$peer/service-transport/HyperVRegistrationSocket.cs" \
     "$peer/service-wire/GuestRegistrationObservation.cs" \
     "$peer/service-uv/WindowsLogon.cs" "$peer/service-uv/LogonReading.cs" "$peer/service-uv/ConsoleLogon.cs" \
-    "$peer/service-use/UseRequestListener.cs" "$peer/service-use/UseRequestAttempt.cs"
+    "$peer/service-use/UseRequestListener.cs" "$peer/service-use/UseRequestAttempt.cs" \
+    "$peer/service-use/RunContinuity.cs" "$peer/service-use/HostRunObserver.cs"
 compile -target:library -r:"$work/System.Management.dll" -out:"$work/Use.dll" "$@" \
     "$peer/HyperVHostSetupPolicy.cs" "$peer/service-use/UseServiceIdentity.cs"
 compile -r:"$work/System.Management.dll" -out:"$work/Checks.exe" "$@" "$peer/service-use/tests/SyntheticIdentity.cs" \

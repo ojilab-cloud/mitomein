@@ -17,8 +17,9 @@ internal sealed class UseRefusedException : Exception
 }
 
 /// <summary>The single use-time request of one service run: the real connection, console logon and
-/// inventory around GuestRuntimeBinding. It does not sign, and no product code constructs it: there
-/// is no source of run generations, and without one it refuses before it listens.</summary>
+/// inventory around GuestRuntimeBinding. It does not sign, and no product code constructs it: no
+/// source of run generations is known to meet the condition of GuestRuntimeBinding.Create, and
+/// <see cref="HostRunObserver"/> does not either. An unknown generation refuses before it listens.</summary>
 internal sealed class UseRequestAttempt
 {
     private const int AttemptSeconds = 120;
@@ -59,7 +60,7 @@ internal sealed class UseRequestAttempt
             // Unlocking or locking in between is not a change of logon.
             UseRefusedException.Require(before.IsSameLogon(ReadLogon()), UseRefusal.LogonChanged);
             stop.ThrowIfCancellationRequested();
-            binding.RequireCurrent(UnixSeconds());
+            binding.RequireCurrent(UnixSeconds);
             return binding;
         }
     }

@@ -91,7 +91,7 @@ internal interface IGuestRuntimeListener : IDisposable
 internal sealed class GuestRuntimeBinding
 {
     private const string EvidenceDomain = "mitomein-hyperv-host-evidence-v1";
-    private const string RequestPurpose = "mitomein-hyperv-request-trial-v1";
+    private const string RequestPurpose = "mitomein-hyperv-request-v1";
     private const int MaximumBody = 16384, MaximumLifetime = 60;
     private const long MaximumSafeInteger = 9007199254740991;
 
@@ -111,9 +111,16 @@ internal sealed class GuestRuntimeBinding
 
     private readonly byte[] payload;
     private readonly long observedAt, validUntil;
-    private GuestRuntimeBinding(byte[] payload, long observedAt, long validUntil)
+    private readonly Guid vmId;
+    private readonly string generation;
+    private readonly Func<Guid, string> readGeneration;
+    private GuestRuntimeBinding(byte[] payload, Guid vmId, string generation, Func<Guid, string> readGeneration,
+        long observedAt, long validUntil)
     {
         this.payload = payload;
+        this.vmId = vmId;
+        this.generation = generation;
+        this.readGeneration = readGeneration;
         this.observedAt = observedAt;
         this.validUntil = validUntil;
     }
@@ -121,8 +128,16 @@ internal sealed class GuestRuntimeBinding
     /// <summary>Returns a copy so that holders cannot alter the checked bytes.</summary>
     public byte[] GetPayload() { return (byte[])payload.Clone(); }
 
-    /// <summary>Refuses once the evidence has expired or the clock has moved back.</summary>
-    public void RequireCurrent(long now)
+    /// <summary>Reads the generation again and refuses evidence of an earlier run, then evidence that
+    /// has expired or lies in the future. A signer must call this immediately before signing.</summary>
+    public void RequireCurrent(Func<long> unixSeconds)
+    {
+        if (unixSeconds == null) throw new ArgumentNullException("unixSeconds");
+        Require(Same(ReadGeneration(readGeneration, vmId), generation), GuestRuntimeRefusal.Generation);
+        RequireUnexpired(unixSeconds());
+    }
+
+    private void RequireUnexpired(long now)
     {
         Require(now >= observedAt && now < validUntil, GuestRuntimeRefusal.Clock);
     }
@@ -132,7 +147,8 @@ internal sealed class GuestRuntimeBinding
     /// <param name="readGeneration">Independent host lookup of the VM's current run generation.
     /// Every start, restore and migration must give a value never used before for this VM, visible
     /// before the new run can connect. A throw or null means unknown and refuses.
-    /// No such source exists yet; never supply a constant or the VM ID.</param>
+    /// No source is known to meet this; never supply a constant or the VM ID. It is kept and read
+    /// again by <see cref="RequireCurrent"/>.</param>
     /// <param name="openListener">Creates a listener for the given VM, see <see cref="IGuestRuntimeListener"/>.</param>
     /// <param name="requireRunning">Fresh inventory lookup that returns the ID it found, or
     /// throws unless that VM is running normally.</param>
@@ -177,8 +193,8 @@ internal sealed class GuestRuntimeBinding
             + Quote(registration.HostRegistrationId) + ",\"" + digest + "\",\"" + challenge + "\",\"" + registration.VmId.ToString("D") + "\","
             + Quote(generation) + "," + Quote(registration.Workload) + ",\"" + registration.PresenterKeyRef + "\","
             + observedAt.ToString(CultureInfo.InvariantCulture) + "," + validUntil.ToString(CultureInfo.InvariantCulture) + "]"),
-            observedAt, validUntil);
-        binding.RequireCurrent(unixSeconds());
+            registration.VmId, generation, readGeneration, observedAt, validUntil);
+        binding.RequireUnexpired(unixSeconds());
         return binding;
     }
 

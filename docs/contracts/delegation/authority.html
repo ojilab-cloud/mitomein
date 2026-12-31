@@ -49,7 +49,7 @@
       <p>検証者は DA に照会せずに Assertion を検証できる。DA と同じ基盤に配置した検証者も、署名付きの Assertion を同じ条件で検証する。</p>
     </article>
     <article id="revocation-and-exposure" data-kind="contract" data-status="accepted">
-      <h2>撤回後に止まる発行と、満了まで残る露出</h2>
+      <h2>委譲の根拠を撤回しても権限を行使できる期間</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>本人が委譲の根拠を撤回すると、DA はその根拠に依存する Assertion を新たに発行しない。発行済みの Assertion は、原則として満了まで有効である。検証者は DA に照会せずに検証するため、撤回を知る手段を持たない。オンラインでの失効確認は将来の拡張とする。</p>
       <p>したがって、撤回しても次の二つは止まらない。</p>
@@ -63,12 +63,12 @@
         </tbody>
       </table>
       <p>Assertion の有効期間と Credential の有効期間は別である。Credential の期限を Assertion の満了までに限るかどうかは<a href="#da-open-decisions">未決</a>である。限らない場合、撤回後に行使が続き得る時間は、最長で Assertion の残り期間に Credential の有効期間を加えた長さになる。</p>
-      <p>この露出を抑えるため、Assertion は短命にする。期間を短くすると、撤回後や漏洩後に使える時間は減るが、発行の頻度と DA の負荷は増える。期間はこの兼ね合いを踏まえて運用で調節する。</p>
+      <p>撤回後に権限を行使できる期間を短くするため、Assertion は短命にする。期間を短くすると、撤回後や漏洩後に使える時間は減るが、発行の頻度と DA の負荷は増える。期間はこの兼ね合いを踏まえて運用で調節する。</p>
       <p>現行 MVP では、Broker が発行と取得のたびに根拠を再確認し、撤回後の新規発行・再発行・未引き渡し分の取得を止める（<a href="../../requirements/delegation/policy.html#policy-change-and-revocation">変更と失効</a>）。発行済みの Assertion が満了まで有効なこのモデルは、MVP と同じ保証を与えない。MVP の保証をどう移すかは<a href="#da-open-decisions">未決</a>であり、決まるまで緩和しない。</p>
     </article>
     <article id="da-open-decisions" data-kind="contract" data-status="draft">
       <h2>未決：DA のモデルの詳細と移行</h2>
-      <p>適用範囲：確定済み・製品未導入。比較のため、現行 MVP と旧 DA 設計の規則を列に記す。</p>
+      <p>適用範囲：将来構想。現行 MVP と旧 DA 設計を比較し、製品への導入前に決める事項を示す。</p>
       <p>次の事項は決まっておらず、Human が判断する。決まるまでは現行 MVP の保証を維持し、旧 DA 設計や内部試作の規則を根拠に緩和しない。</p>
       <table>
         <thead>
@@ -77,7 +77,7 @@
         <tbody>
           <tr><td>委譲規則の表現</td><td>一つの Condition、Permission Set、Rule からなる Policy を、具体的な権限ごとに加算する</td><td>MVP の Policy と評価器を再利用する</td><td>組（Tuple）や専用言語（DSL）などの形式と、規則を組み合わせる完全な代数</td></tr>
           <tr><td>Assertion の束縛と形式</td><td>Assertion を発行しない</td><td><a href="#issuance-bindings">検証先、提示鍵、受領者、利用方式</a>を発行時に固定する。形式は<a href="#signed-delegation-assertion-v1">委譲証明 v1</a> である</td><td>提示鍵と提示先への束縛を基本案とする。束縛の詳細、所持の証明方法、Assertion の形式は決めていない</td></tr>
-          <tr><td>Assertion の有効期間</td><td>Assertion を発行しない。Grant の期間は Policy、セッション、Provider の制約で限る</td><td><a href="#short-lived-issuance">管理者が設定する TTL 上限</a>を必須とし、各根拠の期限のうち最も早い時刻を満了とする</td><td>秒数。二つの期限を分ける方式（二期限方式）の採否</td></tr>
+          <tr><td>Assertion の有効期間</td><td>Assertion を発行しない。Grant の期間は Policy、セッション、Provider の制約で限る</td><td><a href="#short-lived-issuance">管理者が設定する TTL 上限</a>を必須とし、各根拠の期限のうち最も早い時刻を満了とする</td><td>有効期間の上限と、Assertion を交換できる期限とは別に権限行使の最終期限を設けるかどうか</td></tr>
           <tr><td>Assertion の利用回数</td><td>Assertion を発行しない</td><td><a href="#single-exchange">各 Delegation を検証者が一回だけ交換する</a></td><td>一つの Assertion を使える回数と、回数を数える主体</td></tr>
           <tr><td>一つの承認からの発行回数</td><td>個別承認による Grant は発行を一回に限る。Permit の Grant は同じ申請範囲で再発行できる</td><td>同じ有効な承認から、複数の Delegation を発行できる</td><td>どちらを引き継ぐか</td></tr>
           <tr><td>固定 1 時間の GitHub トークン</td><td>Broker が直接発行する。有効期間は GitHub が発行から 1 時間に固定する</td><td><a href="#provider-enforcement">トークンの満了が Delegation の満了を超える場合は交換を拒否する</a></td><td>交換した権限を委譲の満了までに限る契約と、期限を指定できない Credential をどう両立させるか</td></tr>
@@ -103,7 +103,7 @@
         </thead>
         <tbody>
           <tr><td>DA が発行時に、本人の現在の権限と Provider 必須承認を入力として確かめる（<a href="#da-boundary-checks">責務境界</a>、<a href="#issuance-bindings">発行時の束縛</a>）</td><td>DA は確かめない。RPrv または検証者が行使の時点で強制する（<a href="#assertion-verification">検証と行使の条件</a>）</td></tr>
-          <tr><td>親 Workload から子への再委譲を認める（<a href="#parent-child-delegation">再委譲</a>、<a href="#evidence-revocation">根拠の撤回</a>）</td><td>根源となる Human からの一段だけを扱う（<a href="#delegation-issuance">成立と発行</a>）</td></tr>
+          <tr><td>親 Workload から子への再委譲を認める（<a href="#parent-child-delegation">再委譲</a>、<a href="#evidence-revocation">根拠の撤回</a>）</td><td>Mitomein では本人からの一段だけを扱う（<a href="#delegation-issuance">成立と発行</a>）</td></tr>
           <tr><td>委譲元を Human と Workload の種別で分けて記録する（<a href="#signed-delegation-assertion-v1">委譲証明 v1</a>）</td><td>どちらも Principal として扱い、委譲元と委譲先は役割とする</td></tr>
         </tbody>
       </table>

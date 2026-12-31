@@ -14,22 +14,14 @@
     <article id="delegation-responsibilities" data-kind="architecture" data-status="accepted">
       <h2>DA を中心とする責務の分担</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p><a href="../../requirements/system/index.html#delegation-authority-model">目指すモデル</a>では、委譲の管理、証明、権限の強制を分ける。サービスを提供し、その権限を強制する主体を Resource Provider（RPrv）、Assertion を検証する役割を Verifier と呼ぶ。</p>
-      <table>
-        <thead>
-          <tr><th>構成要素</th><th>責務</th><th>担わないこと</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>Mitomein Management</td><td>具体的なサービスの知識を Integration 経由で扱い、本人が Permission Set と Delegation Policy を確定できるようにする</td><td>委譲の証明</td></tr>
-          <tr><td>DA</td><td>正当に確定された委譲規則を申請ごとに評価し、成立した Delegation を署名付き Assertion で証明する</td><td>RPrv への照会、保有権限や行使可否の証明、権限の包含の推論</td></tr>
-          <tr><td>対応済みの RPrv（Native RPrv）</td><td>Verifier として Assertion を検証し、自身の権限規則に照らして短命な Credential を直接払い出す</td><td>委譲の意思の推定</td></tr>
-          <tr><td>Broker / Proxy</td><td>Assertion に対応しない RPrv の手前で Verifier となり、Credential の取得または代理実行を担う</td><td>委譲された範囲の拡大</td></tr>
-        </tbody>
-      </table>
-      <p>理想は Native RPrv による検証と払い出しである。Broker と Proxy は、対応していない RPrv を補うために置く。現行 MVP の直接発行は最終形ではない。</p>
-      <p>DA と Verifier を同じ場所に配置しても、署名付き Assertion の発行と検証を省略しない。省略すると Verifier が DA の内部状態に依存し、配置によって委譲の根拠を確かめる方法が変わるためである。</p>
-      <p>保有権限、実効権限、付随する権限、Provider 必須承認の確認と強制は、RPrv または Verifier が担う。不足する場合や確認できない場合は行使させない。DA がこれらを判定しないのは、サービスごとの権限の意味と現在の状態を DA に複製しないためである。</p>
-      <p>Resource と Operation の名前を定める RPrv と、Assertion の提示先は区別する。Broker が検証する場合、名前空間は RPrv のものでも、提示先は Broker になる。</p>
+      <p><a href="../../requirements/system/index.html#delegation-authority-model">Mitomein が目指す構成</a>では、委譲の管理、委譲の証明、権限行使の制限を<a href="../delegation/index.html#da-roles">別々の責務</a>とする。たとえば、AI エージェントに GitHub のリポジトリを一つだけ読ませる場合、次のように分担する。</p>
+      <ol>
+        <li>本人は管理機能（Mitomein Management）でリポジトリと操作を選ぶ。GitHub 連携が名前と識別子の対応を確認し、本人は Permission Set と Delegation Policy を確定する。</li>
+        <li>エージェントが読み取りを申請すると、Delegation Authority（DA）は検証済みの主体と申請内容を委譲規則に照らす。委譲が成立したら、署名付きの委譲証明（Delegation Assertion）を発行する。</li>
+        <li>GitHub に代わって証明を検証する Broker は、本人が現在も対象を読めるか、払い出すトークンの実効権限が委譲の範囲に収まるかを確かめる。たとえば、委譲後に本人がリポジトリにアクセスできなくなれば、証明が有効でもトークンを渡さない。</li>
+      </ol>
+      <p>DA と検証者（Verifier）が同じプロセスで動いても、署名付き Assertion の発行と検証を省略しない。省略すると Verifier が DA の内部状態に依存し、配置によって委譲の根拠を確かめる方法が変わるためである。</p>
+      <p>この例で対象と操作の名前空間を定めるサービス（Resource Provider、RPrv）は GitHub だが、Assertion の提示先は Broker である。RPrv が自ら検証する場合は、その RPrv が提示先になる。</p>
     </article>
     <article id="components" data-kind="architecture" data-status="accepted">
       <h2>四つのコンポーネント</h2>

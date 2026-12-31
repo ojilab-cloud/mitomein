@@ -34,7 +34,7 @@
           <tr><td>Credential Recipient</td><td>外部サービスの Credential を受け取る</td><td>申請元の Workload</td></tr>
         </tbody>
       </table>
-      <p>DA のモデルと現行 MVP は、どちらも本人から委譲先への一段の委譲だけを扱う。委譲を受けた Workload が別の主体へ委譲する再委譲は、仕様自体が<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
+      <p>Mitomein は現行 MVP でも DA 導入後も、本人から Workload への一段の委譲だけを扱う。委譲を受けた Workload が別の主体へ委譲する再委譲は、仕様自体が<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
       <p>MVP では、同じ Human が Delegator と Approver を兼ねる。Broker が <a href="../../architecture/workload/index.html#identity-session-key-grant">Workload Session</a> ごとに一時的な Workload Principal を作成する。同じ Human が複数のセッションを開始しても、それぞれの申請者と Grant は独立している。</p>
       <p>将来構想の <a href="../proxy/index.html#recipient-binding">Proxy 連携</a>では、Delegatee と Credential Recipient が別の主体になり得る。</p>
     </article>

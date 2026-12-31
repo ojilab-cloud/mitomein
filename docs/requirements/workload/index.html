@@ -41,7 +41,7 @@
     <article id="excluded-continuation-features" data-kind="requirement" data-status="accepted">
       <h2>現在の機能に含めない継続手段</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>自動延長、旧 Principal への再接続、鍵の交換による委譲の移行は現在の機能に含めない。将来これらを認めるには、<a href="../../architecture/workload-identity/index.html#continuity-comparison">端末鍵・Federation・Attestation の信頼条件</a>を先に決める。申請元の認証と権限委譲の判断を分ける原則は #53 と共通であるが、再委譲と Delegation Assertion は #60 の範囲であり、Workload Session の継続・再認証・失効を定めるこの項目と<a href="../../contracts/workload/index.html#session-lifecycle">セッションの継続、再認証、失効</a>は、#60 の契約を変更しない。</p>
+      <p>自動延長、旧 Principal への再接続、鍵の交換による委譲の移行は現在の機能に含めない。将来これらを認めるには、<a href="../../architecture/workload-identity/index.html#continuity-comparison">端末鍵・Federation・Attestation の信頼条件</a>を先に決める。現行の<a href="../../contracts/workload/index.html#session-lifecycle">セッションの継続、再認証、失効</a>と、製品に未導入の<a href="../../contracts/delegation/authority.html">委譲証明の契約</a>は区別する。</p>
     </article>
     <article id="trust-limits" data-kind="requirement" data-status="accepted">
       <h2>セッションから信頼できる範囲</h2>

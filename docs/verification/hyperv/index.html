@@ -30,7 +30,6 @@
       <h2>登録 PoP の実 CLI 検査</h2>
       <p>適用範囲：内部試作。</p>
       <p><code>pnpm run test:guest-registration-pop</code> は Linux 上で実 CLI をオフラインビルドし、一時領域に作る合成ゲスト鍵と新規32バイト乱数 challenge を使う。出力は実 Broker 内部部品を組み込んだローカル workerd の Web Crypto で検証する。暗号のモック、未対応時のスキップ、別方式への後退はない。署名対象全要素・期待対象・署名の改変、期限切れ、不正入力、鍵不在・権限不備の拒否と既存鍵の非変更を確認する。</p>
-      <p>同じ検査で、<a href="index.html#guest-link-trial">登録 PoP と試験用署名観測の結合</a>を、合成ホスト鍵の署名付き観測と照合する。</p>
       <p>実ゲスト鍵、Windows、Hyper-V 実機、本人による対応確認、Console、D1、公開 router、本番は対象外である。MVP の署名改変拒否に関する部品検証であり、本人登録や発行経路の完了条件を満たしたとは扱わない。</p>
     </article>
     <article id="guest-observation-tests" data-kind="verification" data-status="draft">
@@ -42,26 +41,6 @@
       <h2>Console からのゲスト登録の結合検査</h2>
       <p>適用範囲：内部試作。</p>
       <p>別の <code>test:console:hyperv-guests</code> が、画面から得た JSON と実 CLI の署名、合成のホスト観測、公開 router・workerd/D1 の結合を確認する。</p>
-    </article>
-    <article id="guest-link-trial" data-kind="verification" data-status="draft">
-      <h2>登録 PoP と試験用署名観測の結合</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../../scripts/hyperv-peer/guest-link.mjs">試験専用の結合部品</a>は、登録 PoP と <a href="../../contracts/hyperv-peer/index.html#signed-observation-trial">#131 の署名観測形式</a>を照合する。期待するゲスト鍵の Thumbprint は PoP とは別に、ホスト公開点の指紋は観測応答とは独立した経路で取得する前提である。検査では、一時 CLI 鍵の初期化出力と、合成ホストの公開鍵からそれぞれ取得する。実鍵や過去の実通信の出力は再利用しない。</p>
-      <p>観測に渡す challenge は、次の三つの文字列を順に含む JSON 配列の UTF-8 bytes に対する SHA-256、小文字64桁 hex である。</p>
-      <table>
-        <thead>
-          <tr><th>位置</th><th>値</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>0</td><td>mitomein-hyperv-guest-link-trial-v1</td></tr>
-          <tr><td>1</td><td>登録 PoP の payload。正規 Base64url の文字列のまま</td></tr>
-          <tr><td>2</td><td>登録 PoP の signature。正規 Base64url の文字列のまま</td></tr>
-        </tbody>
-      </table>
-      <p>payload や signature を復号してからハッシュせず、uid や thumbprint の packet メタデータも配列に加えない。ハッシュ元の PoP 自体に毎回新規の乱数 challenge が署名されるため、固定対象でも観測 challenge は固定値にならない。観測内の requestDigest 等は既存試験形式の合成値のままであり、このハッシュを入れる位置は challenge だけである。</p>
-      <p>結合の成功には、PoP の署名・期待対象・期待ゲスト鍵の一致、観測の署名・外部指紋・上記 digest・VM ID の一致、両者の期限内であることを要求する。観測期間は60秒、未来時刻の許容は5秒であり、結果の期限は PoP と観測の早い方である。別鍵、別の有効な PoP との組み替え、署名改変、VM ID・digest・指紋の不一致、期限切れを拒否する。</p>
-      <p>この組から確認できるのは、指定鍵による登録 PoP と、その digest を含む指定 VM の観測を、固定した試験ホスト鍵が署名したことである。合成検査では実際の接続元 VM を観測していない。<a href="../../evidence/hyperv-peer/peer-probe.md#port-50099-の登録-pop-との結合">50099 の実機結合試験</a>では接続元 VM の観測と署名の照合に成功した。ただし、正規 VM が別の場所の署名者へ中継する可能性は残り、Windows がゲスト内の署名者 UID を観測したことにはならない。本人の同意、VM・OS 利用者・鍵の登録対応、TPM 出自、現在の利用許可を代替せず、registry には接続しない。</p>
-      <p>準備関数は PoP の検証と digest の計算だけ、結合検証関数は受領済みの観測の照合だけを行い、送信・再試行・永続保存・ログ出力を行わない。ゲスト送信 CLI は直接実行時だけ動き、import だけでは送信も鍵生成もしない。<a href="../../contracts/hyperv-peer/index.html#guest-link-once">新規結合試験用の一回送信</a>は、専用一時鍵と固定 port 50099 を使い、本人の別途承認と明示フラグを前提にする。自動検査では offline-only で依存・実 CLI・PoP 検証・一時鍵の削除までを確認し、VM ソケットは使わない。失敗時の自動再送や packet・署名・challenge のログへの転記を行わない。</p>
     </article>
     <article id="host-signing-prototype" data-kind="verification" data-status="draft">
       <h2>ホスト側の登録専用署名の試作</h2>

@@ -59,7 +59,7 @@
 
 - 実機：API の取得は `c7aa78a`、一回の要求と `Verified` は `7c279f6` の[観測](../../evidence/hyperv-peer/logon.md)である。
 - 実機：`e0dfbb1` で、本人確認の前後のログオン照合と再利用を[一つの対話アプリの中でつないだ](../../evidence/hyperv-peer/user-verification.md#本人の操作を伴う結合試験の実行)。
-- 設計：通常の UV と操作ごとの UV は、[消費の条件](../../contracts/authentication-freshness/index.html#operation-uv-consumption)を分けている。
+- 設計：通常の UV は操作内容や承認の項目を持たないと[試作の契約](../../contracts/hyperv-peer/user-verification.html#uv-deadline)で定めている。
 
 <a id="uv-03"></a>
 

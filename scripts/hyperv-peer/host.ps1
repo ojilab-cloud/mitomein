@@ -3,21 +3,18 @@ param(
     [Guid] $ExpectedVmId = [Guid]::Empty,
     [ValidateRange(49152, 65535)] [int] $Port = 50098,
     [ValidateRange(1, 120)] [int] $TimeoutSeconds = 60,
-    [switch] $CompileOnly,
-    [switch] $SignedObservation
+    [switch] $CompileOnly
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $probe = $null
-$signer = $null
 $stage = 'preflight'
 try {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or [IntPtr]::Size -ne 8) {
         throw 'This probe requires 64-bit Windows PowerShell on the Hyper-V host.'
     }
     Add-Type -Path (Join-Path $PSScriptRoot 'HyperVPeer.cs')
-    Add-Type -Path (Join-Path $PSScriptRoot 'HyperVSignedObservation.cs')
     $serviceId = [Guid] ('{0:x8}-facb-11e6-bd58-64006a7986d3' -f $Port)
     if ($CompileOnly) {
         [pscustomobject]@{ result = 'compiled-only'; port = $Port; serviceId = $serviceId.ToString() } | ConvertTo-Json -Compress
@@ -34,15 +31,6 @@ try {
     if ($registration.ElementName -ne 'Mitomein peer probe temporary') {
         throw 'Registration is not marked as the temporary probe. Do not overwrite an existing service.'
     }
-    if ($SignedObservation) {
-        $stage = 'ephemeral-key'
-        $signer = New-Object HyperVSignedObservation
-        [pscustomobject]@{
-            result = 'trial-key-pin-not-host-authentication'
-            publicPointSha256 = $signer.Fingerprint
-            instruction = 'Transfer this fingerprint independently to the Linux operator before connecting.'
-        } | ConvertTo-Json -Compress
-    }
     $stage = 'listen'
     $probe = New-Object HyperVPeerProbe -ArgumentList $serviceId, $TimeoutSeconds
     [pscustomobject]@{
@@ -54,23 +42,15 @@ try {
         socketDeadlineSeconds = $TimeoutSeconds
     } | ConvertTo-Json -Compress
     $stage = 'accept-and-request'
-    $probe.ReceiveOnce($ExpectedVmId, [bool] $SignedObservation)
+    $probe.ReceiveOnce($ExpectedVmId)
     $stage = 'running-query'
     $vm = Get-VM -Id $probe.PeerVmId -ErrorAction Stop
-    $observed = [DateTimeOffset]::UtcNow
-    $observedAt = $observed.ToString('o')
+    $observedAt = [DateTime]::UtcNow.ToString('o')
     if ($vm.Id -ne $probe.PeerVmId -or $vm.State.ToString() -ne 'Running') {
         throw 'The accepted peer is not a matching currently Running VM.'
     }
-    if ($SignedObservation) {
-        $stage = 'sign-observation'
-        $response = $signer.SignObservation($probe.PeerVmId, $probe.Challenge, $observed.ToUnixTimeSeconds())
-        $stage = 'acknowledgement'
-        $probe.Acknowledge($response)
-    } else {
-        $stage = 'acknowledgement'
-        $probe.Acknowledge()
-    }
+    $stage = 'acknowledgement'
+    $probe.Acknowledge()
     [pscustomobject]@{
         result = 'peer-running-observed'
         peerSource = 'winsock-accept-SOCKADDR_HV'
@@ -78,7 +58,6 @@ try {
         inventoryVmId = $vm.Id.ToString()
         state = $vm.State.ToString()
         observedAtUtc = $observedAt
-        signedObservation = [bool] $SignedObservation
         attestation = $false
     } | ConvertTo-Json -Compress
 }
@@ -88,5 +67,4 @@ catch {
 }
 finally {
     if ($null -ne $probe) { $probe.Dispose() }
-    if ($null -ne $signer) { $signer.Dispose() }
 }

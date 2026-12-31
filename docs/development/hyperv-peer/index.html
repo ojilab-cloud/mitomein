@@ -29,9 +29,9 @@
 <h2>通信なしで実行できる確認</h2>
 <p>適用範囲：内部試作。</p>
 <h3>Linux 側の確認</h3>
-<p>Linux では <code>node scripts/hyperv-peer/guest-signed.mjs --help</code> と <code>python3 scripts/hyperv-peer/guest.py --help</code> と <code>python3 -m py_compile scripts/hyperv-peer/guest.py</code> を通信なしで実行できる。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できる。不正な port/timeout も接続前に拒否する。これらの検査だけでは Windows 側の動作や通信の成立は確認できない。</p>
+<p>Linux では <code>python3 scripts/hyperv-peer/guest.py --help</code> と <code>python3 -m py_compile scripts/hyperv-peer/guest.py</code> を通信なしで実行できる。後者が作る同ディレクトリ内の __pycache__ は検査後に削除できる。不正な port/timeout も接続前に拒否する。これらの検査だけでは Windows 側の動作や通信の成立は確認できない。</p>
 <h3>コンパイルだけの安全な確認</h3>
-<p>本人が通常権限の Windows PowerShell 5.1 x64 で対象コミットと転送ファイルの SHA-256 を照合し、既存の <code>host.ps1 -CompileOnly</code> を実行する。新しい CNG 宣言もコンパイルするが、鍵生成、Get-VM、署名、ソケット、設定変更は行わない。成功は compiled-only と終了コードで確認し、拒否された場合は保護設定を変更せず中止する。</p>
+<p>本人が通常権限の Windows PowerShell 5.1 x64 で対象コミットと転送ファイルの SHA-256 を照合し、既存の <code>host.ps1 -CompileOnly</code> を実行する。Get-VM、ソケット、設定変更は行わない。成功は compiled-only と終了コードで確認し、拒否された場合は保護設定を変更せず中止する。</p>
 </article>
 <article id="manager-build" data-kind="development" data-status="draft">
 <h2>管理 EXE のビルド</h2>

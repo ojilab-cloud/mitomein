@@ -115,20 +115,19 @@
       <p>ゲストの保存は、登録行と登録 action の二つの INSERT を、D1 の一つの原子的 batch で確定する。登録行の INSERT は、親ホストが未解除であることを検査する。action の trigger は、現在有効な同一本人の Console Session、未解除の親、challenge の所有・親・対象 digest・期間、照合後から確定までの期限を検査し、単回消費と audit event を行う。action が拒否された場合と監査に失敗した場合は、登録行も残らない。この保証は batch の原子性に依存するため、2文を個別に実行しない。</p>
       <p>registry は暗号処理後に必須の時計を再読し、SQL もその確定時刻で検査する。親照会や検証開始時の時刻を有効性の予約には使わない。</p>
       <p>個別解除は actor action の単一 INSERT と trigger により guest の解除と監査を確定する。本人の Session と期限を登録と同様に再検査し、その本人の未確定ゲスト challenge をすべて取り消す。既に親が解除済みでも、同一本人は子の明示解除を記録できる。どちらの解除でも監査失敗時は取消しを含めてロールバックする。</p>
-      <p>同じ challenge の並行利用は一件だけ確定し、重複として失敗した packet も解除後には使えない。再登録は新 challenge・再確認・新 ID を必要とし、旧 ID と旧個別 Policy を復活させない。親の解除が登録より先に確定すれば、登録を拒否する。登録が先に保存されても、親の解除後は子を解決できない。</p>
+      <p>同じ challenge の並行利用は一件だけ確定し、重複として失敗した packet も解除後には使えない。再登録は新 challenge・再確認・新 ID を必要とし、旧 ID を復活させず、旧登録に対する許可も移さない。親の解除が登録より先に確定すれば、登録を拒否する。登録が先に保存されても、親の解除後は子を解決できない。</p>
     </article>
     <article id="current-key-resolution" data-kind="contract" data-status="accepted">
       <h2>現在の鍵の解決</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>ホストの解決は本人 ID とホスト登録 ID、ゲストの解決は本人 ID と親ホスト登録 ID とゲスト登録 ID で行う。session を使い回さず、D1Database の primary への操作を毎回使い、ゲストと未解除の親ホストを一度の JOIN で読む。別人、別ホスト、解除済み登録、DB 障害では検証済みの値を返さない。</p>
-      <p>ホストの解決結果は既存のホスト証言検証器へ渡せる公開点を含む。ゲストの解決結果は VM・OS 利用者・Workload・公開 JWK と提示鍵 Thumbprint を含み、後続の要求検証者が照合に使える。登録 ID だけで要求を認証せず、申請元と鍵の所持、challenge の消費は要求検証者の責務として残す。</p>
+      <p>ホストの解決結果は<a href="guest-registration-pop.html#host-observation-match">登録専用のホスト観測の照合</a>に渡せる公開点を含む。ゲストの解決結果は VM・OS 利用者・Workload・公開 JWK と提示鍵 Thumbprint を含み、後続の要求検証者が照合に使える。登録 ID だけで要求を認証せず、申請元と鍵の所持、challenge の消費は要求検証者の責務として残す。</p>
       <p>解決結果は有効性の予約ではない。<a href="../../requirements/hyperv/index.html#registration-non-guarantees">登録と鍵解決が保証しないこと</a>に従う。</p>
     </article>
     <article id="registration-id-in-policy" data-kind="contract" data-status="accepted">
       <h2>登録 ID と Policy の照合</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>個別ゲストの解除と再登録も別の登録 ID になる。内部の個別 Hyper-V Policy はゲスト登録 ID を必須とし、信頼済み現在状態の有効なゲスト登録 ID と等値照合する。ホスト・VM・Workload・鍵が同じでも、新規登録 ID は旧個別 Policy に一致しない。全 VM Policy も現在有効なゲスト登録を必須とするが、特定の登録 ID には限定しない。どちらも登録の有効性と委譲許可を別に要求する。D1 registry からこの現在状態を構成する製品の認証器は未接続である。</p>
-      <p>対象の照合は <a href="../../requirements/authentication-freshness/index.html#hyperv-policy-target">Policy の Hyper-V 対象</a>が定める。</p>
+      <p>個別のゲストを対象とする Policy は、現在有効なゲスト登録 ID と照合する。解除後に同じホスト・VM・Workload・鍵で再登録しても、登録 ID が変わるため旧 Policy には一致しない。ホスト上の全 VM を対象とする Policy も現在有効なゲスト登録を必要とするが、特定の登録 ID には限定しない。どちらも登録の有効性と委譲許可を別に要求する。製品の認証・認可処理には未接続である。</p>
     </article>
   </main>
 </body>

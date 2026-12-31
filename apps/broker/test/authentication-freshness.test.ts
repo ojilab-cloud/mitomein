@@ -33,11 +33,11 @@ function issue(now: number, evidence: Evidence<AuthenticationFreshnessEvidence>,
 
 function environmentInput(): EnvironmentIssueInput {
   const current: CurrentEnvironment = { human: 'owner', host: 'host', loginGeneration: 'login-1', vm: 'vm-1',
-    runGeneration: 'run-1', workload: 'workload', presenterKeyRef: 'key', login: 'active', running: true,
+    workload: 'workload', presenterKeyRef: 'key', login: 'active',
     revoked: false, hostRegistered: true, guestRegistrationId: 'guest-registration-1', vmPermissionUntil: 100, loginUntil: 100 };
   const observed = observations();
   const evidence: EnvironmentEvidence = { authentication: observed.authentication,
-    attestation: { ...observed.attestation, host: current.host, vm: current.vm, runGeneration: current.runGeneration,
+    attestation: { ...observed.attestation, host: current.host, vm: current.vm,
       workload: current.workload, presenterKeyRef: current.presenterKeyRef, requestBinding: requestBinding() },
     uv: { ...observed.uv, mode: 'reusable', human: current.human, host: current.host, loginGeneration: current.loginGeneration } };
   return { request: verified(requestBinding()), evidence: verified(evidence), current: verified(current), policy: verified({ policyId: 'policy', limits: policy, uvMode: 'reusable' }), selection: null,
@@ -58,7 +58,7 @@ describe('current environment and UV scope composed with DA issuance', () => {
     const registered = verified({ host: 'host', publicKey });
     const binding = requestBinding();
     const fields: unknown[] = ['mitomein-hyperv-host-evidence-v1', 'host', binding.requestDigest, binding.challenge,
-      'vm-1', 'run-1', 'workload', 'key', 10, 90];
+      'vm-1', 'workload', 'key', 10, 90];
     const sign = async (payload: Uint8Array) => ({ payload,
       signature: new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, new Uint8Array(payload))) });
     // Whitespace is deliberately not JSON.stringify's compact representation.
@@ -90,15 +90,27 @@ describe('current environment and UV scope composed with DA issuance', () => {
       expect(observation.status).toBe('unavailable');
       expect(issueObservation(observation)).toMatchObject({ status: 'rejected', state: { delegations: [] } });
     }
-    for (const [index, value] of [[1, 'other-host'], [4, 'other-vm'], [5, 'other-run'], [7, 'other-key'],
-      [8, 11], [8, -1], [8, 0.5], [8, Number.MAX_SAFE_INTEGER + 1], [8, '10'], [9, 10], [9, 9]] as const) {
+    for (const [index, value] of [[1, 'other-host'], [4, 'other-vm'], [5, 'other-workload'], [6, 'other-key'],
+      [7, 11], [7, -1], [7, 0.5], [7, Number.MAX_SAFE_INTEGER + 1], [7, '10'], [8, 10], [8, 9]] as const) {
       const altered = fields.with(index, value);
       const observation = await verifyHypervHostEvidence(await sign(new TextEncoder().encode(JSON.stringify(altered))), registered, verified(binding));
       expect(issueObservation(observation), `${index}: ${value}`).toMatchObject({ status: 'rejected', state: { delegations: [] } });
     }
-    for (const malformed of [fields.slice(0, 9), [...fields, 'extra'], fields.with(0, 'other-domain'), fields.with(4, ''), fields.with(5, null), {}]) {
+    for (const malformed of [fields.slice(0, 8), [...fields, 'extra'], fields.with(0, 'other-domain'), fields.with(4, ''), fields.with(5, null), {}]) {
       expect((await verifyHypervHostEvidence(await sign(new TextEncoder().encode(JSON.stringify(malformed))), registered, verified(binding))).status).toBe('unavailable');
     }
+    const generation = 'g'.repeat(42) + 'A', v2 = ['mitomein-hyperv-host-evidence-v2', ...fields.slice(1, 5), generation, ...fields.slice(5)];
+    const v3 = ['mitomein-hyperv-host-evidence-v3', ...fields.slice(1, 5), generation, 8, ...fields.slice(5)];
+    const read = async (value: unknown[], version?: 'v3') => verifyHypervHostEvidence(
+      await sign(new TextEncoder().encode(JSON.stringify(value))), registered, verified(binding), version);
+    expect(await read(v3, 'v3')).toMatchObject({ status: 'verified',
+      value: { loginGeneration: generation, verifiedAt: 8, observedAt: 10, validUntil: 90 } });
+    for (const other of [fields, v2, v3.with(0, v2[0]), v3.toSpliced(6, 1), v3.toSpliced(5, 0, generation),
+      ...['B'.repeat(43), generation + '=', '', null].map(g => v3.with(5, g)),
+      ...[11, -1, 0.5, '8', null].map(t => v3.with(6, t))]) {
+      expect((await read(other, 'v3')).status, JSON.stringify(other)).toBe('unavailable');
+    }
+    expect((await read(v3)).status).toBe('unavailable');
     // Signed malformed UTF-8 must not become a replacement-character VM identity.
     const invalidUtf8 = new Uint8Array([...new TextEncoder().encode(JSON.stringify(fields.with(4, 'X')))]);
     invalidUtf8[invalidUtf8.indexOf(88)] = 255;
@@ -133,7 +145,7 @@ describe('current environment and UV scope composed with DA issuance', () => {
       verifier: verified({ context: b.context, permissions, audience: 'broker' }) } };
     const observe = async (binding: typeof bindingA) => {
       const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
-        binding.requestDigest, binding.challenge, 'vm-1', 'run-1', binding.workload, binding.presenterKeyRef, 10, 90]));
+        binding.requestDigest, binding.challenge, 'vm-1', binding.workload, binding.presenterKeyRef, 10, 90]));
       return verifyHypervHostRequestEvidence({ payload, signature: new Uint8Array(await crypto.subtle.sign(
         { name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, payload)) }, registered, verified(binding));
     };
@@ -176,7 +188,6 @@ describe('current environment and UV scope composed with DA issuance', () => {
       [{ presenterKeyRef: 'replacement-key' }, ['issued', 'rejected']],
       [{ guestRegistrationId: 'reregistered-same-vm-and-key' }, ['issued', 'rejected']],
       [{ guestRegistrationId: '' }, ['rejected', 'rejected']],
-      [{ running: false }, ['rejected', 'rejected']],
       [{ revoked: true }, ['rejected', 'rejected']],
       [{ hostRegistered: false }, ['rejected', 'rejected']],
       [{ vmPermissionUntil: 10 }, ['rejected', 'rejected']],
@@ -234,16 +245,16 @@ describe('current environment and UV scope composed with DA issuance', () => {
     const { input, evidence, current } = confirmedEnvironment();
     const issuer = new EnvironmentDaIssuer(initial(true), () => { throw new Error('Reusable UV must not consume'); });
     expect(issuer.issue(10, input)).toMatchObject({ status: 'issued', delegation: { expiresAt: 30 } });
-    const secondVm = { ...current, guestRegistrationId: 'guest-registration-2', vm: 'vm-2', runGeneration: 'run-2', presenterKeyRef: 'key-2', login: 'locked' as const };
+    const secondVm = { ...current, guestRegistrationId: 'guest-registration-2', vm: 'vm-2', presenterKeyRef: 'key-2', login: 'locked' as const };
     const secondInput: EnvironmentIssueInput = { ...input, request: verified(requestBinding(request, secondVm.presenterKeyRef)), current: verified(secondVm),
       evidence: verified({ ...evidence, attestation: { ...evidence.attestation, vm: secondVm.vm,
-        runGeneration: secondVm.runGeneration, presenterKeyRef: secondVm.presenterKeyRef,
+        presenterKeyRef: secondVm.presenterKeyRef,
         requestBinding: requestBinding(request, secondVm.presenterKeyRef) } }),
       checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: 'key-2', sessionUntil: 100 }) } };
     expect(issuer.issue(10, secondInput)).toMatchObject({ status: 'issued', delegation: { presenterKeyRef: 'key-2' } });
     for (const change of [{ human: 'other' }, { host: 'other' }, { loginGeneration: 'new-login' }, { vm: 'other' },
-      { runGeneration: 'restarted-or-migrated' }, { presenterKeyRef: 'other' }, { workload: 'other' },
-      { login: 'logged-out' as const }, { running: false }, { revoked: true }, { hostRegistered: false }, { vmPermissionUntil: 10 }]) {
+      { presenterKeyRef: 'other' }, { workload: 'other' },
+      { login: 'logged-out' as const }, { revoked: true }, { hostRegistered: false }, { vmPermissionUntil: 10 }]) {
       expect(issuer.issue(10, { ...input, current: verified({ ...current, ...change }) })).toMatchObject({ status: 'rejected' });
     }
     expect(issuer.issue(10, { ...secondInput, evidence: verified(evidence) })).toMatchObject({ status: 'rejected' });
@@ -282,7 +293,7 @@ describe('current environment and UV scope composed with DA issuance', () => {
         evidence: verified({ ...evidence, attestation: { ...evidence.attestation, requestBinding: structuredClone(binding) }, uv: operationUv }) };
       expect(issuer.issue(10, changedInput)).toMatchObject({ status: 'rejected' });
     }
-    for (const changed of [{ vm: 'vm-2' }, { runGeneration: 'run-2' }, { presenterKeyRef: 'key-2' }]) {
+    for (const changed of [{ vm: 'vm-2' }, { presenterKeyRef: 'key-2' }]) {
       const moved: EnvironmentIssueInput = { ...operationInput, current: verified({ ...current, ...changed }),
         evidence: verified({ ...evidence, attestation: { ...evidence.attestation, ...changed }, uv: operationUv }),
         checks: { ...input.checks, presenter: verified({ context, presenterKeyRef: changed.presenterKeyRef ?? 'key', sessionUntil: 100 }) } };

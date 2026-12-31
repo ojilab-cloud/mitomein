@@ -32,7 +32,7 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
   const [repository, setRepository] = createSignal<ConfirmedRepository | null>(null);
   const [period, setPeriod] = createSignal("");
   const [ttl, setTtl] = createSignal("");
-  const [consent, setConsent] = createSignal(false);
+  const [consents, setConsents] = createSignal<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const [message, setMessage] = createSignal<{ readonly text: string; readonly id: string } | null>(null);
@@ -50,7 +50,7 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
   const ready = () => { const value = organizations(); return typeof value === "string" ? null : value; };
   const organization = () => ready()?.find(row => String(row.installationId) === installation());
   const title = () => ({ list: t.title, create: t.createTitle, confirm: t.confirmTitle, withdraw: t.withdrawTitle })[panel().kind];
-  function show(next: Panel) { setPanel(next); setConsent(false); setError(""); region?.focus(); }
+  function show(next: Panel) { setPanel(next); setConsents(new Set<string>()); setError(""); region?.focus(); }
   function clearRepository() { setRepository(null); setError(""); }
   async function read() {
     if (!active || busy()) return;
@@ -87,7 +87,7 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
   async function review(event: SubmitEvent) {
     event.preventDefault();
     const found = repository(), seconds = Number(period()), maxTtl = Number(ttl());
-    if (busy() || !found) return;
+    if (busy() || !found?.private) return;
     const allowed = () => { const max = limits(); return max !== null && validPeriod(seconds, max.maxDurationSeconds) && validPeriod(maxTtl, max.maxTtl); };
     if (!allowed()) { setError(t.invalid); return; }
     const deadline = performance.now() + seconds * 1000;
@@ -103,8 +103,9 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
       target: { permitId: newPermitId(), host: props.guest.host, guest: props.guest.id, organizationId: found.organizationId, installationId: found.installationId,
         repositoryId: found.repositoryId, bindingId: found.bindingId, githubUserId: found.githubUserId, validUntil: fresh.now + seconds, maxTtl } });
   }
-  async function mutate(id: string, operation: () => Promise<void>, success: string) {
-    if (!active || busy() || !consent()) return;
+  const consented = (labels: readonly string[]) => labels.every(label => consents().has(label));
+  async function mutate(id: string, required: readonly string[], operation: () => Promise<void>, success: string) {
+    if (!active || busy() || !consented(required)) return;
     setBusy(true); setMessage(null);
     try { await operation(); if (active) setMessage({ text: success, id }); }
     catch (e) { if (!active || loggedOut(e)) return; setMessage({ text: refused(e) ? t.refused : t.uncertain, id }); }
@@ -115,17 +116,22 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
   }
   function create(target: PermitTarget, deadline: number) {
     if (performance.now() >= deadline) { setError(t.expired); return; }
-    void mutate(target.permitId, () => props.api.confirm(target), t.created);
+    void mutate(target.permitId, t.consents, () => props.api.confirm(target), t.created);
   }
   const guestRows = (): readonly Row[] => [[t.guest, <code>{props.guest.id}</code>], [t.host, <code>{props.guest.host}</code>],
     [t.vm, <code>{props.guest.vm}</code>], [t.workload, <code>{props.guest.workload}</code>]];
   const permitRows = (p: Permit): readonly Row[] => [
-    [t.id, <code>{p.id}</code>], [t.permission, t.read], [t.repositoryId, p.repositoryId], [t.organizationId, p.organizationId],
+    [t.id, <code>{p.id}</code>], [t.issuing, p.confirmation === "explicit-direct-iat-issuance-v2" ? t.issuable : t.notIssuable],
+    ...(p.maxIssuances === null ? [] : [[t.maxIssuances, t.attempts(p.maxIssuances)] as const]), [t.permission, t.read], [t.repositoryId, p.repositoryId], [t.organizationId, p.organizationId],
     [t.installationId, p.installationId], [t.bindingId, <code>{p.bindingId}</code>], [t.githubUserId, p.githubUserId],
     [t.validFrom, date(p.validFrom)], [t.validUntil, date(p.validUntil)], [t.maxTtl, durationFormat.format(p.maxTtl)],
     ...(p.revokedAt === null ? [] : [[t.revokedAt, date(p.revokedAt)] as const]),
   ];
-  const consentBox = (label: string) => <label><input type="checkbox" checked={consent()} disabled={busy()} on:change={e => setConsent(e.currentTarget.checked)} />{label}</label>;
+  const consentBox = (label: string) => <label><input type="checkbox" checked={consents().has(label)} disabled={busy()} on:change={e => {
+    const next = new Set(consents());
+    if (e.currentTarget.checked) next.add(label); else next.delete(label);
+    setConsents(next);
+  }} />{label}</label>;
   onMount(() => void read());
 
   function List() {
@@ -161,11 +167,12 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
             <option value="">{t.choose}</option><For each={value()}>{row => <option value={row.installationId} selected={String(row.installationId) === installation()}>{row.accountLogin}</option>}</For></select></label>
           <label>{t.repositoryInput}<input name="repository" required inputmode="numeric" pattern="[1-9][0-9]*" maxlength={16} value={repositoryId()} autocomplete="off" on:input={e => { clearRepository(); setRepositoryId(e.currentTarget.value); }} /></label>
           <button ref={resolveButton} type="button" disabled={!organization() || !positive(Number(repositoryId()))} on:click={() => void resolve()}>{t.resolve}</button>
-          <div role="status"><Show when={repository()}>{found => <Rows rows={[[t.organization, found().organizationLogin], [t.repository, <code>{found().repositoryName}</code>], [t.repositoryId, found().repositoryId]]} />}</Show></div>
+          <div role="status"><Show when={repository()}>{found => <Rows rows={[[t.organization, found().organizationLogin], [t.repository, <code>{found().repositoryName}</code>], [t.repositoryId, found().repositoryId],
+            [t.visibility, found().private ? t.private : t.notPrivate]]} />}</Show><Show when={repository()?.private === false}><p>{t.privateOnly}</p></Show></div>
           <label>{t.periodInput(limits()?.maxDurationSeconds ?? 0)}<input name="period" type="number" min={1} max={limits()?.maxDurationSeconds} step={1} required value={period()} on:input={e => { setPeriod(e.currentTarget.value); setError(""); }} /></label>
           <label>{t.maxTtlInput(limits()?.maxTtl ?? 0)}<input name="max-ttl" type="number" min={1} max={limits()?.maxTtl} step={1} required value={ttl()} aria-describedby="permit-ttl-help" on:input={e => { setTtl(e.currentTarget.value); setError(""); }} /></label>
           <p id="permit-ttl-help">{t.ttlHelp}</p>
-          <button ref={reviewButton} disabled={!repository()}>{t.review}</button>
+          <button ref={reviewButton} disabled={!repository()?.private}>{t.review}</button>
         </fieldset></form>
       </Show>}</Show>
       <button disabled={busy()} on:click={() => show({ kind: "list" })}>{t.cancel}</button>
@@ -174,18 +181,18 @@ export function PermitsDrawer(props: { guest: Guest; api: PermitsApi; githubApi:
   function Confirm(own: { value: Extract<Panel, { kind: "confirm" }> }) {
     const { target, repository, deadline } = own.value;
     return <>
-      <Rows rows={[...guestRows(), [t.permission, t.read], [t.repository, <code>{repository.repositoryName}</code>], [t.repositoryId, target.repositoryId],
+      <Rows rows={[...guestRows(), [t.permission, t.read], [t.repository, <code>{repository.repositoryName}</code>], [t.repositoryId, target.repositoryId], [t.visibility, t.private], [t.maxIssuances, t.attempts(1)],
         [t.organization, repository.organizationLogin], [t.organizationId, target.organizationId], [t.installationId, target.installationId], [t.bindingId, <code>{target.bindingId}</code>],
         [t.githubUserId, target.githubUserId], [t.validUntil, date(target.validUntil)], [t.maxTtl, durationFormat.format(target.maxTtl)], [t.id, <code>{target.permitId}</code>]]} />
-      <p>{t.ttlHelp}</p><p>{t.issuance}</p><p>{t.tokens}</p>{consentBox(t.consent)}
-      <button disabled={busy() || !consent()} on:click={() => create(target, deadline)}>{t.create}</button>
+      <p>{t.ttlHelp}</p><p>{t.issuance}</p><p>{t.tokens}</p><For each={t.consents}>{consentBox}</For>
+      <button disabled={busy() || !consented(t.consents)} on:click={() => create(target, deadline)}>{t.create}</button>
       <button disabled={busy()} on:click={() => show({ kind: "create" })}>{t.back}</button>
     </>;
   }
   function Withdraw(own: { permit: Permit }) {
     return <>
       <Rows rows={[...guestRows(), ...permitRows(own.permit)]} /><p>{t.withdrawImpact}</p><p>{t.tokens}</p>{consentBox(t.withdrawConsent)}
-      <button disabled={busy() || !consent()} on:click={() => void mutate(own.permit.id, () => props.api.withdraw(own.permit.id), t.withdrawn)}>{t.confirmWithdraw}</button>
+      <button disabled={busy() || !consented([t.withdrawConsent])} on:click={() => void mutate(own.permit.id, [t.withdrawConsent], () => props.api.withdraw(own.permit.id), t.withdrawn)}>{t.confirmWithdraw}</button>
       <button disabled={busy()} on:click={() => show({ kind: "list" })}>{t.cancel}</button>
     </>;
   }

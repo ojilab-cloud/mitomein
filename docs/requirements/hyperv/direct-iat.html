@@ -14,7 +14,7 @@
     <article id="prototype-scope" data-kind="requirement" data-status="draft">
       <h2>試作が接続する範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。発行器は製品の router、設定、CLI に接続していない。発行用の schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>にだけ置き、製品 migration には追加していない。製品の router と migration にあるのは、許可の対象確認、一覧、確定、撤回だけである。発行には <a href="../webauthn/index.html">WebAuthn 鍵の登録</a>も必要である。</p>
+      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。同じ処理を使う<a href="../../../apps/broker/src/http/hyperv-guest-issuer.ts">製品用の発行関数</a>は、製品の router と migration に接続している。CLI には<a href="../../contracts/cli/github.html#guest-fetch-command">ゲスト側の取得コマンド</a>がある。ホストの証言を返すサービスが接続されていないため、IAT はまだ取得できない。試作だけが使う schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>に置く。発行には、登録ホストの本人がそのホストの Windows で行う<a href="../../contracts/hyperv/direct-iat.html#normal-uv">本人確認</a>も必要である。</p>
       <p>扱うのは、Human から登録 VM 上の Workload への直接利用だけである。DA の確定記録、Assertion、CLI の Grant と Session は作らない。別の Policy や CLI Policy へフォールバックしない。合成ポートや未検証のフラグを製品認証へ変換する実装はない。</p>
     </article>
     <article id="permit-scope" data-kind="requirement" data-status="draft">
@@ -31,14 +31,14 @@
           <tr><td>実効権限</td><td><code>contents:read</code> と付随する <code>metadata:read</code> だけ</td></tr>
           <tr><td>受領者</td><td>登録した Workload 自身。直接利用だけ</td></tr>
           <tr><td>委譲条件</td><td>許可期間と申請上限は、どちらも承認済みの <code>MAX_GRANT_DURATION_SECONDS</code> 以下かつ最大3600秒。有効な許可はインスタンス全体で同時に一件。親、再委譲、Proxy、個別承認、全 VM 条件は扱わない</td></tr>
-          <tr><td>UV</td><td>同一 Human・ホスト・ログイン世代に対応し、検証に使った WebAuthn 登録の ID を伴う通常 UV。操作ごとの UV は消費器未接続のため拒否する</td></tr>
+          <tr><td>UV</td><td>同一 Human・ホスト・ログイン世代に対応する通常 UV。操作ごとの UV は消費器未接続のため拒否する</td></tr>
         </tbody>
       </table>
     </article>
     <article id="permit-and-console-session" data-kind="requirement" data-status="draft">
       <h2>Console セッション終了後の許可の継続（製品では未決）</h2>
       <p>適用範囲：内部試作。</p>
-      <p>Console セッションは、許可についての判断を認証するだけで、発行の根拠にはならない。この試作では、セッションが終了しても許可は撤回されず、満了まで残る。発行には、セッションの状態にかかわらず、ゲスト署名、ホスト証言、UV、現在の環境の認証が必要である。</p>
+      <p>Console セッションは、許可についての判断を認証するだけで、発行の根拠にはならない。この試作では、セッションが終了しても許可は撤回されず、満了まで残る。発行には、セッションの状態にかかわらず、ゲスト署名、ホスト証言、UV が必要である。</p>
       <p>この継続は試作に限って承認されたものである。製品の仕様としては未決である。</p>
     </article>
     <article id="permit-after-relink" data-kind="requirement" data-status="draft">
@@ -50,14 +50,15 @@
     <article id="revocation-effects" data-kind="requirement" data-status="draft">
       <h2>撤回と解除が発行と引き渡しに及ぼす効果</h2>
       <p>適用範囲：内部試作。</p>
-      <p>許可の撤回、ホスト・ゲスト登録の解除、GitHub 連携の解除、UV に使った WebAuthn 登録の解除は、DB で確定した時点によって効果が異なる。</p>
+      <p>許可の撤回、ホスト・ゲスト登録の解除、GitHub 連携の解除は、DB で確定した時点によって効果が異なる。</p>
       <table>
         <thead>
           <tr><th>確定した時点</th><th>効果</th></tr>
         </thead>
         <tbody>
-          <tr><td>claim より先</td><td>GitHub に発行を要求しない</td></tr>
-          <tr><td>claim と delivery の間</td><td>IAT を渡さずに失効を要求する</td></tr>
+          <tr><td>claim より先</td><td>GitHub に照合も発行も要求しない。発行の試行を消費しない</td></tr>
+          <tr><td>claim とゲスト用 IAT の申請の間</td><td>ゲスト用 IAT を申請しない。発行の試行は消費済みである</td></tr>
+          <tr><td>申請と delivery の間</td><td>IAT を渡さずに失効を要求する</td></tr>
           <tr><td>delivery の後</td><td>新しい発行だけを止める。渡した IAT は止まらず、最長1時間有効であり得る</td></tr>
         </tbody>
       </table>
@@ -87,10 +88,12 @@
         <li>解除して再連携した後の許可の扱いについての本人との合意</li>
         <li>本人の登録確認</li>
         <li>許可の確定・撤回の製品 router・migration・Console への接続と、未決事項の合意</li>
-        <li>TPM 保護鍵、Windows Hello の UV、現在のログイン・稼働世代を確認するホスト側検証器</li>
+        <li>TPM 保護鍵で、要求時の接続元 VM と署名時点のログイン世代を証言するホスト側サービスの実機での確認</li>
+        <li>登録ホストの Windows での本人確認と、ホスト側サービスによるその検証の実機での確認</li>
         <li>challenge の要求の転送と頻度の制限</li>
         <li>監査と保存期間</li>
-        <li>製品としての VM 側の取得、IAT を git に渡す方法の設計、限定した git fetch、終了時の失効</li>
+        <li><a href="../../contracts/hyperv/direct-iat.html#guest-broker-requests">ゲストからの三つの要求</a>に付けるホスト証言の応答</li>
+        <li>VM 側の取得、限定した git fetch、終了時の失効の実環境での確認</li>
       </ul>
       <p>未検証の範囲は<a href="../../verification/hyperv/direct-iat.html#direct-iat-unverified">試作で未検証の範囲</a>に記す。</p>
     </article>

@@ -116,7 +116,8 @@ fn signature_never_outlives_the_limit_or_the_challenge_and_ids_are_fresh() {
             },
             NOW,
         )
-        .unwrap();
+        .unwrap()
+        .request;
         let input = request
             .headers
             .iter()

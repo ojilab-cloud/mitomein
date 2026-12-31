@@ -118,7 +118,7 @@
     <article id="internal-vm-freshness-path" data-kind="contract" data-status="draft">
       <h2>Attestation と UV の鮮度条件を要求する内部 VM 経路</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../requirements/authentication-freshness/index.html">Attestation と UV の鮮度条件</a>を要求する内部 VM 経路では、信頼済みの証拠と現在の登録ホスト・有効なゲスト登録 ID・VM・稼働世代・提示鍵・利用許可・ログイン世代を照合する。単一 Policy に明示した登録ホストの全 VM、または VM ID・登録済みゲスト鍵・ゲスト登録 ID の組を照合し、認証結果にその Policy ID を固定する。対象適合だけでは委譲せず、既存の委譲条件を満たす必要があり、CLI Policy や別の VM Policy にはフォールバックしない。通常 UV と操作束縛の都度 UV を区別し、都度 UV は既存の発行条件が成立した後に一回だけ消費する。消費結果が不明な場合は発行せず、都度 UV は Policy と Approval を代替しない。製品と永続化には未接続である。</p>
+      <p><a href="../../requirements/authentication-freshness/index.html">Attestation と UV の鮮度条件</a>を要求する内部 VM 経路では、信頼済みの証拠と現在の登録ホスト・有効なゲスト登録 ID・VM・提示鍵・利用許可・ログイン世代を照合する。単一 Policy に明示した登録ホストの全 VM、または VM ID・登録済みゲスト鍵・ゲスト登録 ID の組を照合し、認証結果にその Policy ID を固定する。対象適合だけでは委譲せず、既存の委譲条件を満たす必要があり、CLI Policy や別の VM Policy にはフォールバックしない。通常 UV と操作束縛の都度 UV を区別し、都度 UV は既存の発行条件が成立した後に一回だけ消費する。消費結果が不明な場合は発行せず、都度 UV は Policy と Approval を代替しない。製品と永続化には未接続である。</p>
     </article>
     <article id="da-open-decisions" data-kind="contract" data-status="draft">
       <h2>未決：DA 経路の製品導入前に決める事項</h2>

@@ -78,12 +78,12 @@ impl RunConfig {
         }
     }
 }
-fn text<'a>(o: &'a Map<String, Value>, key: &str) -> Result<&'a str, ConfigError> {
+pub(crate) fn text<'a>(o: &'a Map<String, Value>, key: &str) -> Result<&'a str, ConfigError> {
     o.get(key)
         .and_then(Value::as_str)
         .ok_or(ConfigError::Invalid)
 }
-fn number(o: &Map<String, Value>, key: &str, min: u64) -> Result<u64, ConfigError> {
+pub(crate) fn number(o: &Map<String, Value>, key: &str, min: u64) -> Result<u64, ConfigError> {
     o.get(key)
         .and_then(Value::as_u64)
         .filter(|n| (min..=SAFE_INTEGER).contains(n))

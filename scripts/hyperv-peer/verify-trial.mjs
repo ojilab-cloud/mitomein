@@ -33,7 +33,6 @@ export async function verifyResponse(response, fingerprint, challenge, now = Mat
   const value = result.value;
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value.vm)
     || value.vm === '00000000-0000-0000-0000-000000000000'
-    || value.runGeneration !== 'synthetic-run-generation'
     || value.validUntil !== value.observedAt + 60 || value.observedAt > now + 5 || value.validUntil <= now)
     throw new Error('Unexpected trial fields or expired observation; check both clocks');
   const changed = new Uint8Array(received.payload);

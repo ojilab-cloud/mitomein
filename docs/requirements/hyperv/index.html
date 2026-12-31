@@ -22,7 +22,7 @@
       <h2>登録が保存する対応と、登録だけでは生じない権限</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>登録は、本人とホスト鍵の対応、またはホスト登録と VM・OS 利用者・Workload・ゲスト鍵の対応を保存する操作である。登録だけでは VM 利用許可も委譲権限も生じない。登録と解除の保存処理は VM 利用許可、Policy、Session、Grant、Credential を作成しない。</p>
-      <p>Policy の確定、現在の VM 利用許可、VM の稼働と世代、UV、要求鍵の所持、証明の鮮度は、それぞれの検証者が別に確認する。全 VM を対象とする Policy の作成と、特定の VM の鍵の登録は別の操作である。</p>
+      <p>Policy の確定、現在の VM 利用許可、利用時の接続元 VM、UV、要求鍵の所持、証明の鮮度は、それぞれの検証者が別に確認する。全 VM を対象とする Policy の作成と、特定の VM の鍵の登録は別の操作である。</p>
     </article>
     <article id="host-registration-confirmation" data-kind="requirement" data-status="accepted">
       <h2>ホスト登録で本人が確認すること</h2>
@@ -37,7 +37,7 @@
       <p>本人は対象ゲストで実 UID と鍵の Thumbprint 全桁を確認する。その VM と、Console で選ぶ登録ホスト ID の対応も別経路で確認する。</p>
       <p>ゲスト登録の検証成功は、同じ本人の承認と、指定したホスト登録 ID 上の VM・OS 利用者・Workload・提示鍵の対応確認を意味する。登録候補の boolean だけでは受理しない。本人の明示確定、Thumbprint 全43文字の等値照合、<a href="../../contracts/hyperv/guest-registration-pop.html#host-observation-match">登録専用 PoP とホスト観測の照合</a>をすべて要求する。PoP だけでは対応確認を代替しない。</p>
       <p>PoP の署名が成功しても、ホストが VM 内の署名者 UID を観測したとは扱わない。CLI は UID を入力から受け付けず、実 UID と実効 UID が一致する場合だけ既存鍵で署名する。同じ UID のプロセスと root から鍵を隔離する保証はない。</p>
-      <p>利用時に Windows が Hyper-V Socket から得た VM ID と稼働状態を検証する契約は、登録とは別に維持する。画面の操作は <a href="../console/screens.html#hyperv-guest-enrollment">Console のゲスト登録画面</a>が定める。</p>
+      <p>利用時に Windows が Hyper-V Socket から得た VM ID を登録と照合する<a href="../../contracts/hyperv-peer/use-request.html">契約</a>は、登録とは別に維持する。画面の操作は <a href="../console/screens.html#hyperv-guest-enrollment">Console のゲスト登録画面</a>が定める。</p>
     </article>
     <article id="removal-and-reregistration" data-kind="requirement" data-status="accepted">
       <h2>解除と再登録で旧登録を復活させない</h2>

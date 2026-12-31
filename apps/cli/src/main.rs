@@ -1,4 +1,3 @@
-mod git;
 mod standard;
 use mitomein::{
     broker::{
@@ -20,6 +19,7 @@ const HELP: &str = "Mitomein — Human-to-Workload delegation
 Usage: mitomein --help | --version
        mitomein shell  (print opt-in git/gh functions; set MITOMEIN_CONFIG first)
        mitomein guest-key init|show|registration-pop --store-dir <absolute-private-directory>
+       mitomein guest-fetch --config <path> --store-dir <absolute-private-directory> --permit <id> --repository-id <id> --repository <owner/name> --branch <name> --commit <full-id> --ttl <1..3600> --directory <new-absolute-path>
        mitomein login --config <path> --session <name> [--session-ttl <1h..24h>]
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
        mitomein logout --config <path> --session <name>
@@ -45,7 +45,12 @@ init/show print only UID, public JWK, and thumbprint. init never replaces a key;
 registration-pop reads a bounded registration challenge JSON from stdin and prints its signed packet.
 It uses only the existing guest key, never registers it, and does not prove the VM/UID mapping.
 Personally confirm the guest UID, full key thumbprint, and VM/registered-host mapping separately.
-Same-UID processes and root are not isolated from the guest key.";
+Same-UID processes and root are not isolated from the guest key.
+guest-fetch reads one private github.com repository once, as a registered Hyper-V guest under a Human-confirmed permit.
+It needs no CLI login. It trusts only the system CA bundle for the Broker and GitHub, and uses no proxy or personal login.
+Its own requests to the Broker, host, and GitHub API are sent at most once, and the git transfer is started at most once;
+that one git process makes several HTTP requests and may itself resend one. It then asks GitHub to revoke the token and reports the result to the Broker.
+If it is killed or interrupted, the token is not revoked and may remain valid for up to one hour.";
 
 fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {
     HttpsTransport::new(HttpsConfig {
@@ -87,6 +92,12 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("guest-key") => return guest_key_command(),
+        Some("guest-fetch") => {
+            return mitomein::guest_fetch_command::run(
+                env::args_os().skip(2),
+                &mut std::io::stderr().lock(),
+            );
+        }
         Some("github") => {
             return standard::run().unwrap_or_else(|| {
                 eprintln!("Unsupported operation, target, or Mitomein configuration.");

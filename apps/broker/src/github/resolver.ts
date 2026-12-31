@@ -1,7 +1,7 @@
 import type { GithubAppConfig } from '../config/github.js';
 import type { GitHubInstallationStore } from '../store/github-installations.js';
 import type { GithubIdentityStore } from '../store/github-identity.js';
-import { verifyGithubOwner, type GithubOwnerEvidence } from './owner.js';
+import { verifyGithubOwner, type GithubOwnerEvidence, type ProbeRevocation } from './owner.js';
 import type { Evidence } from '../domain/policy.js';
 import { githubAppJwt } from './app-auth.js';
 import { githubTimeoutMs } from './installation-token.js';
@@ -13,7 +13,9 @@ export interface ResolvedGithubTarget extends GithubOwnerEvidence {
   readonly bindingId: string;
   readonly githubUserId: number;
 }
-export type GithubTargetResolver = (input: ResolvedScope, humanId: string) => Promise<Evidence<ResolvedGithubTarget>>;
+/** `onProbe` learns what became of the probe IAT even when the target is unavailable. */
+export type GithubTargetResolver = (input: ResolvedScope, humanId: string,
+  onProbe?: (revocation: ProbeRevocation) => void) => Promise<Evidence<ResolvedGithubTarget>>;
 export type GithubScopeResolver = (input: ResolvedScope, humanId: string) => Promise<Evidence<ResolvedScope>>;
 export const unavailableGithubScopeResolver: GithubScopeResolver = async () =>
   ({ status: 'unavailable', reason: 'github-resolver-unconfigured' });
@@ -39,7 +41,8 @@ interface ResolverDependencies {
 }
 /** The same checks for a Human who must see which target the IDs denote. */
 export function createGithubTargetResolver(deps: ResolverDependencies): GithubTargetResolver {
-  return async (input, humanId) => {
+  return async (input, humanId, onProbe) => {
+    onProbe?.('not_issued');
     const unavailable = { status: 'unavailable', reason: 'github-target-unavailable' } as const;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
@@ -73,7 +76,7 @@ export function createGithubTargetResolver(deps: ResolverDependencies): GithubTa
           if (Object.entries(input.permissions).some(([name, level]) => permissions[name] !== level
             && !(level === 'read' && permissions[name] === 'write'))) return unavailable;
           const owner = await verifyGithubOwner(input, identity.linked.userId, { jwt, fetch, now: deps.now,
-            signal: controller.signal, timeoutMs: ms });
+            signal: controller.signal, timeoutMs: ms, onProbe });
           if (!owner) return unavailable;
           // A concurrent unlink or unbind must not reuse the authority observed before the network reads.
           const currentBinding = await deps.store.findBinding(input.installationId, input.organizationId);

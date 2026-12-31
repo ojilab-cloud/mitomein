@@ -19,7 +19,7 @@
         <li>試作の成功を Attestation、ログイン、VM 利用許可、Policy の許可に変換する処理は置かない。</li>
         <li>ホストの登録は、VM の利用許可や GitHub の権限を付与しない。</li>
         <li>署名観測は、MVP 完了条件のうち署名改変の検出に関する部品実証である。ログイン、Attestation、Policy、Credential の完了条件を満たさない。</li>
-        <li>物理 TPM による保護の第三者確認、UV、稼働世代、VM 内のプロセスは検証しない。</li>
+        <li>物理 TPM による保護の第三者確認、UV、VM 内のプロセスは検証しない。ただし、利用時のサービスは<a href="#uv-result-trust-path">本人確認</a>を検証する。</li>
         <li>未確認の条件が一つでも残る間は、登録完了や運用可能と表示せず、署名処理を有効にしない。</li>
       </ul>
       <p>ホスト、接続元、ゲストを信頼する範囲は<a href="../../architecture/workload-identity/index.html#hyperv-trust-scope">Windows 11 Pro と Hyper-V で信頼する範囲</a>が定める。</p>
@@ -29,8 +29,8 @@
       <p>適用範囲：内部試作。</p>
       <p>観測はホスト管理者、OS、Hyper-V を信頼する前提に立つ。次の事項は保証しない。</p>
       <ul>
-        <li>Running は問い合わせた時点の観測である。要求と応答との原子的な一貫性、その後の稼働継続、復元の前後で同じ VM であることは保証しない。</li>
-        <li>正規 VM による中継、VM 内の別プロセス、コピーや復元による同一性、物理 TPM 保護鍵、ホストの健全性は未検証である。</li>
+        <li>Running は問い合わせた時点の観測である。要求と応答との原子的な一貫性と、その後の稼働継続は保証しない。</li>
+        <li>正規 VM による中継、VM 内の別プロセス、物理 TPM 保護鍵、ホストの健全性は未検証である。</li>
         <li>登録 PoP と結合しても、正規 VM による中継は排除できない。Windows はゲスト内の UID を観測しない。</li>
         <li>本人の同意、登録対応、TPM 出自、運用上の許可は、観測の成功では確認できない。</li>
       </ul>
@@ -147,7 +147,7 @@
     </article>
     <article id="inventory-privilege" data-kind="requirement" data-status="draft">
       <h2>未決：専用サービスによる管理情報の読み取り</h2>
-      <p>適用範囲：専用サービスの直接照会は将来構想。個別登録の管理側照会は内部試作。</p>
+      <p>適用範囲：専用サービスの直接照会は将来構想。個別登録の管理側照会は内部試作。どちらも登録時だけを対象とし、利用時には管理情報を照会しない。</p>
       <p>専用サービスに Hyper-V 管理情報の読み取りを認める方法は、権限の上限に関わるため本人が決める。一般権限では Get-VM と HCS の照会が拒否され、WMI の照会では対象が見えなかった（<a href="../../evidence/hyperv-peer/logon.md#ソケットと-vm-管理情報の権限の違い">HCS の記録</a>、<a href="../../evidence/hyperv-peer/host-service.md#service-inventory-の-windows-直接照会">WMI の記録</a>）。専用サービスは Administrators にも Hyper-V Administrators にも追加しない方針であるため、照会が拒否される可能性がある。その場合、専用サービスではすべての登録要求が拒否になり得る。照会の部品は権限を補わない。</p>
       <p>本人が承認した個別登録では、既存の昇格起動側が対象 VM 一台だけを一回照会し、専用サービスが結果を受け取る。サービスの権限は広げず、既定の直接照会も変更しない。承認、accept の VM、要求、接続への束縛はサービスに残し、管理側が観測した接続とは扱わない。受渡しは<a href="../../contracts/hyperv-peer/host-service.html#once-inventory">一回限りのローカル照会</a>に限定する。</p>
     </article>
@@ -157,14 +157,14 @@
       <p>初回ホスト登録の署名には、実行中のサービスだけが渡す SigningWindow が必要である。challenge をサービスへ渡す経路と、呼び出せる主体は未決で、本人の判断が必要である。</p>
     </article>
     <article id="uv-result-trust-path" data-kind="requirement" data-status="draft">
-      <h2>未決：本人確認の結果をサービスが信用する経路</h2>
-      <p>適用範囲：将来構想。</p>
-      <p>Windows Hello の結果を、サービスが信用できる形で受け取る経路は確立していない。このため、サービスとして Windows の状態を読む部品と、本人へ確認を求める部品は interface だけである。</p>
+      <h2>本人確認の結果をサービスが信用する条件</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>利用時のサービスは、登録ホストの本人による Windows の本人確認を自ら検証し、有効な間だけ証言に署名する。検証と期限は<a href="../../contracts/hyperv-peer/use-request.html#use-user-verification">利用時の署名に必要な本人確認</a>が定める。実機では確認していない。</p>
       <ul>
-        <li>対話アプリが自分について読んだ値をサービスが受け取っても、相手や本人を認証した根拠にはならない。サービスが相手を認証する方法は別に設計する。</li>
-        <li>対話プロセスやゲストが申告した結果を、確認部品の戻り値に変換しない。型だけではこの変換を防げないため、確認部品を実装する変更で検証方法を審査する。</li>
+        <li>対話アプリが自分について読んだ値をサービスが受け取っても、相手や本人を認証した根拠にはならない。</li>
+        <li>登録した本人のログオンでサービスが起動した専用アプリの結果だけを使う。別のプロセスやゲストが成功を申告しても本人確認は成立しない。</li>
       </ul>
-      <p>この経路に関して確認できていない事項は<a href="../../verification/hyperv-peer/user-verification.html#uv-unverified">通常 UV 試作の未確認の範囲</a>に置く。</p>
+      <p>対話アプリだけで通常 UV を保持する以前の試作の未確認事項は、<a href="../../verification/hyperv-peer/user-verification.html#uv-unverified">通常 UV 試作の未確認の範囲</a>に置く。</p>
     </article>
     <article id="tpm-key-attestation" data-kind="requirement" data-status="draft">
       <h2>将来の TPM 鍵証明との関係</h2>

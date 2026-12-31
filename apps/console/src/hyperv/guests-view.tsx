@@ -80,6 +80,7 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsA
   }
   onMount(() => void read());
   return <section><div class="toolbar"><h1>{t.title}</h1><a href={paths["hyperv-hosts"]}>{t.hosts}</a><button disabled={busy() || state() !== "ready"} on:click={begin}>{t.add}</button></div>
+    <p>{t.verification}</p>
     <Show when={message()}><p role="status">{message()}</p></Show>
     <Show when={state() === "loading"}><p role="status">{t.loading}</p></Show>
     <Show when={state() === "failed"}><p role="alert">{t.failed}</p><button on:click={() => void read()}>{t.retry}</button></Show>

@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::Map;
 
-fn exact<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Error> {
+pub(crate) fn exact<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Error> {
     let object = v.as_object().ok_or(Error::InvalidResponse)?;
     if object.len() != keys.len() || !keys.iter().all(|k| object.contains_key(*k)) {
         return Err(Error::InvalidResponse);
@@ -11,10 +11,10 @@ fn exact<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Erro
 fn text(v: &Value) -> Result<&str, Error> {
     v.as_str().ok_or(Error::InvalidResponse)
 }
-fn id(v: &Value) -> Result<Id, Error> {
+pub(crate) fn id(v: &Value) -> Result<Id, Error> {
     Id::parse(text(v)?).map_err(|_| Error::InvalidResponse)
 }
-fn number(v: &Value) -> Result<u64, Error> {
+pub(crate) fn number(v: &Value) -> Result<u64, Error> {
     v.as_u64()
         .filter(|n| *n <= SAFE_INTEGER)
         .ok_or(Error::InvalidResponse)
@@ -37,13 +37,13 @@ fn media(response: &HttpResponse) -> Option<&str> {
         .next()
         .map(str::trim)
 }
-pub(super) fn is_json(response: &HttpResponse) -> bool {
+pub(crate) fn is_json(response: &HttpResponse) -> bool {
     media(response) == Some("application/json")
 }
-pub(super) fn json(response: &HttpResponse) -> Result<Value, Error> {
+pub(crate) fn json(response: &HttpResponse) -> Result<Value, Error> {
     serde_json::from_slice(&response.body).map_err(|_| Error::InvalidResponse)
 }
-pub(super) fn success(response: &HttpResponse, status: u16) -> Result<Value, Error> {
+pub(crate) fn success(response: &HttpResponse, status: u16) -> Result<Value, Error> {
     if response.status != status {
         return Err(match response.status {
             400 => Error::Invalid,

@@ -266,7 +266,7 @@ internal static class UvChecks
 
     private static int Notify(World w, uint type, int session = 2, int size = 8, int missing = 0, int control = 14)
     {
-        ControlHandler handler = new SessionChangeReceiver(w.Uv).Handle;
+        ControlHandler handler = new SessionChangeReceiver(w.Uv.SessionChanged, w.Uv.SessionUnknown).Handle;
         int result = fake_control(handler, control, (int)type, size, session, missing);
         GC.KeepAlive(handler);
         return result;

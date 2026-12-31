@@ -38,6 +38,24 @@
 </tbody>
 </table>
 </article>
+<article id="use-request-check" data-kind="verification" data-status="draft">
+<h2>利用時の要求の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><code>scripts/hyperv-peer/service-use/tests/check.sh &lt;Mono の展開先&gt;</code> を実行する。Linux、C コンパイラ、展開済みの Mono 6.8 が必要である。CI と <code>pnpm run check</code> には含めていない。</p>
+<p><a href="../../contracts/hyperv-peer/use-request.html">利用時の要求の契約</a>について、偽の Winsock と WTS の上で受信から応答の送信までを通す。別 VM、登録フレームの誤配送、長さと終端の不正、返されない乱数、別の利用者、受信中と署名の前後でのログオンの変化、署名の前後でのログイン世代の変化を拒否すること、拒否時に乱数以外を送らず資源を解放すること、ログイン世代が不明なら乱数も送らないこと、待ち受けを使い回しても接続ごとに乱数が変わることを確かめる。署名は固定の値で代用し、鍵は使わない。</p>
+<p><a href="../../contracts/hyperv-peer/use-request.html#use-service">利用時のサービス</a>は、待ち受けと署名器を含めてコンパイルする。</p>
+<p>要求の処理は、署名器を代役に替えてサービスと同じ SCM の入口につなぎ、偽の SCM の上で起動から停止まで動かす。複数の要求への応答、拒否した後の継続、ロックをまたいで変わらずログオフで変わるログイン世代、停止時の解放、待ち受けと署名の失敗での停止コードを確かめる。設定は、形式の違いを拒否することを確かめる。登録済みの鍵を使う <a href="../../../scripts/hyperv-peer/service-use/RuntimeEvidenceSigner.cs">RuntimeEvidenceSigner</a> は、コンパイルだけを確認する。</p>
+<p>署名対象に入れるログイン世代は、偽の WTS の値から作る。実行主体の確認は検査用の値に差し替えるため、本物はコンパイルだけを確認する。次の点は実機で確認していない。</p>
+<ul>
+<li>LocalSystem のサービスで、受信、WTS の読み取り、署名を続けて実行できること。</li>
+<li>専用サービスの SID が、実際のトークンで有効と判定されること。</li>
+<li>登録ホストの本人による Windows の本人確認をサービスが検証し、<a href="../../contracts/hyperv-peer/use-request.html#use-user-verification">有効な間だけ署名する</a>こと。</li>
+<li>セッションの変更通知が、サービスに届くこと。</li>
+<li>LocalSystem のサービスで登録済みの鍵を開いて署名できることと、その所要時間。</li>
+<li>待ち受けを作り直したときに、以前の接続が残らないこと。</li>
+<li>port 50116 が登録用の待ち受けと競合したときに、失敗で終わること。</li>
+</ul>
+</article>
 <article id="guest-link-check" data-kind="verification" data-status="draft">
 <h2>登録 PoP との合成ローカル結合の検査</h2>
 <p>適用範囲：内部試作。</p>

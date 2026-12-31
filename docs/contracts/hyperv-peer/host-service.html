@@ -61,7 +61,7 @@
 </article>
 <article id="identity-check" data-kind="contract" data-status="draft">
 <h2>実行主体の確認</h2>
-<p>適用範囲：内部試作。</p>
+<p>適用範囲：内部試作。登録と鍵の検査に適用する。利用時の経路は<a href="use-request.html#use-identity">別の条件</a>に従う。</p>
 <ul>
 <li>Windows に <code>NT SERVICE\MitomeinHyperVHostEvidence</code> を解決させ、その SID がプロセスの TokenUser と完全に一致することを求める。LocalSystem、NetworkService、対話ユーザー、別サービスのアカウントは受け入れない。</li>
 <li>グループは、Users 以外の BUILTIN グループ、ローカルまたはドメインのアカウント領域のグループ、SYSTEM を拒否する。Administrators と Hyper-V Administrators もここに含まれる。無効または拒否専用の所属も拒否する。</li>
@@ -97,7 +97,7 @@
 </article>
 <article id="running-vm-inventory" data-kind="contract" data-status="draft">
 <h2>稼働状態の照会と受理条件</h2>
-<p>適用範囲：内部試作。</p>
+<p>適用範囲：内部試作。登録時の確認だけに使い、<a href="use-request.html#use-attempt">利用時の照合</a>では使わない。</p>
 <h3>照会と受理の条件</h3>
 <p><code>RunningVmInventory.RequireRunning</code> は、ローカルの <code>root\virtualization\v2</code> にある <a href="https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem">Msvm_ComputerSystem</a> を、VM ID と Name の一致を条件に照会する。条件に入る可変値は GUID の正規表記だけで、ほかの VM は列挙しない。次をすべて満たすときだけ、VM ID を返す。</p>
 <table>

@@ -12,7 +12,13 @@ using System.Threading;
 /// the exit code read from this handle counts; no message, name or process ID is accepted.</summary>
 internal static class UserConfirmation
 {
-    // The installer lets users read and run this folder, and only administrators change it.
+    internal const uint Confirmed = 0;
+    internal const uint TimedOut = 0xE0980045;
+    internal const uint LogonChanged = 0xE0980046;
+    internal const uint NotConfirmed = 0xE0980100; // Plus the exit code of the application.
+    internal const uint NotStarted = 0xE0990000;   // Plus the Win32 error.
+
+    // Users may read and run this folder; only administrators may change it.
     internal const string Application = @"confirm\MitomeinConfirm.exe";
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(10); // Includes noticing the window.
 
@@ -55,14 +61,14 @@ internal static class UserConfirmation
     [DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern bool CloseHandle(IntPtr handle);
 
-    /// <summary>Returns StopCode.None only if Windows verified the person. The caller must have
+    /// <summary>Returns Confirmed only if Windows verified the person. The caller must have
     /// read the logon itself, and must read it again afterwards.</summary>
     public static uint Ask(WindowsLogon logon, CancellationToken stop)
     {
         IntPtr process;
         try { process = Start(logon); }
-        catch (LogonRefusedException) { return UseStopCode.UserLogonChanged; }
-        catch (Win32Exception e) { return UseStopCode.UserConfirmationNotStarted | (uint)(e.NativeErrorCode & 0xffff); }
+        catch (LogonRefusedException) { return LogonChanged; }
+        catch (Win32Exception e) { return NotStarted | (uint)(e.NativeErrorCode & 0xffff); }
         try
         {
             Stopwatch waited = Stopwatch.StartNew();
@@ -72,11 +78,11 @@ internal static class UserConfirmation
             {
                 TerminateProcess(process, 1);
                 WaitForSingleObject(process, 5000); // Its file stays in use until it has ended.
-                return UseStopCode.UserConfirmationTimeout;
+                return TimedOut;
             }
-            if (code == UserConfirmationExit.Verified) return StopCode.None;
+            if (code == UserConfirmationExit.Verified) return Confirmed;
             // A larger value is the HRESULT or NTSTATUS that ended the application; keep it for diagnosis.
-            return code < 0x100 ? UseStopCode.UserNotConfirmed | code : code;
+            return code < 0x100 ? NotConfirmed | code : code;
         }
         finally { CloseHandle(process); }
     }

@@ -13,7 +13,7 @@
 - 受領ファイル：[受領ファイルの作成と内容](../../../../docs/contracts/hyperv-peer/service-trial.html#receipt-file)
 - 内容：[受領ファイルの作成と内容](../../../../docs/contracts/hyperv-peer/service-trial.html#receipt-file)
 - 読み取り：[受領ファイルの読み取り](../../../../docs/contracts/hyperv-peer/service-trial.html#receipt-reader)
-- 清掃：[サービス試験の Windows 担当への依頼](../../../../docs/operations/hyperv-peer/index.html#service-trial-launch)
+- 実行済み試験と未実測の受領ファイルの扱い：[実行済みサービス試験の扱い](../../../../docs/operations/hyperv-peer/index.html#service-trial-launch)
 - ビルド：[受領ファイルの読み取り EXE のビルド](../../../../docs/development/hyperv-peer/index.html#receipt-reader-build)
 - 検査：[受領ファイルの合成検査](../../../../docs/verification/hyperv-peer/service-trial.html#receipt-check)
 - 検査の結果：[観測記録](../../../../docs/evidence/hyperv-peer/service-trial.md#試験鍵を使う版の合成検査と-windows-ビルド)

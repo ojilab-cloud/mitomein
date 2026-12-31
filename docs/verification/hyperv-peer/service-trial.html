@@ -140,42 +140,6 @@
 <p>確認するのは、起動条件ごとの拒否、ファイル共有、出力の全文、出力の失敗である。終了コードは、すべての実行で出力の内容と照合する。さらに、起動条件の照会、ファイル操作、サービス操作を一回ずつ失敗させ、残ったものを「残存なし」と報告しないことを確かめる。</p>
 <p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の合成検査と-windows-ビルド">観測記録</a>にある。</p>
 </article>
-<article id="launch-check" data-kind="verification" data-status="draft">
-<h2>起動スクリプトの判定の検査</h2>
-<p>適用範囲：内部試作。</p>
-<p><a href="../../../scripts/hyperv-peer/service-trial/launch/tests/check-exit-codes.ps1">tests/check-exit-codes.ps1</a> は、合成した値で終了コードの判定を確かめる。一般権限の Windows PowerShell 5.1 x64 で実行する。起動スクリプトは構文解析だけを行い、実行も dot-source もしない。判定用の二つの関数に、コマンドやメソッドの呼び出しがないことを確かめてから、その本体だけを呼ぶ。起動スクリプトに検査用のモードはない。</p>
-<p>この検査は、行番号の取得、終了コードの受け渡し、配置、清掃を確かめない。</p>
-<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#起動スクリプトの確認記録">観測記録</a>にある。</p>
-</article>
-<article id="probe-check" data-kind="verification" data-status="draft">
-<h2>清掃プローブのビルドと合成検査</h2>
-<p>適用範囲：内部試作。</p>
-<h3>ビルドと合成検査</h3>
-<p>ビルドの入力は、RemovalProbe.cs、FileObject.cs、KeyTrialResult.cs、ITrialHost.cs、TrialPolicy.cs と、<code>service-trial-inspection</code> の ServiceTrialVerdict.cs の 6 件である。C# 5 と .NET Framework 4 の範囲で書いている。</p>
-<p><a href="../../../scripts/hyperv-peer/service-trial/placement/probe/tests/check.sh">scripts/hyperv-peer/service-trial/placement/probe/tests/check.sh</a> に Mono の展開先を渡すと、一般ユーザーとループバックだけのネットワークで検査する。配置先の偽ファイルシステムを使い、正常な清掃、親の拒否、使えない ID、段階ごとの失敗、最後の確認の失敗、他者による追加と置換を確かめる。</p>
-<h3>未確認の範囲</h3>
-<ul>
-<li>ディレクトリを開き直す際にアクセスを拒否された理由</li>
-<li>実行済みの EXE を削除するときの挙動。対象が実行できないファイルなので、このプローブでは再現しない</li>
-<li>昇格したプロセスと Program Files での挙動</li>
-</ul>
-<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#清掃プローブの合成検査">観測記録</a>にある。</p>
-</article>
-<article id="probe-result-reading" data-kind="verification" data-status="draft">
-<h2>清掃プローブの結果の読み方</h2>
-<p>適用範囲：内部試作。</p>
-<table>
-<thead><tr><th>結果</th><th>言えること</th></tr></thead>
-<tbody>
-<tr><td>7 または 8 で 32</td><td>共有違反。既存のアクセス権と共有条件を調べる。ハンドルを持つプロセスはエラー番号だけでは特定できない</td></tr>
-<tr><td>7 または 8 で 5 または 87</td><td>5 はアクセスの拒否、87 は引数の拒否で、共有違反とは異なる</td></tr>
-<tr><td>9 で失敗</td><td>開き直しは成立し、その後の照会か照合が失敗した</td></tr>
-<tr><td>10 で失敗</td><td>開き直しと再照合は成立し、ファイルの削除指定が拒否された</td></tr>
-<tr><td>13 で完了</td><td>この手順自体は、一般権限の <code>Temp</code> で成立する。実機での失敗は、実行済みの EXE、Program Files、昇格、他者のハンドルなど、ここにない条件を疑う</td></tr>
-</tbody>
-</table>
-<p>初回実測の段階 7 は、<code>NtCreateFile</code> で作ったディレクトリを開き直す処理である。ハンドルの作り方が原因だとは確定できない。</p>
-</article>
   </main>
 </body>
 </html>

@@ -75,7 +75,7 @@ it('routes physical confirmation and possession through one live Console challen
     for (const bad of [
       { ...good, confirmedPhysicalTpm: false }, { ...good, fingerprint: '0'.repeat(64) },
       { ...good, signature: base64urlEncode(new Uint8Array(64)) },
-      await packet(c, { domain: 'mitomein-hyperv-host-evidence-v1' }),
+      await packet(c, { domain: 'mitomein-hyperv-guest-observation-v1' }),
       await packet(c, { origin: 'https://other.test' }), await packet(c, { report: [...HYPERV_PROTECTION_REPORT, 'extra'] }),
       await packet(c, { report: ['windows-pcp-tpm2-v1', 'Microsoft Platform Crypto Provider', false, 2, true, true, 0, 2, true] }),
     ]) expect((await send('', bad)).status).toBe(409);

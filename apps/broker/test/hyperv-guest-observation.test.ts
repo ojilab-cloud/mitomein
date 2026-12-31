@@ -3,7 +3,6 @@ import { beforeAll, expect, it } from 'vitest';
 import { base64urlEncode } from '@mitomein/base64url';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
 import { matchGuestRegistrationObservation, type GuestRegistrationObservationTarget } from '../src/domain/hyperv-guest-observation.js';
-import type { HypervHostObservation } from '../src/domain/hyperv-host-evidence.js';
 import { HypervRegistry, type HypervGuestEnrollment } from '../src/store/hyperv-registry.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
@@ -53,9 +52,7 @@ it('matches real signatures to the independently fixed target and current owner 
     expect(Object.isFrozen(result!.publicJwk)).toBe(true);
     // @ts-expect-error An observation match is not approved enrollment evidence.
     const enrollment: HypervGuestEnrollment = result!;
-    // @ts-expect-error Registration observations are not runtime host attestation.
-    const runtime: HypervHostObservation = result!;
-    void enrollment; void runtime;
+    void enrollment;
     for (const table of ['hyperv_guests', 'hyperv_registration_actions', 'hyperv_registration_challenges',
       'workload_sessions', 'grants', 'issuances', 'delegation_policies', 'audit_events']) {
       expect(f.db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });

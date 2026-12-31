@@ -42,7 +42,7 @@
 <h2>接続元確認の実行期限と復旧</h2>
 <p>適用範囲：内部試作。</p>
 <p>ホストのソケット待機は既定で開始から合計 60 秒、ゲストは接続から応答確認まで合計 15 秒である。<code>-TimeoutSeconds</code> と <code>--timeout</code> は 1〜120 秒で明示的に変更できる。ソケットは非ブロッキングで、一回の select に残り時間だけを渡す。Get-VM や Add-Type の処理時間に強制上限はない。管理 API 自体が停止した場合は別の PowerShell から当該の試作プロセスだけを終了し、未確認として記録する。</p>
-<p>通常終了・捕捉した失敗では finally でソケットを閉じ、プロセスの終了でも OS が回収する。中断時は今回起動した powershell.exe だけを終了する。ホストに常駐処理、タスク、永続鍵は作成しない。署名観測モードの無名一時鍵は終了時にハンドルを解放する。</p>
+<p>通常終了・捕捉した失敗では finally でソケットを閉じ、プロセスの終了でも OS が回収する。中断時は今回起動した powershell.exe だけを終了する。ホストに常駐処理、タスク、永続鍵は作成しない。</p>
 <p>登録キーは終了時に自動削除しない。本人が管理者のレジストリエディターで、控えたパスが今回新規作成したキーであり、ElementName が<a href="#peer-probe-run">実行手順</a>で設定した値で、ほかの値・サブキーや利用者による変更がないことを確認して、そのキー一つだけを削除する。既存キーだった場合や所有が不明な場合は削除せず確認する。親の GuestCommunicationServices や他のサービスキーは削除しない。必要なら転送した試作ファイルも本人が削除する。</p>
 </article>
 <article id="concluded-trials" data-kind="operation" data-status="accepted">
@@ -112,25 +112,12 @@
 </ol>
 <p>これは将来の実装に必要な手順であり、鍵生成や設定変更を今回承認・実施した記録ではない。現行 MVP のログイン、Policy、Credential 経路には接続せず、ホスト登録だけで VM に権限を与えない。</p>
 </article>
-<article id="service-trial-launch" data-kind="operation" data-status="draft">
-<h2>サービス試験の Windows 担当への依頼</h2>
+<article id="service-trial-launch" data-kind="operation" data-status="superseded">
+<h2>実行済みサービス試験の扱い</h2>
 <p>適用範囲：内部試作。</p>
-<p>昇格（UAC）の判断と、スクリプトの置き場所 <code>C:\Program Files\MitomeinHyperVTrialControl418dc0f1</code> の作成と清掃は、<a href="../../../scripts/hyperv-peer/service-trial/launch/run-service-trial.ps1">起動スクリプト</a>の外で行う。順番どおりに進め、一つでも満たせなければ止めて報告する。やり直しはしない。</p>
-<ol>
-<li><strong>承認の値を受け取る</strong>：スクリプト、TrialManager.exe、TrialPayload.exe の SHA-256 を、ビルド出力とは別の経路で承認から受け取る。</li>
-<li><strong>昇格の前に確かめる</strong>：実行ポリシーがローカルのスクリプトを許可していることと、利用者とマシンの環境変数に COR_、COMPLUS_、APPDOMAIN_MANAGER_ で始まる名前と DEVPATH がないことを確かめる。拒否される設定なら、変更も回避もせずに止める。</li>
-<li><strong>スクリプトを保護する</strong>：上の置き場所を新規作成し、スクリプトを置く。起動用の <code>MitomeinHyperVTrialLaunch</code> とサービス用の <code>MitomeinHyperVTrial418dc0f1</code> は事前に作らない。いずれかが既存なら触れず中止する。親を含め一般ユーザーが書き換えられず、再解析ポイントがないことを確認する。既存の ACL は変更しない。置いた後の SHA-256 を承認の値と照合する。</li>
-<li><strong>一回だけ起動する</strong>：昇格した <code>C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe</code> に <code>-NoProfile</code> と <code>-File</code> を付け、スクリプトの絶対パス、二つの EXE があるローカルのディレクトリ、承認された二つの SHA-256（小文字の16進数64文字）を渡す。<code>-NoExit</code>、出力のリダイレクト、別のホストでは起動前に止まる。</li>
-<li><strong>終了コードを受け取る</strong>：起動したプロセスのハンドルから32 bit の終了コードを読み、<a href="../../contracts/hyperv-peer/service-trial.html#launch-exit-code">起動スクリプトの終了コード</a>の表で判断する。キー入力や画面の確認は不要である。表示は参考用で、ファイルには出力しない。</li>
-<li><strong>鍵の詳細を受け取る</strong>：昇格していない呼び出し側で、終了コードを <a href="../../contracts/hyperv-peer/service-trial.html#receipt-reader">ReceiptReader.exe</a> に渡す。EXE は承認された SHA-256 と照合してから使う。回収できなければ、その状態を報告する。受領ファイル <code>MitomeinHyperVTrialReceipt418dc0f1.txt</code> も事前に存在しないことが条件である。<a href="../../contracts/hyperv-peer/service-trial.html#receipt-limits">受領ファイルは自動では消えない</a>ので、内容を記録した後に、スクリプトの置き場所と一緒に、昇格した別工程で清掃する。</li>
-</ol>
-<p>終了コードが 40 か、<a href="../../contracts/hyperv-peer/service-trial.html#launch-exit-code">起動スクリプトの終了コード</a>の表にない値か、取得できない場合は不明である。再実行、強制終了、清掃をせずに報告する。<strong>監視の終了は試験の終了ではない。</strong> 管理 EXE が動いている可能性がある間は、コンソールのウィンドウを閉じない。</p>
+<p>一回限りの実機試験は実行済みであり、ここには再実行の手順を置かない。残した試験部品と合成検査は、鍵の保護、失敗時の残存報告、誤削除防止の保証範囲を調べるための資料であり、現行 MVP の製品要件や実機操作の指示ではない。再実行、鍵の再操作、残存物や受領ファイルの清掃は、<a href="#executor-and-consent">実行者と承認</a>に従い別途判断する。</p>
+<p>試験後に加えた<a href="../../contracts/hyperv-peer/service-trial.html#receipt-reader">受領ファイルの読み取り</a>は合成検査だけの結果であり、過去の実行の詳細を回収したものではない。観測できなかった値を、この部品の追加によって確認済みにしない。</p>
 <p>実行結果は、試験鍵を使う版が<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験">その観測記録</a>、鍵を使わない旧版が<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">旧版の観測記録</a>にある。旧版の手順は、置き場所とサービス用ディレクトリの名前が異なり、鍵の詳細を受け取る手順がなかった。試験鍵を使う版の実機試験も、鍵の詳細を受け取る手順を加える前に実行した。</p>
-</article>
-<article id="frame-trial-cleanup" data-kind="operation" data-status="draft">
-<h2>登録フレーム試験の一時鍵と清掃</h2>
-<p>適用範囲：内部試作。</p>
-<p>鍵の保存場所は <code>/dev/shm</code> の専用ディレクトリで、既存の鍵を指定する方法はない。成功、失敗、SIGINT、SIGTERM、SIGHUP のどれでも、子プロセスの終了を待ってから削除する。SIGKILL や電源断では残る可能性があり、<code>/dev/shm</code> の内容が swap に書かれる可能性もある。残った場合は <code>/dev/shm/mitomein-frame-trial-</code> で始まるディレクトリを削除する。</p>
 </article>
   </main>
 </body>

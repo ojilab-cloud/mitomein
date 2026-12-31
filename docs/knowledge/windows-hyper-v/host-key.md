@@ -76,8 +76,8 @@
 | --- | --- | --- |
 | 設定の組み立て | 専用サービスの SID 一件だけに `GENERIC_READ` を許可する記述子を作り、照合できた | サービスが実際に使えること |
 | 保存前の鍵 | 昇格したプロセスから設定でき、同じハンドルで読み戻した内容が一致した | 最初の保存と同時に保護が成立すること |
-| 保存後の鍵 | なし | 開き直した鍵で設定が維持されること |
-| 専用サービスからの利用 | 鍵を使わずにプロバイダーへ到達できた（[SVC-02](service.md#svc-02)） | 永続鍵を開き、属性の取得と署名ができること |
+| 保存後の鍵 | [試験鍵の再オープン](../../evidence/hyperv-peer/key-owner.md#新規試験鍵の保存と署名)で SYSTEM 所有と専用 SID への許可一件を確認した。アクセスマスクと DACL のフラグは作成時の指定と異なった | 作成時と同じ公開鍵であること |
+| 専用サービスからの利用 | 一時サービスが試験鍵の属性を取得して署名し、公開鍵で検証できた | 運用サービスで登録用のチャレンジに署名できること |
 | ほかの主体の拒否 | なし | 対話ユーザーのプロセスから署名できないこと |
 
 | 観点 | 内容 |
@@ -96,5 +96,24 @@
 ### 根拠
 
 - 実機：build 26300 の `45d8b26` で、保存前の鍵への設定と読み戻しに[成功した](../../evidence/hyperv-peer/pre-finalize.md)。鍵の保存、開き直し、署名はしていない。
+- 実機：別の試験では、管理プログラムによる鍵操作で[所有者エラーを記録した](../../evidence/hyperv-peer/key-owner.md)。
 - 設計：[候補の所有者とアクセス制御](../../requirements/hyperv-peer/index.html#candidate-key-acl)と、[署名のたびに確認する条件](../../contracts/hyperv-peer/host-service.html#signing-conditions)を定めている。
 - 合成：条件が一つでも合わなければ署名しないことを、偽の CNG で[確認した](../../evidence/hyperv-peer/host-service.md#service-signer-の合成検査)。
+
+### 保存後のアクセスマスクと継承フラグ
+
+[汎用アクセス権](https://learn.microsoft.com/en-us/windows/win32/secauthz/generic-access-rights)の `GENERIC_READ` は `0x80000000` で、対応する具体的な権限は対象の種類によって異なる。[ファイルの権限](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)で `FILE_GENERIC_READ` を構成するビットの和は、試験で読み戻した `0x00120089` と一致する。数値の一致だけでは、PCP がファイルと同じ規則を使うとは言えない。
+
+[セキュリティ記述子の制御フラグ](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control)の `SE_DACL_AUTO_INHERITED` は自動継承をサポートする DACL を示し、`SE_DACL_PROTECTED` は継承による DACL の変更を防ぐ。各 ACE が継承されたかどうかは別に [ACE_HEADER](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-ace_header) の `INHERITED_ACE` で区別する。試験では両方の DACL フラグが立ち、唯一の ACE に継承フラグはなかった。
+
+[鍵のセキュリティ記述子の仕様](https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers#ncrypt_security_descr_property)と `NCryptSetProperty` の説明には、PCP がこのマスクとフラグの組を返す条件や変換の時点は明記されていない。これは `sign-11` で読み戻した結果であり、保存媒体上の形式を直接観測したものではない。
+
+### 所有者の指定と保存
+
+昇格した管理者が自分で所有権を取得することと、SYSTEM を所有者に指定することは別の操作である。[Microsoft の解説](https://devblogs.microsoft.com/oldnewthing/20050818-09/?p=34533)では、`SeTakeOwnershipPrivilege` で取得できる所有権と、他者を所有者に指定するための `SeRestorePrivilege` を区別している。[特権の一覧](https://learn.microsoft.com/en-us/windows/win32/secauthz/privilege-constants)によれば、後者はファイルのアクセス制御を越える書き込みも許す。鍵の所有者指定だけに限定された特権ではない。
+
+[AdjustTokenPrivileges](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges) はトークンにない特権を追加できない。戻り値が非ゼロでも `ERROR_NOT_ALL_ASSIGNED` なら要求した特権をすべて変更できていない。特権を保有していること、有効であること、鍵プロバイダーが指定を受理することは、それぞれ別に確認する必要がある。
+
+[NCryptSetProperty](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty) は所有者などの設定方法を定め、[NCryptFinalizeKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfinalizekey) は鍵の作成を完了する。どちらの説明も、Platform Crypto Provider がどの時点で所有者の妥当性を検査するかは定めていない。保存前の読み戻しだけでは、最初の保存時から保護されるとは言えない。
+
+2026-12-30 に上記の公開資料と [Windows SDK の再構成ヘッダー](https://github.com/microsoft/win32metadata/tree/5a6e088a7e520ebb6688e2fb98dddd1e293c52fc/generation/WinSDK)の `ncrypt.h`、`ncrypt_provider.h` を調べた範囲では、Crypto-NCrypt のイベント ID 1 の `OperationType` と API 名の対応は確認できなかった。アルゴリズムの用途を示すフラグや関数表の順番から、操作番号 11 の意味は決められない。

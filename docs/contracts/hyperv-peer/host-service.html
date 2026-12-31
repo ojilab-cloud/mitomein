@@ -61,7 +61,7 @@
 </article>
 <article id="identity-check" data-kind="contract" data-status="draft">
 <h2>実行主体の確認</h2>
-<p>適用範囲：内部試作。</p>
+<p>適用範囲：内部試作。登録と鍵の検査に適用する。</p>
 <ul>
 <li>Windows に <code>NT SERVICE\MitomeinHyperVHostEvidence</code> を解決させ、その SID がプロセスの TokenUser と完全に一致することを求める。LocalSystem、NetworkService、対話ユーザー、別サービスのアカウントは受け入れない。</li>
 <li>グループは、Users 以外の BUILTIN グループ、ローカルまたはドメインのアカウント領域のグループ、SYSTEM を拒否する。Administrators と Hyper-V Administrators もここに含まれる。無効または拒否専用の所属も拒否する。</li>
@@ -86,9 +86,18 @@
 <p>待ち受け開始後のその他の例外は E0980021 になる。待ち受け自体の失敗と、接続1件の失敗に分類できないエラーを含む。照会中の停止は、照会が戻るか5秒の上限に達するまで待つ。署名器が<a href="#signing-window">署名の時間制限</a>の30秒、または停止要求から20秒のうち早い方までに戻らなければ、STOPPED を報告せずにプロセスの終了を要求する。遅れた署名は送らず、次の接続も受けない。署名器は、戻る前に鍵ハンドルを解放する必要がある。</p>
 <p>接続ごとの結果は記録しない。拒否の監査や件数が必要なら、保存する主体と期間を決めてから追加する。</p>
 </article>
+<article id="once-inventory" data-kind="contract" data-status="draft">
+<h2>個別登録の一回限りのローカル照会</h2>
+<p>適用範囲：内部試作。本人が承認した個別登録だけを対象とし、既定の登録ワーカーの直接照会は維持する。サービス起動の Main、本人入力、作業先の準備を行う入口はここでは追加しない。</p>
+<p><a href="../../../scripts/hyperv-peer/service-inventory/once/OnceRegistrationInventory.cs">OnceRegistrationInventory.Read</a> を登録ワーカーの照会に渡す。既存の観測生成が承認、accept 由来の VM、PoP の対象と期間、時計を確認した後でだけ呼ぶ。部品も固定した VM と一回性を要求する。同じ承認と接続の処理内で結果を使い、別の要求へ持ち越さない。</p>
+<p>昇格起動側の <a href="../../../scripts/hyperv-peer/service-inventory/once/InventoryOnceMain.cs">InventoryOnceMain</a> は、絶対パスの作業先、正規の小文字 VM GUID、今回専用の64桁小文字 hex nonce、待機秒数1〜120を受け取る。固定ファイル <code>inventory.request</code> の nonce と VM が完全一致した場合だけ、既存の <code>RunningVmInventory.RequireRunning</code> を一回呼ぶ。応答も同じ nonce と VM に束縛し、Running または Refused だけを返す。終了値は順に0、1で、準備や交換の失敗は2である。生の WMI 値や例外は出力しない。照会前に応答の nonce と VM までを保存し、照会後に結果だけを追記する。途中終了で残った応答を再起動時に受け付けないため、成否不明の照会を繰り返さない。</p>
+<p>今回専用の作業先と空の二つのファイルは起動側が先に作る。owner は Administrators、DACL は保護し、継承のない明示 Allow を SYSTEM、Administrators、専用サービス SID の三件だけ置く。SYSTEM と Administrators は全権、サービスはディレクトリに RX、request に R と W、response に R だけを持つ。同期権を含むサービスのマスクは順に <code>0x1200a9</code>、<code>0x12019f</code>、<code>0x120089</code> である。対象は固定ローカルドライブとし、再解析ポイントとファイルのハードリンクを拒否する。</p>
+<p><a href="../../../scripts/hyperv-peer/service-inventory/once/InventoryOnceFiles.cs">ファイル部品</a>は既存ファイルだけを開く。双方が全パス成分と対象のハンドルを保持し、削除・置換を共有せず、各ファイルの書き手は一つに限る。作成、切詰め、既存内容の上書き、削除、権限変更はしない。nonce やファイルは認証の代替ではなく、保護された配置と両主体の既存の権限が前提である。</p>
+<p>サービスは要求を一回だけ書き、対応する Running の応答以外を拒否する。読取りは固定長の公開を期限内で待つだけで、要求や照会を再送しない。サービスは待機と解放を終えてから結果を返し、既存の観測生成が時計と承認を再確認する。接続、停止、署名の期限は延ばさない。管理側はサービスの accept を独立に観測せず、照会後の稼働継続も保証しない。失敗、中断、結果不明では再試行や自動清掃を行わず報告する。</p>
+</article>
 <article id="running-vm-inventory" data-kind="contract" data-status="draft">
 <h2>稼働状態の照会と受理条件</h2>
-<p>適用範囲：内部試作。</p>
+<p>適用範囲：内部試作。登録時の確認だけに使う。</p>
 <h3>照会と受理の条件</h3>
 <p><code>RunningVmInventory.RequireRunning</code> は、ローカルの <code>root\virtualization\v2</code> にある <a href="https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem">Msvm_ComputerSystem</a> を、VM ID と Name の一致を条件に照会する。条件に入る可変値は GUID の正規表記だけで、ほかの VM は列挙しない。次をすべて満たすときだけ、VM ID を返す。</p>
 <table>
@@ -138,7 +147,7 @@
 <tr><td>実行主体</td><td><a href="#identity-check">サービスの主体確認</a>に合格する</td></tr>
 <tr><td>provider</td><td>Microsoft Platform Crypto Provider で、Impl Type が hardware を示し、software を示さない</td></tr>
 <tr><td>鍵の属性</td><td>Key Type が machine だけ、Export Policy が 0、Key Usage が署名だけの 2</td></tr>
-<tr><td>owner、group、DACL</td><td><a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">候補の構成</a>と完全に一致し、許可が専用 SID の一件だけ</td></tr>
+<tr><td>owner、group、DACL</td><td><a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">保存後の読み取りで認める二つの形式</a>のどちらかと完全に一致し、許可が専用 SID の明示 Allow 一件だけ。生成時の受理条件は変えない</td></tr>
 <tr><td>TPM 2.0</td><td>鍵の PCP Name が SHA-256 形式の34バイトで、ローカル TPM の版が 2.0</td></tr>
 <tr><td>公開鍵</td><td>P-256 の公開点の SHA-256 が、登録済みの値と一致する</td></tr>
 </tbody>

@@ -41,7 +41,7 @@ Broker（`apps/broker`）が利用する。[要求署名の検証](../../apps/br
 
 - [test/http-message-signatures.test.ts](test/http-message-signatures.test.ts) は、RFC 9421 Appendix B.2 のうちこのパッケージが導出できるコンポーネントだけを使う B.2.1 と B.2.5 の署名基底を再現する。署名を選択できない入力、基底を導出できない入力、実行時に生成した鍵による ECDSA の受理と拒否も確認する。
 - [test/ml-dsa-65.test.ts](test/ml-dsa-65.test.ts) は、NIST ACVP の sigVer ベクター 15 件の結果が期待値と一致することを確認する。受理される 3 件は空でない context を使うため、空の context では失敗することも確認する。空の context による HTTP 署名の受理は、実行時に生成した鍵で確認する。メソッド、URL、フィールド、署名、鍵の改変、長さの異なる署名、秘密鍵の指定、`alg` の欠落と別の値、空でない context、別方式の鍵、未対応のコンポーネント、実行環境の検証失敗をすべて拒否することも確認する。このテストは実行環境の ML-DSA 対応を必須とし、未対応の環境でスキップしない。
-- [test/interop.ts](test/interop.ts) は、Rust の `mitomein-httpsig` が生成した[共有フィクスチャ](../../fixtures/httpsig/README.md)を検証する。[test/interop.test.ts](test/interop.test.ts) は Node で、[test/interop-worker.ts](test/interop-worker.ts) は `pnpm run test:httpsig:workerd` が起動するローカル workerd で同じ検証を実行する。Node での成功を workerd の対応の証拠として扱わない。workerd の設定と判定は[ローカル workerd での HTTP 署名](../../docs/verification/testing/local-checks.html#httpsig-workerd)が定める。
+- [test/interop.ts](test/interop.ts) は、Rust の `mitomein-httpsig` が生成した[共有フィクスチャ](../../fixtures/httpsig/README.md)を検証する。[test/interop.test.ts](test/interop.test.ts) が Node で実行する。ローカル workerd では、[Broker の検査](../../apps/broker/test/signature-workerd.test.ts)が同じフィクスチャの受理と拒否を確認する。Node での成功を workerd の対応の証拠として扱わない。workerd の設定と判定は[Broker の署名付きセッション経路の検査](../../docs/verification/testing/local-checks.html#signed-session-route)が定める。
 
 これらは部品の検証であり、セッション、時刻、再送の確認を含む認証全体の完了を示さない。
 

@@ -10,7 +10,7 @@
   <nav><a href="../index.html">構成と責務境界</a></nav>
   <main>
     <h1>委譲の責務境界</h1>
-    <p>委譲の不変条件を保護する部分と、製品未導入の DA 経路で各主体が担う責務を定める。要件は<a href="../../requirements/delegation/index.html">主体と権限委譲の要件</a>、DA 経路の入出力は <a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明の契約</a>が定める。</p>
+    <p>委譲の不変条件を保護する部分と、Delegation Authority（DA）のモデルで各主体が担う責務を定める。DA のモデルは採用済みだが、製品には未導入である。要件は<a href="../../requirements/delegation/index.html">主体と権限委譲の要件</a>、境界ごとの入出力は <a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明の契約</a>が定める。</p>
     <article id="invariant-owners" data-kind="architecture" data-status="accepted">
       <h2>不変条件と責任境界</h2>
       <p>適用範囲：全形態。責務の割当は現行 MVP の Broker の構成で記す。</p>
@@ -30,42 +30,48 @@
       </table>
     </article>
     <article id="da-roles" data-kind="architecture" data-status="accepted">
-      <h2>DA、Workload、検証者の責務</h2>
+      <h2>DA、検証者、RPrv の責務</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>#60 では、委譲を成立させて証明する Delegation Authority（DA、権限委譲局）と、Provider 固有の Credential を扱う Broker / Proxy を分ける。この文書は確定済みの設計契約である。DA 経路は製品に未導入であり、稼働中の MVP の GitHub 経路と Grant の契約は変更しない。</p>
-      <p><a href="../../requirements/system/index.html#single-human-instance">1 インスタンスの Human は 1 人</a>である。本人が Policy と必要な個別承認を確定し、撤回する。Workload が再委譲できるのは認められた権限だけである。委譲の発行・署名権限は渡さず、そのインスタンスの DA だけが担う。</p>
+      <p>委譲の管理、委譲の証明、権限の強制を別の責務に分ける。DA は申請を委譲規則に照らして評価し、成立した委譲を証明する。稼働中の MVP はこの分担を満たしていない。現行の Broker が委譲の管理と Credential の発行を一か所で担い、委譲の証明を発行しないためである。</p>
       <table>
         <thead>
-          <tr><th>主体</th><th>責務</th></tr>
+          <tr><th>主体</th><th>責務</th><th>担わないこと</th></tr>
         </thead>
         <tbody>
-          <tr><td>DA</td><td>申請元の認証結果と委譲判断を分け、有効な根拠を評価する。Delegation を確定・記録し、その内容だけから署名する</td></tr>
-          <tr><td>Workload</td><td>指定された検証者に Assertion を提示し、委譲先自身の提示鍵の所持を証明する</td></tr>
-          <tr><td>Broker / Proxy（検証者）</td><td>事前に信頼した DA の署名と提示鍵の所持を確認する。サービス固有の対象・実効権限・期限を解決し、ローカル上限内で強制できる場合だけ交換・Credential 発行または代理実行を行う</td></tr>
+          <tr><td>Mitomein Management</td><td>具体的なサービスの知識を Integration（サービスごとの連携）経由で扱う。本人が Permission Set の作成・廃止と Delegation Policy の確定・撤回を行う手段を提供する</td><td>委譲の証明</td></tr>
+          <tr><td>DA</td><td>認証の結果と委譲の判断を分け、正当に確定された委譲規則に照らして申請を評価する。成立した Delegation の内容に署名して Assertion を発行する</td><td>Resource Provider（RPrv）への照会、保有権限や行使の可否の証明、包含や暗黙の権限の推論</td></tr>
+          <tr><td>検証者（Verifier）</td><td>事前に信頼した DA の署名、提示先、提示鍵の所持、有効期間を確かめる。RPrv の規則に照らして保有権限、実効権限、Provider 必須承認を確かめ、条件をすべて満たす場合だけ Credential を払い出すか代理実行する</td><td>委譲の意思の推定、Delegation が認めていない対象と操作の追加</td></tr>
+          <tr><td>RPrv</td><td>Resource と Operation の名前空間と、権限の意味を定める。本人の保有権限を超える操作を許さない</td><td>委譲の意思の推定</td></tr>
+          <tr><td>委譲先</td><td>指定された提示先に Assertion を提示し、自身の提示鍵の所持を証明する</td><td>Assertion の発行と署名</td></tr>
         </tbody>
       </table>
-      <p>DA は、Provider 固有の秘密の保管、Credential 発行、API 転送を各 Broker / Proxy に委ねる。検証者は DA と独立して配備できる。同一基盤内で Delegation を直接参照できる Managed Proxy では、署名付き表現への変換は任意である。</p>
-      <p>本人が確定した Policy・個別承認とその撤回は DA が記録し、一回交換の使用済み記録は検証者が Delegation 本体と分けて管理する。</p>
+      <p>提示先と提示鍵への束縛は基本案であり、詳細は<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
+      <p>検証者には二つの形がある。Assertion に対応した RPrv（Native RPrv）は、自身で Assertion を検証し、短命な Credential を直接払い出す。これを理想とする。対応していない RPrv には、Broker または Proxy が手前で検証者となり、Credential の取得か代理実行で補う。Broker が Assertion を介さずに Credential を直接発行する現行 MVP の方式は、最終形ではない。</p>
+      <p>DA と検証者を同じ基盤に配置しても、署名付き Assertion の発行と検証を省略しない。検証者が DA の記録を直接参照できる配置でも、委譲の確かめ方を変えない。</p>
+      <p>Assertion の発行と署名は、そのインスタンスの DA だけが担う。Human の本人確認を担う Identity Provider（IdP）と、Workload の主体と属性の証拠を提供する実行基盤（Workload Platform、WPlt）は、どちらも委譲を認める主体ではない（<a href="../workload-identity/index.html#platform-binding-adapter">IdP と WPlt の区別</a>）。DA は検証済みの主体と属性だけを受け取る。</p>
     </article>
     <article id="da-terms" data-kind="architecture" data-status="accepted">
-      <h2>DA 経路の用語</h2>
+      <h2>DA のモデルの用語</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
+      <p>Delegate、Delegation、Delegation Assertion は<a href="../../requirements/delegation/index.html#delegate-and-delegation">要件</a>が定義する。ここでは責務の分担に使う用語を定める。</p>
       <table>
         <thead>
           <tr><th>用語</th><th>意味</th></tr>
         </thead>
         <tbody>
-          <tr><td>Delegator</td><td>委譲元。初回は Human、再委譲時は親 Workload</td></tr>
-          <tr><td>Delegatee</td><td>委譲先の Workload。再委譲時は子 Workload</td></tr>
-          <tr><td>Permission Set</td><td>対象と操作からなる権限の集合</td></tr>
-          <tr><td>Delegation Policy</td><td>委譲可能な範囲と個別承認が必要になる条件を定める不変の規則</td></tr>
-          <tr><td>Approval</td><td>個別申請への承認の不変記録。根拠として利用できる期間と撤回を別に扱う</td></tr>
-          <tr><td>Delegation</td><td>条件付きで成立した委譲の不変の事実。DA 経路での名称で、旧称は Grant</td></tr>
-          <tr><td>Delegation Assertion</td><td>DA が検証者に Delegation の内容を表明する文書</td></tr>
-          <tr><td>Signed Delegation Assertion</td><td>DA が署名した Assertion。旧称は Signed Grant</td></tr>
+          <tr><td>Principal</td><td>認証・認可の対象となる主体。DA は Human と Workload を区別しない</td></tr>
+          <tr><td>委譲元（Delegator）、委譲先（Delegatee）</td><td>一つの委譲における役割。Mitomein では、最終責任を負う Human がすべての委譲の根源になる</td></tr>
+          <tr><td>委譲規則</td><td>本人が事前に確定する、委譲を認める条件。Mitomein では Delegation Policy と Permission Set で表す。どちらも不変の管理概念であり、DA の仕様には含めない</td></tr>
+          <tr><td>Resource Provider（RPrv）</td><td>対象のサービスを提供し、その権限を強制する主体</td></tr>
+          <tr><td>Resource、Operation</td><td>委譲の対象と操作。DA は RPrv の識別子とともに、構造や意味を解釈しない不透明な値として扱う</td></tr>
+          <tr><td>検証者（Verifier）</td><td>Assertion を検証する役割。Native RPrv、Broker、または Proxy が担う</td></tr>
+          <tr><td>提示先（Audience）</td><td>Assertion を受け付ける検証者。Resource の名前空間を定める RPrv とは区別する</td></tr>
+          <tr><td>提示者、提示鍵</td><td>提示者は Assertion を検証者に提示する主体、提示鍵は提示者が所持を証明する鍵である。提示者は、検証後に Credential を受け取る受領者と別の主体になり得る</td></tr>
+          <tr><td>Credential</td><td>検証の後に払い出される、RPrv 固有の認証情報。有効期間と失効は Assertion と別に決まる</td></tr>
         </tbody>
       </table>
-      <p>Assertion は Delegation の表現であり、同じ Delegation ID と有効期限を使う。署名者は DA、権限の委譲元は Delegator である。DA の署名は、個々の発行時に Human が操作したことを意味しない。事前に本人が確定した Policy に基づく発行もある。MVP の実装・API 名の Grant を一括して改名するものではない。</p>
+      <p>Assertion の署名者は DA、権限の委譲元は Delegator である。DA の署名は、個々の発行時に Human が操作したことを意味しない。本人が事前に確定した委譲規則に基づく発行もある。</p>
+      <p>現行 MVP の Grant は、これらの用語の旧称ではない（<a href="../../requirements/delegation/index.html#delegate-and-delegation">Grant との違い</a>）。</p>
     </article>
   </main>
 </body>

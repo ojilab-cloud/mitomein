@@ -7,6 +7,9 @@
 | 知りたいこと | 最初に見る場所 |
 | --- | --- |
 | 誰のために何を実現するか | [プロジェクトの概要](../README.md) |
+| Delegation Authority（DA）が何を証明するか | [委譲の要件](requirements/delegation/index.html)、[DA と検証者の契約](contracts/delegation/authority.html) |
+| Mitomein が誰の意思に基づき委譲を管理するか | [製品の要件](requirements/system/index.html)、[委譲ポリシー](requirements/delegation/policy.html) |
+| 現行の CLI と GitHub の連携がどこまで動くか | [現行 MVP の構成](architecture/system/index.html)、[完了条件](verification/mvp/index.html)、[観測記録](evidence/README.md) |
 | 設計や実装で何を優先するか | [設計思想](philosophy/README.md) |
 | どう開発し、変更を確かめるか | [開発手順](../CONTRIBUTING.md) |
 | どのツールで何を検査するか | [ツールとタスクの定義](../mise.toml)、[pnpm のスクリプト](../package.json) |
@@ -57,7 +60,7 @@
 
 表題を変えても `id` は維持する。他の項目からは相対パスと `#` に続く ID で直接参照する。ディレクトリを参照するときも `index.html` まで指定する。分野をまたぐ契約や検証は、その定義へ直接リンクする。リンクの文言や周囲の説明で、何を定義し、何を検証する参照かを区別する。
 
-定義が型、スキーマ、SQL、形式言語、ワークフローにある場合は、そのファイルを直接参照する。列挙値や既定値を文書に転記しない。文書には、定義だけでは読み取れない意味、前提、失敗時の状態を残す。[委譲の発行モデル](contracts/delegation/issuance/index.html)は Lean の定義と定理を仕様として同じディレクトリに置く。
+定義が型、スキーマ、SQL、形式言語、ワークフローにある場合は、そのファイルを直接参照する。列挙値や既定値を文書に転記しない。文書には、定義だけでは読み取れない意味、前提、失敗時の状態を残す。旧 DA 設計の[発行モデル](contracts/delegation/issuance/index.html)では、Lean の定義と定理を同じディレクトリに置く。そこでの証明は旧設計の仮定に限られ、採用済みの DA の仕様や製品の振る舞いを保証しない。
 
 図は Mermaid のソースを `pre` 要素に置く。`docs/` 以下の文書は常体で書き、例示用のコードを載せない。
 

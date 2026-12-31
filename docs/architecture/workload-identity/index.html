@@ -12,6 +12,23 @@
     <h1>Workload Identity の信頼範囲</h1>
     <p>誰の鍵を信頼し、Broker が何を確認できるかを方式ごとに定める。守る条件は<a href="../../requirements/workload-identity/index.html">要件</a>、実機で確認した範囲は<a href="../../verification/workload-identity/index.html">検証</a>、参照する草案は<a href="../../knowledge/workload-identity.md">外部知識</a>が扱う。</p>
 
+    <article id="platform-binding-adapter" data-kind="architecture" data-status="accepted">
+      <h2>IdP、Workload Platform、Binding、Adapter の区別</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>Human の本人確認は Identity Provider（IdP）が担う。Workload を実行し、その主体と属性の証拠を提供する基盤は Workload Platform（WPlt）と呼ぶ。どちらも委譲を認める主体ではない。</p>
+      <table>
+        <thead>
+          <tr><th>用語</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Adapter</td><td>ある種類の WPlt の証拠を検証し、共通の主体と属性に変換する実装</td></tr>
+          <tr><td>Binding</td><td>特定の発行者やホストを、どの範囲で信頼するかを定めた個別の関係</td></tr>
+        </tbody>
+      </table>
+      <p>同じ Adapter を使っても、別の Binding の主体に許可を継承させない。DA は検証済みの主体と属性だけを受け取り、WPlt 固有の意味に依存しない。WPlt が、適用する Policy を選ぶこともない。</p>
+      <p>CLI のログインとペアリングは Mitomein の内部認証であり、外部の WPlt とは区別する。</p>
+    </article>
+
     <article id="trusted-key-models" data-kind="architecture" data-status="draft">
       <h2>誰の鍵を信頼するか</h2>
       <p>適用範囲：将来構想。</p>

@@ -10,12 +10,30 @@
   <nav><a href="../index.html">委譲の契約</a></nav>
   <main>
     <h1>DA の発行モデル（Lean 4）</h1>
-    <p>Delegation Authority（DA）が初回委譲と再委譲の発行を確定する条件を、Lean 4 の定義と定理で定める。定義の正本は同じディレクトリの Lean ファイルである。この文書は、定義だけでは読み取れない対象範囲、外部の仮定、定理の読み方を記す。</p>
-    <p>DA の責務と交換の契約は <a href="../authority.html">Delegation Authority と委譲証明</a>、再検証の手順は<a href="../../../development/delegation-issuance/index.html#lean-clean-verification">クリーン環境での再検証</a>、合格条件と証明構造は<a href="../../../verification/delegation-issuance/index.html">発行モデルの検証</a>、TypeScript の内部試作は<a href="../../../architecture/delegation-issuance/index.html">内部試作の構成</a>が定める。</p>
+    <p>旧 DA 設計の Delegation Authority（DA）が初回委譲と再委譲の発行を確定する条件を、Lean 4 の定義と定理で定める。採用済みの DA のモデルを定義する文書ではない（<a href="#adopted-model-differences">採用済みのモデルとの関係</a>）。定義の正本は同じディレクトリの Lean ファイルである。この文書は、定義だけでは読み取れない対象範囲、外部の仮定、定理の読み方を記す。</p>
+    <p>旧 DA 設計の責務と交換の契約は <a href="../authority.html#prior-design-status">Delegation Authority と委譲証明</a>、再検証の手順は<a href="../../../development/delegation-issuance/index.html#lean-clean-verification">クリーン環境での再検証</a>、合格条件と証明構造は<a href="../../../verification/delegation-issuance/index.html">発行モデルの検証</a>、TypeScript の内部試作は<a href="../../../architecture/delegation-issuance/index.html">内部試作の構成</a>が定める。</p>
 
-    <article id="model-scope" data-kind="contract" data-status="accepted">
+    <article id="adopted-model-differences" data-kind="contract" data-status="accepted">
+      <h2>採用済みのモデルとの関係</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>このモデルは、<a href="../authority.html#prior-design-status">旧 DA 設計</a>の発行規則を形式化した検討資料である。定理は次の前提を置いた発行規則について成り立ち、<a href="../authority.html#delegation-issuance">採用済みの DA のモデル</a>の保証としては読まない。</p>
+      <table>
+        <thead>
+          <tr><th>このモデルの前提</th><th>採用済みのモデル</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>DA が発行のたびに Human の現在の委譲可能範囲を確かめる（<a href="#a-02">A-02</a>）</td><td>DA は保有権限を確かめず、RPrv または検証者が行使の時点で強制する</td></tr>
+          <tr><td>親から子への再委譲を含み、<a href="#ancestor-evidence">ancestorEvidence</a> で自身と全祖先の根拠を確かめる</td><td>根源となる Human からの一段だけを扱う。再委譲の仕様は未決である</td></tr>
+          <tr><td>主体の型を Human と Workload に分ける</td><td>どちらも Principal として扱い、委譲元と委譲先は役割とする</td></tr>
+          <tr><td>Policy と個別承認の内容をモデル内で定義し、同じ承認から範囲内で複数回発行できる</td><td>委譲規則の表現は DA の仕様に含めない。規則の形式と、一つの承認からの発行回数は<a href="../authority.html#da-open-decisions">未決</a>である</td></tr>
+        </tbody>
+      </table>
+      <p>撤回した根拠に依存する新規発行を止め、既発行の記録と期限を変更しない点は、採用済みのモデルと共通する。</p>
+    </article>
+
+    <article id="model-scope" data-kind="contract" data-status="draft">
       <h2>対象と版</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>このモデルは <a href="https://github.com/ojilab-cloud/mitomein/issues/80">Issue #80</a> の条件付き形式仕様である。対象は #80 の INV-01〜05 と、<a href="https://github.com/ojilab-cloud/mitomein/issues/60">Issue #60</a> の「共通契約」「承認の有効期間と短命な Delegation」のうち、初回委譲と再委譲の<strong>発行確定</strong>に限る。署名、交換、Broker の実装、Provider の実効権限は証明しない。MVP の実装仕様を置き換えない。</p>
       <p>モデル版は <strong>DA issuance v2（2026-12-27）</strong>である。設計の基点はリポジトリの <code>a7bd9a9da24a55f5b2343c16b84eeb77d50e9728</code> である。Issue 本文は編集可能なため、照合した本文とコメントの Markdown スナップショットの SHA-256 を記録する。</p>
       <table>
@@ -30,9 +48,9 @@
       <p>#80 の「Policy の版」は、内容を特定する不変 ID として表す。現行の <a href="../../../requirements/delegation/policy.html#policy-definition">Policy の定義</a>にない更新可能な版や、独立した Policy Approval は追加しない。複数 Policy の加算評価は含めない。</p>
     </article>
 
-    <article id="model-files" data-kind="contract" data-status="accepted">
+    <article id="model-files" data-kind="contract" data-status="draft">
       <h2>定義と証明の所在</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <thead>
           <tr><th>ファイル</th><th>定めるもの</th></tr>
@@ -47,9 +65,9 @@
       </table>
     </article>
 
-    <article id="terms" data-kind="contract" data-status="accepted">
+    <article id="terms" data-kind="contract" data-status="draft">
       <h2>用語と Lean の定義</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <thead>
           <tr><th>用語</th><th>モデル</th></tr>
@@ -66,16 +84,16 @@
       </table>
     </article>
 
-    <article id="issuance-authority" data-kind="contract" data-status="accepted">
+    <article id="issuance-authority" data-kind="contract" data-status="draft">
       <h2>発行を確定する主体</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p><a href="../../../requirements/system/index.html#single-human-instance">1 インスタンスを管理する Human は 1 人</a>である。Workload は許可された範囲で再委譲を申請できるが、子の Assertion を発行する署名権限は受け取らない。インスタンスの DA だけが発行を確定し、署名する。</p>
       <p>Lean の <code>Step.issue</code> は発行の確定を表す。署名処理と鍵の保護は証明の対象外である。</p>
     </article>
 
-    <article id="ancestor-evidence" data-kind="contract" data-status="accepted">
+    <article id="ancestor-evidence" data-kind="contract" data-status="draft">
       <h2>撤回規則 ancestorEvidence</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>発行規則には <code>ancestorEvidence</code> を採用する。事前承認か個別承認かによらず、本人が撤回した根拠を子孫が新規発行に使い続けられないようにするためである。起動関係ではなく、その委譲が依存する根拠を辿る。同じ Workload への独立した直接委譲は、撤回した根拠に依存しない限り影響を受けない。</p>
       <table>
         <thead>
@@ -87,21 +105,21 @@
           <tr><td><code>ancestorEvidence</code></td><td>全件確認</td><td>全件再確認</td><td>全件再確認</td></tr>
         </tbody>
       </table>
-      <p>採用する規則は <code>ancestorEvidence</code> だけである。<code>localOnly</code> では祖先の個別承認を、<code>ancestorApprovals</code> では祖先の Permit Policy を撤回しても子を発行できる。この二つは反例の比較にだけ使い、運用時に選択できるモードではない。</p>
+      <p>このモデルが発行規則とするのは <code>ancestorEvidence</code> だけである。<code>localOnly</code> では祖先の個別承認を、<code>ancestorApprovals</code> では祖先の Permit Policy を撤回しても子を発行できる。この二つは反例の比較にだけ使い、運用時に選択できるモードではない。</p>
       <p><a href="Examples.lean">Examples.lean</a> は、個別承認と事前承認 Policy のそれぞれで、弱い解釈が発行を認め、該当する強い解釈が拒否する履歴を示す。いずれの履歴も、親の記録と満了を変更しない。</p>
       <p>ここで証明するのは新規発行の禁止である。既発行分を期限まで交換できるかは #60 の別契約（<a href="../authority.html#evidence-revocation">根拠の撤回</a>）が定め、交換処理自体は検証しない。</p>
     </article>
 
-    <article id="epoch-cache" data-kind="contract" data-status="accepted">
+    <article id="epoch-cache" data-kind="contract" data-status="draft">
       <h2>検証結果を再利用する実装の条件</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p><code>ancestorEvidence</code> は、発行ごとに祖先を読み直す実装を要求しない。撤回世代（Epoch）で検証結果を再利用する場合も、撤回確定後に古い検証結果で発行できず、参照モデルと同じ判定になる必要がある。</p>
       <p>キャッシュは権限の根拠ではない。現モデルは、キャッシュを使う実装と参照モデルの同値性を証明していない。</p>
     </article>
 
-    <article id="external-assumptions" data-kind="contract" data-status="accepted">
+    <article id="external-assumptions" data-kind="contract" data-status="draft">
       <h2>外部から信頼する入力（A-01〜A-08）</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <thead>
           <tr><th>ID</th><th>入力と意味</th><th>Lean の対応</th><th>依存する保証</th></tr>
@@ -122,9 +140,9 @@
       <p>A-01 は、初回では指定された委譲先 Workload の申請セッション、再委譲では親の Delegatee である委譲元 Workload 本人の申請を認証した入力とする。<code>sessionUntil</code> はその申請のセッション上限である。<code>Context</code> に独立した送信者やセッション ID はない。第三者が他者の親を指定した要求を認証器が拒否することは、外部の仮定である。この認証をモデル内で証明したとは主張しない。</p>
     </article>
 
-    <article id="fixed-semantics" data-kind="contract" data-status="accepted">
+    <article id="fixed-semantics" data-kind="contract" data-status="draft">
       <h2>モデル内で固定する意味</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <ul>
         <li>Human は一人である。別人や未登録者の排除は A-01・A-03 の認証入力に委ねる。</li>
         <li>権限は、対象と操作の組の有限リストである。要素数、主体数、履歴長、再委譲深度に上限はない。重複は集合としての包含に影響しない。発行する権限は非空である。</li>
@@ -139,9 +157,9 @@
       </ul>
     </article>
 
-    <article id="single-policy-abstraction" data-kind="contract" data-status="accepted">
+    <article id="single-policy-abstraction" data-kind="contract" data-status="draft">
       <h2>単一 Policy の抽象と、実装との未検証の対応</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <thead>
           <tr><th>事項</th><th>このモデルでの扱い</th></tr>
@@ -157,9 +175,9 @@
       </table>
     </article>
 
-    <article id="out-of-scope" data-kind="contract" data-status="accepted">
+    <article id="out-of-scope" data-kind="contract" data-status="draft">
       <h2>証明の対象外</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>次の事項は対象外である。暗号方式の安全性も評価しない。</p>
       <ul>
         <li>署名、鍵、Assertion の交換。</li>
@@ -169,16 +187,16 @@
       </ul>
     </article>
 
-    <article id="invariant-scope" data-kind="contract" data-status="accepted">
+    <article id="invariant-scope" data-kind="contract" data-status="draft">
       <h2>不変条件の量化範囲</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>不変条件は、空状態から <code>Reachable</code> が定める任意の有限履歴を対象とする。<code>Step.issue</code> は一段の包含、親の既発行性、当該発行の根拠を検査する。INV-02・03 の全祖先包含は発行条件に置かず、履歴の帰納法で導く。</p>
       <p>INV-05 には、自身と全祖先の個別承認と Policy を確認する <code>ancestorEvidence</code> を採用する。この規則について、構造的な祖先依存の完全性と、任意の後続履歴で新規発行を防ぐことを証明する。局所規則は <a href="Delegation.lean">Delegation.lean</a>、公開定理は <a href="Proofs.lean">Proofs.lean</a> が定める。</p>
     </article>
 
-    <article id="inv-01" data-kind="contract" data-status="accepted">
+    <article id="inv-01" data-kind="contract" data-status="draft">
       <h2>INV-01：Human の判断までの実際の発行来歴</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <tbody>
           <tr><th>#60 の要求</th><td>初回の委譲元は Human である。親 Workload から子へ再委譲する。承認根拠と判断を追跡する</td></tr>
@@ -197,9 +215,9 @@
       <p>都合のよい任意の状態を選んで「その時点では承認が有効だった」とする命題ではない。発行状態の番号・時刻と後続履歴を明示的に束縛する。</p>
     </article>
 
-    <article id="inv-02" data-kind="contract" data-status="accepted">
+    <article id="inv-02" data-kind="contract" data-status="draft">
       <h2>INV-02：権限の非増幅</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <tbody>
           <tr><th>#60 の要求</th><td>委譲可能範囲、適用 Policy、必要な個別承認、親の範囲を確認する</td></tr>
@@ -220,9 +238,9 @@
       <p><code>Within</code> は対象・操作の組ごとの包含である。親を超える要求を切り詰める処理はなく、その内容での発行を拒否する。子の発行時も Human の現在の範囲を再確認する。</p>
     </article>
 
-    <article id="inv-03" data-kind="contract" data-status="accepted">
+    <article id="inv-03" data-kind="contract" data-status="draft">
       <h2>INV-03：期限の非延長</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <tbody>
           <tr><th>#60 の要求</th><td>満了は、発行時刻に短い TTL を加えた時刻と、承認・セッション・親などの期限のうち最小とする。既存の期限を延長しない</td></tr>
@@ -244,9 +262,9 @@
       <p>有効区間は <code>[issuedAt, expiresAt)</code> である。親や承認の期限ちょうどには新規発行できない。祖先の期限は、親の満了を通じて伝播する。<code>maxTtl</code> の具体値が適切かは A-08 の運用判断であり、値は<a href="#open-ttl-value">未決</a>である。</p>
     </article>
 
-    <article id="inv-04" data-kind="contract" data-status="accepted">
+    <article id="inv-04" data-kind="contract" data-status="draft">
       <h2>INV-04：発行確定時の承認</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <tbody>
           <tr><th>#60 の要求</th><td>Policy と必要な個別承認を発行の都度再評価する。同じ申請・対象・操作・受領者・方式に束縛する</td></tr>
@@ -259,9 +277,9 @@
       <p>当該 Policy は発行時に記録に存在し、未撤回で有効期間内であり、主体・委譲先・受領者・方式と外部条件に一致する。個別承認が必要な場合は、同じ申請 ID と <code>Context</code> に対応し、対象・操作を含む有効な承認が必要である。再委譲許可も Policy と必要な承認に由来する。許可を狭めることはできる。</p>
     </article>
 
-    <article id="inv-05" data-kind="contract" data-status="accepted">
+    <article id="inv-05" data-kind="contract" data-status="draft">
       <h2>INV-05：撤回後の任意の後続履歴</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <tbody>
           <tr><th>#60 の要求</th><td>自身と全祖先の個別承認・Policy の撤回後、それに依存する新規発行を禁止する。撤回前の発行事実と期限は維持する</td></tr>
@@ -275,9 +293,9 @@
       <p><code>policy_dependencies_complete</code> と <code>inv05_policy_after_revocation</code> は、Policy について同じ保証を与える。採用規則の定理 <code>inv05_ancestor_evidence</code> は両方をまとめる。<code>s</code> から <code>t</code> の間に加わった任意の記録について、自身と全祖先が依存する個別承認も Policy も、<code>s</code> では撤回されていない。</p>
     </article>
 
-    <article id="preservation-and-uniqueness" data-kind="contract" data-status="accepted">
+    <article id="preservation-and-uniqueness" data-kind="contract" data-status="draft">
       <h2>不変性と一意性</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <table>
         <thead>
           <tr><th>公開定理</th><th>結論</th></tr>
@@ -294,13 +312,13 @@
 
     <article id="open-ttl-value" data-kind="contract" data-status="draft">
       <h2>未決：短命 TTL の上限値</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>DA が設定する TTL 上限 <code>maxTtl</code> の具体値は未決である。モデルは、TTL が正で <code>maxTtl</code> 以下であることだけを強制する（<a href="#inv-03">INV-03</a>）。値が運用要件に適切かは A-08 の運用判断である。上限の設定を必須とする契約は<a href="../authority.html#short-lived-issuance">短命な発行</a>が定める。</p>
     </article>
 
     <article id="open-use-mode-inheritance" data-kind="contract" data-status="draft">
       <h2>未決：親の利用方式の継承</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：内部試作。</p>
       <p>再委譲で親の利用方式を子が継承する契約は未決である。Proxy から直接利用への変更を認めるかも、この契約に含まれる。モデルは利用方式に大小関係を定義せず、各発行自身の Policy と承認への束縛だけを検査する。親子間で利用方式を変更できる条件は、<a href="../authority.html#da-open-decisions">DA 経路の未決事項</a>として Human が決める。</p>
     </article>
   </main>

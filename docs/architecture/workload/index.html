@@ -10,6 +10,23 @@
   <nav><a href="../index.html">構成と責務境界</a></nav>
   <main>
     <h1>Workload の識別とセッションの構成</h1>
+    <article id="principal-execution-roles" data-kind="architecture" data-status="accepted">
+      <h2>主体、実行、提示者、受領者の区別</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>委譲の判断では、次の対象を同じものと仮定しない。一つの Workload が複数を兼ねる場合も、それぞれを別に確かめる。</p>
+      <table>
+        <thead>
+          <tr><th>対象</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>論理的な主体（Principal）</td><td>委譲元または委譲先として識別する相手。複数回の実行にわたって同じ主体とみなせるかは、認証の根拠による</td></tr>
+          <tr><td>今回の実行</td><td>申請を行った個々のプロセス、ジョブ、セッションなど。主体が同じでも、別の実行の状態や鍵を引き継いだとは扱わない</td></tr>
+          <tr><td>提示者</td><td>Assertion を検証者に提示し、提示鍵の所持を証明する主体</td></tr>
+          <tr><td>受領者</td><td>検証後に Credential を受け取る主体。Proxy が代理実行する場合は、提示者と異なり得る</td></tr>
+        </tbody>
+      </table>
+      <p>粒度と同一性の条件は<a href="../../requirements/workload/index.html#principal-granularity">要件</a>が定める。</p>
+    </article>
     <article id="identity-session-key-grant" data-kind="architecture" data-status="accepted">
       <h2>識別子、セッション、鍵、Grant の区別</h2>
       <p>適用範囲：現行 MVP。一つの Principal が複数のセッションを持つ構成は将来構想である。</p>

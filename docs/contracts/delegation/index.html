@@ -10,7 +10,7 @@
   <nav><a href="../index.html">境界を越える契約</a></nav>
   <main>
     <h1>委譲の契約</h1>
-    <p>申請、個別承認、Grant の記録と、委譲の管理 API の境界を定める。製品未導入の DA 経路は <a href="authority.html">Delegation Authority と委譲証明の契約</a>、発行確定の形式仕様は<a href="issuance/index.html">委譲の発行モデル</a>が定める。</p>
+    <p>現行 MVP の申請、個別承認、Grant の記録と、委譲の管理 API の境界を定める。製品未導入の Delegation Authority（DA）と Assertion の契約、未決事項、旧 DA 設計は <a href="authority.html">Delegation Authority と委譲証明の契約</a>、旧 DA 設計の発行規則の形式モデルは <a href="issuance/index.html">DA の発行モデル</a>が定める。</p>
     <article id="permission-request" data-kind="contract" data-status="accepted">
       <h2>申請で確定するもの</h2>
       <p>適用範囲：現行 MVP。</p>
@@ -59,6 +59,7 @@ stateDiagram-v2
       <p>Grant には、誰の権限で、誰に、どの対象と操作を、どの条件で許可したかを記録する。判断時の委譲権限と承認権限の根拠も、後から確認できるようにする。すべての Grant を申請、適用した Policy と Permission Set、各 Policy が支えた具体的な権限、Decision に紐付ける。Require Approval の場合は、その申請への Request Approval も紐付ける。</p>
       <p>Broker は Credential を発行するたびに、Grant の有効性、受領者、実効権限を確認する。申請者が後から指定した情報で承認範囲を広げることはできない。</p>
       <p>有効期限の経過または明示的な取り消しによって、新しい発行はできなくなる。発行回数の上限に達した Grant からも追加発行はできない。発行済みの認証情報に対する効力は <a href="../../requirements/credentials/index.html">Credential の管理</a> に従う。</p>
+      <p>Grant は Broker が保存して発行のたびに参照する記録であり、DA のモデルの <a href="../../requirements/delegation/index.html#delegate-and-delegation">Delegation</a> とは別の概念である。</p>
     </article>
     <article id="delegation-management-api" data-kind="contract" data-status="accepted">
       <h2>委譲の管理</h2>

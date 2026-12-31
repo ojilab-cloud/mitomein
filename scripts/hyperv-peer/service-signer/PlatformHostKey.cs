@@ -184,7 +184,7 @@ internal sealed class PlatformHostKey
 
     private static bool IsRestricted(byte[] descriptor, SecurityIdentifier account)
     {
-        try { HyperVHostSetupPolicy.RequireCandidateKeyDescriptor(account.Value, descriptor); return true; }
+        try { HyperVHostSetupPolicy.RequireStoredKeyDescriptor(account.Value, descriptor); return true; }
         catch (Exception) { return false; }
     }
 

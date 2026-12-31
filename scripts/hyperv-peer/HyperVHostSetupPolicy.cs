@@ -12,6 +12,7 @@ public static class HyperVHostSetupPolicy
     public const int ServiceDemandStart = 3;
     public const int ServiceSidTypeUnrestricted = 1;
     private const int GenericRead = unchecked((int)0x80000000);
+    private const int StoredRead = 0x00120089;
     private static readonly SecurityIdentifier SystemSid = new SecurityIdentifier("S-1-5-18");
 
     private static SecurityIdentifier RequireServiceSid(string expectedServiceSid)
@@ -39,9 +40,20 @@ public static class HyperVHostSetupPolicy
         return bytes;
     }
 
-    // Deliberately accepts one exact policy, not arbitrary equivalent Windows ACLs.
-    // Generic-read suitability and pre-finalize PCP support require separate measurement.
+    // Creation must keep the exact requested form; stored-key observations do not relax it.
     public static void RequireCandidateKeyDescriptor(string expectedServiceSid, byte[] bytes)
+    {
+        RequireKeyDescriptor(expectedServiceSid, bytes, false);
+    }
+
+    // Signing may also read the single stored form observed in sign-11. The flags and mask
+    // are an exact pair, not independently interchangeable or an effective-rights calculation.
+    public static void RequireStoredKeyDescriptor(string expectedServiceSid, byte[] bytes)
+    {
+        RequireKeyDescriptor(expectedServiceSid, bytes, true);
+    }
+
+    private static void RequireKeyDescriptor(string expectedServiceSid, byte[] bytes, bool stored)
     {
         SecurityIdentifier serviceSid = RequireServiceSid(expectedServiceSid);
         if (bytes == null || bytes.Length == 0 || bytes.Length > 65536)
@@ -49,15 +61,17 @@ public static class HyperVHostSetupPolicy
         RawSecurityDescriptor descriptor = new RawSecurityDescriptor(bytes, 0);
         ControlFlags required = ControlFlags.DiscretionaryAclPresent
             | ControlFlags.DiscretionaryAclProtected | ControlFlags.SelfRelative;
-        if (descriptor.ControlFlags != required || descriptor.BinaryLength != bytes.Length
+        bool candidate = descriptor.ControlFlags == required;
+        bool observedStored = stored && descriptor.ControlFlags == (required | ControlFlags.DiscretionaryAclAutoInherited);
+        if ((!candidate && !observedStored) || descriptor.BinaryLength != bytes.Length
             || !SystemSid.Equals(descriptor.Owner) || !SystemSid.Equals(descriptor.Group)
             || descriptor.SystemAcl != null || descriptor.DiscretionaryAcl == null
             || descriptor.DiscretionaryAcl.Count != 1)
             throw new ArgumentException("Expected a protected SYSTEM-owned descriptor with one explicit service ACE.");
         CommonAce ace = descriptor.DiscretionaryAcl[0] as CommonAce;
         if (ace == null || ace.AceFlags != AceFlags.None || ace.IsCallback
-            || ace.AceQualifier != AceQualifier.AccessAllowed || ace.AccessMask != GenericRead
+            || ace.AceQualifier != AceQualifier.AccessAllowed || ace.AccessMask != (candidate ? GenericRead : StoredRead)
             || !serviceSid.Equals(ace.SecurityIdentifier) || ace.OpaqueLength != 0)
-            throw new ArgumentException("Only the dedicated service may receive the candidate key-use mask.");
+            throw new ArgumentException("Only the dedicated service may receive the required key-use mask.");
     }
 }

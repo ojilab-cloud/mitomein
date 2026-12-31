@@ -8,11 +8,6 @@ Windows ホストと Linux ゲストの認証を調べたときに参照した�
 - [HcsEnumerateComputeSystems](https://learn.microsoft.com/en-us/virtualization/api/hcs/reference/hcsenumeratecomputesystems) は、照会の対象を指定できる。
 - 結果文書は [LocalFree](https://learn.microsoft.com/en-us/virtualization/api/hcs/reference/hcswaitforoperationresult) で解放する。
 
-## VM の世代を表す識別子
-
-- VM の世代番号、VM ID、VM Generation ID、通常の起動ごとの識別子は別物である。
-- [Linux 6.8 の vmgenid](https://github.com/torvalds/linux/blob/v6.8/drivers/virt/vmgenid.c) は、VM Generation Counter の値を乱数プールの更新に使う。値をユーザー空間から直接取得するための API は確認できなかった。
-
 ## Hyper-V Socket の一時停止時の接続維持
 
 - [Windows SDK の hvsocket.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/hvsocket.h) は、`HVSOCKET_CONNECTED_SUSPEND` の非ゼロ指定で、VM の一時停止を越えて接続を維持すると説明する。

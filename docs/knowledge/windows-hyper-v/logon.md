@@ -21,12 +21,13 @@
 - 「`WindowsIdentity.Groups` にログオン SID がないので、トークンにもない」とは言えない。同じ一般権限で `GetTokenInformation` の `TokenLogonSid` を使うと、一件を取得できた。
 - 「トークンを読めなかったので、権限が足りない」とは限らない。初版の失敗は、4バイトの `TokenElevation` に1024バイトの領域を渡したことが原因だった。正確な長さで読むと、同じ権限で成功した。ほかの4項目は1024バイトでも読めたため、一つの項目の結果をすべてに当てはめることもできない。
 - 「親子のプロセスで値が一致したので、ログオンごとに一意である」とは言えない。同じログオン内での一致を確かめただけで、別のログオンとは比べていない。
-- 「古いトークンを読めるので、ログオンは続いている」とも言えない。トークンを参照できることと、対話ログオンが継続中であることは別である。
+- 「古いトークンを読めるので、ログオンは続いている」とも言えない。トークンを参照できることと、対話ログオンが継続中であることは別である。専用サービスが接続相手のトークンを読み、二回の接続で値が一致した試験でも、セッションの接続状態は取得できず、現在性は証明できなかった。
 
 ### 根拠
 
 - 実機：API の違いは `d5dfd8e` と `7e1a436`、親子の一致は `5c0aae5`、セッションの状態は `f626658` の[観測](../../evidence/hyperv-peer/logon.md)である。いずれも build 26300 の一般権限である。
 - 実機：読み取りの失敗は `80f53b4`、原因の比較と全条件の成立は `0d646fc` の[記録](../../evidence/hyperv-peer/user-verification.md#ownlogonprobe-の実測)にある。一人の利用者の一つのログオンでの結果である。
+- 実機：専用サービスから接続相手を調べた結果は [host-20 A の記録](../../evidence/hyperv-peer/logon.md#host-20-a専用サービスから見た接続相手のログオン)にある。
 - 設計：受理条件は[自分のログオンの読み取り](../../contracts/hyperv-peer/user-verification.html#own-logon)で定めている。
 
 <a id="uv-02"></a>
@@ -58,7 +59,7 @@
 
 - 実機：API の取得は `c7aa78a`、一回の要求と `Verified` は `7c279f6` の[観測](../../evidence/hyperv-peer/logon.md)である。
 - 実機：`e0dfbb1` で、本人確認の前後のログオン照合と再利用を[一つの対話アプリの中でつないだ](../../evidence/hyperv-peer/user-verification.md#本人の操作を伴う結合試験の実行)。
-- 設計：通常の UV と操作ごとの UV は、[消費の条件](../../contracts/authentication-freshness/index.html#operation-uv-consumption)を分けている。
+- 設計：通常の UV は操作内容や承認の項目を持たないと[試作の契約](../../contracts/hyperv-peer/user-verification.html#uv-deadline)で定めている。
 
 <a id="uv-03"></a>
 

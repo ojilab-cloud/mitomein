@@ -2,7 +2,7 @@
 
 [観測記録](../README.md)
 
-判定基準は[ローカル workerd での HTTP 署名の検査](../../verification/testing/local-checks.html#httpsig-workerd)が定める。
+この記録で使った検査は、同じ要求を Broker の経路で確かめる[署名付きセッション経路の検査](../../verification/testing/local-checks.html#signed-session-route)と重なるため、後に削除した。検査の実装と当時の判定基準は `eb6ac63` まで残っている。以下は当時の版の履歴である。
 
 | 項目 | 内容 |
 | --- | --- |

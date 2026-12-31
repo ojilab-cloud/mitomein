@@ -40,7 +40,7 @@
 | deploy | [github-org モードのローカル検査](deploy/2026-12-20-github-org-mode.md) | 配布モードのローカル検査（2026-12-20） |
 | github | [組織連携と Members 読み取り権限の本番報告](github/members-read.md) | 本番環境での報告 |
 | hyperv | [Windows ホストと Linux ゲストの認証に関する調査記録](hyperv/host-guest-authentication.md) | 調査の記録 |
-| hyperv | [Hyper-V 登録と直接 IAT 発行のローカル結合検査](hyperv/local-integration.md) | ローカル結合検査 |
+| hyperv | [Hyper-V 登録のローカル結合検査](hyperv/local-integration.md) | ローカル結合検査 |
 | hyperv | [Windows サービスは本人確認の何を検証できるか](hyperv/windows-hello.md) | Windows ホストでの照会、仮想認証器と D1 での検証試験、検証案と未確認事項（2026-12-29） |
 | hyperv-peer | [接続元 VM 確認試作の実機記録](hyperv-peer/peer-probe.md) | Hyper-V Socket の接続元確認 |
 | hyperv-peer | [登録フレーム実機試験の記録](hyperv-peer/frame-trial.md) | 登録フレームの実機試験 |
@@ -48,4 +48,5 @@
 | hyperv-peer | [専用サービスの一回限りの試験の記録](hyperv-peer/service-trial.md) | 専用サービスの試験 |
 | hyperv-peer | [通常 UV のログオン束縛試作の記録](hyperv-peer/user-verification.md) | UV とログオンの束縛 |
 | hyperv-peer | [Windows のログオン、本人確認、管理情報の観測記録](hyperv-peer/logon.md) | ログオンと管理情報の観測 |
+| hyperv-peer | [試験鍵の所有者エラーの事後調査](hyperv-peer/key-owner.md) | Windows のイベント記録と後日の昇格セッションの照会 |
 | hyperv-peer | [未完成の PCP 鍵へのアクセス制御設定の観測記録](hyperv-peer/pre-finalize.md) | PCP 鍵のアクセス制御の観測 |

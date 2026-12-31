@@ -18,8 +18,7 @@
       <ul>
         <li>試作の成功を Attestation、ログイン、VM 利用許可、Policy の許可に変換する処理は置かない。</li>
         <li>ホストの登録は、VM の利用許可や GitHub の権限を付与しない。</li>
-        <li>署名観測は、MVP 完了条件のうち署名改変の検出に関する部品実証である。ログイン、Attestation、Policy、Credential の完了条件を満たさない。</li>
-        <li>物理 TPM による保護の第三者確認、UV、稼働世代、VM 内のプロセスは検証しない。</li>
+        <li>物理 TPM による保護の第三者確認、UV、VM 内のプロセスは検証しない。</li>
         <li>未確認の条件が一つでも残る間は、登録完了や運用可能と表示せず、署名処理を有効にしない。</li>
       </ul>
       <p>ホスト、接続元、ゲストを信頼する範囲は<a href="../../architecture/workload-identity/index.html#hyperv-trust-scope">Windows 11 Pro と Hyper-V で信頼する範囲</a>が定める。</p>
@@ -29,8 +28,8 @@
       <p>適用範囲：内部試作。</p>
       <p>観測はホスト管理者、OS、Hyper-V を信頼する前提に立つ。次の事項は保証しない。</p>
       <ul>
-        <li>Running は問い合わせた時点の観測である。要求と応答との原子的な一貫性、その後の稼働継続、復元の前後で同じ VM であることは保証しない。</li>
-        <li>正規 VM による中継、VM 内の別プロセス、コピーや復元による同一性、物理 TPM 保護鍵、ホストの健全性は未検証である。</li>
+        <li>Running は問い合わせた時点の観測である。要求と応答との原子的な一貫性と、その後の稼働継続は保証しない。</li>
+        <li>正規 VM による中継、VM 内の別プロセス、物理 TPM 保護鍵、ホストの健全性は未検証である。</li>
         <li>登録 PoP と結合しても、正規 VM による中継は排除できない。Windows はゲスト内の UID を観測しない。</li>
         <li>本人の同意、登録対応、TPM 出自、運用上の許可は、観測の成功では確認できない。</li>
       </ul>
@@ -86,7 +85,6 @@
       <p>適用範囲：内部試作。</p>
       <p>試験用の部品は運用鍵を開かず、登録準備用の inspector は署名しない。</p>
       <ul>
-        <li>試験用の署名観測（<a href="../../../scripts/hyperv-peer/HyperVSignedObservation.cs">HyperVSignedObservation.cs</a>）は、無名の一時鍵だけを内部で生成する。鍵名、既存の鍵ハンドル、外部の署名器を渡す入口を持たない。運用鍵を使った合成観測の署名は実装しない。</li>
         <li>登録準備用の inspector は、固定した provider と鍵名だけを対象にする。対象と持たない機能は<a href="../../contracts/hyperv-peer/host-key.html#inspector-target">inspector の契約</a>が定める。</li>
         <li>鍵名の一致だけでは、専用鍵の正しい生成履歴を証明できない。将来の provisioner は、固定名の鍵が既に存在したら再利用も上書きもせず停止する。</li>
         <li>運用鍵の生成とライフサイクルは将来のサービスの責務である。試験スクリプトには追加しない。試験プログラムに運用鍵の利用権限を与えない。</li>
@@ -95,16 +93,17 @@
     <article id="candidate-key-acl" data-kind="requirement" data-status="draft">
       <h2>候補の鍵 owner と DACL</h2>
       <p>適用範囲：内部試作。</p>
-      <p>運用鍵の保護の候補は、owner と primary group を SYSTEM とし、継承を無効にした DACL に専用 service SID への GENERIC_READ 一件だけを置く構成である。記述子の生成と受理は <a href="../../../scripts/hyperv-peer/HyperVHostSetupPolicy.cs">HyperVHostSetupPolicy.cs</a> が定義する。</p>
+      <p>運用鍵の保護の候補は、owner と primary group を SYSTEM とし、継承を無効にした DACL に専用 service SID への GENERIC_READ 一件だけを置く構成である。生成時の形式と保存後の読み取り判定は <a href="../../../scripts/hyperv-peer/HyperVHostSetupPolicy.cs">HyperVHostSetupPolicy.cs</a> が分けて定義する。生成時は従来どおり、ControlFlags が DiscretionaryAclPresent、DiscretionaryAclProtected、SelfRelative の組で、ACE のマスクが GENERIC_READ の形式だけを受理する。</p>
       <ul>
         <li>作成した管理者、Administrators、対話ユーザー、共有サービスアカウントへの利用 ACE を置かない。</li>
         <li>サービス自身に WRITE_DAC、WRITE_OWNER、DELETE、GENERIC_ALL を与えない。</li>
-        <li>検査はこの構成だけを受理する。任意の ACL の実効権限を推定する評価器にはしない。</li>
+        <li>保存後の署名経路だけは、生成時の形式か、上の ControlFlags に DiscretionaryAclAutoInherited を加え、ACE のマスクを <code>0x00120089</code> とした形式を受理する。二つの組を交差させず、どちらも SYSTEM owner/group と専用 service SID 一件の明示 Allow、ACE flags=None を求める。追加権限、追加 ACE、継承 ACE は認めない。</li>
+        <li>保存後の形式は<a href="../../evidence/hyperv-peer/key-owner.md">試験用一時サービスによる観測</a>に限定した判断であり、一般的な権限の同値性を証明したものではない。任意の ACL の実効権限を推定する評価器にはしない。</li>
         <li>SYSTEM owner は OS を信頼する境界である。owner の暗黙の権限や、管理者による権限の回復まで排除する保証はない。</li>
         <li>作成主体の既存ハンドルは DACL の変更で失効しない。信頼する provisioner の終了とハンドルの解放が必要である。</li>
         <li>対話ユーザーの任意プロセスから署名できないことは、最終の DACL と、実トークンによる拒否を別々に確認する。</li>
       </ul>
-      <p>未確認の事項：このマスクが PCP の署名、属性、DACL の読み取りに必要十分かは未実測である。SYSTEM owner の指定と、finalize 後の保持を PCP が安全に実行できることも未確認である。候補を作れることを、実鍵に適用できる証拠にしない。未完成の鍵ハンドルへの設定と読み戻しだけは<a href="../../evidence/hyperv-peer/pre-finalize.md">一回の観測記録</a>がある。</p>
+      <p>未確認の事項：運用鍵で、このマスクが PCP の署名、属性、DACL の読み取りに必要十分かは未確認である。SYSTEM owner の指定と finalize 後の保持を PCP が安全に実行できることも未確認である。候補を作れることを、実鍵に適用できる証拠にしない。未完成の鍵ハンドルへの設定と読み戻しには<a href="../../evidence/hyperv-peer/pre-finalize.md">一回の観測記録</a>がある。</p>
     </article>
     <article id="setup-open-conditions" data-kind="requirement" data-status="draft">
       <h2>管理者操作を依頼する前に解決する条件</h2>
@@ -146,8 +145,9 @@
     </article>
     <article id="inventory-privilege" data-kind="requirement" data-status="draft">
       <h2>未決：専用サービスによる管理情報の読み取り</h2>
-      <p>適用範囲：将来構想。</p>
+      <p>適用範囲：専用サービスの直接照会は将来構想。個別登録の管理側照会は内部試作。どちらも登録時だけを対象とする。</p>
       <p>専用サービスに Hyper-V 管理情報の読み取りを認める方法は、権限の上限に関わるため本人が決める。一般権限では Get-VM と HCS の照会が拒否され、WMI の照会では対象が見えなかった（<a href="../../evidence/hyperv-peer/logon.md#ソケットと-vm-管理情報の権限の違い">HCS の記録</a>、<a href="../../evidence/hyperv-peer/host-service.md#service-inventory-の-windows-直接照会">WMI の記録</a>）。専用サービスは Administrators にも Hyper-V Administrators にも追加しない方針であるため、照会が拒否される可能性がある。その場合、専用サービスではすべての登録要求が拒否になり得る。照会の部品は権限を補わない。</p>
+      <p>本人が承認した個別登録では、既存の昇格起動側が対象 VM 一台だけを一回照会し、専用サービスが結果を受け取る。サービスの権限は広げず、既定の直接照会も変更しない。承認、accept の VM、要求、接続への束縛はサービスに残し、管理側が観測した接続とは扱わない。受渡しは<a href="../../contracts/hyperv-peer/host-service.html#once-inventory">一回限りのローカル照会</a>に限定する。</p>
     </article>
     <article id="challenge-delivery-path" data-kind="requirement" data-status="draft">
       <h2>未決：ホスト登録の challenge をサービスへ渡す経路</h2>
@@ -157,12 +157,12 @@
     <article id="uv-result-trust-path" data-kind="requirement" data-status="draft">
       <h2>未決：本人確認の結果をサービスが信用する経路</h2>
       <p>適用範囲：将来構想。</p>
-      <p>Windows Hello の結果を、サービスが信用できる形で受け取る経路は確立していない。このため、サービスとして Windows の状態を読む部品と、本人へ確認を求める部品は interface だけである。</p>
+      <p>Windows Hello の結果を、サービスが信用できる形で受け取る経路は確立していない。通常 UV の保持が使う、サービスとして Windows の状態を読む部品と、本人へ確認を求める部品は interface だけである。</p>
       <ul>
         <li>対話アプリが自分について読んだ値をサービスが受け取っても、相手や本人を認証した根拠にはならない。サービスが相手を認証する方法は別に設計する。</li>
-        <li>対話プロセスやゲストが申告した結果を、確認部品の戻り値に変換しない。型だけではこの変換を防げないため、確認部品を実装する変更で検証方法を審査する。</li>
+        <li>対話プロセスやゲストが申告した結果を、確認部品の戻り値に変換しない。型だけではこの変換を防げないため、確認部品を接続する変更で検証方法を審査する。</li>
       </ul>
-      <p>この経路に関して確認できていない事項は<a href="../../verification/hyperv-peer/user-verification.html#uv-unverified">通常 UV 試作の未確認の範囲</a>に置く。</p>
+      <p>固定の確認用アプリを起動して終了コードを読む<a href="../../../scripts/hyperv-peer/service-uv/README.md">独立した部品</a>は、この interface に接続していない。確認できていない事項は<a href="../../verification/hyperv-peer/user-verification.html#uv-unverified">通常 UV 試作の未確認の範囲</a>に置く。</p>
     </article>
     <article id="tpm-key-attestation" data-kind="requirement" data-status="draft">
       <h2>将来の TPM 鍵証明との関係</h2>

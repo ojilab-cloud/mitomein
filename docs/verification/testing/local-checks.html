@@ -96,24 +96,6 @@
       <p>部品は authlib の厳格なヘッダープロファイルを維持している。実 Google OP との互換性は未確認である。</p>
     </article>
 
-    <article id="httpsig-workerd" data-kind="verification" data-status="accepted">
-      <h2>ローカル workerd での HTTP 署名の検査</h2>
-      <p>適用範囲：現行 MVP。</p>
-      <p><code>pnpm run test:httpsig:workerd</code> は、Rust の <a href="../../../crates/mitomein-httpsig/README.md">mitomein-httpsig</a> が作った<a href="../../../fixtures/httpsig/README.md">共有フィクスチャ</a>を、TypeScript の標準パッケージで検証する独立した Worker を起動する。定義は<a href="../../../scripts/check-httpsig-workerd.mjs">検査スクリプト</a>にある。Vite で検査用のエントリーポイントだけをメモリー上にまとめ、Miniflare の <code>dispatchFetch</code> で呼び出す。Broker の配布物、経路、D1、認証設定を変更せず、デプロイもしない。テスト用の公開済み seed 以外の秘密は使わない。</p>
-      <p>次を判定する。</p>
-      <ul>
-        <li>workerd 自身の Web Crypto が AKP を import し、ML-DSA-65 を検証し、Thumbprint と digest を計算できる。</li>
-        <li>正常な GET、POST、空本文の POST を受理する。</li>
-        <li>メソッド、URL、本文、署名、keyid、alg の改変と、別の公開鍵を拒否する。</li>
-        <li>本文だけを改変した要求は、署名自体が有効でも digest の照合で拒否する。</li>
-      </ul>
-      <p>検査 Worker の compatibilityDate は Broker と同じ値にし、<code>webcrypto_modern_algorithms</code> フラグを明示する。値の定義は <a href="../../../apps/broker/cloudflare.config.ts">Broker の配布設定</a>にある。Miniflare と workerd の版は lockfile で固定する。</p>
-      <p>ML-DSA の import 失敗と正常系の検証失敗は、コマンドの失敗にする。未対応を理由にスキップしない。暗号のモックと Node の代替実装を Worker に含めない。別のランタイムで未対応になった場合は、互換性フラグとランタイムの版を再確認し、対応版の workerd で再検証する。弱い署名方式へ切り替えない。</p>
-      <p>Node で同じフィクスチャを検証する検査は通常の vitest に含むが、workerd の対応確認とは区別する。公開ベクターの一致だけを本番導入の根拠にしない。</p>
-      <p>この検査が判定するのは、保存済みの Rust 署名とローカル workerd の相互運用に限る。Broker の経路と再送防止は<a href="#signed-session-route">署名付きセッション経路の検査</a>、ログインと鍵の結び付けは <a href="#cli-workerd-integration">CLI と workerd の統合検査</a>が判定する。CLI のネットワーク送信と実環境の Workers は判定しない。この検査だけで、MVP の署名に関する完了条件全体を満たしたと扱わない。</p>
-      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-httpsig-workerd.md">2026-12-13 の記録</a>にある。</p>
-    </article>
-
     <article id="signed-session-route" data-kind="verification" data-status="accepted">
       <h2>Broker の署名付きセッション経路の検査</h2>
       <p>適用範囲：現行 MVP。</p>
@@ -126,8 +108,8 @@
         <li>設定または保存層の欠落は 503、認証失敗は 401、使用済み nonce は 409 を返す。</li>
         <li>本番のエントリーポイントは、テスト用の設定とセッションを含まない。</li>
       </ul>
-      <p>Node の検査は、Rust の正常フィクスチャと改変フィクスチャ、必須対象とパラメーター、時刻、セッション失効、設定欠落を確認する。workerd の検査は、Rust の三つの正常要求と六つの改変を確認する。無効な署名の後に同じ要求を八件並行で再送し、一件だけ受理することも確認する。</p>
-      <p>検査 Worker と本番の配布設定の両方に <code>webcrypto_modern_algorithms</code> を明示する。配備先の D1、設定、実環境での動作は、この検査ではなく、その環境の観測記録で確認する。</p>
+      <p>Node の検査は、Rust の正常フィクスチャと改変フィクスチャ、必須対象とパラメーター、時刻、セッション失効、設定欠落を確認する。workerd の検査は、Rust の三つの正常要求と六つの改変を確認する。無効な署名の後に同じ要求を八件並行で再送し、一件だけ受理することも確認する。別の公開鍵での失敗と、改変ごとの拒否の原因は、Node で動く<a href="../../../packages/http-message-signatures/test/interop.ts">相互運用の検査</a>だけが確認する。</p>
+      <p>検査 Worker と本番の配布設定の両方に <code>webcrypto_modern_algorithms</code> を明示する。Miniflare と workerd の版は lockfile で固定する。ML-DSA に対応しない実行環境では検査を失敗させ、スキップ、暗号のモック、弱い署名方式への切り替えで代用しない。配備先の D1、設定、実環境での動作は、この検査ではなく、その環境の観測記録で確認する。</p>
       <p>実行結果は <a href="../../evidence/workspace/2026-12-13-signed-session-route.md">2026-12-13 の記録</a>にある。</p>
     </article>
 

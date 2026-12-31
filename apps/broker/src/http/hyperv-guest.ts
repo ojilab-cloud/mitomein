@@ -12,7 +12,7 @@ const use = (path: string, purpose: string): HypervGuestUse => Object.freeze({ p
 /** Neither value may ever equal a trial one: that is what keeps signatures apart. */
 export const hypervGuestUses = Object.freeze({
   challenge: use('/v1/hyperv/challenges', 'mitomein-hyperv-challenge-v1'),
-  credential: Object.freeze<HypervCredentialUse>({ ...use('/v1/hyperv/credentials', 'mitomein-hyperv-request-v1'), evidence: 'v2' }),
+  credential: Object.freeze<HypervCredentialUse>({ ...use('/v1/hyperv/credentials', 'mitomein-hyperv-request-v1'), evidence: 'v3' }),
   revocation: use('/v1/hyperv/revocations', 'mitomein-hyperv-revocation-v1'),
 });
 export const hostEvidenceHeader = 'Mitomein-Host-Evidence';
@@ -46,12 +46,9 @@ const json = (body: unknown, status: number) => Response.json(body, { status, he
  * message alone, which every copy gets. A used challenge, a lost race, an expired
  * signature or a removed registration may follow an issuance by the first copy. */
 const notRequested = () => json({ issuance: 'not-requested' }, 400);
-/** The challenge was used up by the wait for the Human, in place of a claim, so it can
- * never lead to an IAT. Copies of the request still get 409. The guest does not resend. */
-const confirmationRequired = () => json({ issuance: 'confirmation-required' }, 403);
 /** Known results after the claim are a 5xx: the attempt is used, and an IAT that was
  * withheld was still issued, and its revocation may have failed. */
-const refusals: Record<Exclude<HypervDirectResult['status'], 'delivered' | 'confirmation-required'>, number> =
+const refusals: Record<Exclude<HypervDirectResult['status'], 'delivered'>, number> =
   { rejected: 409, cancelled: 502, withheld: 502, failed: 502, unknown: 502, unavailable: 503 };
 
 /** The guest's requests authenticate themselves; no CLI Session is involved. Errors
@@ -91,7 +88,6 @@ export function createHypervGuestHandlers(deps: HypervGuestDependencies) {
       const work = target.issue(verified.value);
       deps.waitUntil?.(work.catch(() => {}));
       const result = await work;
-      if (result.status === 'confirmation-required') return confirmationRequired();
       return result.status === 'delivered'
         ? json({ issuanceId: result.issuanceId, token: result.token.reveal(), expiresAt: result.expiresAt,
           revocation: { target: 'github-installation-access-token' } }, 201)

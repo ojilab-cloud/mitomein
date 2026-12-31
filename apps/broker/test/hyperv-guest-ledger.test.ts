@@ -5,14 +5,13 @@ import { createHypervGuestAuthority } from '../src/http/hyperv-guest-issuer.js';
 import { HypervDirectPermitStore } from '../src/store/hyperv-direct-permits.js';
 import { HypervGuestLedger } from '../src/store/hyperv-guest-ledger.js';
 import { applyD1Migrations } from './support/migrations.js';
-import { uvRegistrations } from './support/uv-registration.js';
 import { startWorkerd } from './support/workerd.js';
 
 // Product migrations only: the trial's schema, view and marks are absent here.
 const now = 1_800_000_000, target = { humanId: 'owner', host: 'host', guest: 'guest' };
 const random = () => base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
 const signed = (at = now) => ({ nonceHash: random(), signatureUntil: at + 60, nonceUntil: at + 90 });
-let runtime: Awaited<ReturnType<typeof startWorkerd>>, db: D1Database, uv: string, clock = now;
+let runtime: Awaited<ReturnType<typeof startWorkerd>>, db: D1Database, clock = now;
 let ledger: HypervGuestLedger;
 
 const register = (id: string) => db.prepare(`INSERT INTO hyperv_guests VALUES (?, 'host', 'vm-1', '1000', ?, '{}', ?, ?, NULL)`)
@@ -30,7 +29,6 @@ beforeAll(async () => {
     db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now - 60),
     db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
   ]);
-  uv = (await uvRegistrations(db, 'console').register(now - 60)).id;
   ledger = new HypervGuestLedger(db, () => clock);
 }, 60_000);
 afterAll(() => runtime?.dispose());
@@ -49,7 +47,7 @@ async function reserve(permitId: string, guest = 'guest') {
   const { challenge } = (await ledger.challenge({ ...target, guest, permitId, ...signed() }, now))!;
   const { basis } = (await ledger.challenged(challenge, now))!;
   const id = random();
-  return { id, challenge, claim: () => ledger.claim(id, basis, uv, { id: `request-${id}`, digest: 'digest', challenge }, now + 20, now) };
+  return { id, challenge, claim: () => ledger.claim(id, basis, { id: `request-${id}`, digest: 'digest', challenge }, now + 20, now) };
 }
 async function deliver(permitId: string, guest = 'guest') {
   const { id, claim } = await reserve(permitId, guest);
@@ -75,8 +73,8 @@ it('issues only on a consent to issue, consumes a signature once, and never on a
   }
 
   const read = random(), row = (permit: string) => db.prepare(`INSERT INTO hyperv_direct_issuances
-    (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at, state)
-    VALUES (?, ?, 'r', 'd', ?, 'binding', 7, 0, ?, ?, ?, 'claimed')`).bind(random(), permit, random(), uv, now + 20, now).run();
+    (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, unlink_count, valid_until, claimed_at, state)
+    VALUES (?, ?, 'r', 'd', ?, 'binding', 7, 0, ?, ?, 'claimed')`).bind(random(), permit, random(), now + 20, now).run();
   await db.batch([db.prepare(`INSERT INTO hyperv_direct_permit_actions VALUES ('read', ?, 'console', 'confirm', ?, 'explicit-direct-read-permit-v1')`)
     .bind(read, now), permitValues(read, 'guest', 'read')]);
   expect(await ledger.challenge({ ...request, permitId: read, ...signed() }, now)).toBeNull();
@@ -90,25 +88,27 @@ it('issues only for the registration and challenge of the looked-up row', async 
   const { challenge } = (await ledger.challenge({ ...target, permitId: await consent(), ...signed() }, now))!;
   const unused = async (): Promise<never> => { throw new Error('Must be refused earlier'); };
   const found = (await createHypervGuestAuthority(db, { provider: { now: () => clock, jwt: unused, fetch: unused },
-    resolveGithubTarget: unused, userVerification: { verified: unused, requestConfirmation: unused } }).challenged(challenge, now))!;
+    resolveGithubTarget: async () => ({ status: 'unavailable', reason: 'Not used here' }) }).challenged(challenge, now))!;
   expect(found).toMatchObject(target);
-  const observed = (guest: object, signedChallenge = challenge) => ({ guest: { id: 'guest', humanId: 'owner', host: 'host', vm: 'vm-1', workload: 'workload', ...guest },
-    signatureUntil: now + 60, attestation: { host: 'host', vm: 'vm-1', loginGeneration: random(), observedAt: now, validUntil: now + 60 },
-    request: { challenge: signedChallenge, operation: { context: { request: 'r', delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload', recipient: 'workload', useMode: 'direct' },
+  const observed = (guest: object, signedChallenge = challenge) => ({ guest: { id: 'guest', humanId: 'owner', host: 'host', vm: 'vm-1', workload: 'workload', presenterKeyRef: 'key', ...guest },
+    signatureUntil: now + 60, attestation: { host: 'host', vm: 'vm-1', loginGeneration: random(), verifiedAt: now, observedAt: now, validUntil: now + 60 },
+    request: { challenge: signedChallenge, requestDigest: 'digest', operation: { context: { request: 'r', delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload', recipient: 'workload', useMode: 'direct' },
       permissions: ['contents', 'metadata'].map(name => ({ resource: 'github:repository:31', operation: `github:${name}:read` })),
       ttl: 20, redelegates: false, parentId: null, approvalId: null } } }) as unknown as RegisteredObservation;
   for (const other of [observed({ id: 'neighbor' }), observed({ host: 'other' }), observed({ humanId: 'other' }), observed({}, random())]) {
     expect(await found.issue(other)).toEqual({ status: 'rejected' });
   }
-  // Control: the matching one goes on to the UV, whose failure issues nothing.
-  expect(await found.issue(observed({}))).toEqual({ status: 'unavailable' });
-  expect(await db.prepare('SELECT count(*) AS n FROM hyperv_direct_issuances WHERE challenge = ?').bind(challenge).first('n')).toBe(0);
+  const claims = () => db.prepare('SELECT count(*) AS n FROM hyperv_direct_issuances WHERE challenge = ?').bind(challenge).first('n');
+  expect(await claims()).toBe(0);
+  // Control: the matching one is claimed, and ends at the GitHub check.
+  expect(await found.issue(observed({}))).toEqual({ status: 'cancelled' });
+  expect(await claims()).toBe(1);
 });
 
 it('claims once per permit whatever becomes of the claim, also in parallel', async () => {
   const contested = await consent();
   const attempts = await Promise.all(Array.from({ length: 6 }, () => reserve(contested)));
-  // Waiting for UV before the claim consumes nothing.
+  // A challenge alone uses no attempt.
   expect(await db.prepare('SELECT count(*) AS n FROM hyperv_direct_issuances WHERE permit_id = ?').bind(contested).first('n')).toBe(0);
   const won = await Promise.all(attempts.map(a => a.claim()));
   expect(won.filter(Boolean)).toHaveLength(1);
@@ -136,8 +136,8 @@ it('claims once per permit whatever becomes of the claim, also in parallel', asy
     expect(await events(first.id)).toEqual(expected);
     // The schema refuses a second claim without relying on the store.
     await expect(db.prepare(`INSERT INTO hyperv_direct_issuances (id, permit_id, request_id, request_digest, challenge, binding_id,
-      github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at, state) SELECT ?, permit_id, 'other', 'd', 'other', binding_id,
-      github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at, 'claimed' FROM hyperv_direct_issuances WHERE id = ?`)
+      github_user_id, unlink_count, valid_until, claimed_at, state) SELECT ?, permit_id, 'other', 'd', 'other', binding_id,
+      github_user_id, unlink_count, valid_until, claimed_at, 'claimed' FROM hyperv_direct_issuances WHERE id = ?`)
       .bind(random(), first.id).run()).rejects.toThrow('claim limit');
   }
 });

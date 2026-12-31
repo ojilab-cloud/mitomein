@@ -9,7 +9,6 @@ import { hypervGuestUses } from '../src/http/hyperv-guest.js';
 import type { StoreDatabase } from '../src/store/index.js';
 import { HypervDirectStore, type HypervDirectChallengeTarget } from '../src/store/hyperv-direct.js';
 import { HypervDirectPermitStore } from '../src/store/hyperv-direct-permits.js';
-import { HypervUserVerificationStore } from '../src/store/hyperv-user-verification.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
 
@@ -20,7 +19,7 @@ const signatureConfiguration = { publicOrigin: 'https://broker.example', clockSk
  * replied. `current: null` is an unverified answer; `at` moves the clock with it. */
 export interface EnvironmentTimeline {
   readonly before?: EnvironmentChange;
-  readonly after?: EnvironmentChange & { readonly at?: number; readonly uvRegistrationId?: string };
+  readonly after?: EnvironmentChange & { readonly at?: number };
 }
 interface EnvironmentChange {
   readonly current?: Partial<CurrentEnvironment> | null;
@@ -93,20 +92,18 @@ export default {
       const { target, at } = await request.json<{ target: unknown; at: number }>();
       return Response.json(await store.challenge(target, () => at));
     }
-    // Skips only the WebAuthn signature, which the product's own Console test covers.
-    if (path === '/test/verify-user') {
-      const at = await request.json<number>(), uv = new HypervUserVerificationStore(env.DB);
-      const selected = await uv.select((await uv.list('owner', at))[0]!.id, actor, at);
-      return Response.json(selected && await uv.accept(selected, actor, at));
-    }
     // The real product router, authorizer and ledgers. Only GitHub and the clock are synthetic.
     if (Object.values(hypervGuestUses).some(use => use.path === path)) {
       let clock = Number(request.headers.get('x-test-clock'));
       const app = { key: await importGithubAppKey(env.APP_PEM), clientId: 'synthetic-client' };
+      let checked = false;
       const network = { now: () => clock, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
         const response = await fetch(input as RequestInfo, init);
         // The last step of the owner check, before the check's IAT is revoked.
-        if (String(input).includes('/memberships/')) clock = Number(request.headers.get('x-test-checked-at') ?? clock);
+        if (String(input).includes('/memberships/')) {
+          checked = true;
+          clock = Number(request.headers.get('x-test-checked-at') ?? clock);
+        } else if (checked && String(input).endsWith('/access_tokens')) clock = Number(request.headers.get('x-test-minted-at') ?? clock);
         return response;
       } };
       return createBroker({ database: env.DB, signature: signatureConfiguration, githubApp: app, ...network,
@@ -146,11 +143,7 @@ export default {
           vm: scenario === 'vm-mismatch' ? 'vm-2' : 'vm-1', workload: 'workload',
           presenterKeyRef: o.guest.presenterKeyRef, guestRegistrationId: o.guest.id, login: 'active' as const,
           revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600, ...change.current }),
-          // Do not look up the ID here: the issuing statements must detect removal
-          // even if this port continues to report the original registration.
-          evidence: verified({ uvRegistrationId: (observations > 2 ? after?.uvRegistrationId : undefined)
-              ?? request.headers.get('x-test-uv-registration') ?? '',
-            authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
+          evidence: verified({ authentication: { context: c, actor: 'workload', sessionId: 'synthetic-vm-auth', sessionUntil: now + 600 },
             attestation: o.attestation, uv: { kind: 'uv' as const, mode: 'reusable' as const, observedAt: now - 1,
               validUntil: scenario === 'uv-expired' ? now : now + 600, human: 'owner', host: 'host',
               loginGeneration: scenario === 'login-mismatch' ? 'login-2' : 'login-1', ...change.uv } }) };

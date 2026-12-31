@@ -109,37 +109,35 @@ export class HypervDirectLedger {
       bindingId: p.binding_id, githubUserId: p.github_user_id, unlinkCount: p.unlink_count } } : null;
   }
 
-  /** One statement orders permission/registration/unlink withdrawal and removal of
-   * the UV's WebAuthn registration against claim, and requires the challenge issued
-   * under this same basis. No match, no change.
+  /** One statement orders permission/registration/unlink withdrawal against claim, and
+   * requires the challenge issued under this same basis. No match, no change.
    * It precedes the GitHub check, so a resent request cannot cause further probe IATs.
    * A confirmed claim is never released, even if that check fails or no provider result
    * is received, and counts toward the permit's limit in this same statement. */
-  async claim(issuanceId: string, basis: DirectBasis, uvRegistrationId: string, request: { readonly id: string; readonly digest: string; readonly challenge: string },
+  async claim(issuanceId: string, basis: DirectBasis, request: { readonly id: string; readonly digest: string; readonly challenge: string },
     until: number, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_issuances
       (id, permit_id, request_id, request_digest, challenge, binding_id, github_user_id, unlink_count,
-        uv_registration_id, valid_until, claimed_at, state)
-      SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.unlink_count, w.id, ?, ?, 'claimed'
+        valid_until, claimed_at, state)
+      SELECT ?, l.id, ?, ?, c.challenge, l.binding_id, l.github_user_id, l.unlink_count, ?, ?, 'claimed'
       FROM ${this.view} l JOIN hyperv_direct_challenges c ON c.permit_id = l.id AND c.binding_id = l.binding_id
         AND c.github_user_id = l.github_user_id AND c.unlink_count = l.unlink_count
-      JOIN webauthn_current_registrations w ON w.human_id = l.human_id
-      WHERE w.id = ? AND c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
+      WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at >= ?
         AND l.id = ? AND l.binding_id = ? AND l.github_user_id = ? AND l.unlink_count = ?
         AND l.valid_from <= ? AND l.valid_until >= ? AND ? > ?
         AND NOT EXISTS (SELECT 1 FROM hyperv_direct_issuances i WHERE i.permit_id = l.id AND i.request_id = ?)
         AND (SELECT count(*) FROM hyperv_direct_issuances i WHERE i.permit_id = l.id) < l.max_issuances
       RETURNING id`)
-      .bind(issuanceId, request.id, request.digest, until, now, uvRegistrationId, request.challenge, now, until, basis.permit.id,
+      .bind(issuanceId, request.id, request.digest, until, now, request.challenge, now, until, basis.permit.id,
         basis.bindingId, basis.githubUserId, basis.unlinkCount, now, until, until, now, request.id).all();
     return results.length === 1;
   }
 
-  /** The claimed row's own permit, registrations, link and UV registration, read again. */
+  /** The claimed row's own permit, registrations and link, read again. */
   private get liveBasis(): string {
     return `EXISTS (
-        SELECT 1 FROM ${this.view} b JOIN webauthn_current_registrations w ON w.human_id = b.human_id
-        WHERE w.id = hyperv_direct_issuances.uv_registration_id AND b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
+        SELECT 1 FROM ${this.view} b
+        WHERE b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
           AND b.binding_id = hyperv_direct_issuances.binding_id AND b.github_user_id = hyperv_direct_issuances.github_user_id
           AND b.unlink_count = hyperv_direct_issuances.unlink_count
       )`;
@@ -170,7 +168,7 @@ export class HypervDirectLedger {
   }
 
   /** This is the final database authorization point, not proof of network receipt.
-   * The UV registration comes from the claimed row, so no caller can substitute one. */
+   * `valid_until`, fixed at claim, includes every authentication deadline. */
   async deliver(id: string, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET state = 'delivered', delivered_at = ?
       WHERE id = ? AND state = 'issued' AND withheld_reason IS NULL AND revocation = 'not_requested'

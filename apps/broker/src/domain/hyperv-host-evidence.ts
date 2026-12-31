@@ -23,15 +23,17 @@ export interface HypervHostRequestBinding {
 export interface HypervDaRequestBinding extends HypervHostRequestBinding {
   readonly operation: DaIssueRequest;
 }
-/** v1 belongs to the trial, v2 to the product. Neither verifier accepts the other. */
-export type HypervHostEvidenceVersion = 'v1' | 'v2';
+/** Only v3 binds Windows user verification to the signed request. */
+export type HypervHostEvidenceVersion = 'v1' | 'v3';
 export interface HypervHostObservation {
   readonly kind: 'attestation';
   readonly host: string;
   readonly vm: string;
-  /** v2 only. An opaque name for one host logon that the host service forgets when that
+  /** v3 only. An opaque name for one host logon that the host service forgets when that
    * logon ends. Not a secret, and only what held when the host signed. */
   readonly loginGeneration?: string;
+  /** Start of the successful Windows verification, in Unix seconds. */
+  readonly verifiedAt?: number;
   readonly workload: string;
   readonly presenterKeyRef: string;
   readonly observedAt: number;
@@ -43,9 +45,8 @@ const nonempty = (value: unknown): value is string => typeof value === 'string' 
 const generation = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value);
 const time = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
-/** Internal synthetic prototype, not host registration or TPM verification.
- * Payload is UTF-8 JSON [domain, host, requestDigest, challenge, vm, workload,
- * presenterKeyRef, observedAt, validUntil]; v2 adds loginGeneration right after vm.
+/** Payload is UTF-8 JSON [domain, host, requestDigest, challenge, vm, workload,
+ * presenterKeyRef, observedAt, validUntil]; v3 adds loginGeneration and verifiedAt after vm.
  * The signature is P1363 r || s. An omitted version means the
  * trial's v1, whose result has no loginGeneration and so cannot serve the product.
  * Success authenticates the observation only, not a DA request. Current state and
@@ -67,21 +68,23 @@ export async function verifyHypervHostEvidence(received: HypervHostEvidence,
     const key = await crypto.subtle.importKey('raw', publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
     if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, payload)) return unavailable();
     const decoded: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(payload));
-    if (!Array.isArray(decoded) || decoded.length !== (version === 'v2' ? 10 : 9)) return unavailable();
-    const loginGeneration: unknown = version === 'v2' ? decoded.splice(5, 1)[0] : undefined;
-    if (version === 'v2' && !generation(loginGeneration)) return unavailable();
-    const [domain, claimedHost, requestDigest, challenge, vm, workload, presenterKeyRef, observedAt, validUntil]: unknown[] = decoded;
+    if (!Array.isArray(decoded) || (version !== 'v1' && version !== 'v3') || decoded.length !== (version === 'v3' ? 11 : 9)) return unavailable();
+    const [domain, claimedHost, requestDigest, challenge, vm]: unknown[] = decoded;
+    const [workload, presenterKeyRef, observedAt, validUntil]: unknown[] = decoded.slice(-4);
     if (domain !== `mitomein-hyperv-host-evidence-${version}` || claimedHost !== host
       || requestDigest !== binding.requestDigest || challenge !== binding.challenge
       || workload !== binding.workload || presenterKeyRef !== binding.presenterKeyRef
       || !nonempty(vm) || !nonempty(workload) || !nonempty(presenterKeyRef)
       || !time(observedAt) || !time(validUntil)) return unavailable();
-    return { status: 'verified', value: { kind: 'attestation', host, vm,
-      ...(generation(loginGeneration) ? { loginGeneration } : {}), workload, presenterKeyRef, observedAt, validUntil, requestBinding: binding } };
+    const value = { kind: 'attestation' as const, host, vm, workload, presenterKeyRef, observedAt, validUntil, requestBinding: binding };
+    if (version === 'v1') return { status: 'verified', value };
+    const loginGeneration: unknown = decoded[5], verifiedAt: unknown = decoded[6];
+    if (!generation(loginGeneration) || !time(verifiedAt) || verifiedAt > observedAt) return unavailable();
+    return { status: 'verified', value: { ...value, loginGeneration, verifiedAt } };
   } catch { return unavailable(); }
 }
 
-export type HypervRequestAttestation = EnvironmentEvidence['attestation'] & Pick<HypervHostObservation, 'loginGeneration'>;
+export type HypervRequestAttestation = EnvironmentEvidence['attestation'] & Pick<HypervHostObservation, 'loginGeneration' | 'verifiedAt'>;
 
 /** DA adapter over the shared raw-byte verifier. Keep a separate operation
  * snapshot so mutating the caller's packet cannot retarget an authenticated result. */

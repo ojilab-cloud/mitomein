@@ -10,12 +10,17 @@ internal static class UseStopCode
     public const uint SettingsInvalid = 0xE0980041;
     public const uint ListenerUnavailable = 0xE0980042;
     public const uint SignerFailed = 0xE0980043;
+    public const uint UserLogonUnavailable = 0xE0980044; // Not signed in, unlocked, at the console.
+    public const uint UserConfirmationTimeout = 0xE0980045;
+    public const uint UserLogonChanged = 0xE0980046;
+    public const uint UserNotConfirmed = 0xE0980100; // Plus the exit code of the application, below 0x100.
+    public const uint UserConfirmationNotStarted = 0xE0990000; // Plus the Win32 error.
 }
 
 /// <summary>Entry point of the use-time service. It has the service name, and so the service SID, of
 /// the registration service, but runs as LocalSystem. The registration entry is left as it is: it
 /// neither accepts session changes nor contains a socket or a signer. This one cannot install itself
-/// and takes no arguments.</summary>
+/// and takes no arguments. Each start asks the registered person once, before it listens.</summary>
 internal static class UseServiceHost
 {
     private const int ControlStop = 1, ControlInterrogate = 4, ControlShutdown = 5, ControlSessionChange = 14;
@@ -63,18 +68,30 @@ internal static class UseServiceHost
         try { settings = UseSettings.Load(); }
         catch (Exception) { settings = null; } // Reported to SCM as the reason for stopping.
 
-        LogonGeneration logons = new LogonGeneration(delegate { return LogonGeneration.ReadConsole(settings.Human); });
+        LogonGeneration logons = new LogonGeneration(delegate { return LogonGeneration.ReadConsole(settings.Human); },
+            UseRequestWorker.UnixSeconds);
         return Dispatch(delegate { return settings == null ? UseStopCode.SettingsInvalid : CheckIdentity(); },
             // Reached only when the settings, the identity and the provider were accepted.
             delegate(CancellationToken stop, ServiceLifecycle.SigningWindow window)
             {
-                return new UseRequestWorker(settings.Registration, logons,
+                UseRequestWorker worker = new UseRequestWorker(settings.Registration, logons,
                     delegate(ServiceLifecycle.SigningWindow signing, GuestRuntimeBinding binding, Func<long> clock)
                     {
                         return RuntimeEvidenceSigner.Sign(signing, settings.KeyFingerprint, binding, clock);
-                    }).Run(stop, window);
+                    });
+                return Serve(logons, UserConfirmation.Ask, worker, stop, window);
             },
             logons, Abandon, ProviderLimit, StopLimit, SigningLimit) ? 0 : NotStarted;
+    }
+
+    // Asking comes after RUNNING, so SCM does not limit the time the person has, and before the
+    // listener exists, so no request waits for it.
+    internal static uint Serve(LogonGeneration logons, Func<WindowsLogon, CancellationToken, uint> ask, UseRequestWorker worker,
+        CancellationToken stop, ServiceLifecycle.SigningWindow window)
+    {
+        uint refused = logons.Confirm(delegate(WindowsLogon logon) { return ask(logon, stop); });
+        if (stop.IsCancellationRequested) return StopCode.None;
+        return refused != StopCode.None ? refused : worker.Run(stop, window);
     }
 
     internal static uint CheckIdentity()

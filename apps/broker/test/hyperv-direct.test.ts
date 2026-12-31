@@ -11,7 +11,6 @@ import { createSigner } from './support/signer.js';
 import { fakeGithub } from './support/fake-github.js';
 import { githubOwnerResponse } from './support/github-owner.js';
 import { applyD1Migrations, splitSql } from './support/migrations.js';
-import { uvRegistrations } from './support/uv-registration.js';
 import { startWorkerd } from './support/workerd.js';
 import type { EnvironmentTimeline } from './hyperv-direct-worker.js';
 
@@ -86,8 +85,6 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now - 60),
       db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
     ]);
-    const registrations = uvRegistrations(db, 'console');
-    let uv = await registrations.register(now - 60);
     const command = async (path: string, body: unknown = permit) => (await runtime.dispatchFetch('https://broker.example/test/' + path,
       { method: 'POST', body: JSON.stringify(body) })).json();
     const target = (changes: object = {}) => ({ permitId: permit, humanId: 'owner', host: 'host', guest: 'guest', ...changes });
@@ -111,7 +108,6 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       request.headers.set('x-trial-host-payload', base64urlEncode(payload));
       request.headers.set('x-trial-host-signature', base64urlEncode(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload))));
       request.headers.set('x-test-challenge', challenge);
-      request.headers.set('x-test-uv-registration', uv.id);
       if (scenario) request.headers.set('x-test-environment', scenario);
       return request;
     };
@@ -263,7 +259,6 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     // A lock hides no other change, including one that would extend a deadline.
     const withheld = { status: 'withheld', minted: 1, revoked: 1, until: now + 20, reason: 'environment-changed' };
     const changes: NonNullable<EnvironmentTimeline['after']>[] = [
-      { current: locked, uvRegistrationId: 'other-registration' },
       { current: null }, { current: { login: 'logged-out' } }, { uv: { observedAt: now } },
       ...[{ loginGeneration: 'login-2' }, { guestRegistrationId: 'guest-new' }, { revoked: true },
         { hostRegistered: false }, { loginUntil: now + 601 }].map(current => ({ current: { ...locked, ...current } })),
@@ -346,63 +341,13 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       await confirm();
       expect((await send(await signed())).status).toBe('delivered');
     }
-    // The UV holds only while its own registration is current. The environment port
-    // keeps repeating the old ID, so these refusals come from the two statements.
-    const reregister = async () => {
-      const old = uv;
-      await registrations.remove(old.id, now);
-      uv = await registrations.register(now);
-      expect(uv.id).not.toBe(old.id);
-    };
-    // One Human per instance makes a foreign registration unreachable through the
-    // stores. Only a substituted view shows that both statements compare the Human.
-    const current = 'webauthn_current_registrations';
-    const view = (await db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').bind(current).first<string>('sql'))!;
-    const replaceView = (sql: string) => db.batch([db.prepare(`DROP VIEW ${current}`), db.prepare(sql)]);
-    const disown = async () => { await replaceView(`CREATE VIEW ${current} AS SELECT id, 'other' AS human_id FROM webauthn_registrations WHERE revoked_at IS NULL`); };
-    const issuance = (request: Request) => db.prepare(`SELECT uv_registration_id, state, delivered_at, withheld_reason, revocation
-      FROM hyperv_direct_issuances WHERE challenge = ?`).bind(request.headers.get('x-test-challenge')).first();
-    for (const [change, restore] of [[reregister, async () => {}], [disown, () => replaceView(view)]] as const) {
-      // Before the claim nothing is requested, and the signed request stays unused.
-      const counts = [minted, revoked], early = await signed({}, 'change-before-claim');
-      if (change === reregister) early.headers.set('x-test-timeline', JSON.stringify({ before: { current: locked } }));
-      beforeClaim = change;
-      expect((await send(early.clone())).status).toBe('rejected');
-      expect(beforeClaim).toBeUndefined();
-      expect(await issuance(early)).toBeNull();
-      expect([minted, revoked]).toEqual(counts);
-      await restore();
-      early.headers.delete('x-test-environment');
-      early.headers.set('x-test-uv-registration', uv.id);
-      expect((await send(early)).status).toBe('delivered');
-      // After it, parallel copies still cause one IAT, withheld and revoked once.
-      const before = [minted, revoked], claimed = await signed(), claimedUv = uv.id;
-      if (change === reregister) claimed.headers.set('x-test-timeline', JSON.stringify({ after: { current: locked } }));
-      onMint = change;
-      const results = await Promise.all(Array.from({ length: 8 }, () => send(claimed.clone())));
-      expect(onMint).toBeUndefined();
-      await restore();
-      expect(results.map(result => result.status).sort()).toEqual([...Array(7).fill('rejected'), 'withheld']);
-      expect(results.some(result => result.token)).toBe(false);
-      expect(await issuance(claimed)).toEqual({ uv_registration_id: claimedUv, state: 'issued', delivered_at: null,
-        withheld_reason: 'basis-changed', revocation: 'confirmed' });
-      claimed.headers.set('x-test-uv-registration', uv.id);
-      expect((await send(claimed)).status).toBe('rejected');
-      expect([minted, revoked]).toEqual(before.map(count => count + 1));
-      expect((await send(await signed())).status).toBe('delivered');
-    }
-    // Evidence that names no registration, or only its key, is not enough.
-    const beforeUnnamed = minted, unnamed = await signed();
-    for (const id of ['', uv.publicKey]) {
-      unnamed.headers.set('x-test-uv-registration', id);
-      expect((await send(unnamed.clone())).status).toBe('rejected');
-    }
-    // An empty ID stays refused by the issuer itself, even if the view offered one.
-    await replaceView(`CREATE VIEW ${current} AS SELECT '' AS id, 'owner' AS human_id`);
-    unnamed.headers.set('x-test-uv-registration', '');
-    expect((await send(unnamed)).status).toBe('rejected');
-    await replaceView(view);
-    expect(minted).toBe(beforeUnnamed);
+    // A withdrawal between the last check and the claim is seen by the claim itself.
+    const early = await signed({}, 'change-before-claim'), beforeEarly = [minted, revoked];
+    beforeClaim = async () => { expect(await command('withdraw')).toBe(true); };
+    expect((await send(early)).status).toBe('rejected');
+    expect(beforeClaim).toBeUndefined();
+    expect([minted, revoked]).toEqual(beforeEarly);
+    await confirm();
     // If the result cannot be saved, the IAT is still revoked once and the claimed
     // row keeps that outcome, even when the 'requested' write fails as well.
     const recorded = (challenge: string) => db.prepare('SELECT * FROM hyperv_direct_issuances WHERE challenge = ?')
@@ -442,7 +387,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     await refuse(claimOnly, [deliver]);
     const delivered = await signed(), done = delivered.headers.get('x-test-challenge')!;
     expect((await send(delivered)).status).toBe('delivered');
-    const columns = 'permit_id, request_digest, binding_id, github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at';
+    const columns = 'permit_id, request_digest, binding_id, github_user_id, unlink_count, valid_until, claimed_at';
     const insert = (or: string, keys: string, extra: string, values: string, tail = '') => `INSERT ${or} INTO hyperv_direct_issuances
       (id, request_id, challenge, ${columns}, ${extra}) SELECT ${keys}, ${columns}, ${values} FROM hyperv_direct_issuances WHERE challenge = ? ${tail}`;
     let rows = 0;
@@ -474,7 +419,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const occupied = await row();
     await refuse(done, ['expires_at = expires_at - 1', 'expires_at = expires_at + 1', 'expires_at = NULL', 'result_at = result_at + 1',
       'valid_until = valid_until + 1', 'delivered_at = delivered_at + 1', 'delivered_at = NULL', "withheld_reason = 'x'",
-      `uv_registration_id = '${uv.id}-other'`, `challenge = '${occupied}'`, `id = '${occupied}'`]);
+      `challenge = '${occupied}'`, `id = '${occupied}'`]);
     // OR REPLACE turns NULL into the column default only after BEFORE triggers ran,
     // so a guard that evaluates to NULL would let revocation fall back to it.
     const outcomes = ['confirmed', 'failed', 'unknown'];
@@ -515,23 +460,21 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     };
     const consent = async () => { const id = `consent-${++serial}`; expect(await command('consent', id)).toBe(true); return id; };
     const ask = async (permitId: string, at = later) => answer(await post(hypervGuestUses.challenge, target({ permitId }), at));
-    const credential = async (permitId: string, { at = later, generation = login, observedAt = at, checkedAt = at, from = undefined }: {
-      at?: number; generation?: string | null; observedAt?: number; checkedAt?: number; from?: string } = {}) => {
-      const challenge = from ?? String((await ask(permitId, at)).body.challenge);
+    const credential = async (permitId: string, { at = later, version = 'v3', generation = login, verifiedAt = at - 60, observedAt = at, checkedAt = at, mintedAt = checkedAt }: {
+      at?: number; version?: 'v1' | 'v2' | 'v3'; generation?: string; verifiedAt?: number; observedAt?: number; checkedAt?: number; mintedAt?: number } = {}) => {
+      const challenge = String((await ask(permitId, at)).body.challenge);
       expect(challenge).toMatch(/^[\w-]{43}$/);
       return post(hypervGuestUses.credential, { host: 'host', guest: 'guest', challenge, operation: operation() }, at, async body => {
-        // Without a generation this is a well-formed v1 of the trial.
-        const payload = new TextEncoder().encode(JSON.stringify([`mitomein-hyperv-host-evidence-${generation === null ? 'v1' : 'v2'}`, 'host',
-          createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', ...(generation === null ? [] : [generation]),
+        // v1 is a well-formed one of the trial, v2 the product's former one without verifiedAt.
+        const payload = new TextEncoder().encode(JSON.stringify([`mitomein-hyperv-host-evidence-${version}`, 'host',
+          createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', ...(version === 'v1' ? [] : version === 'v2' ? [generation] : [generation, verifiedAt]),
           'workload', guest.keyId, observedAt, at + 60]));
         const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload));
-        return { [hostEvidenceHeader]: `${base64urlEncode(payload)}.${base64urlEncode(signature)}`, 'x-test-checked-at': String(checkedAt) };
+        return { [hostEvidenceHeader]: `${base64urlEncode(payload)}.${base64urlEncode(signature)}`, 'x-test-checked-at': String(checkedAt), 'x-test-minted-at': String(mintedAt) };
       });
     };
     const issued = async (permitId: string) => (await db.prepare(`SELECT state, probe_revocation AS probe, withheld_reason, revocation FROM hyperv_direct_issuances
       WHERE permit_id = ?`).bind(permitId).all()).results;
-    const attempts = () => db.prepare('SELECT count(*) AS n FROM hyperv_uv_attempts').first<number>('n');
-    const confirmationRequired = { status: 403, type: 'application/json', body: { issuance: 'confirmation-required' } };
     // Neither a trial permit nor, without its mark, a consent serves the other path.
     await confirm();
     expect((await ask(permit)).status).toBe(409);
@@ -540,28 +483,11 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
 
     // Refused before the claim: GitHub is asked nothing and the one attempt stays unused.
     const productMinted = minted, productProbes = probes;
-    for (const [name, status, options] of [['trial evidence', 401, { generation: null }], ['non-canonical generation', 401, { generation: 'B'.repeat(43) }],
-      ['host clock ahead', 409, { observedAt: now + 1 }]] as const) {
+    for (const [name, status, options] of [['trial evidence', 401, { version: 'v1' }], ['v2 evidence', 401, { version: 'v2' }], ['non-canonical generation', 401, { generation: 'B'.repeat(43) }],
+      ['host clock ahead', 409, { observedAt: now + 1 }], ['verified after the observation', 401, { verifiedAt: now + 1 }],
+      ['verified 24 hours ago', 409, { verifiedAt: now - 86400 }], ['verified 24 hours before the observation', 409, { verifiedAt: now - 86410, observedAt: now - 10 }]] as const) {
       expect((await answer(await credential(consented, { at: now, ...options }))).status, name).toBe(status);
     }
-    expect(await attempts()).toBe(0);
-    // Without UV the request ends in one wait for the Human. Its challenge can never
-    // issue, neither for a copy nor for another signed request, even after the UV.
-    const early = await credential(consented, { at: now }), spentChallenge = (JSON.parse(await early.clone().text()) as { challenge: string }).challenge;
-    const sameChallenge = await credential(consented, { at: later, from: spentChallenge });
-    const firsts = await Promise.all(Array.from({ length: 4 }, () => answer(early.clone())));
-    expect(firsts.filter(r => r.status === 403)).toEqual([confirmationRequired]);
-    expect(firsts.filter(r => r.status === 409)).toHaveLength(3);
-    expect(await attempts()).toBe(1);
-    const verifyUser = async () => expect(await command('verify-user', now + 1)).toEqual({ validUntil: now + 86400 });
-    await verifyUser();
-    for (const again of [early, sameChallenge]) expect((await answer(again)).status).toBe(409);
-    // A challenge as old as the UV, by the second, cannot use it and starts no new wait.
-    expect((await answer(await credential(consented, { at: now + 1 }))).status).toBe(409);
-    expect(await attempts()).toBe(0);
-    // The UV names one logon. Another one needs its own.
-    const relogged = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
-    expect(await answer(await credential(consented, { generation: relogged }))).toEqual(confirmationRequired);
     expect([minted, probes, await issued(consented)]).toEqual([productMinted, productProbes, []]);
     githubClock = later;
     // Copies of one request, and another signed request, still cause one IAT.
@@ -580,7 +506,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
 
     // After the claim, a failed check or anything it outlived requests no IAT for the
     // guest. It uses the attempt, so resending cannot multiply the probe IATs either.
-    const cancelled: [string, (id: string) => void, number?, string?][] = [
+    const cancelled: [string, (id: string) => void, number?, string?, number?][] = [
       ['public', () => { probed = { private: false, visibility: 'public' }; }],
       ['internal', () => { probed = { private: true, visibility: 'internal' }; }],
       ['unreported', () => { probed = {}; }],
@@ -590,10 +516,10 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       // The check itself succeeds here: only a confirmed revocation may go on.
       ['probe not revoked', () => { probeDeletion = 403; }, later, 'failed'],
       ['probe revocation unknown', () => { probeDeletion = 500; }, later, 'unknown'],
-      ['UV registration removed', () => { onResolved = reregister; }],
+      ['Windows verification expired', () => {}, later + 5, 'confirmed', later + 5 - 86400],
     ];
-    for (const [name, change, checkedAt = later, probe = 'confirmed'] of cancelled) {
-      const id = await consent(), request = await credential(id, { checkedAt }), other = await credential(id), before = [minted, probes];
+    for (const [name, change, checkedAt = later, probe = 'confirmed', verifiedAt = later - 60] of cancelled) {
+      const id = await consent(), request = await credential(id, { checkedAt, verifiedAt }), other = await credential(id), before = [minted, probes];
       change(id);
       expect((await answer(request.clone())).status, name).toBe(502);
       expect(onResolved, name).toBeUndefined();
@@ -605,22 +531,19 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
         WHERE i.permit_id = ? ORDER BY a.id`).bind(id).all<{ event: string }>()).results.map(r => r.event.replace('hyperv_direct_', '')))
         .toEqual(['claimed', `probe_revocation_${probe}`, 'cancelled']);
     }
-    // The UV ended with the registration that made it. The new one needs a new UV.
-    expect(await answer(await credential(await consent(), { at: now }))).toEqual(confirmationRequired);
-    await verifyUser();
 
     // Once GitHub was asked for the guest's IAT, no outcome hands out the IAT or allows another attempt.
     const heldBack = (withheld_reason: string) => ({ state: 'issued', probe: 'confirmed', withheld_reason, revocation: 'confirmed' });
-    const spent: [string, (id: string) => void, object][] = [
+    const spent: [string, (id: string) => void, object, { verifiedAt: number; mintedAt: number }?][] = [
       ['made public', () => { granted = { private: false, visibility: 'public' }; }, heldBack('scope-mismatch')],
       ['made internal', () => { granted = { private: true, visibility: 'internal' }; }, heldBack('scope-mismatch')],
       ['other repository', () => { mode = 'scope'; }, heldBack('scope-mismatch')],
       ['withdrawn', id => { onMint = async () => { expect(await command('withdraw', id)).toBe(true); }; }, heldBack('basis-changed')],
       ['no answer', () => { mode = 'unknown'; }, { state: 'unknown', probe: 'confirmed', ...unrevoked }],
-      ['UV registration removed', () => { onMint = reregister; }, heldBack('environment-changed')],
+      ['Windows verification expired', () => {}, heldBack('basis-changed'), { verifiedAt: later + 5 - 86400, mintedAt: later + 5 }],
     ];
-    for (const [name, change, expected] of spent) {
-      const id = await consent(), request = await credential(id), other = await credential(id), before = [minted, revoked] as const;
+    for (const [name, change, expected, times] of spent) {
+      const id = await consent(), request = await credential(id, times), other = await credential(id), before = [minted, revoked] as const;
       change(id);
       const failed = await answer(request);
       expect(failed.status, name).toBe(502);

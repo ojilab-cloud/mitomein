@@ -77,8 +77,6 @@ CREATE TABLE hyperv_direct_issuances (
   binding_id TEXT NOT NULL REFERENCES github_installation_bindings(id),
   github_user_id INTEGER NOT NULL,
   unlink_count INTEGER NOT NULL,
-  -- Fixed at claim: delivery must find this very registration still current.
-  uv_registration_id TEXT NOT NULL REFERENCES webauthn_registrations(id),
   valid_until INTEGER NOT NULL,
   claimed_at INTEGER NOT NULL CHECK (claimed_at < valid_until),
   -- 'cancelled': the attempt is used, but no IAT was requested for the guest.
@@ -133,7 +131,7 @@ CREATE TRIGGER hyperv_direct_claim_update BEFORE UPDATE ON hyperv_direct_issuanc
     NEW.id IS NOT OLD.id OR NEW.permit_id IS NOT OLD.permit_id OR NEW.request_id IS NOT OLD.request_id
     OR NEW.request_digest IS NOT OLD.request_digest OR NEW.challenge IS NOT OLD.challenge
     OR NEW.binding_id IS NOT OLD.binding_id OR NEW.github_user_id IS NOT OLD.github_user_id
-    OR NEW.unlink_count IS NOT OLD.unlink_count OR NEW.uv_registration_id IS NOT OLD.uv_registration_id
+    OR NEW.unlink_count IS NOT OLD.unlink_count
     OR NEW.valid_until IS NOT OLD.valid_until OR NEW.claimed_at IS NOT OLD.claimed_at
     OR (NEW.state IS NOT OLD.state AND ((OLD.state = 'claimed' AND NEW.state IN ('cancelled', 'issued', 'unknown', 'failed'))
       OR (OLD.state = 'issued' AND NEW.state = 'delivered')) IS NOT TRUE);

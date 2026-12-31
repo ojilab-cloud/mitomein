@@ -67,5 +67,5 @@ internal sealed class UseRequestWorker
         catch (Exception) { throw new RuntimeSignerException(); }
     }
 
-    private static long UnixSeconds() { return (DateTime.UtcNow - Epoch).Ticks / TimeSpan.TicksPerSecond; }
+    internal static long UnixSeconds() { return (DateTime.UtcNow - Epoch).Ticks / TimeSpan.TicksPerSecond; }
 }

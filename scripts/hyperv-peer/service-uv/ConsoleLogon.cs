@@ -8,8 +8,8 @@ internal static class ConsoleLogon
 {
     [DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern int WTSGetActiveConsoleSessionId();
-    [DllImport("wtsapi32.dll", ExactSpelling = true)]
-    private static extern bool WTSQueryUserToken(int session, out LogonToken token);
+    [DllImport("wtsapi32.dll", ExactSpelling = true, SetLastError = true)]
+    internal static extern bool WTSQueryUserToken(int session, out LogonToken token);
 
     // One reading. The token and the session are separate sources, so a single reading may mix
     // two logons. The caller must read again later and require IsSameLogon.

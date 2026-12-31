@@ -9,10 +9,10 @@ using System.Text;
 // and clock here is synthetic, so its output is never evidence about a real VM.
 public static class SyntheticBinding
 {
-    // One case per line, fifteen base64 fields: host, guest, registered VM, workload, key,
+    // One case per line, sixteen base64 fields: host, guest, registered VM, workload, key,
     // accepted VM, body, request deadline, login generation before and after a change, step that the
     // change follows, connection fault, clock after reception, at the end of Create and at the end
-    // of Answer. "absent" is null and "throws" is a failed lookup. Prints the payload that was sent
+    // of Answer, and when the login was verified ("+1": one second later after the change). "absent" is null and "throws" is a failed lookup. Prints the payload that was sent
     // or the refusal, then the steps taken: l login generation, r receive, t clock, c confirm,
     // s respond.
     public static int Main()
@@ -23,13 +23,13 @@ public static class SyntheticBinding
         // Create must take no received request, only the operation that receives one.
         Type[] inputs = typeof(GuestRuntimeBinding).GetMethod("Create").GetParameters().Select(input => input.ParameterType).ToArray();
         if (entries != "Answer,Create,GetPayload,RequireCurrent" || !inputs.SequenceEqual(new Type[] { typeof(GuestRuntimeRegistration),
-            typeof(Func<string>), typeof(IGuestRuntimeConnection), typeof(Func<long>) })) return 3;
+            typeof(Func<VerifiedLogin>), typeof(IGuestRuntimeConnection), typeof(Func<long>) })) return 3;
 
         string line;
         while ((line = Console.In.ReadLine()) != null)
         {
             byte[][] raw = Array.ConvertAll(line.Split(' '), value => Convert.FromBase64String(value));
-            if (raw.Length != 15) return 2;
+            if (raw.Length != 16) return 2;
             string[] field = Array.ConvertAll(raw, value => Encoding.UTF8.GetString(value));
             Host host = new Host(field, raw[6]);
             string result;
@@ -79,7 +79,15 @@ public static class SyntheticBinding
             clock = new Queue<long>(new long[] { Integer(field[12]), Integer(field[13]), Integer(field[14]) });
         }
 
-        public string Login() { return Step("l", () => SyntheticBinding.Answer(field[changed ? 9 : 8])); }
+        public VerifiedLogin Login()
+        {
+            return Step("l", () =>
+            {
+                string generation = SyntheticBinding.Answer(field[changed ? 9 : 8]);
+                long verifiedAt = Integer(field[15].Replace("+1", "")) + (changed && field[15].EndsWith("+1") ? 1 : 0);
+                return generation == null ? null : new VerifiedLogin(generation, verifiedAt);
+            });
+        }
         public long Clock() { return Step("t", () => clock.Dequeue()); }
 
         public Guid PeerVmId { get { return Guid.ParseExact(field[5], "D"); } }

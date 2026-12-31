@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-//! Only local refusals. Broker acceptance, scope, and tampering are checked
-//! against the real verifier by scripts/check-guest-fetch-request.mjs.
+//! Only local refusals, expiry, and fresh IDs. Whether the Broker accepts these
+//! requests is not checked here.
 use mitomein::{
     broker::BrokerOrigin,
     guest_fetch::{ChallengeTarget, FetchTarget, signed_challenge_request, signed_request},

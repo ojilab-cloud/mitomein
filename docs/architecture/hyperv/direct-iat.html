@@ -84,37 +84,8 @@
     <article id="guest-request-component" data-kind="architecture" data-status="draft">
       <h2>ゲスト側の申請部品</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/cli/src/guest_fetch.rs">ゲスト側の試作部品</a>は、CLI Session を持たない VM が最初の private git fetch に使う申請を組み立てる。既存のゲスト鍵を読み、<a href="../../../apps/broker/src/http/hyperv-request.ts">現在の検証器</a>が受理する正規 JSON の POST に署名する。CLI コマンドと送信処理には接続していない。送信、再試行、別経路への切り替えは行わない。</p>
+      <p><a href="../../../apps/cli/src/guest_fetch.rs">ゲスト側の試作部品</a>は、CLI Session を持たない VM が最初の private git fetch に使う申請を組み立てる。既存のゲスト鍵を読み、<a href="../../../apps/broker/src/http/hyperv-request.ts">現在の検証器</a>が求める正規 JSON の POST に署名する。CLI コマンドと送信処理には接続していない。送信、再試行、別経路への切り替えは行わない。</p>
       <p>署名する内容は<a href="../../contracts/hyperv/direct-iat.html#guest-request-assembly">ゲスト側の申請の組み立て</a>が定める。</p>
-    </article>
-    <article id="guest-git-driver" data-kind="architecture" data-status="draft">
-      <h2>試験専用 example と製品が共用する部品</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/cli/examples/guest-git-driver.rs">試験専用の example</a>は、challenge の要求、ゲスト側の申請と合成発行、実 <code>git fetch</code>、受領者による失効を一回ずつ順に行う。CLI Session と Grant は使わない。製品コマンドはなく、送信先は Broker 役と GitHub 役のそれぞれについて <code>https://localhost</code> の指定ポートだけ、取得対象は固定した repository 一つだけである。loopback を指定する処理は example の中にだけ置く。</p>
-      <p>製品と共用するのは、この HTTPS 送信部品、CLI 内部の <a href="../../../apps/cli/src/git.rs">Git の隔離設定</a>、既存の GitHub 失効部品と、取得・期限の判定・実行・失効を一回ずつ行う<a href="../../../apps/cli/src/exec.rs">製品の順序</a>である。</p>
-    </article>
-    <article id="guest-broker-relay" data-kind="architecture" data-status="draft">
-      <h2>試験専用の中継</h2>
-      <p>適用範囲：内部試作。</p>
-      <p>challenge の要求と申請は、既存の <a href="../../../apps/cli/src/broker/https.rs">HTTPS 送信部品</a>で送る。呼び出し側が渡した CA だけを信頼し、環境の proxy を使わず、redirect に従わない。失敗しても再送しない。受信側の<a href="../../../scripts/lib/guest-broker-relay.mjs">試験専用の中継</a>が TLS を終端し、ローカルの workerd に渡す。中継には次の制限がある。</p>
-      <ul>
-        <li>二つの試験用パスへの POST だけを受け付ける。query、上限を超える本文、送信部品が付けるもの以外の header、重複した header は、workerd に渡さず拒否する。試験の制御用パスと header は外から指定できない。</li>
-        <li>合成ホストは、中継が Broker から受け取った未使用の challenge を含み、本文が固定の期待値と一致する申請だけを、challenge ごとに一回だけ証言する。申請 ID は値を固定せず、あることと形式だけを確認する。ゲスト署名は検証せず、Broker の検証に任せる。</li>
-        <li>要求と応答を保存、記録、再送しない。</li>
-      </ul>
-      <p>challenge を得られなければ、申請に署名も送信もしない。申請の送信前に接続や証明書の検証が失敗した場合は未申請、送信後に応答を失った場合や想定外の応答を受けた場合は発行の有無を不明とする。</p>
-    </article>
-    <article id="iat-handover" data-kind="architecture" data-status="draft">
-      <h2>IAT を git の子だけに渡す方法</h2>
-      <p>適用範囲：内部試作。</p>
-      <p>IAT は匿名パイプに一行だけ書き、子の標準入力として渡す。固定したシェルが子の中でこれを fd 9 へ移し、標準入力を差し替えてから git を起動する。シェルの文字列にはデータを埋め込まない。親が持つパイプの記述子は常に継承不可なので、並行して起動した別の子には渡らない。git の終了後は、パイプをノンブロッキングに切り替えて残りを読み捨て、失効を一回要求する。別のプロセスが書き込み側を保持していても、失効の前に EOF を待たない。設定や読み取りに失敗した場合は残りの破棄を保証できない。git を起動できなかった場合も失効を要求する。</p>
-      <p>credential helper は、scheme、ホストとポート、repository の path がすべて一致する問い合わせにだけ応答する。それ以外と二回目の問い合わせでは git を停止させる。既存の repository は受け付けず、新しい作業領域だけを使う。既存のローカル設定にある URL の書き換え、追加 header、proxy、helper の影響を避けるためである。</p>
-      <p>保証しない範囲は<a href="../../requirements/hyperv/direct-iat.html#guest-handover-non-guarantees">ゲスト側の受け渡しで保証しないこと</a>に記す。</p>
-    </article>
-    <article id="result-reporting" data-kind="architecture" data-status="draft">
-      <h2>取得、発行、git、失効の結果の報告</h2>
-      <p>適用範囲：内部試作。</p>
-      <p>challenge の取得、発行、git、失効の結果は別々に報告する。失効は、確認済み、失敗、不明を区別し、確認済み以外では IAT が有効であり得る期限を示す。発行応答に IAT があっても期限が欠けている場合は git を起動せず失効だけを要求し、失効を確認できなければ期限を不明と報告する。発行の応答を失った場合は、発行の有無を不明とし、git を起動せず再発行もしない。この場合は IAT を受け取っていないため、受領者からの失効もできない。</p>
     </article>
   </main>
 </body>

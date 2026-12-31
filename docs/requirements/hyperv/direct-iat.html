@@ -79,18 +79,6 @@
         <li>発行台帳の記録の保持期間と巻き戻し防止。製品移行時に定める</li>
       </ul>
     </article>
-    <article id="guest-handover-non-guarantees" data-kind="requirement" data-status="draft">
-      <h2>ゲスト側の受け渡しで保証しないこと</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../architecture/hyperv/direct-iat.html#iat-handover">試験専用の受け渡し</a>は次を保証しない。</p>
-      <ul>
-        <li>同じ UID のプロセスと git 自身から IAT を隔離すること</li>
-        <li>親プロセスの強制終了時に失効すること</li>
-        <li>停止した git を打ち切ること</li>
-        <li>受領者による失効の結果を発行台帳へ報告すること</li>
-      </ul>
-      <p>IAT の受け渡しは試験専用の example が独自に担う。製品が子へ <code>GH_TOKEN</code> を渡す処理は実証していない。製品化では受け渡し方法を改めて設計する。</p>
-    </article>
     <article id="product-migration-prerequisites" data-kind="requirement" data-status="draft">
       <h2>製品移行の前提</h2>
       <p>適用範囲：内部試作。</p>
@@ -102,7 +90,7 @@
         <li>TPM 保護鍵、Windows Hello の UV、現在のログイン・稼働世代を確認するホスト側検証器</li>
         <li>challenge の要求の転送と頻度の制限</li>
         <li>監査と保存期間</li>
-        <li>製品としての VM 側の取得、限定した git fetch、終了時の失効</li>
+        <li>製品としての VM 側の取得、IAT を git に渡す方法の設計、限定した git fetch、終了時の失効</li>
       </ul>
       <p>未検証の範囲は<a href="../../verification/hyperv/direct-iat.html#direct-iat-unverified">試作で未検証の範囲</a>に記す。</p>
     </article>

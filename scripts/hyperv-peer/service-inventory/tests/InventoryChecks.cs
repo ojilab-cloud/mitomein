@@ -90,6 +90,28 @@ internal static class InventoryChecks
         With("textual EnabledState", "Malformed", "EnabledState", "2");
     }
 
+    private static void CheckRun()
+    {
+        Func<object, object, string> read = (process, onTime) =>
+        {
+            Fake.Reset();
+            Dictionary<string, object> row = Row();
+            row["ProcessID"] = process;
+            row["OnTimeInMilliseconds"] = onTime;
+            Fake.Rows.Add(row);
+            try
+            {
+                RunningVmReading reading = RunningVmInventory.ReadRun(Vm, Limit);
+                return reading.ProcessId + " " + reading.OnTimeMilliseconds + " " + (reading.Before <= reading.After);
+            }
+            catch (VmInventoryRefusedException error) { return error.Refusal.ToString(); }
+        };
+        Expect("process and uptime", "7 9 True", read(7u, 9ul));
+        Expect("no worker process", "Malformed", read(null, 9ul));
+        Expect("zero worker process", "Malformed", read(0u, 9ul));
+        Expect("no uptime", "Malformed", read(7u, null));
+    }
+
     private static void CheckFailures()
     {
         Failing("connect denied", "AccessDenied", new UnauthorizedAccessException(), null);
@@ -123,6 +145,7 @@ internal static class InventoryChecks
     {
         CheckTarget();
         CheckState();
+        CheckRun();
         CheckFailures();
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
         return failures == 0 ? 0 : 1;

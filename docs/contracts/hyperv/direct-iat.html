@@ -147,7 +147,7 @@
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/broker/src/http/hyperv-guest.ts">製品用の handler</a> は、challenge、credentials、revocations の三つの要求を扱う。製品の router には登録していない。必要な<a href="../../../apps/broker/src/http/hyperv-guest-authority.ts">台帳と発行器</a>の製品用の実装がなく、試作の台帳と発行器では代用しない。</p>
       <p>時刻許容差は、三つの要求とも試作の challenge と同じく30秒を上限とし、超える設定では503を返す。credentials では、証言と署名のヘッダーのうち、重複しているものと長さの上限を超えるものを拒否する。</p>
-      <p>credentials の要求の形式が不正なときは、400と、値 <code>not-requested</code> の issuance だけを持つ <code>application/json</code> の本文を返す。この本文は IAT が発行されていないことを示すため、要求の内容だけで決まる拒否に限る。</p>
+      <p>credentials の要求の形式が不正なときは、400と、値 <code>not-requested</code> の issuance だけを持つ <code>application/json</code> の本文を返す。この本文は、今回の要求の処理では GitHub に発行を申請しなかったことだけを示す。同じ許可を使った別の要求で IAT が発行された可能性は否定できない。</p>
       <p>同じ要求が経路上で二重に届くと、一方で IAT を発行し、もう一方の拒否だけがゲストに届くことがある。使用済みの challenge や競合による409と、署名の満了や登録の解除などによる401では、先に届いた要求による発行を否定できない。そのため、これらは Problem Details で返し、ゲストは結果不明として扱う。発行の有無を照会する API は設けない。発行後の保留、GitHub の失敗と結果不明、処理中の例外は5xxの Problem Details とする。ほかの二つの要求の拒否も Problem Details で返す。</p>
       <p>どの応答も no-store とし、失敗の応答とログに例外の内容を含めない。</p>
       <p>失効報告の200は、申告を記録したことだけを示す。Broker が自ら要求した失効の結果とは別に記録する。一つの署名は一回だけ受理し、同じ結果を新しい署名で報告した場合は200とする。使用済みの署名は409、該当する引き渡しがなければ404とする。</p>

@@ -52,6 +52,7 @@
       <h2>ホスト証言の署名対象と検証</h2>
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">ホスト証言の内部検証器</a>は、事前登録済みと仮定したホストの P-256 公開鍵で、受領した生の UTF-8 バイト列に対する ECDSA / SHA-256 署名を確認する。固定順の JSON 配列に、用途識別子、ホスト、検証済み要求のダイジェスト、challenge、VM、稼働世代、Workload、提示鍵、元の観測時刻、証拠期限を含める。公開鍵は証言から採用せず、非同期検証前に信頼入力と受領バイト列を複製し、同じバイト列を厳格な UTF-8 として解釈する。この低層の成功値は照合済みの要求ダイジェスト・challenge・Workload・提示鍵を保持する。DA 申請を持たないゲスト側の署名試験も同じ低層を使う。</p>
+      <p>証言の署名対象をサービス側で作る<a href="../../../scripts/hyperv-peer/service-binding/README.md">未接続の部品</a>はあるが、VM の稼働世代を取得する手段がないため、実際の証言は作れない。</p>
     </article>
     <article id="host-request-evidence" data-kind="contract" data-status="draft">
       <h2>DA 申請へのホスト証言の束縛</h2>

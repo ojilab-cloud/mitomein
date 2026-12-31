@@ -50,6 +50,12 @@ void fake_abandon(void) {
     pthread_mutex_lock(&lock); finished = 1; pthread_cond_broadcast(&changed); pthread_mutex_unlock(&lock);
 }
 
+/* WTSSESSION_NOTIFICATION to a service that asked for session changes. */
+int32_t fake_session(int32_t event, int32_t session) {
+    int32_t data[2] = { 8, session };
+    return handler(14, event, data, 0);
+}
+
 static void *run_main(void *main) { ((entry_t *)main)->main(0, 0); return 0; }
 int32_t StartServiceCtrlDispatcherW(entry_t *table) {
     if (!is(table[0].name, "MitomeinHyperVHostEvidence") || table[1].name || table[1].main) return 0;
@@ -77,11 +83,12 @@ void *RegisterServiceCtrlHandlerExW(const uint16_t *name, void *callback, void *
 }
 int32_t SetServiceStatus(void *handle, const status_t *status) {
     char text[64];
-    int accepted = status->state == RUNNING ? 5 : 0;
+    int sessions = status->state == RUNNING && status->accepted == 0x85;
+    int accepted = status->state == RUNNING ? sessions ? 0x85 : 5 : 0;
     if (handle != (void *)SERVICE || status->type != 0x10 || (int)status->accepted != accepted) record("bad-status");
     if (status->state == scenario.reject_state) { record("rejected"); return 0; }
     if (status->state == STOPPED) snprintf(text, sizeof text, "stopped:%u:%08x", status->exit, status->specific);
-    else snprintf(text, sizeof text, "%s", status->state == RUNNING ? "running" : status->state == 2 ? "starting" : "stopping");
+    else snprintf(text, sizeof text, "%s", sessions ? "running:sessions" : status->state == RUNNING ? "running" : status->state == 2 ? "starting" : "stopping");
     record(text);
     if (status->state == RUNNING) signal_at(1);
     if (status->state == STOPPED) {

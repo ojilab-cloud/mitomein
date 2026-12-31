@@ -48,7 +48,7 @@
 <article id="session-change-receiver" data-kind="contract" data-status="draft">
 <h2>セッション変更通知の受け口</h2>
 <p>適用範囲：内部試作。</p>
-<p><a href="../../../scripts/hyperv-peer/service-uv/SessionChangeReceiver.cs">SessionChangeReceiver.cs</a> は、サービス制御の SERVICE_CONTROL_SESSIONCHANGE を HandlerEx と同じ引数で受け取り、保持している通常 UV に伝える。サービス本体には接続していない。本体は現在もこの制御の受け付けを SCM に申告せず、受け取ると未対応として返す。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/SessionChangeReceiver.cs">SessionChangeReceiver.cs</a> は、サービス制御の SERVICE_CONTROL_SESSIONCHANGE を HandlerEx と同じ引数で受け取り、ログオンに結び付いた値の保持者に伝える。<a href="use-request.html#login-generation">利用時のサービス</a>が、ログイン世代の破棄のために受け付けを申告する。通常 UV の保持には、検査の中でだけ接続している。登録用のサービスは、この制御の受け付けを SCM に申告せず、受け取ると未対応として返す。</p>
 <table>
 <thead><tr><th>通知</th><th>扱い</th></tr></thead>
 <tbody>

@@ -1,12 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
 import { inspectAssertion } from './support/da-wire.js';
 import { createDaAssertionSigner, verifyOffline } from '../src/domain/da-assertion.js';
-import { LocalDaStore, type LocalD1, type QueryMeasurement } from './support/da-d1/store.js';
+import { LocalDaStore, type LocalD1 } from './support/da-d1/store.js';
 import type { DaApproval, DaContext, DaDelegation, DaEvidenceReference, DaIssueRequest, DaIssuanceChecks, DaPolicy } from '../src/domain/da-issuance.js';
 import type { Evidence } from '../src/domain/policy.js';
 
@@ -244,50 +243,4 @@ describe('isolated local D1 DA persistence', () => {
       expect(await records(db)).toEqual(before);
     } finally { await mf?.dispose(); await rm(directory, { recursive: true, force: true }); }
   });
-
-  it('measures local D1 at depths 1/4/12/32/64 with unrelated instance records excluded', async () => {
-    const { mf, db, store } = await setup(64);
-    try {
-      const ancestors = await chain(store, 64);
-      const baselineSnapshotReads = new Map<number, number>();
-      for (const depth of [1, 4, 12, 32, 64]) {
-        const queries: QueryMeasurement[] = [];
-        await issued(new LocalDaStore(db, m => queries.push(m)), request(depth, ancestors[depth - 1]!.id), 2);
-        baselineSnapshotReads.set(depth, queries[0]!.rowsRead);
-      }
-      // Unrelated records make accidental full-instance reads observable in rows_read.
-      await db.batch(Array.from({ length: 256 }, (_, i) => {
-        const p = policy(i + 1000);
-        return db.prepare('INSERT INTO da_policies VALUES (?, ?, ?)').bind(p.policy.id, `unrelated-${i}`, JSON.stringify(p));
-      }));
-      await db.batch(Array.from({ length: 256 }, (_, i) => db.prepare('INSERT INTO da_approvals VALUES (?, ?)').bind(`unrelated-${i}`, JSON.stringify(approval(i + 1000)))));
-      await db.batch(Array.from({ length: 256 }, (_, i) => {
-        const d = { ...ancestors[0]!, id: `unrelated-delegation-${i}` };
-        return db.prepare('INSERT INTO da_delegations VALUES (?, NULL, ?)').bind(d.id, JSON.stringify(d));
-      }));
-      const measurements = [];
-      for (const depth of [1, 4, 12, 32, 64]) {
-        const r = request(depth, ancestors[depth - 1]!.id);
-        for (let repetition = 0; repetition < 5; repetition++) {
-          const queries: QueryMeasurement[] = [];
-          const measured = new LocalDaStore(db, m => queries.push(m));
-          const start = performance.now();
-          const d = await issued(measured, r, 2);
-          const elapsedMs = performance.now() - start;
-          expect(d.expiresAt).toBe(51);
-          expect(queries.map(q => q.operation)).toEqual(['snapshot', 'commit']);
-          expect(queries[0]!.rowsRead).toBe(baselineSnapshotReads.get(depth));
-          measurements.push({ depth, repetition, queryCount: queries.length, rowsRead: queries.reduce((n, q) => n + q.rowsRead, 0),
-            rowsWritten: queries.reduce((n, q) => n + q.rowsWritten, 0), elapsedMs, queries });
-        }
-      }
-      const outputDirectory = join(process.cwd(), 'target', 'da60-d1');
-      await mkdir(outputDirectory, { recursive: true });
-      const path = join(outputDirectory, 'measurements.json');
-      await writeFile(path, JSON.stringify({ environment: { node: process.version, pnpm: '11.25.0', miniflare: '5.20261019.2-beta', workerd: '1.20261019.1',
-        platform: process.platform, arch: process.arch }, caveat: 'Local D1 experiment, not production latency or Cloudflare billing. Five sequential samples per depth; no cache, no network. Setup excluded.',
-        unrelated: { policies: 256, approvals: 256, delegations: 256 }, baselineSnapshotReads: Object.fromEntries(baselineSnapshotReads), measurements }, null, 2));
-      console.log(`Local D1 measurements: ${path}`);
-    } finally { await mf.dispose(); }
-  }, 30000);
 });

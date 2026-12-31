@@ -1,6 +1,6 @@
 # 接続元 VM 確認試作の実機記録
 
-[接続元確認の契約](../../contracts/hyperv-peer/index.html)に対する観測記録である。どの記録も製品への登録を含まない。実通信は本人の許可ごとに 1 回限りとし、[再実行しない](../../operations/hyperv-peer/index.html#concluded-trials)。
+[接続元確認の契約](../../contracts/hyperv-peer/index.html)に対する観測記録である。どの記録も製品への登録を含まない。実通信は本人の許可ごとに 1 回限りとし、[再実行しない](../../operations/hyperv-peer/index.html#concluded-trials)。署名付きの試験と登録 PoP との結合に使ったコードは撤去した。以下の結果は、記録したコミットに対するものである。
 
 ## port 50098 の署名付き実通信
 

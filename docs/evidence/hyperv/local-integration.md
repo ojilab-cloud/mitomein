@@ -4,4 +4,4 @@
 
 ## 登録 PoP とホスト観測の結合
 
-基点 `fdb5a91` に対する結合の追加を Linux x64、Node.js 24.24.0、pnpm 11.25.0、固定版 Miniflare/workerd で検査し、成功した。依存境界と Broker・共通テストの型検査も成功した。
+基点 `fdb5a91` に対する結合の追加を Linux x64、Node.js 24.24.0、pnpm 11.25.0、固定版 Miniflare/workerd で検査し、成功した。依存境界と Broker・共通テストの型検査も成功した。この結合に使った試験用の部品は撤去した。

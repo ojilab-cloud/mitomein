@@ -10,7 +10,7 @@
   <nav><a href="../index.html">境界を越える契約</a></nav>
   <main>
     <h1>Hyper-V 登録の Console API と確定条件</h1>
-    <p>本人が Console からホストとゲストを登録・解除する API、署名対象、確定条件、現在の鍵の解決を定める。守る条件は<a href="../../requirements/hyperv/index.html">登録の要件</a>、部品の責務と D1 が保持する事実は<a href="../../architecture/hyperv/index.html">責務境界</a>に置く。ゲストが作る鍵所持証明とホスト観測の形式は<a href="guest-registration-pop.html">ゲスト登録専用の鍵所持証明とホスト観測</a>、直接 IAT 発行の内部試作は<a href="direct-iat.html">試作の契約</a>で扱う。</p>
+    <p>本人が Console からホストとゲストを登録・解除する API、署名対象、確定条件、現在の鍵の解決を定める。守る条件は<a href="../../requirements/hyperv/index.html">登録の要件</a>、部品の責務と D1 が保持する事実は<a href="../../architecture/hyperv/index.html">責務境界</a>に置く。ゲストが作る鍵所持証明とホスト観測の形式は<a href="guest-registration-pop.html">ゲスト登録専用の鍵所持証明とホスト観測</a>で扱う。</p>
     <article id="console-api-common" data-kind="contract" data-status="accepted">
       <h2>ホストとゲストの handler に共通の条件</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
@@ -121,7 +121,7 @@
       <h2>現在の鍵の解決</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>ホストの解決は本人 ID とホスト登録 ID、ゲストの解決は本人 ID と親ホスト登録 ID とゲスト登録 ID で行う。session を使い回さず、D1Database の primary への操作を毎回使い、ゲストと未解除の親ホストを一度の JOIN で読む。別人、別ホスト、解除済み登録、DB 障害では検証済みの値を返さない。</p>
-      <p>ホストの解決結果は既存のホスト証言検証器へ渡せる公開点を含む。ゲストの解決結果は VM・OS 利用者・Workload・公開 JWK と提示鍵 Thumbprint を含み、後続の要求署名アダプターが照合に使える。登録 ID だけで要求を認証せず、申請元と鍵の所持、challenge の消費は要求検証者の責務として残す。</p>
+      <p>ホストの解決結果は既存のホスト証言検証器へ渡せる公開点を含む。ゲストの解決結果は VM・OS 利用者・Workload・公開 JWK と提示鍵 Thumbprint を含み、後続の要求検証者が照合に使える。登録 ID だけで要求を認証せず、申請元と鍵の所持、challenge の消費は要求検証者の責務として残す。</p>
       <p>解決結果は有効性の予約ではない。<a href="../../requirements/hyperv/index.html#registration-non-guarantees">登録と鍵解決が保証しないこと</a>に従う。</p>
     </article>
     <article id="registration-id-in-policy" data-kind="contract" data-status="accepted">

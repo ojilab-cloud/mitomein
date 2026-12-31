@@ -8,8 +8,6 @@ import { strings as t } from "../src/hyperv/strings.js";
 import { createGuestsApi } from "../src/hyperv/guests-api.js";
 import { GuestsPage } from "../src/hyperv/guests-view.js";
 import { guestStrings as g } from "../src/hyperv/guests-strings.js";
-import { createPermitsApi } from "../src/hyperv/permits-api.js";
-import { createGithubApi } from "../src/github/api.js";
 import { webcrypto } from "node:crypto";
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 const challenge: Challenge = { challenge: "a".repeat(43), brokerOrigin: location.origin, issuedAt: Math.floor(Date.now() / 1000), expiresAt: Math.floor(Date.now() / 1000) + 300 };
@@ -87,7 +85,7 @@ it("registers exactly the guest target the Human fixed, saw in full, and confirm
     return Response.json(String(url).endsWith("/challenges") ? issued : { id: "cccccccc-cccc-cccc-cccc-cccccccccccc" }, { status: 201 });
   };
   root = document.createElement("div"); document.body.append(root);
-  dispose = render(() => <GuestsPage api={createGuestsApi(transport)} hostsApi={createHostsApi(transport)} permitsApi={createPermitsApi(transport)} githubApi={createGithubApi(transport)} onLoggedOut={() => {}} />, root);
+  dispose = render(() => <GuestsPage api={createGuestsApi(transport)} hostsApi={createHostsApi(transport)} onLoggedOut={() => {}} />, root);
   await vi.waitFor(() => expect(root.textContent).toContain(g.empty)); click(g.add);
   const drawer = root.querySelector("mitomein-drawer")!, select = drawer.querySelector("select")!;
   select.value = target.host; select.dispatchEvent(new Event("change", { bubbles: true }));

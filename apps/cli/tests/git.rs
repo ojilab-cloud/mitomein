@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 //! Real transfers between new, empty local repositories. Nothing leaves the host.
-use mitomein::git;
+#[path = "../src/git.rs"]
+mod git;
+
 use std::{
     env, fs,
     os::unix::fs::DirBuilderExt,

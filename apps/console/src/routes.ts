@@ -1,6 +1,6 @@
 import { parseLocator } from "./requests/model.js";
 
-export const paths = { home: "/", tokens: "/tokens", sessions: "/cli-sessions", "hyperv-hosts": "/hyperv-hosts", "hyperv-guests": "/hyperv-guests", webauthn: "/webauthn", pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies", "permission-sets": "/permission-sets" } as const;
+export const paths = { home: "/", tokens: "/tokens", sessions: "/cli-sessions", "hyperv-hosts": "/hyperv-hosts", "hyperv-guests": "/hyperv-guests", pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies", "permission-sets": "/permission-sets" } as const;
 type Page = keyof typeof paths;
 export type Route = { kind: Page } | NonNullable<ReturnType<typeof parseLocator>>;
 const pages = new Map<string, Page>(Object.entries(paths).map(([page, path]) => [path, page as Page]));
@@ -38,8 +38,6 @@ export function listen(show: (route: Route) => void): () => void {
     if (!event.canIntercept || event.navigationType === "reload" || event.downloadRequest !== null || event.formData !== null) return;
     const url = new URL(event.destination.url);
     if (url.origin !== location.origin || url.search) return;
-    // Dropping the query of the current page with replacePath is not a move to another page.
-    if (event.navigationType === "replace" && location.search && url.pathname === location.pathname) return;
     const locator = url.pathname === "/" ? parseLocator(url.hash) : null;
     const page = pages.get(url.pathname);
     if (!locator && (!page || url.hash || event.hashChange)) return;

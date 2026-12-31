@@ -40,7 +40,7 @@
 | deploy | [github-org モードのローカル検査](deploy/2026-12-20-github-org-mode.md) | 配布モードのローカル検査（2026-12-20） |
 | github | [組織連携と Members 読み取り権限の本番報告](github/members-read.md) | 本番環境での報告 |
 | hyperv | [Windows ホストと Linux ゲストの認証に関する調査記録](hyperv/host-guest-authentication.md) | 調査の記録 |
-| hyperv | [Hyper-V 登録と直接 IAT 発行のローカル結合検査](hyperv/local-integration.md) | ローカル結合検査 |
+| hyperv | [Hyper-V 登録のローカル結合検査](hyperv/local-integration.md) | ローカル結合検査 |
 | hyperv-peer | [接続元 VM 確認試作の実機記録](hyperv-peer/peer-probe.md) | Hyper-V Socket の接続元確認 |
 | hyperv-peer | [登録フレーム実機試験の記録](hyperv-peer/frame-trial.md) | 登録フレームの実機試験 |
 | hyperv-peer | [登録用ホストサービス試作の検査記録](hyperv-peer/host-service.md) | ホストサービス試作の検査 |

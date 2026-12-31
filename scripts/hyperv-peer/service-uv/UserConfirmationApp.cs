@@ -11,9 +11,8 @@ internal static class UserConfirmationApp
     public static int Main()
     {
         int result = ConsentInteropProbe.Verify("Mitomein",
-            "Click here to confirm with Windows that it is you.\r\n\r\n"
-                + "The registered virtual machine can then obtain host evidence\r\nuntil you sign out, for up to 24 hours. Close to refuse.",
-            "Mitomein: allow the registered virtual machine to obtain host evidence for up to 24 hours.", 300);
+            "Click here to confirm with Windows that it is you.\r\n\r\nClose to refuse.",
+            "Mitomein: confirm that it is you.", 300);
         switch (result)
         {
             case 0: return (int)UserConfirmationExit.Verified;

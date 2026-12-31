@@ -43,7 +43,6 @@
       <p>適用範囲：現行 MVP。</p>
       <p>Console のコールバックで ID トークンの検証（所属ドメインの照合を含む）に成功し、対応する Human が未登録の場合は、Broker が 403 の HTML 画面に検証済みの iss と sub だけを表示する。表示は、そのブラウザに結び付いた有効なログイン手続きの本人に限る。state は一度だけ消費し、自動登録、セッション作成、権限付与は行わない。管理者が本人の対応を確認し、明示的に登録するための情報である。</p>
       <p>この応答はログイン用 Cookie だけを消去し、no-store、no-referrer、スクリプト・通信・フォーム送信・埋め込みを禁止する CSP を付ける。識別子は HTML として解釈されない形で表示し、ログには記録しない。認可コード、OP のトークン、クライアントシークレットは表示も記録もしない。その他の認証失敗は、理由を区別できない従来どおりの 401 の JSON 応答とし、iss と sub を返さない。</p>
-      <p>同じコールバックを使う<a href="../webauthn/index.html#callback-purpose">WebAuthn 鍵の登録</a>には、この応答を適用しない。</p>
     </article>
     <article id="console-session-protection" data-kind="contract" data-status="accepted">
       <h2>Console セッションと配信ヘッダー</h2>

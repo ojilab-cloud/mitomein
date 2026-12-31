@@ -8,6 +8,7 @@ internal static class OwnLogonChecks
 {
     [DllImport("fake")] private static extern void fake_reset();
     [DllImport("fake")] private static extern void fake_open(int ok);
+    [DllImport("fake")] private static extern void fake_console(int session);
     [DllImport("fake")] private static extern int fake_leaks();
 
     private static int failures;
@@ -134,6 +135,27 @@ internal static class OwnLogonChecks
         }
     }
 
+    private static void ConsoleCase(string name, string expected, int session, int open, Action<LogonAnswers> change)
+    {
+        fake_reset();
+        fake_console(session);
+        fake_open(open);
+        LogonAnswers answers = new LogonAnswers();
+        change(answers);
+        answers.Install(0);
+        WindowsLogon logon;
+        LogonRefusal refusal = ConsoleLogon.TryRead(out logon);
+        Expect(name, expected, refusal + " " + (logon == null ? "none" : logon.Human + " " + logon.SessionId) + " " + fake_leaks());
+    }
+
+    private static void CheckConsole()
+    {
+        ConsoleCase("console logon", "None S-1-5-21-1-2-3-1001 2 0", 2, 1, a => { });
+        ConsoleCase("no console session", "Session none 0", -1, 1, a => { });
+        ConsoleCase("console token refused", "Token none 0", 2, 0, a => { });
+        ConsoleCase("console token of another session", "Session none 0", 2, 1, a => a.TokenSession = 3);
+    }
+
     // A parameter that names a process, session or person must change this list on purpose.
     private static void CheckSurface()
     {
@@ -156,6 +178,7 @@ internal static class OwnLogonChecks
     {
         CheckReading();
         CheckChanges();
+        CheckConsole();
         CheckSurface();
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
         return failures == 0 ? 0 : 1;

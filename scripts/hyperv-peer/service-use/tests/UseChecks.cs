@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -14,6 +13,8 @@ internal static class UseChecks
     [DllImport("Ws2_32.dll")]
     private static extern void synthetic_reset(byte[] vm, int family, byte[] request, int length,
         int receiveChunk, int end, int delay, int sendChunk, int resetOnSend);
+    [DllImport("Ws2_32.dll")] private static extern void synthetic_nonces(int first, int second);
+    [DllImport("Ws2_32.dll")] private static extern void synthetic_reconnect();
     [DllImport("Ws2_32.dll")] private static extern void synthetic_refuse_bind();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_listens();
     [DllImport("Ws2_32.dll")] private static extern int synthetic_startups();
@@ -26,24 +27,30 @@ internal static class UseChecks
     [DllImport("fake")] private static extern void fake_console(int session);
     [DllImport("fake")] private static extern int fake_leaks();
 
-    private const string Human = "S-1-5-21-1-2-3-1001", UseHeader = "mitomein-hyperv-guest-use-request-v1\n";
+    private const string Human = "S-1-5-21-1-2-3-1001", UseHeader = "mitomein-hyperv-guest-use-request-v2\n",
+        ResponseHeader = "mitomein-hyperv-guest-use-response-v2\n";
     private static readonly Guid Vm = new Guid("0a1b2c3d-1111-2222-3333-444455556666");
-    private static readonly string Key = new string('A', 43);
+    private static readonly string Key = new string('A', 43), Login = new string('B', 42) + "A", OtherLogin = new string('C', 42) + "A";
     private static int failures;
 
-    // One attempt. The defaults describe a request that is bound.
+    // One attempt. The defaults describe a request that is answered.
     private sealed class Scene
     {
         public Guid Peer = Vm;
-        public string Header = UseHeader, Generation = "run-1", LaterGeneration = "run-1", LastGeneration = "run-1";
+        public string Header = UseHeader;
+        // Read before and after reception, before signing and after the second nonce came back.
+        public readonly string[] Runs = { "run-1", "run-1", "run-1", "run-1" }, Logins = { Login, Login, Login, Login };
         public byte[] Body = Encoding.ASCII.GetBytes("{\"challenge\":\"" + Key + "\",\"guest\":\"guest\",\"host\":\"host\",\"operation\":"
             + "{\"approvalId\":null,\"context\":{\"delegatee\":\"work\",\"delegator\":{\"id\":\"owner\",\"kind\":\"human\"},\"recipient\":\"work\","
             + "\"request\":\"r\",\"useMode\":\"direct\"},\"parentId\":null,\"permissions\":[],\"redelegates\":false,\"ttl\":20},"
             + "\"purpose\":\"mitomein-hyperv-request-v1\"}");
         public int? Length;
-        public string Extra = "";
+        public string Extra = "", Trailing = ""; // Before and after the returned second nonce.
+        // Without a nonce the guest sends zeros in place of the first, or nothing after the body.
+        public bool First = true, Second = true;
+        public int SignatureLength = 64;
         public int End, Console = 2; // End: 0 closes, 1 stalls, 2 resets.
-        public long Deadline = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks / TimeSpan.TicksPerSecond + 40;
+        public long Deadline = Clock() + 40;
         public ushort Enabled = 2;
         public bool Dedicated = true, BindRefused, TokenRefused, Stopped;
         public readonly LogonAnswers Before = new LogonAnswers(), After = new LogonAnswers();
@@ -51,14 +58,33 @@ internal static class UseChecks
         public byte[] Request()
         {
             List<byte> all = new List<byte>(Encoding.ASCII.GetBytes(Header));
+            all.AddRange(new byte[32]);
             for (int shift = 56; shift >= 0; shift -= 8) all.Add((byte)(Deadline >> shift));
             int length = Length ?? Body.Length;
             all.Add((byte)(length >> 8));
             all.Add((byte)length);
             all.AddRange(Body);
             all.AddRange(Encoding.ASCII.GetBytes(Extra));
+            if (Second) all.AddRange(new byte[32]);
+            all.AddRange(Encoding.ASCII.GetBytes(Trailing));
             return all.ToArray();
         }
+
+        public void Connect()
+        {
+            byte[] request = Request();
+            synthetic_reset(Peer.ToByteArray(), 34, request, request.Length, 7, End, 0, 4096, 0);
+            synthetic_nonces(First ? Header.Length : -1, Second ? request.Length - Trailing.Length - 32 : -1);
+        }
+    }
+
+    private static long Clock() { return (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks / TimeSpan.TicksPerSecond; }
+
+    private static byte[] Sent()
+    {
+        byte[] sent = new byte[65536];
+        Array.Resize(ref sent, synthetic_sent(sent));
+        return sent;
     }
 
     private static void Expect(string name, string expected, string actual)
@@ -68,11 +94,11 @@ internal static class UseChecks
         Console.WriteLine((ok ? "ok   " : "FAIL ") + name + (ok ? "" : ": expected " + expected + ", got " + actual));
     }
 
-    // The result, how many listeners were opened, and whether everything was released and nothing sent.
+    // The result, how many listeners were opened, how many nonces were sent, and whether everything
+    // was released. Anything sent after the nonces must be the complete response.
     private static string Run(Scene scene, out UseRequestAttempt attempt, out string payload)
     {
-        byte[] request = scene.Request();
-        synthetic_reset(scene.Peer.ToByteArray(), 34, request, request.Length, 7, scene.End, 0, 4096, 0);
+        scene.Connect();
         if (scene.BindRefused) synthetic_refuse_bind();
         fake_reset();
         fake_console(scene.Console);
@@ -85,21 +111,38 @@ internal static class UseChecks
             { "EnabledState", scene.Enabled }, { "HealthState", (ushort)5 }, { "OperationalStatus", new ushort[] { 2 } },
         });
         UseServiceIdentity.Dedicated = scene.Dedicated;
-        int reads = 0;
+        int runs = 0, logins = 0;
+        string signed = null;
         attempt = new UseRequestAttempt(new GuestRuntimeRegistration("host", "guest", Vm, "work", Key), new SecurityIdentifier(Human),
-            id => new[] { scene.Generation, scene.LaterGeneration, scene.LastGeneration }[reads++]);
+            id => scene.Runs[runs++], () => scene.Logins[logins++]);
         payload = null;
         string result;
         using (CancellationTokenSource stop = new CancellationTokenSource())
         {
             if (scene.Stopped) stop.CancelAfter(300);
-            try { payload = Encoding.ASCII.GetString(attempt.Run(stop.Token).GetPayload()); result = "bound"; }
+            try
+            {
+                attempt.Run(binding =>
+                {
+                    binding.RequireCurrent(Clock);
+                    signed = Encoding.ASCII.GetString(binding.GetPayload());
+                    byte[] signature = new byte[scene.SignatureLength];
+                    for (int i = 0; i < signature.Length; i++) signature[i] = (byte)'s';
+                    return signature;
+                }, stop.Token);
+                result = "answered";
+                payload = signed;
+            }
             catch (UseRefusedException refused) { result = refused.Refusal.ToString(); }
             catch (GuestRuntimeRefusedException refused) { result = refused.Refusal.ToString(); }
         }
+        byte[] sent = Sent();
         bool clean = synthetic_open() == 0 && synthetic_startups() == 0 && synthetic_bad_calls() == 0
-            && synthetic_sent(new byte[65536]) == 0 && fake_leaks() == 0 && Fake.OpenHandles == 0;
-        return result + " " + synthetic_listens() + (clean ? "" : " unclean");
+            && fake_leaks() == 0 && Fake.OpenHandles == 0;
+        if (payload != null) clean &= Encoding.ASCII.GetString(sent, 64, sent.Length - 64)
+            == ResponseHeader + (char)(payload.Length >> 8) + (char)(payload.Length & 127) + payload + new string('s', 64);
+        else clean &= sent.Length % 32 == 0 && sent.Length <= 64;
+        return result + " " + synthetic_listens() + " " + Math.Min(sent.Length / 32, 2) + (clean ? "" : " unclean");
     }
 
     private static void Case(string name, string expected, Action<Scene> change)
@@ -205,49 +248,92 @@ internal static class UseChecks
             (new RunContinuity(other.Read).Confirm() != new RunContinuity(other.Read).Confirm()).ToString());
     }
 
+    // One listener serves connections in turn, each with nonces of its own.
+    private static void ReuseChecks()
+    {
+        Scene scene = new Scene();
+        scene.Connect();
+        HashSet<string> nonces = new HashSet<string>();
+        using (UseRequestListener listener = new UseRequestListener(Vm, CancellationToken.None))
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (i > 0) synthetic_reconnect();
+                using (UseRequestConnection connection = listener.Accept())
+                {
+                    connection.Receive();
+                    connection.Confirm();
+                }
+                byte[] sent = Sent();
+                nonces.Add(Convert.ToBase64String(sent, 0, 32));
+                nonces.Add(Convert.ToBase64String(sent, 32, 32));
+            }
+        }
+        Expect("one listener, two connections, four nonces", "1 4", synthetic_listens() + " " + nonces.Count);
+    }
+
     public static int Main()
     {
         UseRequestAttempt attempt;
         string payload;
-        Expect("request is bound", "bound 1", Run(new Scene(), out attempt, out payload));
-        Expect("payload names the VM and its run", "True", (payload != null && payload.Contains("\"" + Vm + "\",\"run-1\",\"work\"")).ToString());
+        Expect("request is answered", "answered 1 2", Run(new Scene(), out attempt, out payload));
+        Expect("payload names the VM, its run and the login", "True",
+            (payload != null && payload.Contains("\"" + Vm + "\",\"run-1\",\"" + Login + "\",\"work\"")).ToString());
         byte[] service = new byte[16];
         synthetic_service(service);
         Expect("port 50116", "0000c3c4-facb-11e6-bd58-64006a7986d3", new Guid(service).ToString());
-        try { attempt.Run(CancellationToken.None); Expect("second run", "Spent", "bound"); }
+        try { attempt.Run(binding => null, CancellationToken.None); Expect("second run", "Spent", "answered"); }
         catch (UseRefusedException refused) { Expect("second run", "Spent", refused.Refusal.ToString()); }
 
-        // Refused before a listener exists, so no guest input is read.
-        Case("not the dedicated service", "Identity 0", s => s.Dedicated = false);
-        Case("unknown generation", "Generation 0", s => s.Generation = null);
-        Case("VM ID as generation", "Generation 0", s => s.Generation = Vm.ToString());
-        Case("nobody at the console", "Logon 0", s => s.Console = -1);
-        Case("console token refused", "Logon 0", s => s.TokenRefused = true);
-        Case("another person", "Logon 0", s => s.Before.Sid = "S-1-5-21-1-2-3-1002");
-        Case("disconnected session", "Logon 0", s => s.Before.State = 4);
-        Case("token of another session", "Logon 0", s => s.Before.TokenSession = 3);
+        // Refused before a listener exists, so no guest is contacted.
+        Case("not the dedicated service", "Identity 0 0", s => s.Dedicated = false);
+        Case("nobody at the console", "Logon 0 0", s => s.Console = -1);
+        Case("console token refused", "Logon 0 0", s => s.TokenRefused = true);
+        Case("another person", "Logon 0 0", s => s.Before.Sid = "S-1-5-21-1-2-3-1002");
+        Case("disconnected session", "Logon 0 0", s => s.Before.State = 4);
+        Case("token of another session", "Logon 0 0", s => s.Before.TokenSession = 3);
 
-        Case("another VM", "Reception 1", s => s.Peer = Guid.NewGuid());
-        Case("registration frame", "Reception 1", s => s.Header = "mitomein-hyperv-guest-registration-request-v1\n");
-        Case("empty body", "Reception 1", s => s.Length = 0);
-        Case("body over the limit", "Reception 1", s => { s.Body = new byte[16385]; });
-        Case("cut off", "Reception 1", s => s.Length = s.Body.Length + 1);
-        Case("bytes after the body", "Reception 1", s => s.Extra = "x");
-        Case("reset", "Reception 1", s => { s.Length = s.Body.Length + 1; s.End = 2; });
-        Case("stopped while receiving", "Reception 1", s => { s.End = 1; s.Stopped = true; });
-        Case("port in use", "Reception 0", s => s.BindRefused = true);
-        Case("not a request", "Request 1", s => s.Body = Encoding.ASCII.GetBytes("{}"));
-        Case("request expired", "Clock 1", s => s.Deadline = 1);
-        Case("VM not running", "Inventory 1", s => s.Enabled = 3);
-        Case("VM restarted", "Generation 1", s => s.LaterGeneration = "run-2");
-        Case("VM restarted after binding", "Generation 1", s => s.LastGeneration = "run-2");
+        // Refused before the guest gets a nonce to answer.
+        Case("another VM", "Reception 1 0", s => { s.Peer = Guid.NewGuid(); s.Stopped = true; });
+        Case("port in use", "Reception 0 0", s => s.BindRefused = true);
+        Case("unknown generation", "Generation 1 0", s => s.Runs[0] = null);
+        Case("VM ID as generation", "Generation 1 0", s => s.Runs[0] = Vm.ToString());
+        Case("unknown login", "Login 1 0", s => s.Logins[0] = null);
+        Case("login name that is not 32 bytes", "Login 1 0", s => s.Logins[0] = "login");
 
-        Case("another person afterwards", "Logon 1", s => s.After.Sid = "S-1-5-21-1-2-3-1002");
-        Case("logged on again", "LogonChanged 1", s => s.After.Luid++);
-        Case("logon time differs", "LogonChanged 1", s => s.After.LogonTime++);
-        Case("signed out afterwards", "Logon 1", s => s.After.State = 4);
-        Case("locked meanwhile", "bound 1", s => s.After.Flags = 0);
+        Case("registration frame", "Reception 1 1", s => s.Header = "mitomein-hyperv-guest-registration-request-v1\n");
+        Case("earlier frame", "Reception 1 1", s => s.Header = UseHeader.Replace("v2", "v1"));
+        Case("nonce not returned", "Reception 1 1", s => s.First = false);
+        Case("empty body", "Reception 1 1", s => s.Length = 0);
+        Case("body over the limit", "Reception 1 1", s => { s.Body = new byte[16385]; });
+        Case("cut off", "Reception 1 1", s => { s.Length = s.Body.Length + 1; s.Second = false; });
+        Case("reset", "Reception 1 1", s => { s.Length = s.Body.Length + 1; s.Second = false; s.End = 2; });
+        Case("stopped while receiving", "Reception 1 1", s => { s.Length = s.Body.Length + 1; s.Second = false; s.End = 1; s.Stopped = true; });
+        Case("not a request", "Request 1 1", s => s.Body = Encoding.ASCII.GetBytes("{}"));
+        Case("request expired", "Clock 1 1", s => s.Deadline = 1);
+        Case("VM not running", "Inventory 1 1", s => s.Enabled = 3);
+        Case("VM restarted", "Generation 1 1", s => s.Runs[1] = "run-2");
+        Case("VM restarted before signing", "Generation 1 1", s => s.Runs[2] = "run-2");
+        Case("login ended", "Login 1 1", s => s.Logins[1] = null);
+        Case("login replaced before signing", "Login 1 1", s => s.Logins[2] = OtherLogin);
 
+        Case("another person afterwards", "Logon 1 1", s => s.After.Sid = "S-1-5-21-1-2-3-1002");
+        Case("logged on again", "LogonChanged 1 1", s => s.After.Luid++);
+        Case("logon time differs", "LogonChanged 1 1", s => s.After.LogonTime++);
+        Case("signed out afterwards", "Logon 1 1", s => s.After.State = 4);
+        Case("locked meanwhile", "answered 1 2", s => s.After.Flags = 0);
+
+        // Refused after signing: the signature exists but does not leave the host.
+        Case("ended before the second nonce", "Response 1 2", s => s.Second = false);
+        Case("bytes after the body", "Response 1 2", s => s.Extra = "x");
+        Case("bytes after the second nonce", "Response 1 2", s => s.Trailing = "x");
+        Case("direction left open", "Response 1 2", s => { s.End = 1; s.Stopped = true; });
+        Case("reset after the second nonce", "Response 1 2", s => s.End = 2);
+        Case("VM restarted while signing", "Generation 1 2", s => s.Runs[3] = "run-2");
+        Case("login ended while signing", "Login 1 2", s => s.Logins[3] = null);
+        Case("signature of another size", "Response 1 2", s => s.SignatureLength = 63);
+
+        ReuseChecks();
         RunChecks();
 
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");

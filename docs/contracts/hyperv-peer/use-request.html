@@ -14,36 +14,46 @@
 <article id="use-frame" data-kind="contract" data-status="draft">
 <h2>利用時の要求フレーム</h2>
 <p>適用範囲：内部試作。</p>
-<p>ゲストは <code>AF_VSOCK</code> の CID 2、port 50116 へ接続し、次を順に送って <code>SHUT_WR</code> で終える。整数は big-endian である。</p>
+<p>ゲストは <code>AF_VSOCK</code> の CID 2、port 50116 へ、要求ごとに新しく接続する。1 接続で 1 要求だけを扱い、次を順に送受信する。整数は big-endian である。</p>
 <table>
-<thead><tr><th>項目</th><th>長さ</th><th>内容</th></tr></thead>
+<thead><tr><th>順</th><th>方向</th><th>内容</th></tr></thead>
 <tbody>
-<tr><td>用途</td><td>37 bytes</td><td><code>mitomein-hyperv-guest-use-request-v1</code> と LF</td></tr>
-<tr><td>要求の期限</td><td>8 bytes</td><td>Unix 秒。ゲストの申告であり、証拠期限を短くすることにだけ使う</td></tr>
-<tr><td>本文の長さ</td><td>2 bytes</td><td>1〜16384</td></tr>
-<tr><td>本文</td><td>上の長さ</td><td>Broker に送る利用申請の本文と同じ bytes。用途は <code>mitomein-hyperv-request-v1</code> だけで、試験用の用途は拒否する</td></tr>
+<tr><td>1</td><td>ホストからゲスト</td><td>accept の後に作った乱数 N1（32 bytes）。見出しは付けない</td></tr>
+<tr><td>2</td><td>ゲストからホスト</td><td><code>mitomein-hyperv-guest-use-request-v2</code> と LF、N1（32 bytes）、期限（8 bytes の Unix 秒）、本文の長さ（2 bytes、1〜16384）、本文。送信方向はまだ閉じない</td></tr>
+<tr><td>3</td><td>ホストからゲスト</td><td>署名の後に作った乱数 N2（32 bytes）</td></tr>
+<tr><td>4</td><td>ゲストからホスト</td><td>N2（32 bytes）と送信方向の終了（<code>SHUT_WR</code>）</td></tr>
+<tr><td>5</td><td>ホストからゲスト</td><td><code>mitomein-hyperv-guest-use-response-v2</code> と LF、payload の長さ（2 bytes、1〜2048）、payload、署名（64 bytes）、接続の終了</td></tr>
 </tbody>
 </table>
-<p>1 接続で 1 要求だけを受け付ける。用途、長さ、終端のどれかが違えば拒否する。成功でも拒否でも、ホストは 1 byte も返さない。稼働世代と本人確認（UV）が未確認の間は署名を接続せず、応答も実装しない。</p>
-<p>署名を接続するときの応答は、次の形を前提とする。<code>mitomein-hyperv-guest-use-response-v1</code> と LF、payload の長さ（2 bytes、1〜2048）、payload、P1363 形式の署名 64 bytes を順に送り、接続を閉じる。拒否したときは 1 byte も返さずに閉じる。</p>
+<p>期限はゲストの申告であり、証拠期限を短くすることにだけ使う。本文は Broker に送る利用申請の本文と同じ bytes である。用途は <code>mitomein-hyperv-request-v1</code> だけで、試験用の用途は拒否する。署名は P-256 ECDSA/SHA-256 の P1363 形式であり、応答 v2 だけの規定である。別の署名形式を使う場合は、応答の版を分ける。</p>
+<h3>拒否と時間の上限</h3>
+<p>ホストが拒否するときは、理由、payload、署名のどれも送らずに接続を閉じる。それまでに N1 と N2 を送っていることはある。登録と違う VM の接続には何も送らない。本文の後に余分な bytes があれば、N2 と一致しないため拒否になる。</p>
+<p>ホストは、accept から応答までの合計を 20 秒に限る。照会と署名の時間も含む。ゲストは、接続から終了までの合計を、credentials の署名の満了までに限る。どちらも、送受信が進んでも延ばさない。</p>
+<h3>乱数の往復が示すこと</h3>
+<p>N1 の往復は、接続の相手が、ホストが稼働世代とログイン世代を読んだ後にも応答したことを示す。再起動や復元の前に送られて残っていた要求は、N1 を含められない。N2 の往復は、署名の後にも同じ接続の相手が応答したことを示す。どちらも、応答した時点の事実だけを示す。</p>
+<p>往復は、稼働世代の照会結果への反映の遅れを補わない。復元のコマンドを実行した後も、以前の接続がしばらく応答した<a href="../../evidence/hyperv-peer/logon.md#vm-の再起動と復元の観測">実測</a>がある。渡した後の証言を取り消す手段もない。</p>
 <p>port は<a href="registration-frame.html#frame-v1">登録フレーム</a>と同じ番号を排他で使う。登録用の待ち受けと同時には動かさない。用途の値が異なるため、登録の要求が誤って届いても利用時の要求とは解釈しない。</p>
 </article>
 <article id="use-attempt" data-kind="contract" data-status="draft">
 <h2>利用時の照合の順序と拒否</h2>
 <p>適用範囲：内部試作。</p>
-<p><a href="../../../scripts/hyperv-peer/service-use/UseRequestAttempt.cs">UseRequestAttempt</a> は、サービスの起動ごとに一回だけ試行する。拒否した場合も一回と数え、再試行しない。ホスト登録 ID、ゲスト登録 ID、VM ID、Workload、提示鍵、本人の Windows アカウントの SID は管理者が指定する。ゲストの値で補わない。</p>
+<p><a href="../../../scripts/hyperv-peer/service-use/UseRequestAttempt.cs">UseRequestAttempt</a> は、インスタンスごとに一回だけ試行する。拒否した場合も一回と数え、再試行しない。ホスト登録 ID、ゲスト登録 ID、VM ID、Workload、提示鍵、本人の Windows アカウントの SID は管理者が指定する。ゲストの値で補わない。</p>
 <ol>
 <li>実行主体を<a href="#use-identity">利用時の条件</a>で確認する。</li>
 <li>物理コンソールのログオンを読む。利用者の SID が指定と一致し、セッションが Active であることを求める。</li>
-<li>VM の稼働世代を読む。不明なら、待ち受けを作らずに拒否する。</li>
-<li>待ち受けを新しく作り、最初の接続だけを受ける。accept が返した VM ID が指定と違えば、本文を読まずに拒否する。</li>
-<li>本文を登録の対応と照合し、時計を読み、<a href="host-service.html#running-vm-inventory">稼働状態の照会</a>を行い、稼働世代を読み直す。</li>
-<li>ログオンを読み直し、同じログオンであることを確かめる。続けて稼働世代をもう一度読み、変化がなく、証拠期限の前であることを確かめる。</li>
+<li>待ち受けを作り、接続を待つ。accept が返した VM ID が指定と違う接続は、何も送らずに閉じ、次を待つ。</li>
+<li>VM の稼働世代とログイン世代を読む。不明なら拒否する。その後に N1 を送り、要求を受信する。</li>
+<li>本文を登録の対応と照合し、時計を読み、<a href="host-service.html#running-vm-inventory">稼働状態の照会</a>を行い、二つの世代を読み直す。</li>
+<li>ログオンを読み直し、同じログオンであることを確かめる。</li>
+<li>署名の直前に、二つの世代に変化がなく、証拠期限の前であることを確かめる。</li>
+<li>署名の後に N2 を往復し、同じ確認をもう一度行ってから応答を送る。</li>
 </ol>
 <p>画面のロックと解除は、<a href="user-verification.html#uv-change-handling">ログオンの変化として扱わない</a>。</p>
-<p>制限時間は、接続後の受信が 20 秒、待機と受信の全体が 120 秒である。WMI の照会には別に 5 秒の制限がある。WTS の呼び出しは打ち切れない。</p>
+<p>制限時間は、一つの接続が 20 秒、待機を含む全体が 120 秒である。停止の要求は、接続の待機と送受信の両方を打ち切る。WMI の照会には別に 5 秒の制限がある。WTS の呼び出しは打ち切れない。</p>
 <p>拒否は段階の区分だけを返す。SID、セッション番号、ログオンの識別子、VM ID、本文は、例外にも出力にも含めない。</p>
-<p>成功時の戻り値は署名対象であり、署名ではない。稼働世代の条件を満たすと確認できた取得元がないため、製品のコードはこの部品を生成しない。<a href="#run-observation">稼働の連続観測</a>も、その条件を満たさない。VM ID、RuntimeId、プロセス ID、稼働時間、固定値を世代の代わりに渡してはいけない。</p>
+<p>待ち受けは複数の要求に使い回せる。N1 を accept の後に作るため、待ち行列に残っていた以前の接続は拒否になる。要求は一件ずつ扱うため、応答しない接続は最大 20 秒、次の要求を待たせる。</p>
+<p>ログイン世代は、登録した本人のログオンごとにサービスがメモリだけに持つ、32 bytes の乱数である。この部品は値を作らず、読み取る操作を受け取る。署名器も受け取るだけで、鍵には接続していない。正常に戻ったことは、応答をソケットへ書き終えたことだけを示し、ゲストの受信は示さない。</p>
+<p>稼働世代の条件を満たすと確認できた取得元がないため、製品のコードはこの部品を生成しない。<a href="#run-observation">稼働の連続観測</a>も、その条件を満たさない。VM ID、RuntimeId、プロセス ID、稼働時間、固定値を世代の代わりに渡してはいけない。</p>
 </article>
 <article id="run-observation" data-kind="contract" data-status="draft">
 <h2>VM の稼働の連続観測</h2>

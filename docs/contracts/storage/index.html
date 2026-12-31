@@ -95,26 +95,10 @@
       <h2>ゲストへの IAT 発行と失効報告の記録</h2>
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/broker/src/store/migrations/0019_hyperv_issuance_ledger.sql">0019</a> は、challenge、受理した nonce、発行、受領者の失効報告の表を追加する。IAT、鍵、署名、nonce の原文は保存しない。</p>
-      <p>0018 で発行に同意した有効な許可がなければ、claim の行を追加できない。同じ許可の claim の件数が本人の確認した上限に達している場合も追加できない。件数の確認と行の追加は同じ文で確定するため、並行した要求でも上限を超えない。<a href="../hyperv/direct-iat.html#github-recheck">claim 後の GitHub 照合</a>の失敗、発行の失敗、結果不明、保留も1回と数え、claim は解放しない。claim より前に UV を待つ間は消費しない。</p>
+      <p>0018 で発行に同意した有効な許可がなければ、claim の行を追加できない。同じ許可の claim の件数が本人の確認した上限に達している場合も追加できない。件数の確認と行の追加は同じ文で確定するため、並行した要求でも上限を超えない。<a href="../hyperv/direct-iat.html#github-recheck">claim 後の GitHub 照合</a>の失敗、発行の失敗、結果不明、保留も1回と数え、claim は解放しない。</p>
       <p>受領者の失効報告は、Broker 自身が要求した失効の結果とは別の表に、最初の一件だけを記録する。後の報告は、同じ結果でも異なる結果でも、この行と発行の行を変更しない。nonce の消費と報告の記録は一つの transaction で確定する。nonce と最終受理時刻は、challenge のものとは分け、許可ではなくゲスト登録ごとに保存する。許可が終わった後も報告を受け付けるためである。</p>
       <p>発行の行には、照合用 IAT の失効の結果と照合を終えた時刻も記録する。照合用 IAT 自体は保存しない。</p>
       <p>発行の各段階、照合用 IAT の失効の結果、保留、Broker の失効、最初の失効報告は <code>audit_events</code> にも記録し、監査に失敗すれば元の変更も残さない。発行、失効報告、監査の保存期間は未決で、定めるまで削除しない。期限切れの challenge と nonce は、次に受理したときに削除する。台帳全体を過去の状態に復元した場合の再送と再発行は防げない。</p>
-    </article>
-    <article id="hyperv-user-verification-records" data-kind="contract" data-status="draft">
-      <h2>ゲストへの発行に使う通常 UV の記録</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/store/migrations/0020_hyperv_user_verifications.sql">0020</a> は、確認待ちの表と、成立した UV の表を追加する。作成と成立の条件は<a href="../hyperv/direct-iat.html#normal-uv">通常 UV の確認待ちと再利用</a>が定める。</p>
-      <table>
-        <thead>
-          <tr><th>状態</th><th>保持する内容</th><th>期間</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>hyperv_uv_attempts</td><td>許可、ログイン世代、消費した challenge と発行時刻、WebAuthn 登録 ID、期限。本人が選んだ後は Console セッションと WebAuthn challenge</td><td>UV の成立か期限まで</td></tr>
-          <tr><td>hyperv_user_verifications</td><td>本人、ホスト登録、ログイン世代、WebAuthn 登録 ID、Console セッション、元の challenge の発行時刻、受理時刻、満了</td><td>満了まで。変更できない</td></tr>
-        </tbody>
-      </table>
-      <p>期限切れの行は、削除を待たずに拒否し、定期保守で毎回それぞれ最大100件削除する。確認待ちの作成と UV の成立は <code>audit_events</code> にも記録し、監査に失敗すれば元の変更も残さない。既存の確認待ちにまとめた要求は監査に記録しない。ログイン世代は秘密ではなく、原文で保存する。認証器の応答は保存しない。</p>
-      <p>本番への 0020 の適用と配布は、ローカル検査と区別して確認する。</p>
     </article>
     <article id="webauthn-registration-records" data-kind="contract" data-status="draft">
       <h2>WebAuthn 鍵の登録の記録</h2>

@@ -10,11 +10,11 @@
   <nav><a href="../index.html">要件と不変条件</a></nav>
   <main>
     <h1>WebAuthn 鍵の登録</h1>
-    <p>UV に使う WebAuthn の公開鍵を、本人が Console から登録・解除するときの要件を定める。画面の操作は<a href="../console/screens.html#webauthn-registration">Console の画面別要件</a>、API と確定条件は<a href="../../contracts/webauthn/index.html">契約</a>、責務の分担は<a href="../../architecture/webauthn/index.html">構成</a>、検査は<a href="../../verification/webauthn/index.html">検査</a>に置く。</p>
+    <p>WebAuthn の公開鍵を、本人が Console から登録・解除するときの要件を定める。画面の操作は<a href="../console/screens.html#webauthn-registration">Console の画面別要件</a>、API と確定条件は<a href="../../contracts/webauthn/index.html">契約</a>、責務の分担は<a href="../../architecture/webauthn/index.html">構成</a>、検査は<a href="../../verification/webauthn/index.html">検査</a>に置く。</p>
     <article id="registration-effect" data-kind="requirement" data-status="draft">
       <h2>登録は鍵の識別情報にとどまる</h2>
       <p>適用範囲：内部試作。</p>
-      <p>登録は、本人の鍵がどれかを Broker に示す。UV、委譲、IAT 発行のいずれも成立させない。発行については、<a href="../hyperv/direct-iat.html">登録 VM への直接 IAT 発行</a>が、登録した鍵による<a href="../../contracts/hyperv/direct-iat.html#normal-uv">通常 UV</a> と、登録の現在性を別に確認する。</p>
+      <p>登録は、本人の鍵がどれかを Broker に示す。UV、委譲、IAT 発行のいずれも成立させない。<a href="../hyperv/direct-iat.html">登録 VM への直接 IAT 発行</a>は、この登録を必要とせず、参照もしない。配備済みの 0017 と登録の機能は残し、その扱いは MVP の後に整理する。</p>
     </article>
     <article id="registration-evidence" data-kind="requirement" data-status="draft">
       <h2>登録のたびに求める根拠</h2>

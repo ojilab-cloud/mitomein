@@ -75,17 +75,16 @@
     <article id="issuance-ledger" data-kind="architecture" data-status="draft">
       <h2>発行台帳の記録</h2>
       <p>適用範囲：内部試作。</p>
-      <p>台帳の記録には許可の参照、申請ダイジェスト、連携の識別情報、UV の登録 ID、結果と期限を残し、IAT 本体は保存しない。この試作は記録を削除せず、製品移行時に保持期間と巻き戻し防止を定める。</p>
+      <p>台帳の記録には許可の参照、申請ダイジェスト、連携の識別情報、結果と期限を残し、IAT 本体は保存しない。この試作は記録を削除せず、製品移行時に保持期間と巻き戻し防止を定める。</p>
       <p>schema は製品 migration の <a href="../../../apps/broker/src/store/migrations/0019_hyperv_issuance_ledger.sql">0019</a> が定め、試作と<a href="../../../apps/broker/src/store/hyperv-guest-ledger.ts">製品用の台帳</a>が同じ SQL 文を使う。違いは、許可を読む view である。製品用は 0018 の発行に同意した許可だけ、試作は<a href="#trial-permit-mark">試験用の印</a>を持つ許可だけを根拠とし、互いの許可では発行できない。試作は一つの許可で発行を繰り返すため、検査用 schema で製品の回数の上限を外す。</p>
       <p>製品用の台帳は、受領者の失効報告も記録する。記録の内容は<a href="../../contracts/storage/index.html#hyperv-issuance-ledger-records">ゲストへの IAT 発行と失効報告の記録</a>が定める。</p>
     </article>
     <article id="environment-port" data-kind="architecture" data-status="draft">
       <h2>発行前の判定と環境ポートの責務</h2>
       <p>適用範囲：内部試作。</p>
-      <p>claim の前の判定は、製品と試作で分ける。どちらも、UV の登録 ID、発行の期限、claim の後に読み直す手段を発行器へ返す。</p>
-      <p>製品の判定は、Broker が検証した v2 の証言と、<a href="../../../apps/broker/src/store/hyperv-user-verification.ts">UV の台帳</a>だけを使う。証言のログイン世代に対応する通常 UV を台帳から探し、なければ<a href="../../contracts/hyperv/direct-iat.html#normal-uv">確認待ち</a>を作って終える。読み直すのは UV の台帳だけで、ホストの現在の状態を示す入力はない。その限界は<a href="../../contracts/hyperv/direct-iat.html#signed-evidence-window">署名済みの証言を使える期間</a>が定める。</p>
+      <p>claim の前の判定は、製品と試作で分ける。どちらも、発行の期限と、claim の後に読み直す手段を発行器へ返す。</p>
+      <p>製品の判定は、Broker が検証した v3 の証言だけを使う。本人確認の検証はホスト側サービスが担い、Broker は証言の verifiedAt で<a href="../../contracts/hyperv/direct-iat.html#normal-uv">期限</a>を確かめる。UV の台帳は持たない。claim の後に読み直せる、ホストの現在の状態を示す入力はない。その限界は<a href="../../contracts/hyperv/direct-iat.html#signed-evidence-window">署名済みの証言を使える期間</a>が定める。</p>
       <p>環境ポートは試作だけが使い、製品には実装しない。環境ポートに渡す観測は独立した複製である。発行器は、HTTP 検証器が確認した元の Attestation を直接組み込む。環境ポートが観測時刻・期限・VM を作り直した値では置き換えない。ポートは真正な UV、現在の VM 利用許可・ログイン世代を別に検証する責務を持つ。</p>
-      <p>ポートは、UV の検証に使った <a href="../../contracts/webauthn/index.html">WebAuthn 登録</a>の ID も検証済みの証拠に含める。ID が空なら発行しない。</p>
     </article>
     <article id="guest-request-component" data-kind="architecture" data-status="draft">
       <h2>ゲスト側の申請部品</h2>

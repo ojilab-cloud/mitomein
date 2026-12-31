@@ -69,7 +69,7 @@
     <article id="guest-fetch-command" data-kind="contract" data-status="draft">
       <h2>登録したゲストの取得コマンド</h2>
       <p>適用範囲：内部試作。要求を受け付ける Broker の経路と、ホスト証言の応答はまだない。</p>
-      <p><code>mitomein guest-fetch</code> は、登録した Hyper-V ゲストが、本人の確定した許可を使い、GitHub.com の一つの private リポジトリを新しいディレクトリへ一回だけ取得する。CLI ログイン、Git・gh adapter、個人の認証は使わない。通信の内容は<a href="../hyperv/direct-iat.html#guest-broker-requests">ゲストが Broker へ送る三つの要求</a>が定める。</p>
+      <p><code>mitomein guest-fetch</code> は、登録した Hyper-V ゲストが、本人の確定した許可を使い、GitHub.com の一つの private リポジトリを新しいディレクトリへ取得する。git の転送は一回だけ起動する。<a href="../../architecture/hyperv/direct-iat.html#repository-fetch-component">git が送る HTTP 要求の回数</a>は一回とは限らない。CLI ログイン、Git・gh adapter、個人の認証は使わない。通信の内容は<a href="../hyperv/direct-iat.html#guest-broker-requests">ゲストが Broker へ送る三つの要求</a>が定める。</p>
       <ul>
         <li>引数：<code>HELP</code> に示すオプションはすべて必須で、順序は自由である。重複と未知のオプションは拒否する。</li>
         <li>設定：<code>--config</code> の JSON は <code>brokerOrigin</code>、<code>humanId</code>、<code>host</code>、<code>guest</code>、<code>workload</code>、<code>connectTimeoutSeconds</code>、<code>requestTimeoutSeconds</code>、<code>transferTimeoutSeconds</code> の8キーだけを持つ。host と guest は登録 ID である。</li>
@@ -84,7 +84,7 @@
           <tr><td>0</td><td>指定したコミットを取得し、GitHub が失効を確認し、Broker が報告を受け付けた</td></tr>
           <tr><td>1</td><td>IAT を受領したが、取得、コミットの一致、失効、報告のいずれかを確認できない</td></tr>
           <tr><td>2</td><td>引数、設定、鍵、作業先の誤り。何も要求していない</td></tr>
-          <tr><td>3</td><td>IAT を受領していない。発行の有無が不明な場合も含み、標準エラーの文言で区別する</td></tr>
+          <tr><td>3</td><td>IAT を受領していない。IAT が発行されていないことは示さない。要求の送信前、Broker が申請していないと回答した場合、結果不明を、標準エラーの文言で区別する</td></tr>
         </tbody>
       </table>
       <p>IAT を受領した後に CLI がシグナルで終了すると、失効を要求できない。IAT は最長1時間有効なまま残る。</p>

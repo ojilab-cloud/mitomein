@@ -179,19 +179,20 @@
     <article id="single-attempt-outcomes" data-kind="contract" data-status="draft">
       <h2>一回だけの送信と結果の区別</h2>
       <p>適用範囲：内部試作。</p>
-      <p>三つの要求、ホスト証言の要求、GitHub への失効の要求は、それぞれ最大一回だけ送る。リダイレクトの追従、再送、別の認証への切り替えは行わない。credentials の結果は次のように区別する。</p>
+      <p>三つの要求、ホスト証言の要求、GitHub への失効の要求は、CLI がそれぞれ最大一回だけ送る。リダイレクトの追従、再送、別の認証への切り替えは行わず、どの結果でも自動で再送しない。リポジトリを取得する git の HTTP 要求はこの回数に含めず、<a href="../../architecture/hyperv/direct-iat.html#repository-fetch-component">実行部</a>が別に扱う。credentials の結果は次のように区別する。どの行も、同じ challenge や許可を使う別の要求で IAT が発行されていないことは示さない。</p>
       <table>
         <thead>
           <tr><th>観測した結果</th><th>ゲストの扱い</th></tr>
         </thead>
         <tbody>
-          <tr><td>送信前の失敗</td><td>IAT は発行されていない</td></tr>
-          <tr><td>4xx、<code>application/json</code>、本文が値 <code>not-requested</code> の issuance だけ</td><td>Broker による発行前の拒否。IAT は発行されていない</td></tr>
+          <tr><td>送信前の失敗</td><td>この実行では発行を要求していない</td></tr>
+          <tr><td>4xx、<code>application/json</code>、本文が値 <code>not-requested</code> の issuance だけ</td><td>Broker は、受け取った要求の処理では GitHub に発行を申請していない。IAT が存在しないとは扱わない</td></tr>
           <tr><td>201で token を読める</td><td>受領。ほかの項目が一つでも契約と異なるか、期限が過ぎていれば、利用せずに失効だけを要求する</td></tr>
           <tr><td>それ以外。別の形式の4xx、5xx、応答の喪失を含む</td><td>結果不明。受領していない IAT が残っている可能性がある</td></tr>
         </tbody>
       </table>
-      <p>4xx という状態コードだけでは、経路上のプロキシなどの応答と区別できない。そのため Broker は、その要求について GitHub に発行を要求していないと確定できる場合だけ、上の本文を返す。claim の後に保留した場合や、結果を保存できない場合には返さない。</p>
+      <p>4xx という状態コードだけでは、経路上のプロキシなどの応答と区別できない。そのため Broker は、受け取った要求の処理で GitHub に発行を申請していないと確定できる場合だけ、上の本文を返す。その要求について申請済みの可能性が残る場合は、結果不明として5xx を返す。claim の後に保留した場合、結果を保存できない場合、同じ要求が既に claim されていると分かった場合がこれに当たる。</p>
+      <p>CLI が一回だけ送っても、経路上で要求が複製されることはある。一方が発行に進み、もう一方への <code>not-requested</code> だけがゲストに届く場合があるため、CLI はこの応答を未発行と表示しない。</p>
     </article>
     <article id="recipient-revocation-report" data-kind="contract" data-status="draft">
       <h2>受領者による失効と自己申告</h2>

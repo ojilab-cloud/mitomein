@@ -90,7 +90,7 @@
     <article id="repository-fetch-component" data-kind="architecture" data-status="draft">
       <h2>リポジトリ取得の実行部</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/cli/src/repository_fetch.rs">リポジトリ取得の実行部</a>は、GitHub.com の一つのリポジトリの一つの branch を、新しく作る作業先へ一回だけ取得する。Credential の取得と失効は、<a href="../../../apps/cli/src/exec.rs">exec.rs</a> の <code>Credentials</code> を実装する呼び出し側が担う。実行部は CLI Session、署名、ホスト証言、Broker との通信を扱わない。登録したゲストの <code>Credentials</code> は<a href="#guest-credentials-component">ゲスト側の取得と失効の部品</a>が実装する。</p>
+      <p><a href="../../../apps/cli/src/repository_fetch.rs">リポジトリ取得の実行部</a>は、GitHub.com の一つのリポジトリの一つの branch を、新しく作る作業先へ取得する。一回に限るのは、転送する git プロセスの起動である。一つの git プロセスは、認証なしの要求と認証付きの要求を含む複数の HTTP 要求を送り、接続が切れたときに HTTP ライブラリが同じ要求を再送することもある。CLI は git を起動し直さない。Credential の取得と失効は、<a href="../../../apps/cli/src/exec.rs">exec.rs</a> の <code>Credentials</code> を実装する呼び出し側が担う。実行部は CLI Session、署名、ホスト証言、Broker との通信を扱わない。登録したゲストの <code>Credentials</code> は<a href="#guest-credentials-component">ゲスト側の取得と失効の部品</a>が実装する。</p>
       <ul>
         <li>順序：対象の検査と作業先の作成を終えてから Credential を取得する。転送の成否や時間切れにかかわらず失効を一回要求し、その後で期待するコミットと照合する。</li>
         <li>受け渡し：IAT は無名パイプで git の子だけに渡し、引数、環境変数、ファイルには置かない。credential helper は対象リポジトリへの最初の問い合わせにだけ答える。</li>

@@ -48,7 +48,8 @@ Personally confirm the guest UID, full key thumbprint, and VM/registered-host ma
 Same-UID processes and root are not isolated from the guest key.
 guest-fetch reads one private github.com repository once, as a registered Hyper-V guest under a Human-confirmed permit.
 It needs no CLI login. It trusts only the system CA bundle for the Broker and GitHub, and uses no proxy or personal login.
-Every request is sent at most once. It then asks GitHub to revoke the token and reports the result to the Broker.
+Its own requests to the Broker, host, and GitHub API are sent at most once, and the git transfer is started at most once;
+that one git process makes several HTTP requests and may itself resend one. It then asks GitHub to revoke the token and reports the result to the Broker.
 If it is killed or interrupted, the token is not revoked and may remain valid for up to one hour.";
 
 fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {

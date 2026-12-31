@@ -263,13 +263,15 @@ pub fn run(args: impl Iterator<Item = OsString>, out: &mut impl Write) -> ExitCo
 fn not_acquired(acquisition: Acquisition) -> &'static str {
     match acquisition {
         Acquisition::NoChallenge => {
-            "Broker から challenge を取得できません。Credential は要求していません。"
+            "Broker から challenge を取得できません。この実行では Credential を要求していません。"
         }
         Acquisition::NoHostEvidence => {
-            "Hyper-V ホストの証言を取得できません。Credential は要求していません。"
+            "Hyper-V ホストの証言を取得できません。この実行では Credential を要求していません。"
         }
-        Acquisition::NotSent => "Credential の要求を送信していません。",
-        Acquisition::Refused => "Broker が発行前に拒否しました。Credential は発行されていません。",
+        Acquisition::NotSent => "この実行では Credential の要求を送信していません。",
+        Acquisition::NotRequested => {
+            "Broker は、受け取った要求の処理では Credential の発行を申請していないと回答しました。同じ challenge や許可を使う別の要求で発行された可能性は否定できません。再送はしていません。"
+        }
         Acquisition::Unknown | Acquisition::Received => {
             "Credential の発行結果は不明です。受領していないトークンが最長 1 時間有効な可能性があります。再送も失効もしていません。"
         }

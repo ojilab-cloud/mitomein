@@ -90,11 +90,14 @@ fn response(status: u16, content_type: &str, body: &str) -> Result<HttpResponse,
 }
 
 #[test]
-fn only_the_brokers_own_statement_rules_out_an_issued_token() {
+fn only_the_brokers_own_statement_means_not_requested() {
     let refusal = r#"{"issuance":"not-requested"}"#;
     let json = "application/json";
     let result = |response| issued(response, NOW).unwrap_err();
-    assert_eq!(result(response(409, json, refusal)), Acquisition::Refused);
+    assert_eq!(
+        result(response(409, json, refusal)),
+        Acquisition::NotRequested
+    );
     assert_eq!(result(Err(TransportError::NotSent)), Acquisition::NotSent);
     for unknown in [
         Err(TransportError::Lost),

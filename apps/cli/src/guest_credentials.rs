@@ -30,15 +30,17 @@ pub struct GuestTarget<'a> {
     pub ttl_seconds: u64,
 }
 
-/// How far the single acquisition got.
+/// How far the single acquisition got. This describes only this run: other requests
+/// under the same challenge or permit may have led to a credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acquisition {
-    /// The use request was never sent: no credential exists.
+    /// The use request was never sent.
     NoChallenge,
     NoHostEvidence,
     NotSent,
-    /// The Broker itself stated that it requested no issuance.
-    Refused,
+    /// The Broker itself stated that handling the request it received asked for no
+    /// issuance. Had it been delivered twice, the other copy could still have.
+    NotRequested,
     /// Anything else, including responses a proxy could have produced. A credential
     /// may exist that this guest cannot revoke.
     Unknown,
@@ -209,7 +211,7 @@ pub fn issued(
         TransportError::Lost => Acquisition::Unknown,
     })?;
     if (400..=499).contains(&response.status) && not_requested(&response) {
-        return Err(Acquisition::Refused);
+        return Err(Acquisition::NotRequested);
     }
     if response.status != 201 {
         return Err(Acquisition::Unknown);

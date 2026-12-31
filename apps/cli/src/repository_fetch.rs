@@ -75,8 +75,9 @@ pub struct FetchOutcome {
     pub commit: CommitCheck,
 }
 
-/// Prepare, acquire once, fetch at most once, revoke once, then compare the commit.
-/// There is no retry and no other source of authentication. Termination of this
+/// Prepare, acquire once, start Git's transfer at most once, revoke once, then compare
+/// the commit. Git is never started again and has no other source of authentication, but
+/// one Git process makes several HTTP requests and may itself resend one. Termination of this
 /// process by a signal is not contained: the credential then remains until expiry.
 pub fn fetch(
     target: &FetchTarget<'_>,

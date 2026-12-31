@@ -10,7 +10,7 @@
   <nav><a href="index.html">Hyper-V 登録の Console API と確定条件</a></nav>
   <main>
     <h1>直接 IAT 発行の内部試作の契約</h1>
-    <p>登録 VM への直接 IAT 発行の内部試作について、許可の対象確認、一覧、確定、撤回、challenge の要求、発行の確定と引き渡し、ゲスト側の申請の入出力と失敗時の扱いを定める。製品の router に接続しているのは許可の操作だけで、challenge の要求、発行、引き渡しは接続していない。許可の上限と未決事項は<a href="../../requirements/hyperv/direct-iat.html">試作の要件</a>、台帳が保持する状態は<a href="../../architecture/hyperv/direct-iat.html">試作の構成</a>に置く。</p>
+    <p>登録 VM への直接 IAT 発行の内部試作について、許可の対象確認、一覧、確定、撤回、challenge の要求、発行の確定と引き渡し、ゲストと Broker・ホストの間の通信、ゲスト側の申請の入出力と失敗時の扱いを定める。Broker の製品の router に接続しているのは許可の操作だけで、challenge の要求、発行、引き渡し、失効の報告は接続していない。許可の上限と未決事項は<a href="../../requirements/hyperv/direct-iat.html">試作の要件</a>、台帳が保持する状態は<a href="../../architecture/hyperv/direct-iat.html">試作の構成</a>に置く。</p>
     <article id="permit-console-api" data-kind="contract" data-status="draft">
       <h2>許可の操作の Console API</h2>
       <p>適用範囲：内部試作。</p>
@@ -157,7 +157,66 @@
       <p>呼び出し側が申請の対象と条件として指定できるのは、Broker の正規 HTTPS origin、本人・ホスト・ゲスト・Workload の識別子、repository ID 一つ、1〜3600秒の申請期間、challenge とその期限だけである。用途、送信先のパス、<code>contents:read</code> と <code>metadata:read</code>、直接利用、受領者が Workload 自身であること、再委譲・親・個別承認がないことは部品が固定する。任意の本文、URL、権限への署名は受け付けない。</p>
       <p>申請 ID と HTTP nonce は、challenge とは別の32バイト乱数からそれぞれ生成する。呼び出し側はゲスト鍵の保存先と現在時刻も渡す。署名の満了は、渡された時刻の60秒後と challenge の期限の早い方である。Broker は自身の時計と署名の有効期間の設定、台帳の期限で独立に判定する。鍵がない場合や保存領域が安全でない場合は拒否し、鍵の生成や修復は行わない。</p>
       <p>指定された識別子は、登録や許可の根拠にならない。Broker は従来どおり、challenge の行、現在の登録、ホスト証言、本人の許可と照合する。署名済みの申請は、満了または使用までは提示できる証明なので、ログや永続ファイルに残さない。</p>
-      <p>同じ部品は、challenge の要求にも同じ鍵で署名する。指定できるのは origin と許可・本人・ホスト・ゲストの ID だけで、用途とパスは部品が固定する。署名の満了は渡された時刻の60秒後である。</p>
+      <p>同じ部品は、challenge の要求と失効結果の報告にも同じ鍵で署名する。指定できるのは origin と、<a href="#guest-broker-requests">各要求の本文</a>に入る ID・失効結果だけで、用途とパスは部品が固定する。署名の満了は渡された時刻の60秒後である。</p>
+    </article>
+    <article id="guest-broker-requests" data-kind="contract" data-status="draft">
+      <h2>ゲストが Broker へ送る三つの要求</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>ゲストは次の要求を HTTPS の POST で送る。本文は正規 JSON で、登録したゲスト鍵による HTTP 署名の対象に origin、パス、メソッド、本文を含める。CLI Session は使わない。用途とパスはどちらも試験用と異なる値にし、一方の署名をもう一方で受理しない。</p>
+      <table>
+        <thead>
+          <tr><th>パス</th><th>用途</th><th>用途以外の本文</th><th>成功の応答</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>/v1/hyperv/challenges</td><td><code>mitomein-hyperv-challenge-v1</code></td><td>permitId、humanId、host、guest</td><td>201と challenge、expiresAt</td></tr>
+          <tr><td>/v1/hyperv/credentials</td><td><code>mitomein-hyperv-request-v1</code></td><td>host、guest、challenge、operation</td><td>201と issuanceId、token、expiresAt、revocation。revocation は target だけを持ち、値は <code>github-installation-access-token</code> とする</td></tr>
+          <tr><td>/v1/hyperv/revocations</td><td><code>mitomein-hyperv-revocation-v1</code></td><td>humanId、host、guest、issuanceId、result</td><td>200と、要求と同じ issuanceId、result</td></tr>
+        </tbody>
+      </table>
+      <p>成功の応答の形式は <code>application/json</code> で、余分なメンバーを含めない。issuanceId は32バイト乱数の Base64url である。IAT を返す応答は no-store とする。</p>
+      <p>credentials の要求には、<a href="#host-evidence-exchange">ホスト証言</a>を <code>Mitomein-Host-Evidence</code> ヘッダーで付ける。値は、payload と署名をそれぞれ Base64url にし、ピリオドでつないだものである。証言は本文の digest に対する署名なので、本文には入れられない。このヘッダーはゲスト署名の対象ではない。差し替えは、Broker がホストの署名と本文の digest を照合して拒否する。</p>
+    </article>
+    <article id="host-evidence-exchange" data-kind="contract" data-status="draft">
+      <h2>利用時のホスト証言の受け渡し</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>ゲストは credentials の要求に署名した後、AF_VSOCK で親ホスト（CID 2、port 50116）へ一回だけ接続する。整数は big-endian である。ホスト側はこの応答をまだ実装していない。</p>
+      <table>
+        <thead>
+          <tr><th>方向</th><th>順に送る内容</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>ゲストからホスト</td><td><code>mitomein-hyperv-guest-use-request-v1</code> と LF、期限（8 bytes の Unix 秒。credentials の署名の満了）、本文の長さ（2 bytes、1〜16384）、credentials の本文と同じ bytes、送信方向の終了</td></tr>
+          <tr><td>ホストからゲスト</td><td><code>mitomein-hyperv-guest-use-response-v1</code> と LF、payload の長さ（2 bytes、1〜2048）、payload、署名（64 bytes）、接続の終了</td></tr>
+        </tbody>
+      </table>
+      <p>ホストに渡すのは本文と期限だけである。署名ヘッダー、鍵、IAT、Broker の応答は渡さない。</p>
+      <p>署名の64 bytes は、P-256 ECDSA/SHA-256 の P1363 形式であり、応答 v1 だけの規定である。別の署名形式を使う場合は、応答の版を分ける。</p>
+      <p>ホストが拒否するときは、1 byte も返さずに接続を閉じる。ゲストは、接続の終了まで読み、全長が一致した応答だけを使う。接続から終了までの合計時間は署名の満了までとし、受信が続いていても延ばさない。ゲストはホスト公開鍵の信頼設定を持たないため、証言の内容と署名は検査せず、Broker の判断に委ねる。</p>
+    </article>
+    <article id="single-attempt-outcomes" data-kind="contract" data-status="draft">
+      <h2>一回だけの送信と結果の区別</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>三つの要求、ホスト証言の要求、GitHub への失効の要求は、CLI がそれぞれ最大一回だけ送る。リダイレクトの追従、再送、別の認証への切り替えは行わず、どの結果でも自動で再送しない。リポジトリを取得する git の HTTP 要求はこの回数に含めず、<a href="../../architecture/hyperv/direct-iat.html#repository-fetch-component">実行部</a>が別に扱う。credentials の結果は次のように区別する。どの行も、同じ challenge や許可を使う別の要求で IAT が発行されていないことは示さない。</p>
+      <table>
+        <thead>
+          <tr><th>観測した結果</th><th>ゲストの扱い</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>送信前の失敗</td><td>この実行では発行を要求していない</td></tr>
+          <tr><td>400、<code>application/json</code>、本文が値 <code>not-requested</code> の issuance だけ</td><td>Broker は、受け取った要求の処理では GitHub に発行を申請していない。IAT が存在しないとは扱わない</td></tr>
+          <tr><td>201で token を読める</td><td>受領。ほかの項目が一つでも契約と異なるか、期限が過ぎていれば、利用せずに失効だけを要求する</td></tr>
+          <tr><td>それ以外。別の形式の4xx、5xx、応答の喪失を含む</td><td>結果不明。受領していない IAT が残っている可能性がある</td></tr>
+        </tbody>
+      </table>
+      <p>4xx という状態コードだけでは、経路上のプロキシなどの応答と区別できない。Broker が上の本文を返すのは、要求の形式や用途が不正な 400 に限る。署名の失効や登録解除による 401 は結果不明として扱う。challenge が見つからない場合や、別の要求が既に claim した可能性を排除できない場合は、409 と <code>application/problem+json</code> を返す。claim 後に引き渡しを保留した場合や結果を保存できない場合は 5xx を返す。CLI はいずれも結果不明として扱う。</p>
+      <p>CLI が一回だけ送っても、経路上で要求が複製されることはある。一方が発行に進み、もう一方への 401 や 409 だけがゲストに届く場合がある。CLI はどの拒否応答からも、同じ許可で別の要求が IAT を取得していないとは判断しない。</p>
+    </article>
+    <article id="recipient-revocation-report" data-kind="contract" data-status="draft">
+      <h2>受領者による失効と自己申告</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>受領したゲストは、利用の成否にかかわらず、IAT の失効を GitHub に直接要求する。宛先は CLI が固定した GitHub の API であり、Broker の応答の値から決めない。</p>
+      <p>ゲストはその結果を、confirmed、failed、unknown のいずれかで Broker に報告する。confirmed は、ゲストが GitHub から204を受け取ったという申告である。Broker が失効を独立に確認したことを示さないため、Broker は受領者の申告として記録する。issuanceId を読めなかった場合は報告できない。</p>
+      <p>Broker は、発行時と同じゲスト鍵の登録が有効なら、許可の撤回や満了の後も報告を受け付ける。同じ結果の重複は200、異なる結果は409とする。登録の解除後は報告を認証できず、記録は未報告のまま残る。報告の失敗によって失効の結果は変わらない。</p>
     </article>
   </main>
 </body>

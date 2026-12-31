@@ -1,24 +1,28 @@
-//! Unconnected #98 trial: builds the signed requests for a challenge and for a first
-//! private git fetch.
-//! No command, transport, retry, or fallback uses it, and it needs no CLI Session.
+//! The three requests a registered guest signs to read one private repository: a
+//! challenge, one use, and the result of its own revocation. Nothing is sent here,
+//! and no CLI Session is involved.
 use crate::broker::{
-    BrokerOrigin,
+    BrokerOrigin, Id,
     transport::{HttpRequest, Method},
 };
+use crate::exec::Revocation;
 use crate::guest_key::{self, Error};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use mitomein_httpsig::{Request, SigningMode};
 use serde_json::{Value, json};
 use std::path::Path;
 
-// These values are owned by the Broker trial verifiers; no deployed route accepts them.
-const CHALLENGE_PATH: &str = "/__trial/hyperv/challenge";
-const CHALLENGE_PURPOSE: &str = "mitomein-hyperv-challenge-trial-v1";
-const PATH: &str = "/__trial/hyperv/request";
-const PURPOSE: &str = "mitomein-hyperv-request-trial-v1";
+// Distinct from the Broker trial paths and purposes, so that neither side accepts a
+// signature made for the other.
+const CHALLENGE_PATH: &str = "/v1/hyperv/challenges";
+const CHALLENGE_PURPOSE: &str = "mitomein-hyperv-challenge-v1";
+const PATH: &str = "/v1/hyperv/credentials";
+const PURPOSE: &str = "mitomein-hyperv-request-v1";
+const REVOCATION_PATH: &str = "/v1/hyperv/revocations";
+const REVOCATION_PURPOSE: &str = "mitomein-hyperv-revocation-v1";
 const MAX_SIGNATURE_SECONDS: u64 = 60;
-const MAX_TTL_SECONDS: u64 = 3600;
-const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub(crate) const MAX_TTL_SECONDS: u64 = 3600;
+pub(crate) const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// Request parameters. Scope beyond one repository's contents:read,
 /// other recipients, proxy use, and redelegation have no representation here.
@@ -34,6 +38,24 @@ pub struct FetchTarget<'a> {
     pub ttl_seconds: u64,
     pub challenge: &'a str,
     pub challenge_expires_at: u64,
+}
+
+/// A signed use, before the host evidence for its exact body is attached.
+pub struct SignedUse {
+    pub request: HttpRequest,
+    /// End of the signature, and so the latest useful end of the host evidence.
+    pub expires: u64,
+}
+
+/// What this guest reports about the credential it received. The Broker records it as
+/// the statement of this guest, not as its own confirmation.
+pub struct RevocationTarget<'a> {
+    pub origin: &'a BrokerOrigin,
+    pub human: &'a str,
+    pub host: &'a str,
+    pub guest: &'a str,
+    pub issuance: &'a Id,
+    pub result: &'a Revocation,
 }
 
 /// Which permission and registrations a challenge is requested for. These select
@@ -91,7 +113,7 @@ pub fn signed_request(
     store_dir: &Path,
     target: &FetchTarget<'_>,
     now: u64,
-) -> Result<HttpRequest, Error> {
+) -> Result<SignedUse, Error> {
     if !guest_key::is_challenge(target.challenge)
         || ![target.human, target.host, target.guest, target.workload]
             .into_iter()
@@ -132,6 +154,47 @@ pub fn signed_request(
         },
     });
     signed_post(store_dir, target.origin, PATH, &body, now, expires)
+        .map(|request| SignedUse { request, expires })
+}
+
+/// Sign one report with the existing guest key. The caller must already have the
+/// result of its own request to the provider.
+pub fn signed_revocation_report(
+    store_dir: &Path,
+    target: &RevocationTarget<'_>,
+    now: u64,
+) -> Result<HttpRequest, Error> {
+    if ![target.human, target.host, target.guest]
+        .into_iter()
+        .all(guest_key::is_identifier)
+    {
+        return Err(Error);
+    }
+    let body = json!({
+        "purpose": REVOCATION_PURPOSE,
+        "humanId": target.human,
+        "host": target.host,
+        "guest": target.guest,
+        "issuanceId": target.issuance.as_str(),
+        "result": revocation_name(target.result),
+    });
+    let expires = now.checked_add(MAX_SIGNATURE_SECONDS).ok_or(Error)?;
+    signed_post(
+        store_dir,
+        target.origin,
+        REVOCATION_PATH,
+        &body,
+        now,
+        expires,
+    )
+}
+
+pub(crate) fn revocation_name(result: &Revocation) -> &'static str {
+    match result {
+        Revocation::Confirmed => "confirmed",
+        Revocation::Failed => "failed",
+        Revocation::Unknown => "unknown",
+    }
 }
 
 /// Private, so callers cannot have an arbitrary body or path signed.

@@ -3,7 +3,7 @@ pub mod https;
 mod login;
 pub use login::{LoginClient, LoginPoll, LoginSession, LoginStarted};
 pub mod transport;
-mod wire;
+pub(crate) mod wire;
 
 use crate::exec::{Acquired, Credential, Revocation};
 use mitomein_httpsig::{Request, SessionKey, SigningMode};

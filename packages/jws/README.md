@@ -34,7 +34,7 @@ ML-DSA-65 は [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html) §5 に従
 
 署名の検証に成功しても、issuer、audience、有効期限などのクレームは未検証である。クレームの検証と、信頼する鍵集合の取得・更新は呼び出し側が担う。
 
-どの方式を許可するかは用途ごとに呼び出し側が決める。用途ごとの方式は[署名の用途と信頼する鍵](../../docs/contracts/cryptography/index.html#signature-uses)が定める。Broker の OIDC は Ed25519 と RS256、GitHub App は RS256 に制限している。ML-DSA-65 を許可するのは、製品に未導入の DA 経路の[委譲証明 v1](../../docs/contracts/delegation/authority.html#signed-delegation-assertion-v1) だけであり、製品の認証方式を拡張しない。
+どの方式を許可するかは用途ごとに呼び出し側が決める。用途ごとの方式は[署名の用途と信頼する鍵](../../docs/contracts/cryptography/index.html#signature-uses)が定める。Broker の OIDC は Ed25519 と RS256、GitHub App は RS256 に制限している。[提示の試験プロファイル](../../docs/contracts/delegation/authority.html#trial-presentation)と旧試作の[委譲証明 v1](../../docs/contracts/delegation/authority.html#signed-delegation-assertion-v1) は ML-DSA-65 を使うが、用途を区別し、製品の認証方式を拡張しない。
 
 実際の OP や GitHub との互換性は、このパッケージのテストでは確認していない。公開 JWK の型は Ed25519 と RSA だけを定義する。
 

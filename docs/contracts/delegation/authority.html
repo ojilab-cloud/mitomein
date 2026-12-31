@@ -15,7 +15,7 @@
     <ul>
       <li>共通仕様：適用範囲が「確定済み・製品未導入」で、状態が採用済みの項目。特定の製品、主体の種別、認証方式に依存しない。Mitomein だけの制約は、その旨を本文に記す。</li>
       <li>Mitomein の実証専用の形式：<a href="#trial-presentation">提示の試験プロファイル</a>。共通仕様の一部でも、公開 API でもない。</li>
-      <li>提案と未決事項：<a href="#issuance-retry">発行の再送</a>と、<a href="#da-open-decisions">DA のモデルの詳細と移行</a>。</li>
+      <li>未決事項：<a href="#da-open-decisions">DA のモデルの詳細と移行</a>。</li>
       <li>旧 DA 設計：状態が <code>superseded</code> の項目。現在の判断には使わない（<a href="#prior-design-status">位置づけ</a>）。</li>
     </ul>
     <article id="delegation-issuance" data-kind="contract" data-status="accepted">
@@ -44,7 +44,7 @@
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>検証者は、提示のたびに次のすべてを確かめる。確かめられない条件が一つでもあれば、Credential の払い出しも代理実行もしない。</p>
       <ul>
-        <li>Assertion の署名が、検証者が事前に直接信頼した DA のものである。鍵や発行者を Assertion の内容から選ばない。委譲元ごとに DA を対応付ける登録は、共通仕様では求めない。</li>
+        <li>Assertion の署名が、検証者が事前に直接信頼した DA のものである。Assertion の識別子は登録済みの鍵を検索するためにだけ使い、未登録の発行者や鍵を信頼しない。委譲元ごとに DA を対応付ける登録は、共通仕様では求めない。</li>
         <li>現在時刻が Assertion の有効期間内である。</li>
         <li>提示先が自身と完全に一致する。提示先と RPrv は独立した識別子であり、値が同じか異なるかを判定に使わない。</li>
         <li>提示者が、今回の要求に対する署名で提示鍵の所持を証明している。その署名を別の要求には使えない。</li>
@@ -52,7 +52,7 @@
         <li>RPrv の規則に照らして、委譲元が対象の権限を現に持ち、付随する権限を含む実効権限が Delegation の範囲に収まり、Provider 必須承認が満たされている。</li>
       </ul>
       <p>Assertion は有効期間内であれば何度でも提示できる。検証者は Assertion や Delegation の使用済み記録と利用回数を持たない。ただし、同じ提示要求の再送は受け付けず、払い出しや代理実行を繰り返さない（<a href="../../architecture/policy-extensions/index.html#usage-count-units">再利用と再送の責務</a>）。</p>
-      <p>応答を受け取れなかった提示者が同じ要求を送り直しても、新しい Credential は得られない。新たに取得する場合は、結果が不明な要求の自動的な再試行としてではなく、明示的な取得として新しい要求に署名する。検証者はすべての条件を確かめ直す。払い出しの結果が不明な場合の扱いと受領者への引き渡しは、<a href="../credentials/index.html">Credential の契約</a>が定める。</p>
+      <p>応答を受け取れなかった提示者が同じ要求を送り直しても、新しい Credential は得られない。新たに取得する場合は、結果が不明な要求の自動的な再試行としてではなく、明示的な取得として新しい要求に署名する。検証者はすべての条件を確かめ直す。払い出しの結果が不明な場合の扱いと受領者への引き渡しは、<a href="../credentials/index.html#verified-delivery">Credential の契約</a>が定める。</p>
       <p>署名の検証に成功したことは、委譲元が権限を保有していることや、いま行使できることの根拠にならない。検証者は、Delegation が認めていない対象と操作を加えない。</p>
       <p>検証者は DA に照会せずに Assertion を検証できる。DA と同じ基盤に配置した検証者も、署名付きの Assertion を同じ条件で検証する。</p>
     </article>
@@ -74,23 +74,23 @@
       <p>この期間を抑えるため、Assertion は短命にし、発行頻度や負荷との兼ね合いで運用時に調節する（<a href="../../requirements/credentials/index.html#da-expiry-and-count">撤回と有効期間の要件</a>）。</p>
       <p>現行 MVP では、Broker が発行と取得のたびに根拠を再確認し、撤回後の新規発行・再発行・未引き渡し分の取得を止める（<a href="../../requirements/delegation/policy.html#policy-change-and-revocation">変更と失効</a>）。このモデルは MVP と同じ保証を与えない。製品を移行するまでは、MVP の保証と Credential の早期失効を維持する。</p>
     </article>
-    <article id="issuance-retry" data-kind="contract" data-status="draft">
-      <h2>提案：発行の再送</h2>
-      <p>適用範囲：将来構想。</p>
-      <p>申請の応答を失った委譲先が、Delegation を増やさずに Assertion を受け取り直すための論理的な契約である。申請の形式、転送方法、保存形式は定めない。</p>
+    <article id="issuance-retry" data-kind="contract" data-status="accepted">
+      <h2>Mitomein での申請の再送と発行の確定</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>Mitomein は応答を失った場合にも同じ申請から新たな委譲を成立させない。申請は認証済みの委譲先、申請識別子、申請内容、提示鍵、受付期限の対応を改変できない形で受け付ける。再送でも認証と鍵の所持を確認する。受付期限を過ぎた申請、または同一性を確認できない申請は拒否する。</p>
       <table>
         <thead>
           <tr><th>届いた申請</th><th>DA の結果</th></tr>
         </thead>
         <tbody>
-          <tr><td>同じ委譲先からの同じ申請識別子で、内容も同じ</td><td>発行済みの同じ Assertion を返す。Delegation を増やさず、期限も延ばさない</td></tr>
+          <tr><td>同じ委譲先・同じ申請識別子で内容が同じ。元の根拠と Assertion がともに有効</td><td>発行済みの同じ Assertion を返す。Delegation を増やさず、期限も延ばさない</td></tr>
           <tr><td>同じ委譲先からの同じ申請識別子で、提示鍵、委譲元、提示先、Permission、条件のいずれかが異なる</td><td>競合として拒否する</td></tr>
           <tr><td>同じ申請だが、根拠が撤回済み、または Assertion が満了済み</td><td>Assertion を返さず、新しく発行もしない</td></tr>
           <tr><td>新しい申請識別子</td><td>新しい申請として、すべての条件を評価する</td></tr>
         </tbody>
       </table>
       <p>撤回後の再送を拒む規則は、撤回後に DA から証明を受け取る経路を残さないためのものである。委譲先がすでに受け取った Assertion の効力は変えない。</p>
-      <p>根拠が有効であることの確認と Delegation の確定は、撤回との先後が定まる一つの境界で行う。並行する同じ申請から、複数の Delegation を成立させない。</p>
+      <p>DA は、採用した根拠の有効性の確認と、Permission ごとの Delegation、Assertion、申請との対応の確定を、撤回との先後が定まる一つの境界で行う。確定前の署名結果は返さない。同じ申請を扱う発行者間で受付期限まで重複判定の記録を共有し、並行する同じ申請から同一 Permission の委譲を重ねて成立させない。</p>
     </article>
     <article id="trial-presentation" data-kind="contract" data-status="draft">
       <h2>Mitomein の実証専用：提示の試験プロファイル</h2>
@@ -136,7 +136,7 @@
     </article>
     <article id="da-open-decisions" data-kind="contract" data-status="draft">
       <h2>未決：DA のモデルの詳細と移行</h2>
-      <p>適用範囲：将来構想。製品への導入前に決める事項を示す。</p>
+      <p>適用範囲：将来構想。製品への導入時に具体化する事項と、実証の前提にしない拡張を示す。</p>
       <p>次の事項は決まっていない。決まるまでは現行 MVP の保証を維持し、旧 DA 設計や内部試作の規則を根拠に緩和しない。</p>
       <table>
         <thead>
@@ -146,12 +146,11 @@
           <tr><td>委譲規則の表現</td><td>組（Tuple）や専用言語（DSL）などの形式と、規則を組み合わせる完全な代数</td></tr>
           <tr><td>製品の形式</td><td>Assertion、申請、提示の公開形式。<a href="#trial-presentation">実証専用の形式</a>をそのまま採用するとは決めていない</td></tr>
           <tr><td>期間</td><td>Assertion、所持証明、承認を再利用できる期間の具体値</td></tr>
-          <tr><td>発行の再送</td><td><a href="#issuance-retry">提案した規則</a>の採否</td></tr>
-          <tr><td>MVP からの移行</td><td>発行と取得のたびに根拠を再確認する MVP の保証から、このモデルへ切り替える時期と手順</td></tr>
+          <tr><td>MVP からの移行</td><td><a href="../../operations/deploy/index.html#authority-cutover">切り替え条件</a>を満たす具体的な配備方法と時期。既存のデータや通信形式との互換性は要求しない</td></tr>
           <tr><td>再委譲</td><td>再委譲の仕様自体（深さ、許可範囲、撤回の伝播を含む）。権限を行使する能力を持たない隔離した Orchestrator が Worker に再委譲する構成は、将来の候補である</td></tr>
         </tbody>
       </table>
-      <p>製品への導入時には、信頼の起点と検証鍵の配布・停止、秘密の受領者と鍵の配置、CLI Session に依存しない認証、検証者が再送を識別する記録の共有範囲、実 Provider での発行結果の照合と引き渡しも決める。固定 1 時間の GitHub トークンの扱いは、共通仕様ではなく GitHub との連携に固有の事項とする。<a href="../../requirements/workload-identity/index.html#hyperv-invariants">Hyper-V の登録 VM に固有の条件</a>は別に判断し、このモデルの採用を理由に緩和しない。公開 SDK と交換 API の形式は、実環境で成り立つことを確かめてから定める。</p>
+      <p>製品への導入時には、検証鍵の配布と停止の伝達、鍵の保護、各認証方式での提示鍵との対応付け、再送記録の共有と障害復旧、実 Provider の応答との照合を実装し、各境界で検証する。固定 1 時間の GitHub トークンの扱いは、共通仕様ではなく GitHub との連携に固有の事項とする。<a href="../../requirements/workload-identity/index.html#hyperv-invariants">Hyper-V の登録 VM に固有の条件</a>は別に判断し、このモデルの採用を理由に緩和しない。公開 SDK と交換 API の形式は、実環境で成り立つことを確かめてから定める。</p>
     </article>
     <article id="prior-design-status" data-kind="contract" data-status="accepted">
       <h2>旧 DA 設計と内部試作の位置づけ</h2>
@@ -204,7 +203,7 @@
     <article id="provider-enforcement" data-kind="contract" data-status="superseded">
       <h2>旧 DA 設計：発行結果の照合</h2>
       <p>適用範囲：内部試作。</p>
-      <p>検証者は発行前に権限と期限の計画を固定し、発行後の実応答が計画と一致しなければ値を渡さない。トークンの満了が Delegation の満了を超える場合は交換を拒否する。現在のモデルでの引き渡しは <a href="../credentials/index.html">Credential の契約</a>、現行の GitHub 経路は<a href="../../requirements/credentials/index.html#github-direct-token-exception">初期接続の規則</a>が定める。</p>
+      <p>検証者は発行前に権限と期限の計画を固定し、発行後の実応答が計画と一致しなければ値を渡さない。トークンの満了が Delegation の満了を超える場合は交換を拒否する。現在のモデルでの引き渡しは <a href="../credentials/index.html#verified-delivery">Credential の契約</a>、現行の GitHub 経路は<a href="../../requirements/credentials/index.html#github-direct-token-exception">初期接続の規則</a>が定める。</p>
     </article>
     <article id="signed-delegation-assertion-v1" data-kind="contract" data-status="superseded">
       <h2>旧 DA 設計：Signed Delegation Assertion v1</h2>

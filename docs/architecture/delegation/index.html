@@ -45,7 +45,8 @@
           <tr><td>委譲先</td><td>指定された提示先に Assertion を提示し、自身の提示鍵の所持を証明する</td><td>Assertion の発行と署名</td></tr>
         </tbody>
       </table>
-      <p>提示先と提示鍵への束縛は基本案であり、詳細は<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
+      <p>検証者が直接信頼するのは、委譲元の意思を確認した DA である。委譲元ごとに DA の権威を登録する仕組みは設けない。そのため、信頼した DA の署名鍵が侵害されると、その検証者が扱う他の委譲元の意思も偽装され得る。提示鍵の所持証明は、正規の Assertion だけが漏れた場合の転用を防ぐもので、DA 自身の誤発行は防げない。</p>
+      <p>認証側は委譲先と提示鍵の対応を保証する。DA はその対応と一つの提示先を署名で保護し、検証者は<a href="../../contracts/delegation/authority.html#assertion-verification">提示のたびに両方を照合する</a>。同じ検証者を複数台で運用しても、提示先をサーバーごとに増やす必要はない。</p>
       <p>検証者には二つの形がある。Assertion に対応した RPrv（Native RPrv）は、自身で Assertion を検証し、短命な Credential を直接払い出す。これを理想とする。対応していない RPrv には、Broker または Proxy が手前で検証者となり、Credential の取得か代理実行で補う。Broker が Assertion を介さずに Credential を直接発行する現行 MVP の方式は、最終形ではない。</p>
       <p>DA と検証者を同じ基盤に配置しても、署名付き Assertion の発行と検証を省略しない。検証者が DA の記録を直接参照できる配置でも、委譲の確かめ方を変えない。</p>
       <p>Assertion の発行と署名は、そのインスタンスの DA だけが担う。Human の本人確認を担う Identity Provider（IdP）と、Workload の主体と属性の証拠を提供する実行基盤（Workload Platform、WPlt）は、どちらも委譲を認める主体ではない（<a href="../workload-identity/index.html#platform-binding-adapter">IdP と WPlt の区別</a>）。DA は検証済みの主体と属性だけを受け取る。</p>

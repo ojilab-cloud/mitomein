@@ -6,6 +6,8 @@
 
 サービスとして Windows の状態を読む部品と、本人へ確認を求める部品は interface だけです。Windows Hello の結果を、サービスが信用できる形で受け取る経路が確立していないためです。実装は合成検査と、自分のプロセスだけを扱う[結合試験](../../../docs/contracts/hyperv-peer/user-verification.html#hello-link-probe)の中にしかありません。これとは別に、対話アプリが自分自身のログオンを読む[部品](../../../docs/contracts/hyperv-peer/user-verification.html#own-logon)があります。
 
+[UserConfirmation.cs](UserConfirmation.cs) は、指定されたコンソールのログオンで固定の確認用アプリを開始し、保持したプロセスの終了コードだけから Windows の本人確認の結果を読む独立した部品です。上の interface には接続していません。
+
 ## 正本
 
 この README はディレクトリの局所的な説明だけを持ちます。契約、検証項目、観測記録は次の正本を参照してください。
@@ -15,7 +17,7 @@
 - セッション変更通知の受け口：[セッション変更通知の受け口](../../../docs/contracts/hyperv-peer/user-verification.html#session-change-receiver)
 - 期限：[通常 UV の期限](../../../docs/contracts/hyperv-peer/user-verification.html#uv-deadline)
 - 自分のプロセスのログオンの読み取り：[自分のプロセスのログオンの読み取り](../../../docs/contracts/hyperv-peer/user-verification.html#own-logon)
-- 物理コンソールのログオンの読み取り：[物理コンソールのログオンの読み取り](../../../docs/contracts/hyperv-peer/use-request.html#console-logon)
+- 物理コンソールのログオンの読み取り：[物理コンソールのログオンの読み取り](../../../docs/contracts/hyperv-peer/user-verification.html#console-logon)
 - Windows で試すための無人プログラム：[OwnLogonProbe の入出力](../../../docs/contracts/hyperv-peer/user-verification.html#own-logon-probe)
 - 実測の記録：[観測記録](../../../docs/evidence/hyperv-peer/user-verification.md#ownlogonprobe-の実測)
 - 本人の操作を伴う結合試験：[本人の操作を伴う結合試験の入出力](../../../docs/contracts/hyperv-peer/user-verification.html#hello-link-probe)

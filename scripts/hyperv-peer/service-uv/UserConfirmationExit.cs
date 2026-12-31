@@ -1,4 +1,4 @@
-// Compiled into the service and the confirmation application.
+// Compiled into the caller of UserConfirmation and into the application it starts.
 internal static class UserConfirmationExit
 {
     // Zero is what a process returns that ended for some other reason.

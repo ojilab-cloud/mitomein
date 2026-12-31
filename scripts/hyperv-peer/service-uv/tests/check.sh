@@ -21,11 +21,16 @@ compile() {
 compile -out:"$work/UvChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/SessionUserVerification.cs" \
     "$uv/SessionChangeReceiver.cs" "$uv/tests/UvChecks.cs"
 compile -out:"$work/OwnLogonChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/OwnLogon.cs" \
-    "$uv/tests/LogonAnswers.cs" "$uv/tests/OwnLogonChecks.cs"
+    "$uv/ConsoleLogon.cs" "$uv/tests/LogonAnswers.cs" "$uv/tests/OwnLogonChecks.cs"
 compile -out:"$work/OwnLogonProbe.exe" "$uv/OwnLogon.cs" "$uv/OwnLogonProbe.cs"
 compile -out:"$work/HelloLinkProbe.exe" -main:HelloLinkProbe -r:"$MONO_PATH/System.Windows.Forms.dll" \
     -r:"$MONO_PATH/System.Drawing.dll" "$uv/HelloLinkProbe.cs" "$uv/../ConsentInteropProbe.cs" \
     "$uv/OwnLogon.cs" "$uv/SessionUserVerification.cs"
+# Compiled only: running them needs a real Windows session.
+compile -target:library -out:"$work/UserConfirmation.dll" -r:"$MONO_PATH/System.Core.dll" "$uv/ConsoleLogon.cs" \
+    "$uv/UserConfirmation.cs" "$uv/UserConfirmationExit.cs"
+compile -target:winexe -main:UserConfirmationApp -out:"$work/MitomeinConfirm.exe" -r:"$MONO_PATH/System.Windows.Forms.dll" \
+    -r:"$MONO_PATH/System.Drawing.dll" "$uv/UserConfirmationApp.cs" "$uv/UserConfirmationExit.cs" "$uv/../ConsentInteropProbe.cs"
 {
     echo '<configuration>'
     for library in fake kernel32.dll advapi32.dll wtsapi32.dll; do

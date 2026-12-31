@@ -5,7 +5,7 @@ using System.Security.Principal;
 using System.Windows.Forms;
 
 // One Windows verification of the person running this process. It needs a press in the owner
-// window. Main is the local desktop trial; service-use/confirm calls Verify. The result means
+// window. Main is the local desktop trial; UserConfirmationApp calls Verify. The result means
 // something to another process only if that process started and protected this one itself.
 public static class ConsentInteropProbe
 {

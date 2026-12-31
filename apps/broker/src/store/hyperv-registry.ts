@@ -1,6 +1,5 @@
 import { base64urlDecode, base64urlEncode } from '@mitomein/base64url';
 import { jwkThumbprint } from '@mitomein/jwk-thumbprint';
-import type { RegisteredHypervHost } from '../domain/hyperv-host-evidence.js';
 import type { Evidence } from '../domain/policy.js';
 import type { StoreDatabase } from './index.js';
 import { HypervEnrollmentStore, type HypervConfirmation, type HypervRemovalConfirmation } from './hyperv-enrollment.js';
@@ -43,8 +42,11 @@ export interface HypervRegistrationVerifier {
   verifyGuest(candidate: unknown): Promise<Evidence<HypervGuestEnrollment>>;
   verifyRemoval(candidate: unknown): Promise<Evidence<HypervRemoval>>;
 }
-export interface CurrentHypervHost extends RegisteredHypervHost {
+export interface CurrentHypervHost {
   readonly humanId: string;
+  readonly host: string;
+  /** Web Crypto raw P-256 public point: 0x04 || X || Y (65 bytes). */
+  readonly publicKey: Uint8Array;
 }
 export interface CurrentHypervGuest extends HypervGuestIdentity {
   readonly id: string;

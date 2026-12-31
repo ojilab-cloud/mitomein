@@ -24,8 +24,13 @@ set -- "$peer/service-uv/WindowsLogon.cs" "$peer/service-uv/LogonReading.cs" "$p
     "$peer/service-transport/GuestRegistrationExchange.cs" "$peer/service-transport/HyperVRegistrationSocket.cs" \
     "$peer/service-wire/GuestRegistrationObservation.cs" "$peer/service-use/LogonGeneration.cs" "$peer/service-use/UseSettings.cs" \
     "$peer/service-use/UseRequestListener.cs" "$peer/service-use/UseRequestWorker.cs" \
-    "$peer/service-use/RuntimeEvidenceSigner.cs" "$peer/service-use/UseServiceHost.cs"
+    "$peer/service-use/RuntimeEvidenceSigner.cs" "$peer/service-use/UseServiceHost.cs" \
+    "$peer/service-use/UserConfirmation.cs" "$peer/service-use/confirm/UserConfirmationExit.cs"
 compile -main:UseServiceHost -out:"$work/UseService.exe" "$@" "$peer/service-use/UseServiceIdentity.cs"
+# The confirmation application. Only a real Windows session can run it.
+compile -target:winexe -main:UserConfirmationApp -out:"$work/MitomeinConfirm.exe" -r:"$MONO_PATH/System.Windows.Forms.dll" \
+    -r:"$MONO_PATH/System.Drawing.dll" "$peer/service-use/confirm/UserConfirmationApp.cs" \
+    "$peer/service-use/confirm/UserConfirmationExit.cs" "$peer/ConsentInteropProbe.cs"
 # The same sources with the synthetic identity.
 compile -main:UseChecks -out:"$work/Checks.exe" "$@" "$peer/service-use/tests/SyntheticIdentity.cs" \
     "$peer/service-uv/tests/LogonAnswers.cs" "$peer/service-use/tests/UseChecks.cs"

@@ -118,13 +118,16 @@ internal static class UseChecks
     {
         int readings = 0;
         LogonGeneration logons = null;
-        // The first G takes two readings, so the third is the first one after reception.
+        // The confirmation takes three readings and the start of a request one, so the fifth is
+        // the first one after reception.
         return logons = new LogonGeneration(() =>
         {
-            if (++readings == 3 && scene.At == Point.Received) scene.Then(scene, logons);
+            if (++readings == 5 && scene.At == Point.Received) scene.Then(scene, logons);
             return LogonGeneration.ReadConsole(new SecurityIdentifier(Human));
-        });
+        }, Clock);
     }
+
+    private static uint Confirmed(WindowsLogon logon) { return StopCode.None; }
 
     private static bool Released()
     {
@@ -164,7 +167,9 @@ internal static class UseChecks
         using (CancellationTokenSource stop = new CancellationTokenSource())
         {
             if (scene.Stopped) stop.CancelAfter(300);
-            UseRequestWorker worker = Worker(scene, Logons(scene));
+            LogonGeneration logons = Logons(scene);
+            logons.Confirm(Confirmed);
+            UseRequestWorker worker = Worker(scene, logons);
             try
             {
                 using (UseRequestListener listener = new UseRequestListener(Vm, stop.Token))
@@ -195,60 +200,91 @@ internal static class UseChecks
         return When(at, (s, logons) => { change(s.LaterLogon); s.LaterLogon.Install(1); });
     }
 
-    // G itself: which changes keep it, and that a discarded one never comes back.
+    // G itself: only a confirmation names a logon, which changes keep it, and that a discarded
+    // one never comes back.
     private static void LogonChecks()
     {
         Scene scene = new Scene();
         Prepare(scene);
-        LogonGeneration logons = Logons(scene);
-        string first = logons.Read();
-        Expect("32 random bytes", "True", (first != null && GuestRuntimeRegistration.Base64Url32.IsMatch(first)).ToString());
+        long unix = 1000;
+        TimeSpan elapsed = TimeSpan.Zero;
+        LogonGeneration logons = new LogonGeneration(() => LogonGeneration.ReadConsole(new SecurityIdentifier(Human)), () => unix, () => elapsed);
+        Func<string> name = () => { VerifiedLogin login = logons.Read(); return login == null ? "" : login.Generation; };
+        Func<Func<WindowsLogon, uint>, string> confirm = ask => logons.Confirm(ask).ToString("x8");
+        Action<LogonAnswers> later = answers => answers.Install(1);
+        Expect("not asked", "", name());
+        Expect("confirmed", "00000000", confirm(logon => { unix += 300; return StopCode.None; }));
+        string first = name();
+        Expect("32 random bytes", "True", GuestRuntimeRegistration.Base64Url32.IsMatch(first).ToString());
+        Expect("verified when the question began", "1000", logons.Read().VerifiedAt.ToString());
         logons.SessionChanged(Lock, 2);
         scene.LaterLogon.Flags = 0;
-        scene.LaterLogon.Install(1);
-        Expect("locked", "True", (logons.Read() == first).ToString());
-        logons.SessionChanged(Unlock, 2);
-        logons.SessionChanged(Logoff, 3);
-        Expect("unlocked, and another session ended", "True", (logons.Read() == first).ToString());
+        later(scene.LaterLogon);
+        Expect("locked", "True", (name() == first).ToString());
+        Expect("locked before asking", "e0980044 ", confirm(Confirmed) + " " + name());
+        scene.LaterLogon.Flags = 1;
+        later(scene.LaterLogon);
 
         HashSet<string> seen = new HashSet<string> { first };
-        Action<string, Action> discards = (name, change) =>
+        Action<string, Action> discards = (what, change) =>
         {
+            Expect(what + ": asked", "00000000 True", confirm(Confirmed) + " " + seen.Add(name()));
             change();
-            string next = logons.Read();
-            Expect(name, "True", (next != null && seen.Add(next)).ToString());
+            Expect(what, " ", name() + " " + name());
         };
         discards("logoff", () => logons.SessionChanged(Logoff, 2));
         discards("disconnect", () => logons.SessionChanged(Disconnect, 2));
         discards("unattributed change", () => logons.SessionUnknown());
         // No notification: the reading alone must find it, and the same values must not restore it.
-        discards("unreadable once", () =>
-        {
-            fake_open(0);
-            Expect("unreadable", "", logons.Read() ?? "");
-            fake_open(1);
-        });
+        discards("unreadable once", () => { fake_open(0); name(); fake_open(1); });
         discards("replaced without a notification", () =>
         {
             scene.LaterLogon.Luid++;
-            scene.LaterLogon.Install(1);
-            Expect("replaced", "", logons.Read() ?? "");
+            later(scene.LaterLogon);
+            name();
+            scene.LaterLogon.Luid--;
+            later(scene.LaterLogon);
         });
+        // The host clock does not matter here: it may have been set back.
+        discards("24 hours", () => { elapsed += TimeSpan.FromHours(24); name(); elapsed -= TimeSpan.FromHours(24); });
+        confirm(Confirmed);
+        elapsed += TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1);
+        logons.SessionChanged(Unlock, 2);
+        logons.SessionChanged(Logoff, 3);
+        Expect("almost 24 hours, and another session ended", "True", (name() != "").ToString());
+
+        // An unsuccessful question also ends the earlier verification.
+        Expect("declined", "e0980121 ", confirm(logon => UseStopCode.UserNotConfirmed | 0x21) + " " + name());
+        Expect("logoff while asking", "e0980046 ", confirm(logon => { logons.SessionChanged(Logoff, 2); return StopCode.None; }) + " " + name());
+        Expect("locked at the end", "e0980046 ", confirm(logon =>
+        {
+            scene.LaterLogon.Flags = 0;
+            later(scene.LaterLogon);
+            return StopCode.None;
+        }) + " " + name());
+        scene.LaterLogon.Flags = 1;
+        later(scene.LaterLogon);
+        Expect("logged on again while asking", "e0980046 ", confirm(logon =>
+        {
+            scene.LaterLogon.Luid++;
+            later(scene.LaterLogon);
+            return StopCode.None;
+        }) + " " + name());
+        confirm(Confirmed);
         logons.Close();
-        Expect("closed", "", logons.Read() ?? "");
+        Expect("closed", " e0980046 ", name() + " " + confirm(Confirmed) + " " + name());
 
         // A change that arrives while Windows is being read must not be lost.
-        WindowsLogon logon = LogonGeneration.ReadConsole(new SecurityIdentifier(Human));
+        WindowsLogon held = LogonGeneration.ReadConsole(new SecurityIdentifier(Human));
         Action during = () => { };
-        logons = new LogonGeneration(() => { during(); return logon; });
+        logons = new LogonGeneration(() => { during(); return held; }, Clock);
+        confirm(Confirmed);
         during = () => logons.SessionChanged(Logoff, 2);
-        Expect("logoff during the first readings", "", logons.Read() ?? "");
+        Expect("logoff during a reading", "", name());
         during = () => { };
-        Expect("named afterwards", "True", (logons.Read() != null).ToString());
-        during = () => logons.SessionChanged(Logoff, 2);
-        Expect("logoff during a later reading", "", logons.Read() ?? "");
+        confirm(Confirmed);
         during = () => logons.Close();
-        Expect("stop during a reading", "", logons.Read() ?? "");
+        Expect("stop during a reading", "", name());
     }
 
     private static string Wait(Func<bool> done)
@@ -261,6 +297,7 @@ internal static class UseChecks
     private static void ServiceChecks()
     {
         Scene scene = new Scene();
+        Func<WindowsLogon, CancellationToken, uint> ask = (logon, stop) => StopCode.None;
         Func<Action, string> drive = during =>
         {
             Prepare(scene);
@@ -268,7 +305,8 @@ internal static class UseChecks
             LogonGeneration logons = Logons(scene);
             Thread test = new Thread(() => during());
             test.Start();
-            UseServiceHost.Dispatch(() => StopCode.None, Worker(scene, logons).Run, logons, scm_abandon,
+            UseRequestWorker worker = Worker(scene, logons);
+            UseServiceHost.Dispatch(() => StopCode.None, (stop, window) => UseServiceHost.Serve(logons, ask, worker, stop, window), logons, scm_abandon,
                 TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
             test.Join();
             return Marshal.PtrToStringAnsi(scm_events()).Trim() + (Released() ? "" : " unclean") + (logons.Read() == null ? "" : " open");
@@ -290,12 +328,20 @@ internal static class UseChecks
             scm_session(Logoff, 2);
             scm_session(Logon, 2);
             synthetic_reconnect();
-            logins.Add(answer());
+            Wait(() => synthetic_accepts() == 3 && (synthetic_open() & 2) == 0);
+            logins.Add(Payload() ?? "none");
             scm_stop();
         });
         Expect("serves until stopped", Started + "stopping stopped:0:00000000", events);
-        Expect("same login across a lock, another after a logoff", "True True True",
-            (logins[0] != "none" && logins[2] != "none") + " " + (logins[0] == logins[1]) + " " + (logins[0] != logins[2]));
+        Expect("same login across a lock, none after a logoff", "True True none",
+            (logins[0] != "none") + " " + (logins[0] == logins[1]) + " " + logins[2]);
+
+        ask = (logon, stop) => UseStopCode.UserNotConfirmed | 0x21;
+        Expect("declined: never listens", Started + "stopping stopped:1066:e0980121 0", drive(() => { }) + " " + synthetic_listens());
+        ask = (logon, stop) => { stop.WaitHandle.WaitOne(); return UseStopCode.UserConfirmationTimeout; };
+        events = drive(() => { Thread.Sleep(300); scm_stop(); });
+        Expect("stopped while asking", Started + "stopping stopped:0:00000000 0", events + " " + synthetic_listens());
+        ask = (logon, stop) => StopCode.None;
 
         scene.Body = Encoding.ASCII.GetBytes("{}");
         string later = null;
@@ -357,8 +403,8 @@ internal static class UseChecks
     {
         Expect("request is answered", "answered 2", Run(new Scene()));
         string[] fields = (Payload() ?? "").Split(',');
-        Expect("payload names the VM, a login and the workload", "True", (fields.Length == 10 && fields[4] == "\"" + Vm + "\""
-            && GuestRuntimeRegistration.Base64Url32.IsMatch(fields[5].Trim('"')) && fields[6] == "\"work\"").ToString());
+        Expect("payload names the VM, a login and the workload", "True", (fields.Length == 11 && fields[4] == "\"" + Vm + "\""
+            && GuestRuntimeRegistration.Base64Url32.IsMatch(fields[5].Trim('"')) && Math.Abs(Clock() - long.Parse(fields[6])) < 60 && fields[7] == "\"work\"").ToString());
         byte[] service = new byte[16];
         synthetic_service(service);
         Expect("port 50116", "0000c3c4-facb-11e6-bd58-64006a7986d3", new Guid(service).ToString());

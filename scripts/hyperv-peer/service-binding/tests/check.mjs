@@ -27,7 +27,7 @@ try {
   assert.equal(compiled.status, 0, String(compiled.error ?? compiled.stdout + compiled.stderr));
   const bind = cases => {
     const input = cases.map(c => [c.host, c.guest, c.vm, c.workload, c.key, c.accepted, c.body, c.deadline,
-      c.login, c.loginAfter, c.change, c.fault, c.before, c.after, c.answered].map(v => Buffer.from(typeof v === 'number' ? String(v) : v).toString('base64')).join(' ')).join('\n') + '\n';
+      c.login, c.loginAfter, c.change, c.fault, c.before, c.after, c.answered, c.verified].map(v => Buffer.from(typeof v === 'number' ? String(v) : v).toString('base64')).join(' ')).join('\n') + '\n';
     const run = spawnSync(runtime, [fixture], { env, input, encoding: 'utf8' });
     assert.equal(run.status, 0, `fixture exit ${run.status}: ${run.stderr}`);
     const lines = run.stdout.trimEnd().split('\n');
@@ -66,7 +66,7 @@ try {
     const body = canonicalJson(document);
     return { signer, key, document, body, input: { host, guest, vm, workload, key: signer.keyId, accepted: vm, body, deadline: now + 45,
       login, loginAfter: login, change: 'never', fault: 'none',
-      before: now, after: now, answered: now } };
+      before: now, after: now, answered: now, verified: now - 100 } };
   };
   const payloadOf = line => {
     assert.match(line, /^payload \S+ lrtltclts$/);
@@ -99,14 +99,14 @@ try {
     for (const [index, [, validUntil]] of deadlines.entries()) {
       const payload = payloadOf(lines[index]);
       const digest = createHash('sha256').update(f.body).digest('base64url');
-      assert.equal(Buffer.from(payload).toString(), JSON.stringify(['mitomein-hyperv-host-evidence-v2', f.input.host, digest,
-        f.document.challenge, f.input.vm, login, f.input.workload, f.signer.keyId, now, validUntil]));
+      assert.equal(Buffer.from(payload).toString(), JSON.stringify(['mitomein-hyperv-host-evidence-v3', f.input.host, digest,
+        f.document.challenge, f.input.vm, login, now - 100, f.input.workload, f.signer.keyId, now, validUntil]));
       assert(payload.length <= 2048, 'the use response and Broker limit the payload');
       const result = await verify(f, payload);
       assert.equal(result.status, 'verified', 'the real Broker verifier must accept the generated payload');
       const { attestation, request, guest } = result.value;
-      assert.deepEqual([attestation.vm, attestation.loginGeneration, attestation.observedAt, attestation.validUntil, request.requestDigest, guest.id],
-        [f.input.vm, login, now, validUntil, digest, f.input.guest]);
+      assert.deepEqual([attestation.vm, attestation.loginGeneration, attestation.verifiedAt, attestation.observedAt, attestation.validUntil, request.requestDigest, guest.id],
+        [f.input.vm, login, now - 100, now, validUntil, digest, f.input.guest]);
       assert.deepEqual(request.operation, f.document.operation);
       accepted++;
     }
@@ -130,7 +130,8 @@ try {
     change(fields);
     return new TextEncoder().encode(JSON.stringify(fields));
   };
-  const asV1 = fields => { fields[0] = 'mitomein-hyperv-host-evidence-v1'; fields.splice(5, 1); };
+  const asV1 = fields => { fields[0] = 'mitomein-hyperv-host-evidence-v1'; fields.splice(5, 2); };
+  const payloadV2 = rewritten(payload, fields => { fields[0] = 'mitomein-hyperv-host-evidence-v2'; fields.splice(6, 1); });
   const trialPayload = rewritten(payload, fields => { fields[2] = createHash('sha256').update(trialBody).digest('base64url'); });
   const payloadV1 = rewritten(payload, asV1), trialPayloadV1 = rewritten(trialPayload, asV1);
   assert.equal((await verify(plain, trialPayloadV1, { body: trialBody, use: hypervRequestTrial })).status, 'verified');
@@ -147,7 +148,8 @@ try {
     'trial path': [payload, { signedFor: hypervRequestTrial }],
     'product purpose for trial': [payloadV1, { use: hypervRequestTrial }],
     'v1 evidence for the product': [payloadV1],
-    'v2 evidence for the trial': [trialPayload, { body: trialBody, use: hypervRequestTrial }],
+    'v2 evidence for the product': [payloadV2],
+    'v3 evidence for the trial': [trialPayload, { body: trialBody, use: hypervRequestTrial }],
   };
   for (const [name, [evidence, options]] of Object.entries(mismatches))
     assert.equal((await verify(plain, evidence, options)).status, 'unavailable', name);
@@ -180,16 +182,18 @@ try {
     ['Target', 'lr', [{ host: 'other-host' }, { guest: 'other-guest' }, { workload: 'other' }, changed({ host: 'other-host' }), changed({ guest: 'other-guest' }),
       context({ delegatee: 'other' })]],
     ['Clock', 'lrt', [{ before: -1 }, { before: Number.MAX_SAFE_INTEGER }, { deadline: now }, { deadline: now - 1 }, { deadline: -1 }]],
+    ['Clock', 'lrt', [{ verified: now + 1 }, { verified: -1 }]],
     ['Login', 'l', ['absent', 'throws', '', 'short', loose(login), `${login}\n`, `${login}=`].map(value => ({ login: value, loginAfter: value }))],
     // The login ends right after the named step and stays changed.
     ['Login', 'lrtl', ['l', 'r', 't'].flatMap(change =>
       [nextLogin, 'absent', 'throws'].map(loginAfter => ({ change, loginAfter })))],
+    ['Login', 'lrtl', [{ change: 't', verified: `${now - 100}+1` }]],
     // While signing or while the guest returns the second nonce.
     ['Login', 'lrtltcl', [nextLogin, 'absent', 'throws'].map(loginAfter => ({ change: 'c', loginAfter }))],
     ['Reception', 'lr', [{ fault: 'receive-throws' }, { fault: 'receive-null' }]],
-    ['Clock', 'lrtlt', [{ after: now - 1 }, { after: input.deadline }, { deadline: now + 600, after: now + 60 }]],
+    ['Clock', 'lrtlt', [{ after: now - 1 }, { after: input.deadline }, { deadline: now + 600, after: now + 60 }, { verified: now - 86400 }, { verified: now - 86399, after: now + 1 }]],
     ['Response', 'lrtltc', [{ fault: 'confirm-throws' }]],
-    ['Clock', 'lrtltclt', [{ answered: now - 1 }, { answered: input.deadline }, { deadline: now + 600, answered: now + 60 }]],
+    ['Clock', 'lrtltclt', [{ answered: now - 1 }, { answered: input.deadline }, { deadline: now + 600, answered: now + 60 }, { verified: now - 86399, answered: now + 1 }]],
     ['Response', 'lrtltclts', [{ fault: 'respond-throws' }]],
   ];
   const cases = refusals.flatMap(([refusal, steps, changes]) => changes.map(change => ({ expected: `refused ${refusal} ${steps}`, change })));

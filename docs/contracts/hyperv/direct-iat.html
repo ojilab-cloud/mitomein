@@ -134,7 +134,7 @@
       <h2>署名済みの証言を使える期間</h2>
       <p>適用範囲：内部試作。</p>
       <p>製品の発行経路が受理するのは、<a href="../authentication-freshness/index.html#host-evidence">ログイン世代を含む v2 の証言</a>だけである。試作は v1 だけを受理する。</p>
-      <p>証言が示すのは、ホストが署名した時点の稼働世代とログイン世代である。Broker にはホストの現在の状態を知る手段がないため、署名の直後にログオフ、VM の停止、復元があっても、その証言を challenge の発行から最長60秒間、一回だけ受理し得る。本人は#191でこの扱いを了承している。Broker は、現在の状態を確認したとは扱わない。</p>
+      <p>証言が示すのは、署名の前後に登録済みの VM と実際に通信できたことと、署名した時点のログイン世代である。Broker にはホストの現在の状態を知る手段がないため、署名の直後にログオフや VM の停止があっても、その証言を challenge の発行から最長60秒間、一回だけ受理し得る。本人は#191でこの扱いを了承している。Broker は、現在の状態を確認したとは扱わない。</p>
       <p>観測時刻が Broker の現在時刻より後の証言は拒否する。ホストの時計が Broker より進んでいると、その差が過ぎるまで発行できない。</p>
     </article>
     <article id="normal-uv" data-kind="contract" data-status="draft">
@@ -198,8 +198,8 @@
       <p>適用範囲：内部試作。</p>
       <p>claim と delivery は、それぞれ一つの SQL 文で現在の許可、ホスト・ゲスト登録、本人連携、同じ組織 binding を再確認する。claim は同じ文で、challenge の行が同じ許可・連携に属し、期限内であることも要求する。条件を満たさない claim は challenge の行を変更しない。許可・登録の撤回や連携解除が先に DB で確定すれば、その後の claim・delivery は失敗する。解除して再連携した新しい binding は、進行中の発行が参照した旧 binding を代替しない。</p>
       <p>claim と delivery は、発行前の判定が返した短命な認証・委譲の満了、HTTP 署名の受理期限（設定した時刻許容差を含む）、challenge の満了の最短より前に限る。</p>
-      <p>製品は delivery 前に通常 UV を読み直し、無効になっていれば保留する。ホストの現在の状態は照会しない。証言の後のログオフ、VM の停止、復元は検出できず、<a href="#signed-evidence-window">署名済みの証言を使える期間</a>の内なら引き渡し得る。</p>
-      <p>試作は delivery 前に環境ポートへ再照会し、ログアウトや VM 停止などの入力変化を確認した場合は保留する。ただし、<a href="../../requirements/authentication-freshness/index.html#state-change-effects">画面ロックだけでは通常 UV を無効にしない方針</a>に従い、検証済みの現在状態がロックと解除の間で変わっただけなら配送を続ける。この場合も claim 時に定めた期限は延ばさない。ロック中でも、他の変化や未検証の応答があれば保留する。ホストの状態変化と D1 の確定は原子的ではなく、照会後の変化を即時に捕捉できるとは保証しない。</p>
+      <p>製品は delivery 前に通常 UV を読み直し、無効になっていれば保留する。ホストの現在の状態は照会しない。証言の後のログオフや VM の停止は検出できず、<a href="#signed-evidence-window">署名済みの証言を使える期間</a>の内なら引き渡し得る。</p>
+      <p>試作は delivery 前に環境ポートへ再照会し、ログアウトなどの入力変化を確認した場合は保留する。ただし、<a href="../../requirements/authentication-freshness/index.html#state-change-effects">画面ロックだけでは通常 UV を無効にしない方針</a>に従い、検証済みの現在状態がロックと解除の間で変わっただけなら配送を続ける。この場合も claim 時に定めた期限は延ばさない。ロック中でも、他の変化や未検証の応答があれば保留する。ホストの状態変化と D1 の確定は原子的ではなく、照会後の変化を即時に捕捉できるとは保証しない。</p>
     </article>
     <article id="issued-token-check" data-kind="contract" data-status="draft">
       <h2>発行後の照合と失効の要求</h2>
@@ -234,7 +234,7 @@
     <article id="host-evidence-exchange" data-kind="contract" data-status="draft">
       <h2>利用時のホスト証言の受け渡し</h2>
       <p>適用範囲：内部試作。</p>
-      <p>ゲストは credentials の要求に署名した後、親ホストへ一回だけ接続する。送受信の内容、時間の上限、拒否は<a href="../hyperv-peer/use-request.html#use-frame">利用時の要求フレーム</a>が定める。期限には credentials の署名の満了を渡す。ホスト側の部品はサービスと鍵に接続していない。</p>
+      <p>ゲストは credentials の要求に署名した後、親ホストへ一回だけ接続する。送受信の内容、時間の上限、拒否は<a href="../hyperv-peer/use-request.html#use-frame">利用時の要求フレーム</a>が定める。期限には credentials の署名の満了を渡す。ホスト側では<a href="../hyperv-peer/use-request.html#use-service">利用時のサービス</a>が応答する。実機での受け渡しは確認していない。</p>
       <p>ホストに渡すのは、本文、期限、ホストが作った乱数の返送だけである。署名ヘッダー、鍵、IAT、Broker の応答は渡さない。</p>
       <p>ゲストは、接続の終了まで読み、全長が一致した応答だけを使う。ホスト公開鍵の信頼設定を持たないため、証言の内容と署名は検査せず、Broker の判断に委ねる。</p>
     </article>

@@ -97,7 +97,7 @@
 </article>
 <article id="running-vm-inventory" data-kind="contract" data-status="draft">
 <h2>稼働状態の照会と受理条件</h2>
-<p>適用範囲：内部試作。</p>
+<p>適用範囲：内部試作。登録時の確認だけに使い、<a href="use-request.html#use-attempt">利用時の照合</a>では使わない。</p>
 <h3>照会と受理の条件</h3>
 <p><code>RunningVmInventory.RequireRunning</code> は、ローカルの <code>root\virtualization\v2</code> にある <a href="https://learn.microsoft.com/en-us/windows/win32/hyperv_v2/msvm-computersystem">Msvm_ComputerSystem</a> を、VM ID と Name の一致を条件に照会する。条件に入る可変値は GUID の正規表記だけで、ほかの VM は列挙しない。次をすべて満たすときだけ、VM ID を返す。</p>
 <table>
@@ -112,7 +112,6 @@
 </tbody>
 </table>
 <p>EnabledState だけでは、移行、チェックポイントの適用、重大な異常などが重なった稼働を区別できないため、残りの二項目も求める。正常に稼働していても、チェックポイントの作成中などは拒否する。RequestedState は実際の値を確認していないので、判定に使わない。</p>
-<p><code>ReadRun</code> は同じ条件で照会し、ワーカープロセスの ID、稼働時間、照会の前後の時刻も返す。プロセス ID か稼働時間が欠けるか、プロセス ID が 0 なら Malformed とする。制限時間は呼び出し側が指定する。用途は<a href="use-request.html#run-observation">稼働の連続観測</a>に限る。</p>
 <h3>拒否</h3>
 <p>条件を満たさなければ <code>VmInventoryRefusedException</code> を投げる。例外に含めるのは次の理由だけで、VM ID や WMI のメッセージは含めない。</p>
 <table>

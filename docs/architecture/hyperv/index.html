@@ -53,7 +53,7 @@
     <article id="guest-observation-matcher" data-kind="architecture" data-status="draft">
       <h2>登録専用ホスト観測の照合部品</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/domain/hyperv-guest-observation.ts">内部照合部品</a>は、本人が別経路で得た Thumbprint 全43文字と確定した対象、PoP、同一本人の現在有効な親ホスト登録、登録専用の署名観測を照合する。現在の親鍵は registry の <code>resolveHost</code> で解決する。packet に含まれる鍵や試験用のピンは信頼しない。照合の条件は<a href="../../contracts/hyperv/guest-registration-pop.html#host-observation-match">ホスト観測の照合</a>が定める。</p>
+      <p><a href="../../../apps/broker/src/domain/hyperv-guest-observation.ts">内部照合部品</a>は、本人が別経路で得た Thumbprint 全43文字と確定した対象、PoP、同一本人の現在有効な親ホスト登録、登録専用の署名観測を照合する。現在の親鍵は registry の <code>resolveHost</code> で解決する。packet に含まれる鍵は信頼しない。照合の条件は<a href="../../contracts/hyperv/guest-registration-pop.html#host-observation-match">ホスト観測の照合</a>が定める。</p>
       <p>返す値は、登録許可や利用時 Attestation とは別の型である。内部登録検証者が、本人の明示確定と、保存済み challenge・固定対象の対応も確認した場合に限り、登録用の確認情報へ変換する。</p>
       <p>親の解決とこの照合は、有効性の予約ではない。本人の現在の Session・親・challenge・対象・期限の再検査、単回消費、登録監査の原子的確定は、registry と0015の保存処理が<a href="../../contracts/hyperv/index.html#guest-registration-commit">確定時に別に行う</a>。</p>
     </article>
@@ -82,7 +82,7 @@
           <tr><td>ゲスト</td><td>新規登録 ID、親ホスト登録 ID、VM ID、OS 利用者 ID、Workload、公開 JWK、Thumbprint、登録時刻、解除時刻</td></tr>
         </tbody>
       </table>
-      <p>ホスト登録 ID は、証言のホスト識別子と Policy の対象識別子に使う。端末名や公開鍵そのものを登録 ID の代わりにしない。OS 利用者 ID は、本人がゲスト鍵との対応を登録する安定した識別子である。ホストによる VM 内の UID 取得や、実際の署名プロセスの識別を意味しない。Workload は DA の主体識別子であり、CLI の一時セッションを自動作成しない。</p>
+      <p>ホスト登録 ID は、登録したホストの識別子に使う。端末名や公開鍵そのものを登録 ID の代わりにしない。OS 利用者 ID は、本人がゲスト鍵との対応を登録する安定した識別子である。ホストによる VM 内の UID 取得や、実際の署名プロセスの識別を意味しない。Workload は DA の主体識別子であり、CLI の一時セッションを自動作成しない。</p>
       <p>有効な同一ホスト鍵の二重登録と、有効な同一ホスト登録内の Workload またはゲスト鍵の重複は、一意制約で拒否する。子の一意制約は親登録 ID ごとなので、旧ホストの子が新しいホスト登録を妨げることはない。</p>
       <p>解除済みの行も保持し、登録内容の変更、解除の取り消し、行の削除を DB の制約で禁止する。ホストの解除では子の行を一括更新せず、親の解除状態を唯一の判定根拠にする。</p>
       <p>本人と登録対応の所有者は Broker の D1 である。この最小実装では解除済み ID を期限なく保持する。証明ごとのセッション、失効リスト、権限の写しは作らない。</p>

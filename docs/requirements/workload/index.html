@@ -42,7 +42,7 @@
     <article id="attestation-and-uv-freshness" data-kind="requirement" data-status="draft">
       <h2>Attestation と UV の独立した鮮度判定</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../authentication-freshness/index.html">Attestation と UV の独立した鮮度判定</a>では、Attestation は観測ごとに独立した証明で、必要なときに Workload が取得する。既定の有効期間は Attestation が 5 分、通常 UV が 24 時間で、利用者は個別に短縮できる。通常 UV は同一 Human・登録ホスト・ログイン世代の許可済み VM 間で再利用し、各 VM の利用許可と実行環境は別に確認する。内部試作は現在状態との照合、操作束縛の都度 UV の一回消費、既存 DA への合成を扱い、片方の再確認で他方や個別承認を延命しない。画面ロックだけでは通常処理を止めず、ログアウトと明示失効では新規発行を止める。製品、実ホスト・認証器、永続消費には未接続である。</p>
+      <p><a href="../authentication-freshness/index.html">Attestation と UV の独立した鮮度判定</a>では、Attestation は観測ごとに独立した証明で、必要なときに Workload が取得する。既定の有効期間は Attestation が 5 分、通常 UV が 24 時間で、利用者は個別に短縮できる。通常 UV は同一 Human・登録ホスト・ログイン世代の許可済み VM 間で再利用し、各 VM の利用許可と実行環境は別に確認する。内部試作が扱うのは期限の計算だけである。片方の再確認で他方や個別承認を延命しない。画面ロックだけでは通常処理を止めず、ログアウトと明示失効では新規発行を止める。製品と実ホスト・認証器には未接続である。</p>
     </article>
     <article id="same-uid-key-access-open" data-kind="requirement" data-status="draft">
       <h2>未決：同一 UID からの鍵の読み取りと運用上限の受け入れ</h2>

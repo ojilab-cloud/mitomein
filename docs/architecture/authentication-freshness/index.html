@@ -10,7 +10,7 @@
   <nav><a href="../index.html">構成と責務境界</a></nav>
   <main>
     <h1>環境認証の検証者と現在状態の権威</h1>
-    <p>Attestation と UV の鮮度判定について、証拠を検証する主体、現在状態を管理する主体、内部判定と発行所有者の位置づけ、未接続の範囲を定める。</p>
+    <p>Attestation と UV の鮮度判定について、証拠を検証する主体、現在状態を管理する主体、未接続の範囲を定める。</p>
     <article id="verifier-and-authority" data-kind="architecture" data-status="accepted">
       <h2>証拠の検証者と現在状態の権威を区別する</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
@@ -19,23 +19,12 @@
     <article id="host-proof-and-vm-location" data-kind="architecture" data-status="accepted">
       <h2>物理 TPM の証明から VM の所在を推定しない</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>物理 TPM によるホスト状態の証明だけから、「特定 VM がそのホスト上で動いている」とは推定しない。後者には、要求時の接続元 VM を登録と照合し、VM と鍵の対応を保証する信頼済みホスト側検証者が必要である。<a href="../../contracts/hyperv/index.html">登録情報の保存と現在鍵解決</a>は、本人承認と物理 TPM 保護を確認する登録検証者を前提とする。OS・Hyper-V・証明サービスを信頼し、起動 PCR の検査は対象にしない。実際の TPM 保護確認と VM 主張の検証方法は実ホスト接続時に実測する。内部判定はその検証結果を前提に照合するもので、TPM や Windows Hello を検証する実装ではない。</p>
-    </article>
-    <article id="internal-evaluation" data-kind="architecture" data-status="draft">
-      <h2>内部判定の位置づけ</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/domain/environment-authentication.ts">内部判定</a>と既存 DA 発行判定への合成を実装しているが、製品の認証、Policy 保存形式、CLI、Console、Windows の機能には接続していない。</p>
-      <p>この試作は Human から VM 上の Workload への直接委譲だけを扱い、親 Workload からの再委譲には接続しない。登録情報の D1 保存・解除・現在鍵解決は独立した内部部品として提供するが、この発行判定とは未接続である。</p>
-    </article>
-    <article id="issuance-owner" data-kind="architecture" data-status="draft">
-      <h2>発行所有者による直列化と未接続の保証</h2>
-      <p>適用範囲：内部試作。</p>
-      <p>内部実装は一つのプロセス内の発行所有者で同期的に直列化し、消費ポートには全所有者を通じた原子的な一回の確保を要求する。入力を外部ポートの呼び出し前に複製し、再入を拒否する。環境の照合関数は非公開とし、未消費の都度 UV から認証結果だけを取り出して既存 DA へ渡す公開経路は設けない。消費と発行の永続化、プロセス再起動、複数 Worker、消費中のログアウト・取り消しとの競合は未接続である。製品化では現在状態の再確認と消費・発行確定の原子的境界が必要であり、メモリー上の所有者や模擬消費器だけでその保証を主張しない。</p>
+      <p>物理 TPM によるホスト状態の証明だけから、「特定 VM がそのホスト上で動いている」とは推定しない。後者には、要求時の接続元 VM を登録と照合し、VM と鍵の対応を保証する信頼済みホスト側検証者が必要である。<a href="../../contracts/hyperv/index.html">登録情報の保存と現在鍵解決</a>は、本人承認と物理 TPM 保護を確認する登録検証者を前提とする。OS・Hyper-V・証明サービスを信頼し、起動 PCR の検査は対象にしない。実際の TPM 保護確認と VM 主張の検証方法は実ホスト接続時に実測する。内部の期限計算は検証済みの結果を前提とし、TPM や Windows Hello を検証しない。</p>
     </article>
     <article id="connection-status" data-kind="architecture" data-status="draft">
       <h2>未接続の範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>環境判定には、製品の Policy 設定、UI、実ホスト、認証器、永続消費器を接続していない。MVP の認証期限拒否と Grant の独立性に関連する内部の証拠であり、実環境の受け入れ条件の完了ではない。</p>
+      <p><a href="../../contracts/authentication-freshness/index.html#freshness-evaluation">内部の期限計算</a>は、製品の認証、Policy 設定、CLI、Console、実ホスト、認証器に接続していない。計算の成功は、実環境の受け入れ条件の完了を示さない。</p>
     </article>
   </main>
 </body>

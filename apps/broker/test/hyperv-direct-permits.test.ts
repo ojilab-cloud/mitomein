@@ -61,9 +61,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
   try {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
-    for (const file of ['webauthn-registration-schema.sql', 'hyperv-direct-schema.sql']) {
-      await db.batch(splitSql(await readFile(new URL(`./support/${file}`, import.meta.url), 'utf8')).map(sql => db.prepare(sql)));
-    }
+    await db.batch(splitSql(await readFile(new URL('./support/hyperv-direct-schema.sql', import.meta.url), 'utf8')).map(sql => db.prepare(sql)));
     const token = (name: string) => name.padEnd(43, '_');
     const session = (id: string, expiresAt = now + 600) => db.prepare(`INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash)
       VALUES (?, 'owner', 'console', ?, ?)`).bind(id, expiresAt, createHash('sha256').update(token(id)).digest('hex'));
@@ -85,7 +83,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
       db.prepare(`INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
         VALUES ('elsewhere', 18, 30, 'owner', 'fixture', 1)`),
     ]);
-    const uv = await uvRegistrations(runtime, origin, 'console').register(now - 60);
+    const uv = await uvRegistrations(db, 'console').register(now - 60);
     const command = async (path: string, body: unknown) => (await runtime.dispatchFetch(`${origin}/test/${path}`,
       { method: 'POST', body: JSON.stringify(body) })).json();
     const state = async () => (await db.batch<Record<string, unknown>>(['hyperv_direct_permit_actions', 'hyperv_direct_permits', 'audit_events']

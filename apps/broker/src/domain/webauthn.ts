@@ -6,7 +6,7 @@ export interface WebauthnRelyingParty {
   readonly origin: string;
   readonly rpId: string;
 }
-/** Undecided policy (synced passkeys) needs these; the verifier only reports them. */
+/** The verifier only reports these; the caller decides whether to accept a syncable key. */
 interface BackupState {
   readonly backupEligible: boolean;
   readonly backedUp: boolean;

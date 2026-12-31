@@ -111,7 +111,7 @@
     <article id="webauthn-registration-recheck" data-kind="contract" data-status="draft">
       <h2>UV に使った WebAuthn 登録の再照合</h2>
       <p>適用範囲：内部試作。</p>
-      <p>claim と delivery は、UV に使った WebAuthn 登録の ID が許可の本人の現在有効な登録であることを、それぞれの確定と同じ SQL 文で照合する。claim は ID を発行行に固定し、delivery は引数ではなくその値を使う。公開鍵では照合しないため、解除した鍵を別の ID で登録し直しても、以前の UV では発行も配送もできない。claim より先に解除が確定すれば GitHub に発行を要求せず、claim の後、delivery より先に確定すれば IAT を渡さずに失効を要求する。delivery の後の解除では、渡した IAT は止まらない。</p>
+      <p>claim と delivery は、UV に使った WebAuthn 登録の ID が許可の本人の現在有効な登録であることを、それぞれの確定と同じ SQL 文で照合する。claim は ID を発行行に固定し、delivery は引数ではなくその値を使う。以前の登録を解除して別の鍵を登録しても、以前の UV では発行も配送もできない。claim より先に解除が確定すれば GitHub に発行を要求せず、claim の後、delivery より先に確定すれば IAT を渡さずに失効を要求する。delivery の後の解除では、渡した IAT は止まらない。</p>
     </article>
     <article id="claim" data-kind="contract" data-status="draft">
       <h2>claim による一回消費</h2>

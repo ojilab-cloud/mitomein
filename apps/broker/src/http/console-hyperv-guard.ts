@@ -29,7 +29,7 @@ export function createConsoleHypervContext(deps: ConsoleHypervDependencies) {
     const session = await readConsoleSession(request, sessions, now);
     if (!session) return problem(401);
     if (!await new AuthorityStore(deps.database).isSoleHuman(session.humanId)) return problem(403);
-    return { now, session, origin: deps.config.consoleOrigin };
+    return { now, session, origin: deps.config.consoleOrigin, config: deps.config };
   };
 }
 /** Limit both declared length and transferred bytes before decoding or parsing. */

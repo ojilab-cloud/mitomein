@@ -10,7 +10,6 @@ import { HypervDirectStore, type HypervDirectChallengeTarget } from '../src/stor
 import { HypervDirectPermitStore } from '../src/store/hyperv-direct-permits.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
-import webauthnRegistrationTrial from './webauthn-registration-worker.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 1_800_000_000;
@@ -54,8 +53,6 @@ export default {
         : verified({ ...candidate as HypervDirectChallengeTarget, signatureUntil: at + 60, nonceUntil: at + 90,
           nonceHash: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
     } });
-    // The real registration store; only its verification port is synthetic.
-    if (path === '/test/webauthn') return webauthnRegistrationTrial.fetch(request, env);
     // The real guest signature verifier; only the clock and one pause are controlled.
     if (path === hypervChallengeTrial.path) {
       const skew = Number(request.headers.get('x-test-skew') ?? 0);

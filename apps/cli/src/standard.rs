@@ -1,9 +1,9 @@
 //! Opt-in shell integration. The CLI selects a request, never a grant.
-use crate::git::{isolated, settings};
 use mitomein::{
     broker::transport::SystemEntropy,
     command::SessionName,
     config::{ProviderRevocation, RunConfig, request_body},
+    git::{TokenSource, component, credential_helper, isolated, settings},
 };
 use serde_json::{Value, json};
 use std::{
@@ -43,11 +43,6 @@ fn github(url: &str) -> Option<&str> {
     let path = url.strip_prefix("https://github.com/")?;
     Some(path.strip_suffix(".git").unwrap_or(path))
 }
-fn component(s: &str) -> bool {
-    s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        && s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
-}
 fn git(args: &[&str]) -> Option<Plan> {
     let (&op, rest) = args.split_first()?;
     let mut cmd = isolated("git");
@@ -86,11 +81,7 @@ fn git(args: &[&str]) -> Option<Plan> {
     if !component(owner) || !component(name) {
         return None;
     }
-    // Git broadcasts store/erase to all configured helpers. Reset the list and
-    // answer only get for this exact path, without placing the token in argv.
-    let helper = format!(
-        r#"credential.helper=!f() {{ [ "$1" = get ] || exit 0; while IFS= read -r field; do case "$field" in protocol=https) p=1;; host=github.com) h=1;; path={repository}|path={repository}.git) r=1;; esac; done; if [ "$p$h$r" = 111 ]; then printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN"; else echo quit=true; fi; }}; f"#
-    );
+    let helper = credential_helper(&repository, TokenSource::Environment);
     for setting in settings(&helper) {
         cmd.args(["-c", setting]);
     }

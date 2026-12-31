@@ -47,3 +47,32 @@ pub fn settings(helper: &str) -> [&str; 10] {
         "core.hooksPath=/dev/null",
     ]
 }
+
+/// One owner or repository name, safe inside a URL path and the helper below.
+pub fn component(s: &str) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+}
+
+/// Where the helper reads the credential. Neither puts it in an argument.
+#[derive(Clone, Copy)]
+pub enum TokenSource {
+    /// `GH_TOKEN` of the Git child.
+    Environment,
+    /// The first line of descriptor 9, which can be read only once.
+    Descriptor9,
+}
+
+/// `repository` is `owner/name`, both already accepted by `component`.
+/// Git broadcasts store/erase to all configured helpers. After `settings` resets the
+/// list, this one answers only get, and only for this exact github.com repository.
+pub fn credential_helper(repository: &str, source: TokenSource) -> String {
+    let read = match source {
+        TokenSource::Environment => "t=$GH_TOKEN",
+        TokenSource::Descriptor9 => "IFS= read -r t <&9",
+    };
+    format!(
+        r#"credential.helper=!f() {{ [ "$1" = get ] || exit 0; while IFS= read -r field; do case "$field" in protocol=https) p=1;; host=github.com) h=1;; path={repository}|path={repository}.git) r=1;; esac; done; if [ "$p$h$r" = 111 ] && {read}; then printf 'username=x-access-token\npassword=%s\n' "$t"; else echo quit=true; fi; }}; f"#
+    )
+}

@@ -111,12 +111,16 @@ function withHeader(p: Request, name: string, transform: (value: string) => stri
 }
 
 it('accepts the two fixed proofs over the same signed bytes without issuer code or keys', async () => {
-  const h = await harness({ trust: [vectors.trust], now: () => vectors.now, maxAssertion: vectors.maxAssertion, maxProof: vectors.maxProof, skew: vectors.skew });
+  const limits = { now: () => vectors.now, maxAssertion: vectors.maxAssertion, maxProof: vectors.maxProof, skew: vectors.skew };
+  const h = await harness({ ...limits, trust: [vectors.trust] });
   const body = new TextEncoder().encode(bodyFor(vectors.assertion, vectors.presenterKey));
-  const results = await Promise.all(vectors.proofs.map(proof => h.verify({
+  const requests = vectors.proofs.map(proof => ({
     method: vectors.method, url: vectors.url, body, headers: new Headers({ ...proof, 'content-digest': vectors.contentDigest }),
-  })));
+  }));
+  const results = await Promise.all(requests.map(request => h.verify(request)));
   expect(results.map(r => r.accepted)).toEqual(vectors.expected.accepted);
+  expect(await h.verify(requests[0]!)).toEqual({ accepted: false, stage: 'replay' });
+  await deny(await harness({ ...limits, trust: [] }), requests[0]!, 'assertion');
   expect(h.issue).toHaveBeenCalledTimes(vectors.expected.credentials);
   expect(h.issue.mock.calls).toEqual([[vectors.expected.permission], [vectors.expected.permission]]);
   expect(h.recorded.size).toBe(2);

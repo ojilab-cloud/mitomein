@@ -9,17 +9,13 @@ import { guestStrings as t } from "./guests-strings.js";
 import type { PermitsApi } from "./permits-api.js";
 import { permitStrings } from "./permits-strings.js";
 import { PermitsDrawer } from "./permits-view.js";
-import type { VerificationsApi } from "./verifications-api.js";
-import { verificationStrings } from "./verifications-strings.js";
-import { VerificationsDrawer } from "./verifications-view.js";
 
-export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsApi: PermitsApi; verificationsApi: VerificationsApi; githubApi: GithubApi; onLoggedOut(): void }) {
+export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsApi: PermitsApi; githubApi: GithubApi; onLoggedOut(): void }) {
   const [guests, setGuests] = createSignal<readonly Guest[]>([]);
   const [hosts, setHosts] = createSignal<readonly Host[]>([]);
   const [state, setState] = createSignal<"loading" | "ready" | "failed">("loading");
   const [drawer, setDrawer] = createSignal<"register" | Guest | null>(null);
   const [permitsGuest, setPermitsGuest] = createSignal<Guest | null>(null);
-  const [verifying, setVerifying] = createSignal(false);
   const [host, setHost] = createSignal("");
   const [vm, setVm] = createSignal("");
   const [uid, setUid] = createSignal("");
@@ -83,7 +79,8 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsA
     } catch { setInvalid(true); setConsent(false); }
   }
   onMount(() => void read());
-  return <section><div class="toolbar"><h1>{t.title}</h1><a href={paths["hyperv-hosts"]}>{t.hosts}</a><button disabled={busy()} on:click={() => setVerifying(true)}>{verificationStrings.title}</button><button disabled={busy() || state() !== "ready"} on:click={begin}>{t.add}</button></div>
+  return <section><div class="toolbar"><h1>{t.title}</h1><a href={paths["hyperv-hosts"]}>{t.hosts}</a><button disabled={busy() || state() !== "ready"} on:click={begin}>{t.add}</button></div>
+    <p>{t.verification}</p>
     <Show when={message()}><p role="status">{message()}</p></Show>
     <Show when={state() === "loading"}><p role="status">{t.loading}</p></Show>
     <Show when={state() === "failed"}><p role="alert">{t.failed}</p><button on:click={() => void read()}>{t.retry}</button></Show>
@@ -97,7 +94,6 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsA
           <Show when={g.revokedAt === null}><button disabled={busy()} on:click={() => { edit(); setDrawer(g); }}>{t.remove}</button></Show>
         </div>
       </details></li>}</For></ul></Show></Show>
-    <Show when={verifying()}><VerificationsDrawer api={props.verificationsApi} onClose={() => setVerifying(false)} onLoggedOut={props.onLoggedOut} /></Show>
     <Show when={permitsGuest()} keyed>{g => <PermitsDrawer guest={g} api={props.permitsApi} githubApi={props.githubApi} onClose={() => setPermitsGuest(null)} onLoggedOut={props.onLoggedOut} />}</Show>
     <Show when={drawer()} keyed>{d => <Drawer title={d === "register" ? t.add : t.remove} busy={busy()} onClose={close}>
       <Show when={d === "register"} fallback={d !== "register" && <>

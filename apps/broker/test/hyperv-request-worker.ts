@@ -2,7 +2,7 @@ import { base64urlDecode } from '@mitomein/base64url';
 import { createDaIssuanceState } from '../src/domain/da-issuance.js';
 import { EnvironmentDaIssuer, type CurrentEnvironment } from '../src/domain/environment-authentication.js';
 import type { Evidence } from '../src/domain/policy.js';
-import { verifyHypervRequest } from '../src/http/hyperv-request.js';
+import { hypervRequestTrial, verifyHypervRequest } from '../src/http/hyperv-request.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const permissions = [{ resource: 'repository:1', operation: 'write' }];
@@ -16,7 +16,7 @@ export default {
       payload: base64urlDecode(incoming.headers.get('x-trial-host-payload') ?? ''),
       signature: base64urlDecode(incoming.headers.get('x-trial-host-signature') ?? ''),
     }, verified({ humanId: 'owner', host: 'host', guest: 'guest-1', challenge: env.CHALLENGE }),
-      { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 }, 10);
+      { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 }, 10, hypervRequestTrial);
     if (proof.status !== 'verified') return reject();
     const { request, guest, attestation } = proof.value;
     const context = request.operation.context;

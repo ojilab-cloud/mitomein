@@ -15,12 +15,13 @@ mono="$mono_root/usr/bin/mono-sgen"
 
 compile() {
     unshare -Urn "$mono" "$MONO_PATH/mcs.exe" -noconfig -nostdlib -langversion:5 -platform:x64 -warn:4 -warnaserror \
-        -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" "$@" "$uv/WindowsLogon.cs"
+        -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" "$@" "$uv/WindowsLogon.cs" "$uv/LogonReading.cs"
 }
 
 compile -out:"$work/UvChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/SessionUserVerification.cs" \
     "$uv/SessionChangeReceiver.cs" "$uv/tests/UvChecks.cs"
-compile -out:"$work/OwnLogonChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/OwnLogon.cs" "$uv/tests/OwnLogonChecks.cs"
+compile -out:"$work/OwnLogonChecks.exe" -r:"$MONO_PATH/System.Core.dll" "$uv/OwnLogon.cs" \
+    "$uv/tests/LogonAnswers.cs" "$uv/tests/OwnLogonChecks.cs"
 compile -out:"$work/OwnLogonProbe.exe" "$uv/OwnLogon.cs" "$uv/OwnLogonProbe.cs"
 compile -out:"$work/HelloLinkProbe.exe" -main:HelloLinkProbe -r:"$MONO_PATH/System.Windows.Forms.dll" \
     -r:"$MONO_PATH/System.Drawing.dll" "$uv/HelloLinkProbe.cs" "$uv/../ConsentInteropProbe.cs" \

@@ -15,6 +15,7 @@
 - セッション変更通知の受け口：[セッション変更通知の受け口](../../../docs/contracts/hyperv-peer/user-verification.html#session-change-receiver)
 - 期限：[通常 UV の期限](../../../docs/contracts/hyperv-peer/user-verification.html#uv-deadline)
 - 自分のプロセスのログオンの読み取り：[自分のプロセスのログオンの読み取り](../../../docs/contracts/hyperv-peer/user-verification.html#own-logon)
+- 物理コンソールのログオンの読み取り：[物理コンソールのログオンの読み取り](../../../docs/contracts/hyperv-peer/use-request.html#console-logon)
 - Windows で試すための無人プログラム：[OwnLogonProbe の入出力](../../../docs/contracts/hyperv-peer/user-verification.html#own-logon-probe)
 - 実測の記録：[観測記録](../../../docs/evidence/hyperv-peer/user-verification.md#ownlogonprobe-の実測)
 - 本人の操作を伴う結合試験：[本人の操作を伴う結合試験の入出力](../../../docs/contracts/hyperv-peer/user-verification.html#hello-link-probe)

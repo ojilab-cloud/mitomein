@@ -47,7 +47,7 @@ it('binds an actual guest-signed POST and current challenge to host evidence and
     const mutableTrust = { humanId: 'owner', host: 'host', guest: 'guest-1', challenge };
     const mutableRequest = await sign(), mutableReceipt = await receipt();
     const pending = verifyHypervRequest(db as unknown as D1Database, mutableRequest, mutableReceipt, { status: 'verified', value: mutableTrust },
-      { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 }, 10);
+      { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 }, 10, hypervRequestTrial);
     mutableTrust.challenge = 'changed'; mutableTrust.guest = 'other'; mutableReceipt.signature.fill(0);
     mutableRequest.headers.set('signature', 'changed');
     expect(await pending).toMatchObject({ status: 'verified', value: { request: { challenge }, guest: { osUser: '1000' } } });

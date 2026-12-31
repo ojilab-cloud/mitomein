@@ -75,6 +75,8 @@
       <h2>発行台帳の記録</h2>
       <p>適用範囲：内部試作。</p>
       <p>台帳の記録には許可の参照、申請ダイジェスト、連携の識別情報、UV の登録 ID、結果と期限を残し、IAT 本体は保存しない。この試作は記録を削除せず、製品移行時に保持期間と巻き戻し防止を定める。</p>
+      <p>schema は製品 migration の <a href="../../../apps/broker/src/store/migrations/0019_hyperv_issuance_ledger.sql">0019</a> が定め、試作と<a href="../../../apps/broker/src/store/hyperv-guest-ledger.ts">製品用の台帳</a>が同じ SQL 文を使う。違いは、許可を読む view である。製品用は 0018 の発行に同意した許可だけ、試作は<a href="#trial-permit-mark">試験用の印</a>を持つ許可だけを根拠とし、互いの許可では発行できない。試作は一つの許可で発行を繰り返すため、検査用 schema で製品の回数の上限を外す。</p>
+      <p>製品用の台帳は、受領者の失効報告も記録する。記録の内容は<a href="../../contracts/storage/index.html#hyperv-issuance-ledger-records">ゲストへの IAT 発行と失効報告の記録</a>が定める。</p>
     </article>
     <article id="environment-port" data-kind="architecture" data-status="draft">
       <h2>環境ポートの責務</h2>

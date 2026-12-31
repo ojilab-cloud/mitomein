@@ -315,14 +315,14 @@ it('records Console permit decisions atomically with their audit, and orders wit
       const found = await store.challenged(challenge, now);
       expect(found !== null, 'lookup').toBe(allowed);
       basis ??= found!.basis;
-      expect(await store.claim(`claim-${id}`, { ...basis, permit: { ...basis.permit, id } }, uv.id,
+      expect(await store.claim(id.replace('permit', 'claims'), { ...basis, permit: { ...basis.permit, id } }, uv.id,
         { id: 'claim', digest: 'digest', challenge }, now + 20, now), 'claim').toBe(allowed);
       await db.prepare(`INSERT INTO hyperv_direct_issuances (id, permit_id, request_id, request_digest, challenge, binding_id,
         github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at, state)
-        SELECT 'delivery-' || id, id, 'delivery', 'digest', 'delivery-' || id, binding_id, github_user_id, unlink_count, ?, ?, ?, 'claimed'
+        SELECT replace(id, 'permit', 'result'), id, 'delivery', 'digest', 'delivery-' || id, binding_id, github_user_id, unlink_count, ?, ?, ?, 'claimed'
         FROM hyperv_direct_permits WHERE id = ?`).bind(uv.id, now + 20, now, id).run();
-      expect(await store.result(`delivery-${id}`, 'issued', now + 3600, now)).toBe(true);
-      expect(await store.deliver(`delivery-${id}`, now), 'delivery').toBe(allowed);
+      expect(await store.result(id.replace('permit', 'result'), 'issued', now + 3600, now)).toBe(true);
+      expect(await store.deliver(id.replace('permit', 'result'), now), 'delivery').toBe(allowed);
     };
     await steps(fixture, true);
     await steps(kept, false);

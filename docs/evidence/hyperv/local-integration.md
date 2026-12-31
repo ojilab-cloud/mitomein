@@ -2,6 +2,8 @@
 
 対象の版と環境ごとに、ローカルで実行した結合検査の結果を記録する。検査が確かめる内容は[登録の検査](../../verification/hyperv/index.html)と[試作の検査](../../verification/hyperv/direct-iat.html)に置く。どの記録も実 Windows、実 GitHub、リモート D1 を含まない。
 
+「ゲスト申請の結合」と「git fetch までの結合」の検査は、「署名による challenge の要求」でも使った。どちらも模擬 GitHub や合成トークンの発行で完結していたため、後に削除した。検査の実装は `a48614c` まで残っている。以下の件数と結果は当時の版の履歴であり、現在の検査では再現できない。
+
 ## 登録 PoP とホスト観測の結合
 
 基点 `fdb5a91` に対する結合の追加を Linux x64、Node.js 24.24.0、pnpm 11.25.0、固定版 Miniflare/workerd で検査し、成功した。依存境界と Broker・共通テストの型検査も成功した。
@@ -24,4 +26,4 @@
 
 同日、`b249d51` に HTTPS での送信を加えた作業ツリーを同じ版と隔離環境で検査し、従来の31件を含む57件に成功した。
 
-この版の検査の限界は[試作で未検証の範囲](../../verification/hyperv/direct-iat.html#direct-iat-unverified)に記す。
+この版の検査では、時計を両端とも固定値にしたため、実時間での満了は確認していない。Miniflare 自体が同じ network namespace 内に平文のポートを開くため、試験用の中継の制限は、同じ namespace の別プロセスからの直接接続を防がなかった。VM からの送信、Windows ホスト、実 GitHub は未確認だった。

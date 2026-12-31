@@ -14,11 +14,7 @@ import webauthnRegistrationTrial from './webauthn-registration-worker.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 1_800_000_000;
-/** A TLS harness signs for its own loopback listener; no other origin can be named. */
-const signatureConfigurationFor = (loopback?: string) => {
-  if (loopback !== undefined && !/^https:\/\/localhost:\d+$/.test(loopback)) throw new Error('Loopback origin required');
-  return { publicOrigin: loopback ?? 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
-};
+const signatureConfiguration = { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
 /** Synthetic host/UV answers before the claim and after the provider replied.
  * `current: null` is an unverified answer; `at` moves the clock with the latter. */
 export interface EnvironmentTimeline {
@@ -32,8 +28,7 @@ interface EnvironmentChange {
 /** Test-only authorities. These commands, header inputs and synthetic UV are not
  * imported by any production entry and must never be used as real verification. */
 export default {
-  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string; LOOPBACK_ORIGIN?: string }): Promise<Response> {
-    const signatureConfiguration = signatureConfigurationFor(env.LOOPBACK_ORIGIN);
+  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string }): Promise<Response> {
     const url = new URL(request.url), path = url.pathname;
     // The real permit ledger, decided by a seeded Console Session. The earliest start
     // the ledger accepts leaves room for challenges issued before `now`.

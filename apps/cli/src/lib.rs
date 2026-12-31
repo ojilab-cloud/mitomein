@@ -8,9 +8,15 @@ pub mod flow;
 pub mod git;
 pub mod github;
 #[cfg(target_os = "linux")]
+pub mod guest_credentials;
+#[cfg(target_os = "linux")]
 pub mod guest_fetch;
 #[cfg(target_os = "linux")]
+pub mod guest_fetch_command;
+#[cfg(target_os = "linux")]
 pub mod guest_key;
+#[cfg(target_os = "linux")]
+pub mod host_evidence;
 pub mod report;
 #[cfg(target_os = "linux")]
 pub mod repository_fetch;

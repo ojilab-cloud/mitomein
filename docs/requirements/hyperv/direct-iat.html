@@ -14,7 +14,7 @@
     <article id="prototype-scope" data-kind="requirement" data-status="draft">
       <h2>試作が接続する範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。発行器は製品の router、設定、CLI に接続していない。発行用の schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>にだけ置き、製品 migration には追加していない。製品の router と migration にあるのは、許可の対象確認、一覧、確定、撤回だけである。発行には <a href="../../../apps/broker/test/support/webauthn-registration-schema.sql">WebAuthn 登録の検査用 schema</a> も必要である。</p>
+      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。発行器は製品の router と設定に接続していない。CLI には<a href="../../contracts/cli/github.html#guest-fetch-command">ゲスト側の取得コマンド</a>があるが、受け付ける Broker の経路とホストの応答がないため、IAT は取得できない。発行用の schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>にだけ置き、製品 migration には追加していない。製品の router と migration にあるのは、許可の対象確認、一覧、確定、撤回だけである。発行には <a href="../../../apps/broker/test/support/webauthn-registration-schema.sql">WebAuthn 登録の検査用 schema</a> も必要である。</p>
       <p>扱うのは、Human から登録 VM 上の Workload への直接利用だけである。DA の確定記録、Assertion、CLI の Grant と Session は作らない。別の Policy や CLI Policy へフォールバックしない。合成ポートや未検証のフラグを製品認証へ変換する実装はない。</p>
     </article>
     <article id="permit-scope" data-kind="requirement" data-status="draft">
@@ -90,7 +90,8 @@
         <li>TPM 保護鍵、Windows Hello の UV、現在のログイン・稼働世代を確認するホスト側検証器</li>
         <li>challenge の要求の転送と頻度の制限</li>
         <li>監査と保存期間</li>
-        <li>製品としての VM 側の取得、IAT を git に渡す方法の設計、限定した git fetch、終了時の失効</li>
+        <li><a href="../../contracts/hyperv/direct-iat.html#guest-broker-requests">ゲストからの三つの要求</a>を受け付ける Broker の経路と、ホスト証言の応答</li>
+        <li>VM 側の取得、限定した git fetch、終了時の失効の実環境での確認</li>
       </ul>
       <p>未検証の範囲は<a href="../../verification/hyperv/direct-iat.html#direct-iat-unverified">試作で未検証の範囲</a>に記す。</p>
     </article>

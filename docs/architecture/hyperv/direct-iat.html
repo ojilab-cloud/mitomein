@@ -84,13 +84,13 @@
     <article id="guest-request-component" data-kind="architecture" data-status="draft">
       <h2>ゲスト側の申請部品</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/cli/src/guest_fetch.rs">ゲスト側の試作部品</a>は、CLI Session を持たない VM が最初の private git fetch に使う申請を組み立てる。既存のゲスト鍵を読み、<a href="../../../apps/broker/src/http/hyperv-request.ts">現在の検証器</a>が求める正規 JSON の POST に署名する。CLI コマンドと送信処理には接続していない。送信、再試行、別経路への切り替えは行わない。</p>
+      <p><a href="../../../apps/cli/src/guest_fetch.rs">ゲスト側の試作部品</a>は、CLI Session を持たない VM が private git fetch に使う<a href="../../contracts/hyperv/direct-iat.html#guest-broker-requests">三つの要求</a>を組み立てる。既存のゲスト鍵を読み、正規 JSON の POST に署名する。送信、再試行、別経路への切り替えは行わない。Broker の<a href="../../../apps/broker/src/http/hyperv-request.ts">試験用の検証器</a>はパスと用途が異なるため、この要求を受理しない。</p>
       <p>署名する内容は<a href="../../contracts/hyperv/direct-iat.html#guest-request-assembly">ゲスト側の申請の組み立て</a>が定める。</p>
     </article>
     <article id="repository-fetch-component" data-kind="architecture" data-status="draft">
       <h2>リポジトリ取得の実行部</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/cli/src/repository_fetch.rs">リポジトリ取得の実行部</a>は、GitHub.com の一つのリポジトリの一つの branch を、新しく作る作業先へ一回だけ取得する。Credential の取得と失効は、<a href="../../../apps/cli/src/exec.rs">exec.rs</a> の <code>Credentials</code> を実装する呼び出し側が担う。実行部は CLI Session、署名、ホスト証言、Broker との通信を扱わない。CLI コマンドには接続しておらず、製品用の <code>Credentials</code> の実装もない。</p>
+      <p><a href="../../../apps/cli/src/repository_fetch.rs">リポジトリ取得の実行部</a>は、GitHub.com の一つのリポジトリの一つの branch を、新しく作る作業先へ一回だけ取得する。Credential の取得と失効は、<a href="../../../apps/cli/src/exec.rs">exec.rs</a> の <code>Credentials</code> を実装する呼び出し側が担う。実行部は CLI Session、署名、ホスト証言、Broker との通信を扱わない。登録したゲストの <code>Credentials</code> は<a href="#guest-credentials-component">ゲスト側の取得と失効の部品</a>が実装する。</p>
       <ul>
         <li>順序：対象の検査と作業先の作成を終えてから Credential を取得する。転送の成否や時間切れにかかわらず失効を一回要求し、その後で期待するコミットと照合する。</li>
         <li>受け渡し：IAT は無名パイプで git の子だけに渡し、引数、環境変数、ファイルには置かない。credential helper は対象リポジトリへの最初の問い合わせにだけ答える。</li>
@@ -98,6 +98,13 @@
         <li>結果：転送の終了、IAT を渡したパイプが空になったか、コミットの一致、失効を別々に返す。パイプが空になったことは、子が IAT を読んだことだけを示す。サーバーへの送信、サーバーによる認証、対象が非公開であることは示さない。git の標準エラー出力は表示しない。</li>
       </ul>
       <p>実行部自身がシグナルで終了した場合は、失効を要求できない。IAT は満了まで有効なまま残る。</p>
+    </article>
+    <article id="guest-credentials-component" data-kind="architecture" data-status="draft">
+      <h2>ゲスト側の取得と失効の部品</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/cli/src/guest_credentials.rs">guest_credentials.rs</a> は、challenge の取得、ホスト証言の取得、IAT の取得、失効、報告を<a href="../../contracts/hyperv/direct-iat.html#single-attempt-outcomes">一回ずつ</a>行い、取得・失効・報告の結果を別々に保持する。ホスト証言の送受信は <a href="../../../apps/cli/src/host_evidence.rs">host_evidence.rs</a> が担う。この部品には本文と期限だけを渡すため、鍵、署名ヘッダー、IAT はホストへ送れない。状態はファイルに保存しない。</p>
+      <p>AF_VSOCK のアドレスを <code>unsafe</code> なしで作る方法が標準ライブラリと rustix にないため、ホストとの接続には socket2 を使う。</p>
+      <p>CLI の <a href="../../contracts/cli/github.html#guest-fetch-command">guest-fetch</a> が、この部品とリポジトリ取得の実行部を接続する。</p>
     </article>
   </main>
 </body>

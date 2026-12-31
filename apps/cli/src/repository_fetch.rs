@@ -1,6 +1,6 @@
 //! One read of one private github.com repository into a new directory, without a CLI
 //! Session. How the credential is authorized and transported belongs to the caller's
-//! `Credentials`; no command supplies one yet.
+//! `Credentials`.
 use crate::{
     exec::{Credential, Credentials, Execution, ProcessResult, execute_with},
     git::{TokenSource, credential_helper, isolated, settings},

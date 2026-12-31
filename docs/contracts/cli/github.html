@@ -10,7 +10,7 @@
   <nav><a href="index.html">CLI の公開コマンドと実行契約</a></nav>
   <main>
     <h1>CLI の Git HTTPS・gh adapter とゲスト鍵</h1>
-    <p>Linux の Bash または明示的な CLI 呼び出しから、GitHub.com のコマンドごとに一つのリポジトリの権限を申請する adapter と、ゲスト鍵のローカル操作を定める。対応する操作と申請内容の定義は <a href="../../../apps/cli/src/standard.rs">standard.rs</a>、Git 子プロセスの隔離は <a href="../../../apps/cli/src/git.rs">git.rs</a> にある。対象範囲と信頼範囲は<a href="../../requirements/cli/index.html#git-gh-scope-and-trust">要件</a>が、有効化の手順は<a href="../../operations/cli/index.html#git-gh-enable-disable">運用</a>が定める。</p>
+    <p>Linux の Bash または明示的な CLI 呼び出しから、GitHub.com のコマンドごとに一つのリポジトリの権限を申請する adapter 、ゲスト鍵のローカル操作、登録したゲストの取得コマンドを定める。対応する操作と申請内容の定義は <a href="../../../apps/cli/src/standard.rs">standard.rs</a>、Git 子プロセスの隔離は <a href="../../../apps/cli/src/git.rs">git.rs</a> にある。対象範囲と信頼範囲は<a href="../../requirements/cli/index.html#git-gh-scope-and-trust">要件</a>が、有効化の手順は<a href="../../operations/cli/index.html#git-gh-enable-disable">運用</a>が定める。</p>
 
     <article id="invocation" data-kind="contract" data-status="accepted">
       <h2>起動方法と必要な入力</h2>
@@ -64,6 +64,30 @@
         <li><code>guest-key show</code> は、保存済み鍵の実効 UID、公開 JWK、thumbprint を JSON で再表示する。保存形式、UID、seed から導出した thumbprint の一致を検査する。欠落や破損でも鍵を再生成しない。</li>
       </ul>
       <p>秘密値は出力しない。所有者、モード、シンボリックリンク、ハードリンクなどの保存条件が不適切な場合、CLI は修復せず拒否する。</p>
+    </article>
+
+    <article id="guest-fetch-command" data-kind="contract" data-status="draft">
+      <h2>登録したゲストの取得コマンド</h2>
+      <p>適用範囲：内部試作。要求を受け付ける Broker の経路と、ホスト証言の応答はまだない。</p>
+      <p><code>mitomein guest-fetch</code> は、登録した Hyper-V ゲストが、本人の確定した許可を使い、GitHub.com の一つの private リポジトリを新しいディレクトリへ一回だけ取得する。CLI ログイン、Git・gh adapter、個人の認証は使わない。通信の内容は<a href="../hyperv/direct-iat.html#guest-broker-requests">ゲストが Broker へ送る三つの要求</a>が定める。</p>
+      <ul>
+        <li>引数：<code>HELP</code> に示すオプションはすべて必須で、順序は自由である。重複と未知のオプションは拒否する。</li>
+        <li>設定：<code>--config</code> の JSON は <code>brokerOrigin</code>、<code>humanId</code>、<code>host</code>、<code>guest</code>、<code>workload</code>、<code>connectTimeoutSeconds</code>、<code>requestTimeoutSeconds</code>、<code>transferTimeoutSeconds</code> の8キーだけを持つ。host と guest は登録 ID である。</li>
+        <li>信頼の起点：Broker と GitHub の失効 API への接続には、Ubuntu の CA 束 <code>/etc/ssl/certs/ca-certificates.crt</code> だけを使う。設定と環境変数では変更できない。プロキシも使わない。</li>
+        <li>作業先：<code>--directory</code> には存在しない絶対パスを指定する。Credential の要求より前に作成し、失敗しても残す。</li>
+      </ul>
+      <table>
+        <thead>
+          <tr><th>終了コード</th><th>意味</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>0</td><td>指定したコミットを取得し、GitHub が失効を確認し、Broker が報告を受け付けた</td></tr>
+          <tr><td>1</td><td>IAT を受領したが、取得、コミットの一致、失効、報告のいずれかを確認できない</td></tr>
+          <tr><td>2</td><td>引数、設定、鍵、作業先の誤り。何も要求していない</td></tr>
+          <tr><td>3</td><td>IAT を受領していない。発行の有無が不明な場合も含み、標準エラーの文言で区別する</td></tr>
+        </tbody>
+      </table>
+      <p>IAT を受領した後に CLI がシグナルで終了すると、失効を要求できない。IAT は最長1時間有効なまま残る。</p>
     </article>
   </main>
 </body>

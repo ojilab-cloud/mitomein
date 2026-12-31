@@ -1,10 +1,5 @@
 import { createConsoleHypervHostHandlers } from './http/console-hyperv-hosts.js';
 import { createConsoleHypervGuestHandlers } from './http/console-hyperv-guests.js';
-import { createConsoleHypervPermitHandlers } from './http/console-hyperv-permits.js';
-import { createHypervGuestAuthority } from './http/hyperv-guest-issuer.js';
-import { createHypervGuestHandlers, hypervGuestUses } from './http/hyperv-guest.js';
-import { githubAppJwt } from './github/app-auth.js';
-import { createConsoleWebauthnHandlers, isWebauthnCallback } from './http/console-webauthn.js';
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleAdminHandlers } from './http/console-admin.js';
 import { createConsoleOverviewHandlers } from './http/console-overview.js';
@@ -22,7 +17,7 @@ import { createConsoleAuditHandlers } from './http/console-audit.js';
 import { createCredentialHandlers } from './http/credentials.js';
 import type { RequestLimits } from './config/limits.js';
 import type { ConsoleLoginConfig } from './config/oidc.js';
-import type { GithubScopeResolver, GithubTargetResolver } from './github/resolver.js';
+import type { GithubScopeResolver } from './github/resolver.js';
 import { createConsoleLoginHandlers } from './http/console-login.js';
 import { createConsoleRequestHandlers } from './http/console-requests.js';
 import { normalizeProblem, problem } from './http/problem.js';
@@ -54,14 +49,11 @@ export interface BrokerDependencies {
   githubUser?: GithubUserConfig;
   githubAppSlug?: string;
   resolveGithubScope?: GithubScopeResolver;
-  resolveGithubTarget?: GithubTargetResolver;
   githubWebhookSecret?: unknown;
   githubEvents?: unknown;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
   fetch?: OidcFetch;
   now?: () => number;
-  /** Of the current invocation. Without it, work ends with the response. */
-  waitUntil?: (work: Promise<unknown>) => void;
   signedRoutes?: readonly SignedRoute[];
 }
 
@@ -111,40 +103,7 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const consoleHypervGuests = dependencies.database ? createConsoleHypervGuestHandlers({ database: dependencies.database,
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
-  const consoleHypervPermits = dependencies.database ? createConsoleHypervPermitHandlers({ database: dependencies.database,
-    ...(dependencies.limits ? { limits: dependencies.limits } : {}),
-    ...(dependencies.resolveGithubTarget ? { resolveGithubTarget: dependencies.resolveGithubTarget } : {}),
-    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
-  const hypervGuest = dependencies.database && dependencies.resolveGithubTarget ? createHypervGuestHandlers({
-    database: dependencies.database, signature: dependencies.signature, now,
-    ...(dependencies.waitUntil ? { waitUntil: dependencies.waitUntil } : {}),
-    authority: createHypervGuestAuthority(dependencies.database, {
-      resolveGithubTarget: dependencies.resolveGithubTarget,
-      provider: { now, fetch: (input, init) => (dependencies.fetch ?? globalThis.fetch)(String(input), init), jwt: async () => {
-        const app = await dependencies.githubApp;
-        if (!app) throw new Error('GitHub App unavailable');
-        return githubAppJwt(app.key, app.clientId, now());
-      } } }) }) : undefined;
-  // Without the App an issuance could only fail after using up the permit's one attempt.
-  const issuing = async (handle: (guest: NonNullable<typeof hypervGuest>) => Promise<Response>) =>
-    hypervGuest && await dependencies.githubApp ? handle(hypervGuest) : problem(503);
-  const consoleWebauthn = dependencies.database ? createConsoleWebauthnHandlers({ database: dependencies.database,
-    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
   const routes: readonly Route[] = [
-    { method: 'GET', pattern: '/v1/console/webauthn/registrations', auth: 'cookie', handle: request => consoleWebauthn?.registrations(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/webauthn/registrations/attempts', auth: 'cookie', handle: request => consoleWebauthn?.start(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/webauthn/registrations/authorizations', auth: 'cookie', handle: request => consoleWebauthn?.authorize(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/webauthn/registrations/challenges', auth: 'cookie', handle: request => consoleWebauthn?.challenge(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/webauthn/registrations', auth: 'cookie', handle: request => consoleWebauthn?.register(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/webauthn/registrations/removals', auth: 'cookie', handle: request => consoleWebauthn?.remove(request) ?? problem(503) },
-    // The guest's own signature and the host evidence authenticate these, not a CLI Session.
-    { method: 'POST', pattern: hypervGuestUses.challenge.path, auth: 'public', handle: request => issuing(guest => guest.challenge(request)) },
-    { method: 'POST', pattern: hypervGuestUses.credential.path, auth: 'public', handle: request => issuing(guest => guest.credential(request)) },
-    { method: 'POST', pattern: hypervGuestUses.revocation.path, auth: 'public', handle: request => hypervGuest?.revocation(request) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.permits(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.confirm(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/hyperv/permits/targets', auth: 'cookie', handle: request => consoleHypervPermits?.target(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/hyperv/permits/withdrawals', auth: 'cookie', handle: request => consoleHypervPermits?.withdraw(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.guests(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/guests/challenges', auth: 'cookie', handle: request => consoleHypervGuests?.challenge(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.register(request) ?? problem(503) },
@@ -195,8 +154,7 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     { method: 'POST', pattern: '/v1/grants/:id/credentials', auth: 'signed', handle: (request, caller, params) => credentials?.acquire(request, params.id!, caller) ?? problem(503) },
     { method: 'POST', pattern: '/v1/issuances/:id/revocation', auth: 'signed', handle: (request, caller, params) => credentials?.report(request, params.id!, caller) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/login', auth: 'public', handle: request => console?.login(request) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/console/callback', auth: 'public', handle: request =>
-      (isWebauthnCallback(request) ? consoleWebauthn : console)?.callback(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/callback', auth: 'public', handle: request => console?.callback(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/session', auth: 'cookie', handle: request => console?.session(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/logout', auth: 'cookie', handle: request => console?.logout(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/requests', auth: 'cookie', handle: request => consoleRequests?.list(request) ?? problem(503) },

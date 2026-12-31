@@ -25,8 +25,7 @@ export default {
     await syncGithubInstallations({ app, store: new GitHubInstallationStore(database),
       fetch: globalThis.fetch, now: () => Math.floor(Date.now() / 1000) });
   },
-  async fetch(request: Request, env: ProductionEnvironment = {}, context?: Pick<ExecutionContext, 'waitUntil'>) {
-    return createBroker({ ...productionDependencies(await withSecretValues(env)),
-      ...(context ? { waitUntil: work => context.waitUntil(work) } : {}) }).fetch(request);
+  async fetch(request: Request, env: ProductionEnvironment = {}) {
+    return createBroker(productionDependencies(await withSecretValues(env))).fetch(request);
   },
 } satisfies ExportedHandler<ProductionEnvironment>;

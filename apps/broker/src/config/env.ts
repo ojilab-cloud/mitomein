@@ -2,7 +2,7 @@ import { githubUserConfig } from './github-user.js';
 import type { BrokerDependencies } from '../app.js';
 import { GithubIdentityStore } from '../store/github-identity.js';
 import { GitHubInstallationStore } from '../store/github-installations.js';
-import { createGithubScopeResolver, createGithubTargetResolver, unavailableGithubScopeResolver } from '../github/resolver.js';
+import { createGithubScopeResolver, unavailableGithubScopeResolver } from '../github/resolver.js';
 import type { StoreDatabase } from '../store/index.js';
 import { validCliLoginLifetimes } from './cli-login.js';
 import { githubAppConfig } from './github.js';
@@ -44,7 +44,6 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
   const app = githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY });
   const githubUser = githubUserConfig({ clientId: env.GITHUB_APP_CLIENT_ID, clientSecret: env.GITHUB_APP_CLIENT_SECRET });
   const now = () => Math.floor(Date.now() / 1000);
-  const resolver = db ? { app, store: new GitHubInstallationStore(db), identityStore: new GithubIdentityStore(db), fetch: globalThis.fetch, now } : undefined;
   return {
     ...(db ? { database: db } : {}),
     ...(signature ? { signature } : {}),
@@ -57,8 +56,7 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
       ? { githubAppSlug: env.GITHUB_APP_SLUG } : {}),
     githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
     githubEvents: env.GITHUB_EVENTS,
-    resolveGithubScope: resolver ? createGithubScopeResolver(resolver) : unavailableGithubScopeResolver,
-    ...(resolver ? { resolveGithubTarget: createGithubTargetResolver(resolver) } : {}),
+    resolveGithubScope: db ? createGithubScopeResolver({ app, store: new GitHubInstallationStore(db), identityStore: new GithubIdentityStore(db), fetch: globalThis.fetch, now }) : unavailableGithubScopeResolver,
     fetch: globalThis.fetch,
     now,
   };

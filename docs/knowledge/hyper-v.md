@@ -8,11 +8,6 @@ Windows ホストと Linux ゲストの認証を調べたときに参照した�
 - [HcsEnumerateComputeSystems](https://learn.microsoft.com/en-us/virtualization/api/hcs/reference/hcsenumeratecomputesystems) は、照会の対象を指定できる。
 - 結果文書は [LocalFree](https://learn.microsoft.com/en-us/virtualization/api/hcs/reference/hcswaitforoperationresult) で解放する。
 
-## VM の世代を表す識別子
-
-- VM の世代番号、VM ID、VM Generation ID、通常の起動ごとの識別子は別物である。
-- [Linux 6.8 の vmgenid](https://github.com/torvalds/linux/blob/v6.8/drivers/virt/vmgenid.c) は、VM Generation Counter の値を乱数プールの更新に使う。値をユーザー空間から直接取得するための API は確認できなかった。
-
 ## Hyper-V Socket の一時停止時の接続維持
 
 - [Windows SDK の hvsocket.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/hvsocket.h) は、`HVSOCKET_CONNECTED_SUSPEND` の非ゼロ指定で、VM の一時停止を越えて接続を維持すると説明する。
@@ -29,7 +24,7 @@ Windows ホストと Linux ゲストの認証を調べたときに参照した�
 
 ## CNG の鍵作成、プロパティ指定、ハンドル解放
 
-- [NCryptCreatePersistedKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey) は、永続鍵を作成してプロバイダーに保存する。作成後に [NCryptSetProperty](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty) でプロパティを指定でき、[NCryptFinalizeKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfinalizekey) を呼ぶまでは鍵を使えない。
+- [NCryptCreatePersistedKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey) は、永続鍵の作成を開始する。作成開始後に [NCryptSetProperty](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptsetproperty) でプロパティを指定でき、[NCryptFinalizeKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfinalizekey) を呼ぶまでは鍵を使えない。
 - この順序だけでは、名前や保護情報が別のプロセスから見える時点は決まらない。鍵を使えないことと、別の主体が鍵を開いたり設定を変えたりできないことは別の条件である。
 - [鍵のプロパティ一覧](https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers)によると、`Security Descr Support` の 1 は、プロバイダーが鍵のセキュリティ記述子（SD）に対応することを示す。`Security Descr` の対象は永続鍵だけである。
 - NCryptSetProperty の仕様は、`NCRYPT_PERSIST_FLAG` を鍵とともにプロパティを保存する指定と説明する。初回の保存と SD の適用を不可分にするとは記載していない。組込み値を上書きしない `NCRYPT_PERSIST_ONLY_FLAG` は、SD には使用できない。

@@ -16,7 +16,7 @@
 <p>適用範囲：内部試作。</p>
 <h3>ローカル検査</h3>
 <p>依存関係を導入したリポジトリのルートで <code>python3 scripts/hyperv-peer/guest-frame/check.py --mono-root &lt;Mono の展開先&gt;</code> を実行する。Linux、<code>.node-version</code> の Node.js、Rust の依存 cache、C コンパイラ、展開済みの Mono 6.8 が必要である。<code>pnpm run check</code> には含めていない。</p>
-<p>検査はスクリプトの <code>main</code> をそのまま呼び、ソケットの生成と接続だけをローカルのソケットペアへ差し替える。<code>AF_VSOCK</code> のソケットは作らない。フレーム単体の検査に続けて、次の経路を1本につなぐ。</p>
+<p>検査はスクリプトの <code>main</code> をそのまま呼び、ソケットの生成と接続だけをローカルのソケットペアへ差し替える。<code>AF_VSOCK</code> はネットワーク名前空間では分離されないため、そのソケットは作らない。フレーム単体の検査に続けて、次の経路を1本につなぐ。</p>
 <ol>
 <li>実 CLI が一時的な合成鍵で登録専用 PoP に署名する。</li>
 <li>guest_registration.pyが PoP をフレームにして送る。</li>
@@ -121,10 +121,10 @@
 <li>署名の入口、SigningWindow の公開メンバー、ネイティブ API の一覧が、決めたものから増えていないこと</li>
 </ul>
 <h3>未確認の範囲</h3>
-<p>Windows での実行と、実鍵・実 TPM での署名器の動作は未確認である。特に次の点は、別に承認した実機試験が必要である。</p>
+<p>この署名器の Windows での実行と、実鍵・実 TPM での動作は未確認である。<a href="../../evidence/hyperv-peer/key-owner.md">試験用一時サービスの観測</a>に基づき、保存後の ACL 読み取り判定は<a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">二つの固定形式</a>を受理するが、一般的な権限の同値性を証明したものではない。特に次の点は、別に承認した実機試験が必要である。</p>
 <ul>
 <li>GENERIC_READ だけの DACL で、専用サービスが属性の取得と署名の両方を行えるか</li>
-<li>永続化後の鍵から読み戻した owner、group、DACL が、候補と完全に一致するか</li>
+<li>運用鍵で永続化後に読み戻した owner、group、DACL が、保存後の判定が認める固定形式と完全に一致するか</li>
 <li>PCP が返す Impl Type、Key Type、PCP Name が、<a href="../../contracts/hyperv-peer/host-service.html#signing-conditions">署名の条件</a>に合うか</li>
 </ul>
 <p>合わない場合、署名器は拒否し続ける。実測値を見て本人が判断するまで条件を緩めない。</p>

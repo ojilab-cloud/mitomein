@@ -10,7 +10,7 @@
   <nav><a href="../index.html">開発環境と再現手順</a></nav>
   <main>
     <h1>Hyper-V 関連の個別検査の実行条件</h1>
-    <p>Hyper-V の登録と直接 IAT 発行の試作には、共通検査（<code>pnpm run check</code>）に含めない個別の検査がある。共通の準備は<a href="../../../CONTRIBUTING.md">開発手順</a>に従う。各検査が確かめる内容は<a href="../../verification/hyperv/index.html">登録の検査</a>と<a href="../../verification/hyperv/direct-iat.html">試作の検査</a>に置く。</p>
+    <p>Hyper-V の登録には、共通検査（<code>pnpm run check</code>）に含めない個別の検査がある。共通の準備は<a href="../../../CONTRIBUTING.md">開発手順</a>に従う。各検査が確かめる内容は<a href="../../verification/hyperv/index.html">登録の検査</a>に置く。</p>
     <article id="guest-registration-pop-check" data-kind="development" data-status="draft">
       <h2>登録 PoP の結合検査を実行する</h2>
       <p>適用範囲：内部試作。</p>
@@ -20,18 +20,6 @@
       <h2>Console からのゲスト登録の結合検査を実行する</h2>
       <p>適用範囲：内部試作。</p>
       <p><code>pnpm run test:console:hyperv-guests</code> で実行する。共通検査には含めていない。</p>
-    </article>
-    <article id="guest-fetch-request-check" data-kind="development" data-status="draft">
-      <h2>ゲスト申請の結合検査を実行する</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><code>pnpm run test:guest-fetch-request</code> で実行する。ローカルの workerd と D1 を使い、外向き通信は使わない。</p>
-      <p>この検査は <code>pnpm run check</code> に含めていない。</p>
-    </article>
-    <article id="guest-git-fetch-check" data-kind="development" data-status="draft">
-      <h2>git fetch までの結合検査を実行する</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><code>pnpm run test:guest-git-fetch</code> で実行する。</p>
-      <p><a href="../../../scripts/loopback-only.sh">隔離用スクリプト</a>で、非 root、実効 capability なし、ループバックだけの環境を作り、条件が異なれば検査を中止する。Linux の user namespace と OpenSSL が必要で、<code>pnpm run check</code> には含めていない。</p>
     </article>
   </main>
 </body>

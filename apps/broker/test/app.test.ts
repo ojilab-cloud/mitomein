@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import production from '../src/index.js';
 import { OidcClient } from '../src/oidc/client.js';
@@ -264,16 +263,5 @@ describe('Composed production boundary', () => {
       expect(deps.limits).toBeDefined();
       expect(deps.consoleLogin).toBeDefined();
     }
-  });
-
-  it('rejects production imports of test workers with the boundary checker', () => {
-    const file = 'apps/broker/src/index.ts';
-    const original = readFileSync(file, 'utf8');
-    try {
-      appendFileSync(file, '\nimport "../test/signature-worker.js";\n');
-      expect(() => execFileSync(process.execPath, ['scripts/check-boundaries.mjs'], { stdio: 'pipe' })).toThrow();
-      try { execFileSync(process.execPath, ['scripts/check-boundaries.mjs'], { stdio: 'pipe' }); }
-      catch (error) { expect(String((error as { stderr: Buffer }).stderr)).toContain('production source cannot import test code'); }
-    } finally { writeFileSync(file, original); }
   });
 });

@@ -24,11 +24,11 @@ keyGen は ML-DSA-65 の全 25 件を含み、公開鍵と展開済み秘密鍵�
 
 ## TypeScript とローカル workerd での検証
 
-`pnpm exec vitest run packages/http-message-signatures/test/interop.test.ts` は Node の Web Crypto で検証します。`pnpm run test:httpsig:workerd` は同じ検証処理を独立したローカル Worker にまとめ、Miniflare が起動する workerd の Web Crypto で実行します。どちらもルートから実行し、先に `pnpm install --frozen-lockfile --ignore-scripts` で固定版をインストールします。
+`pnpm exec vitest run packages/http-message-signatures/test/interop.test.ts` は Node の Web Crypto で検証します。`pnpm exec vitest run apps/broker/test/signature-workerd.test.ts` は、Miniflare が起動する workerd の Web Crypto で Broker の署名検証を実行します。どちらもルートから実行し、先に `pnpm install --frozen-lockfile --ignore-scripts` で固定版をインストールします。
 
-両方の検査で AKP Thumbprint、再構築した署名基底、本文の SHA-256、正常系 3 件と改変 6 件を照合します。keyid の改変とは別に、異なる ML-DSA-65 公開鍵でも署名が失敗することを確認します。本文だけの改変では、署名が有効なまま本文と digest の照合が失敗することも検査します。
+どちらの検査も、正常系 3 件の受理と改変 6 件の拒否を確認します。Node の検査では、AKP Thumbprint、再構築した署名基底、本文の SHA-256 も個別に照合します。keyid の改変とは別に、異なる ML-DSA-65 公開鍵でも署名が失敗することを確認します。本文だけの改変では、署名が有効なまま本文と digest の照合が失敗することも検査します。
 
-workerd の設定と制約は[ローカル workerd での HTTP 署名](../../docs/verification/testing/local-checks.html#httpsig-workerd)、実行結果は [2026-12-13 の記録](../../docs/evidence/workspace/2026-12-13-httpsig-workerd.md)に記録しています。実行時に ML-DSA が使えない場合は失敗し、スキップや別方式で代用しません。Node での成功を workerd の対応の証拠として扱いません。
+workerd の設定と制約は[Broker の署名付きセッション経路の検査](../../docs/verification/testing/local-checks.html#signed-session-route)、実行結果は [2026-12-13 の記録](../../docs/evidence/workspace/2026-12-13-signed-session-route.md)に記録しています。実行時に ML-DSA が使えない場合は失敗し、スキップや別方式で代用しません。Node での成功を workerd の対応の証拠として扱いません。
 
 ## 未確認の範囲
 

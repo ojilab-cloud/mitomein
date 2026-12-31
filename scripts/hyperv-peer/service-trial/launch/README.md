@@ -16,5 +16,4 @@
 - 起動前の拒否（0x55 の下位24 bit）：[起動スクリプトの終了コード](../../../../docs/contracts/hyperv-peer/service-trial.html#launch-exit-code)
 - スクリプトが守ること：[起動スクリプトが守ること](../../../../docs/contracts/hyperv-peer/service-trial.html#launch-guarantees)
 - 前提と限界：[起動スクリプトの前提と限界](../../../../docs/contracts/hyperv-peer/service-trial.html#launch-limits)
-- 判定の検査：[起動スクリプトの判定の検査](../../../../docs/verification/hyperv-peer/service-trial.html#launch-check)
 - 確認の記録：[観測記録](../../../../docs/evidence/hyperv-peer/service-trial.md#起動スクリプトの確認記録)

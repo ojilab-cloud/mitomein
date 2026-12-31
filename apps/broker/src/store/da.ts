@@ -4,7 +4,6 @@ import { createDaIssuanceState, issueDaDelegation, withdrawDaEvidence,
 import type { Evidence } from '../domain/policy.js';
 
 export type DaD1Database = Pick<D1Database, 'prepare' | 'batch'>;
-export interface QueryMeasurement { readonly operation: 'snapshot' | 'commit' | 'withdraw'; readonly rowsRead: number; readonly rowsWritten: number; readonly duration: number }
 type Row = { kind: 'config' | 'delegation' | 'policy' | 'approval'; body: string; withdrawn: number };
 const bindingKey = (b: DaBinding): string => JSON.stringify([b.delegator.kind, b.delegator.id, b.delegatee, b.recipient, b.useMode]);
 
@@ -30,7 +29,7 @@ UNION ALL SELECT 'approval', a.body, w.id IS NOT NULL FROM da_approvals a
 /** Internal single-Human DA persistence. Callers own authenticated evidence and
  * trusted time; this module is not wired into the product database or routes. */
 export class DaD1Store {
-  constructor(private readonly db: DaD1Database, private readonly measure: (m: QueryMeasurement) => void = () => {}) {}
+  constructor(private readonly db: DaD1Database) {}
 
   async initialize(config: Parameters<typeof createDaIssuanceState>[0], confirmed: Parameters<typeof createDaIssuanceState>[1]): Promise<void> {
     const state = createDaIssuanceState(config, confirmed);
@@ -48,7 +47,6 @@ export class DaD1Store {
     const request = structuredClone(inputRequest);
     const checks = structuredClone(inputChecks);
     const result = await this.db.prepare(snapshotSql).bind(request.parentId, bindingKey(request.context), request.approvalId).all<Row>();
-    this.measure({ operation: 'snapshot', rowsRead: result.meta.rows_read, rowsWritten: result.meta.rows_written, duration: result.meta.duration });
     const configRow = result.results.find(r => r.kind === 'config');
     if (!configRow) throw new Error('DA instance is not initialized');
     const config = JSON.parse(configRow.body) as Pick<DaIssuanceState, 'human' | 'maxTtl' | 'now'>;
@@ -77,7 +75,6 @@ export class DaD1Store {
         SELECT 1 FROM json_each(?4) dep JOIN da_withdrawals w
           ON w.kind = json_extract(dep.value, '$.kind') AND w.id = json_extract(dep.value, '$.id')
       )`).bind(delegation.id, delegation.parentId, JSON.stringify(delegation), JSON.stringify(dependencies)).run();
-    this.measure({ operation: 'commit', rowsRead: committed.meta.rows_read, rowsWritten: committed.meta.rows_written, duration: committed.meta.duration });
     return committed.meta.changes === 1 ? { status: 'issued', delegation } : { status: 'rejected', reason: 'withdrawn-at-commit' };
   }
 
@@ -93,7 +90,6 @@ export class DaD1Store {
     const config = JSON.parse(row.body) as Pick<DaIssuanceState, 'human' | 'maxTtl' | 'now'>;
     const state = withdrawDaEvidence({ ...config, serial: 0, policies: [], approvals: [], withdrawals: [], delegations: [] }, confirmation);
     const reference = state.withdrawals[0]!;
-    const result = await this.db.prepare('INSERT INTO da_withdrawals (kind, id) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(reference.kind, reference.id).run();
-    this.measure({ operation: 'withdraw', rowsRead: result.meta.rows_read, rowsWritten: result.meta.rows_written, duration: result.meta.duration });
+    await this.db.prepare('INSERT INTO da_withdrawals (kind, id) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(reference.kind, reference.id).run();
   }
 }

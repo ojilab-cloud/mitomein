@@ -137,8 +137,8 @@ try {
       { payload: encode(' ' + JSON.stringify(original)) }, { payload: encode(JSON.stringify(original) + '\n') },
       { payload: encode(JSON.stringify([...original, 0])) }, { payload: encode(JSON.stringify(original.slice(0, 9))) },
       { payload: encode(JSON.stringify(original).replace('workload', '\\u0077orkload')) }, changed(8, 'é'),
-      // #146 trial, runtime evidence and this service's own output are different purposes.
-      ...['mitomein-hyperv-guest-link-trial-v1', 'mitomein-hyperv-host-evidence-v1', 'mitomein-hyperv-guest-observation-v1'].map(v => changed(0, v)),
+      // A host observation must not pass as the guest's proof of possession.
+      changed(0, 'mitomein-hyperv-guest-observation-v1'),
       changed(2, 'short'), changed(2, looseChallenge), changed(3, String(target.issuedAt)), changed(3, target.issuedAt + 0.5), changed(3, -1),
       changed(3, target.expiresAt), changed(3, target.expiresAt - 301), unsafeTimes,
       changed(7, 4294967296), changed(8, ''), changed(8, 'x'.repeat(257)), changed(9, original[9].slice(4))],

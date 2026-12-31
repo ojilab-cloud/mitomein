@@ -4,28 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>鮮度判定と環境証拠の検査</title>
+  <title>鮮度判定の検査</title>
 </head>
 <body>
   <nav><a href="../index.html">検証方法と判定基準</a></nav>
   <main>
-    <h1>鮮度判定と環境証拠の検査</h1>
-    <p>鮮度判定、対象の照合、ホスト証言と署名付き申請の検証について、検査が確かめる内容と実測していない範囲を定める。</p>
+    <h1>鮮度判定の検査</h1>
+    <p>鮮度判定について、検査が確かめる内容と実測していない範囲を定める。</p>
     <article id="synthetic-issuance-tests" data-kind="verification" data-status="draft">
-      <h2>発行判定を通す合成検査</h2>
+      <h2>期限計算の合成検査</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/test/authentication-freshness.test.ts">合成検査</a>は実際の DA 発行判定を通し、独立した期限、Approval と既発行記録の不変性、VM 間の通常 UV 再利用と当該 VM の別証明、現在状態の不一致・失効の拒否、都度 UV の操作束縛と一回消費、消費結果不明時の発行拒否を確認する。同じプロセス内で同じ証拠を競合させたときに新規発行が一回に限られることと、永続ストレージ上の競合保証は区別する。</p>
-    </article>
-    <article id="evidence-transfer-and-target-tests" data-kind="verification" data-status="draft">
-      <h2>証言の転用と Policy の対象の検査</h2>
-      <p>適用範囲：内部試作。</p>
-      <p>同じ合成検査で、通常 UV を維持した別の有効な申請へのホスト証言転用が発行を増やさず、その申請自身の証言なら発行できること、同じ申請 ID で TTL を変更しても元の証言を転用できないことを確認する。また、#98 の対象表、同名の別 VM ID、登録済み鍵やゲスト登録 ID との不一致、登録 ID 欠落時の両方式の拒否、全 VM 指定時の別登録 ID の受理と移行・利用停止、指定 Policy の分離と CLI Policy への流用拒否を確認する。</p>
-      <p><a href="../../../apps/broker/test/authentication-freshness.test.ts">既存の発行判定検査</a>では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認する。</p>
-    </article>
-    <article id="hyperv-request-tests" data-kind="verification" data-status="draft">
-      <h2>署名付き POST からの結合検査</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/test/hyperv-request.test.ts">ローカル workerd の結合検査</a>は、既存の署名生成 helper と実際の ML-DSA-65 検証を使い、署名付き POST からホスト証言を経て DA 発行までを確認する。別 URL・CLI 要求の移し替え、本文・鍵・purpose の不一致、古い challenge と新しいホスト証言の組み合わせを拒否し、真正な署名と証言でも Policy 外なら発行しない。ローカル D1 に合成の登録を保存し、ホストの解除後は正しい署名でも拒否されることを確認する。外向き通信は使わない。VM の現在状態・UV と challenge の外部検証は合成である。解除と発行が競合した場合の最終確認は発行確定側に必要である。</p>
+      <p><a href="../../../apps/broker/test/authentication-freshness.test.ts">合成検査</a>は、次を確認する。</p>
+      <ul>
+        <li>既定の有効期間は要件どおりで、Policy の指定では延長できない。</li>
+        <li>一方の証拠を更新しても、他方の期限は延びない。</li>
+        <li>利用者の指定は Policy の上限を短縮するだけで、未指定なら両方の上限を維持する。</li>
+        <li>未検証の証拠、未来の観測、満了、計算できない時刻を拒否する。</li>
+      </ul>
     </article>
     <article id="uv-logon-binding-prototype" data-kind="verification" data-status="draft">
       <h2>通常 UV の Windows ログオンへの束縛の試作</h2>
@@ -35,7 +30,7 @@
     <article id="unverified" data-kind="verification" data-status="draft">
       <h2>実測していない範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>Windows の通信相手 VM ID 取得、Hyper-V の現在情報、TPM 保護鍵の真正性、復元・複製時の識別可能性は実測していない。検証済み入力を作る側の保証と、内部でその対応を照合する保証は区別する。</p>
+      <p>入力は合成の検証済み結果である。証拠の真正性、Windows の通信相手 VM ID の取得、TPM 保護鍵の真正性は、これらの検査では確認していない。</p>
     </article>
   </main>
 </body>

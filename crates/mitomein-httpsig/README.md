@@ -70,7 +70,7 @@ context は空に固定し、別の方式へ後退しない。公開ベクター
 
 リポジトリのルートで `cargo test --locked -p mitomein-httpsig` を実行する。`pnpm run check:cli` は workspace 全体のフォーマット、Clippy、テスト、ビルドを確認する。準備と共通検査は[開発手順](../../CONTRIBUTING.md)に従う。
 
-TypeScript の検証側との相互運用は、[@mitomein/http-message-signatures](../../packages/http-message-signatures/README.md) のテストが共有フィクスチャで確認する。workerd での検査は[ローカル workerd での HTTP 署名](../../docs/verification/testing/local-checks.html#httpsig-workerd)に従う。これらは部品の検証であり、セッション、時刻、再送の確認を含む認証全体の完了を示さない。
+TypeScript の検証側との相互運用は、[@mitomein/http-message-signatures](../../packages/http-message-signatures/README.md) のテストが共有フィクスチャで確認する。workerd での検査は[Broker の署名付きセッション経路の検査](../../docs/verification/testing/local-checks.html#signed-session-route)に従う。これらは部品の検証であり、セッション、時刻、再送の確認を含む認証全体の完了を示さない。
 
 ## 第三者の素材
 

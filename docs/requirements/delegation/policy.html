@@ -11,6 +11,14 @@
   <main>
     <h1>Delegation Policy の要件</h1>
     <p>本人が確定する Delegation Policy の内容、申請ごとの評価、取り消し、履歴に依存しない認可判断を定める。Policy の入力と応答の形式は<a href="../../contracts/console/delegation.html#changes">委譲管理 API の契約</a>、不変条件を保護する部分は<a href="../../architecture/delegation/index.html#invariant-owners">不変条件と責任境界</a>、保存時の確定は<a href="../../contracts/storage/index.html#management-atomicity">管理操作の原子性</a>が定める。将来の拡張は<a href="../policy-extensions/index.html#mvp-boundary">Policy の拡張</a>が扱う。</p>
+    <article id="policy-and-delegation" data-kind="requirement" data-status="accepted">
+      <h2>Policy、Delegation、Assertion の関係</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>Delegation Policy は、本人が事前に確定する委譲の規則である。Policy を確定しただけでは委譲は成立しない。具体的な申請を規則に照らして認めたときに Delegation が成立し、Delegation Assertion がその事実を証明する。</p>
+      <p>Policy と <a href="../permissions/index.html#permission-set-outside-da">Permission Set</a> は、どちらも Mitomein が管理する不変の概念であり、DA の仕様には含めない。DA は、正当に確定された委譲規則を評価する。</p>
+      <p>複数の Policy を根拠にする場合も、どの条件と根拠がどの権限を支えるかを失わない。権限だけを集合として合算すると、ある Policy の条件付きの権限が、別の Policy の条件で使えるように見えるためである。</p>
+      <p>規則の表現形式と評価の完全な代数は<a href="../policy-extensions/index.html#migration-open-decisions">未決</a>である。以降の項目が定める Condition、Rule、Grant と合算の規則は、現行 MVP に適用する。</p>
+    </article>
     <article id="policy-definition" data-kind="requirement" data-status="accepted">
       <h2>Delegation Policy の内容</h2>
       <p>適用範囲：現行 MVP。</p>

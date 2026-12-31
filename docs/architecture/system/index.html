@@ -11,6 +11,26 @@
   <main>
     <h1>全体の構成</h1>
     <p><a href="../../requirements/system/index.html">全体仕様の要件</a>を、どの構成要素がどの根拠で保証するかを定める。境界ごとの確認と失敗時の動作は<a href="../../contracts/system/index.html">境界の契約</a>が定める。</p>
+    <article id="delegation-responsibilities" data-kind="architecture" data-status="accepted">
+      <h2>DA を中心とする責務の分担</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../../requirements/system/index.html#delegation-authority-model">目指すモデル</a>では、委譲の管理、証明、権限の強制を分ける。サービスを提供し、その権限を強制する主体を Resource Provider（RPrv）、Assertion を検証する役割を Verifier と呼ぶ。</p>
+      <table>
+        <thead>
+          <tr><th>構成要素</th><th>責務</th><th>担わないこと</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Mitomein Management</td><td>具体的なサービスの知識を Integration 経由で扱い、本人が Permission Set と Delegation Policy を確定できるようにする</td><td>委譲の証明</td></tr>
+          <tr><td>DA</td><td>正当に確定された委譲規則を申請ごとに評価し、成立した Delegation を署名付き Assertion で証明する</td><td>RPrv への照会、保有権限や行使可否の証明、権限の包含の推論</td></tr>
+          <tr><td>対応済みの RPrv（Native RPrv）</td><td>Verifier として Assertion を検証し、自身の権限規則に照らして短命な Credential を直接払い出す</td><td>委譲の意思の推定</td></tr>
+          <tr><td>Broker / Proxy</td><td>Assertion に対応しない RPrv の手前で Verifier となり、Credential の取得または代理実行を担う</td><td>委譲された範囲の拡大</td></tr>
+        </tbody>
+      </table>
+      <p>理想は Native RPrv による検証と払い出しである。Broker と Proxy は、対応していない RPrv を補うために置く。現行 MVP の直接発行は最終形ではない。</p>
+      <p>DA と Verifier を同じ場所に配置しても、署名付き Assertion の発行と検証を省略しない。省略すると Verifier が DA の内部状態に依存し、配置によって委譲の根拠を確かめる方法が変わるためである。</p>
+      <p>保有権限、実効権限、付随する権限、Provider 必須承認の確認と強制は、RPrv または Verifier が担う。不足する場合や確認できない場合は行使させない。DA がこれらを判定しないのは、サービスごとの権限の意味と現在の状態を DA に複製しないためである。</p>
+      <p>Resource と Operation の名前を定める RPrv と、Assertion の提示先は区別する。Broker が検証する場合、名前空間は RPrv のものでも、提示先は Broker になる。</p>
+    </article>
     <article id="components" data-kind="architecture" data-status="accepted">
       <h2>四つのコンポーネント</h2>
       <p>適用範囲：現行 MVP。Proxy は将来構想であり、導入は任意である。</p>
@@ -45,7 +65,7 @@ flowchart TB
     <article id="assurance-sources" data-kind="architecture" data-status="accepted">
       <h2>身元の保証と委譲の判断の分担</h2>
       <p>適用範囲：全形態。表の「MVP での扱い」は現行 MVP を記す。</p>
-      <p>Workload の身元を保証する主体と、権限を委譲する主体は独立している。信頼する実行基盤から届いた申請でも、誰の権限をどの範囲で渡せるかは Broker が別に判定する。</p>
+      <p>Workload の身元を保証する主体と、権限を委譲する主体は独立している。信頼する実行基盤から届いた申請でも、誰の権限をどの範囲で委譲するかは別に判断する。現行 MVP ではこの判断を Broker が担う。</p>
       <table>
         <thead>
           <tr><th>問い</th><th>判断の根拠</th><th>MVP での扱い</th></tr>
@@ -62,7 +82,7 @@ flowchart TB
     <article id="mvp-excluded-paths" data-kind="architecture" data-status="accepted">
       <h2>MVP の経路に導入しない連携</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><a href="../workload-identity/index.html#trusted-key-models">実行基盤との連携と鍵の所持証明</a>（WIF と WIMSE）、<a href="../wag/index.html#adoption-stance">外部の OAuth 認可サーバーとの連携</a>（WAG）、#60 の <a href="../delegation/index.html#da-roles">DA と Delegation Assertion</a> は、いずれも MVP の経路に導入しない。DA には確定済みの契約と内部実証があるが、製品には未導入である。</p>
+      <p><a href="../workload-identity/index.html#trusted-key-models">実行基盤との連携と鍵の所持証明</a>（WIF と WIMSE）、<a href="../wag/index.html#adoption-stance">外部の OAuth 認可サーバーとの連携</a>（WAG）、#60 の <a href="../delegation/index.html#da-roles">DA と Delegation Assertion</a> は、いずれも MVP の経路に導入しない。DA の内部試作は旧設計に基づく検討資料であり、<a href="#delegation-responsibilities">現在のモデル</a>を満たす証拠とは扱わない。</p>
       <p>現在の GitHub トークンは Provider 固有の資格情報であり、汎用の委譲証明ではない。</p>
     </article>
     <article id="future-workload-identity-provider" data-kind="architecture" data-status="draft">
@@ -110,7 +130,7 @@ sequenceDiagram
       <p>認証・委譲・交換のどの段階でも、まず状態を保存せずに要件を満たせるか検討する。署名、対象、提示鍵、期限を検証すれば判断できる場合は、証明ごとにセッションや失効リストを作らない。次の証明が必要なときは、その時点の根拠から改めて判断し、古い証明を延長しない。</p>
       <p>発行者に照会せずに検証できる証明は、根拠を撤回しても、すべての検証者で満了前に止められるとは限らない。そこで、漏洩しても利用できる時間を短くするため、用途に必要な最短の有効期間を選ぶ。たとえば <a href="../../requirements/authentication-freshness/index.html#freshness-limits">Attestation の既定</a>は 5 分である。すべての証明や外部 Credential に一律の期限を適用するわけではない。</p>
       <p>短命でも満了前の悪用は可能で、<a href="../../requirements/threat-model/scenarios.html#t14-privilege-persistence">操作の結果が満了後も残る場合</a>がある。対象と権限を絞り、証明のコピーだけで行使できないよう提示鍵の所持を確認する。外部 Credential の実期限は Provider が決めるため、手元の証明の満了を外部での失効とは扱わない。</p>
-      <p>状態を残す場合は、何を保証するために、誰が、いつまで保持するかを定める。たとえば、撤回後の新規発行を防ぐには DA が委譲根拠と撤回を管理し、並行要求でも一回しか交換させないためには検証者が消費済みの記録を共有する。短い期限だけではどちらも保証できない。監査に必要な記録は残し、秘密値は記録しない。</p>
+      <p>状態を残す場合は、何を保証するために、誰が、いつまで保持するかを定める。たとえば、撤回後の新規発行を防ぐには DA が委譲根拠と撤回を管理し、利用を一回に限る場合は、並行要求でも重複させないために検証者が消費済みの記録を共有する。短い期限だけではどちらも保証できない。監査に必要な記録は残し、秘密値は記録しない。</p>
     </article>
   </main>
 </body>

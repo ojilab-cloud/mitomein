@@ -58,9 +58,10 @@
     </article>
 
     <article id="assertion-coexistence" data-kind="requirement" data-status="draft">
-      <h2>Assertion の採用後も維持する判定</h2>
+      <h2>Assertion の導入後も維持する判定</h2>
       <p>適用範囲：将来構想。</p>
-      <p>将来 Assertion を採用しても、Policy の和集合、本人の現在の権限と利用先の上限、Provider 必須承認、具体的な申請への個別承認を維持する。証明の検証成功だけで、未委譲の権限や新しい受領者を追加できない。</p>
+      <p>製品に Assertion を導入した後も、本人が確定した Policy の条件と根拠、本人の現在の権限と利用先の上限、Provider 必須承認、具体的な申請への個別承認を維持する。証明の検証成功だけで、未委譲の権限や新しい受領者を追加できない。</p>
+      <p>DA が扱うのは委譲の意思と条件である。保有権限、実効権限、Provider 必須承認は<a href="../../architecture/system/index.html#delegation-responsibilities">検証側</a>が確かめる。現行 MVP の Broker が一か所で行う判定を、どの順序で両者に分けるかは未決である。</p>
     </article>
 
     <article id="cross-request-effects" data-kind="requirement" data-status="draft">
@@ -70,17 +71,27 @@
       <p>取得済みデータは Grant の終了後も残り得る。発行履歴からデータの消去や移動を推定しない。制限を導入する場合も、<a href="../delegation/policy.html#history-independence">現在の認可状態に対する決定</a>と過去の監査を区別する。</p>
     </article>
 
-    <article id="redelegation" data-kind="requirement" data-status="accepted">
-      <h2>実行基盤による再委譲</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p><a href="../../contracts/delegation/authority.html#parent-child-delegation">DA の再委譲契約</a>に従い、実行基盤も権限だけを再委譲する。子の Delegation を発行・署名するのは DA である。Policy の登録や Assertion の所持だけでは再委譲を認めない。</p>
-      <p>採用規則は ancestorEvidence である。自身と全祖先の採用した Policy・個別承認の撤回後は、依存する子孫の新規発行も止める。既発行分の満了までの交換とは区別する。</p>
+    <article id="redelegation" data-kind="requirement" data-status="draft">
+      <h2>未決：再委譲</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>再委譲は仕様自体が未決であり、採用済みの DA のモデルは本人からの一段の委譲だけを扱う。Policy の登録、Assertion の所持、子の Workload を起動した事実から、再委譲の許可を推定しない。</p>
+      <p>将来の候補に、隔離した Orchestrator が Worker に再委譲する構成がある。Orchestrator 自身は権限を行使する能力を持たないため、侵害されても直接には権限を行使できない。ただし、不正な Worker への再委譲は別に防ぐ必要がある。この構成を採るには、行使できることと再委譲できることを分けて表す方法が要る。</p>
+      <p>深さ、許可範囲、祖先の根拠の撤回や親セッションの失効の伝播、利用方式の変更は Human が判断する。<a href="../../contracts/delegation/authority.html">旧 DA 設計の契約</a>、<a href="../../contracts/delegation/issuance/index.html">Lean の発行モデル</a>、内部試作にある再委譲の規則は検討資料であり、採用済みの仕様ではない。</p>
     </article>
 
-    <article id="redelegation-open-decisions" data-kind="requirement" data-status="draft">
-      <h2>未決：再委譲の深さ、失効の伝播、利用方式の変更</h2>
+    <article id="migration-open-decisions" data-kind="requirement" data-status="draft">
+      <h2>未決：DA のモデルの詳細と移行</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>再委譲の運用上の深さと許可範囲、親セッションの期限前失効の伝播、利用方式変更の条件は Human の判断として留保する。</p>
+      <p>次の事項は Human が判断する。決まるまでは現行 MVP の保証を維持し、旧 DA 設計や試作の規則を根拠に緩和しない。</p>
+      <ul>
+        <li><strong>委譲規則の表現</strong> — 組（Tuple）や専用言語（DSL）などの形式と、複数の規則を組み合わせる完全な代数。</li>
+        <li><strong>Assertion の束縛</strong> — 提示鍵と提示先（Audience）への束縛を基本案とする。</li>
+        <li><strong>期限と回数</strong> — Assertion の秒数、利用回数、二つの期限を分ける方式の採否。</li>
+        <li><strong>個別承認の効力</strong> — 現行 MVP は個別承認に基づく発行を一回に限るが、旧 DA 設計は同じ承認からの複数発行を認める。</li>
+        <li><strong>GitHub トークンの期限</strong> — GitHub の Installation Access Token の有効期間は 1 時間に固定されている。委譲の残り期間がこれより短いと、交換した権限を委譲の満了までに限る旧 DA 設計の交換契約と両立しない。</li>
+        <li><strong>CLI の撤回保証</strong> — 現行 MVP は発行と取得のたびに根拠を再確認する。発行済み Assertion が満了まで有効なモデルへ、この保証をどう移すかを決める。</li>
+      </ul>
+      <p><a href="../workload-identity/index.html#hyperv-invariants">Hyper-V の登録 VM に固有の条件</a>は別に判断し、このモデルの採用によって緩和しない。公開 SDK への切り出しは、実環境で成り立つことを確かめた後に行う。</p>
     </article>
 
     <article id="usage-limits" data-kind="requirement" data-status="draft">

@@ -2,7 +2,8 @@ import type { CredentialJSON } from "./api.js";
 
 export function supported(): boolean {
   return typeof PublicKeyCredential === "function" && typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function"
-    && typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function";
+    && typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function"
+    && typeof PublicKeyCredential.prototype.toJSON === "function";
 }
 function serialize(credential: Credential | null): CredentialJSON {
   if (!(credential instanceof PublicKeyCredential)) throw Error("No public key credential");

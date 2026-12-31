@@ -38,6 +38,8 @@ export function listen(show: (route: Route) => void): () => void {
     if (!event.canIntercept || event.navigationType === "reload" || event.downloadRequest !== null || event.formData !== null) return;
     const url = new URL(event.destination.url);
     if (url.origin !== location.origin || url.search) return;
+    // Dropping the query of the current page with replacePath is not a move to another page.
+    if (event.navigationType === "replace" && location.search && url.pathname === location.pathname) return;
     const locator = url.pathname === "/" ? parseLocator(url.hash) : null;
     const page = pages.get(url.pathname);
     if (!locator && (!page || url.hash || event.hashChange)) return;

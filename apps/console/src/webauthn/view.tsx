@@ -1,10 +1,13 @@
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Drawer } from "../components/drawer/index.js";
 import { ApiError } from "../requests/api.js";
+import { paths, replacePath } from "../routes.js";
 import { refused, type Authorization, type CredentialJSON, type Pending, type Registration, type WebauthnApi } from "./api.js";
 import { createCredential, getCredential, supported } from "./authenticator.js";
 import { strings as t } from "./strings.js";
 
+/** Set by the Broker's callback. Anyone can put it in a link, so it only selects a notice. */
+const failedMark = "?authorization=failed";
 type Text = typeof t[keyof typeof t];
 type Step = { readonly kind: "registered" | "start" }
   | { readonly kind: "authorize"; readonly value: Authorization }
@@ -34,10 +37,14 @@ export function WebauthnPage(props: { api: WebauthnApi; onLoggedOut(): void; nav
     setElapsed(false);
     if ("value" in step) timer = setTimeout(() => setElapsed(true), Math.max(0, step.value.expiresAt * 1000 - Date.now()));
     setState({ kind: "ready", registrations, step });
+    if (location.search !== failedMark) return;
+    // The Broker's answer takes precedence: a current or pending key contradicts the notice.
+    if (step.kind === "start") setMessage(t.authorizationFailed);
+    replacePath(paths.webauthn);
   }
-  function failed(error: unknown, unknownResult: Text): void {
+  function failed(error: unknown, unknownResult: Text, refusal: Text = t.refused): void {
     if (error instanceof ApiError && error.status === 401) props.onLoggedOut();
-    else setState({ kind: "stale", reason: refused(error) ? t.refused : unknownResult });
+    else setState({ kind: "stale", reason: refused(error) ? refusal : unknownResult });
   }
   async function load(): Promise<void> {
     setState({ kind: "loading" });
@@ -70,7 +77,9 @@ export function WebauthnPage(props: { api: WebauthnApi; onLoggedOut(): void; nav
     try { credential = await createCredential(attempt.options, lifetime.signal); }
     catch { if (active()) setMessage(t.createStopped); return; }
     if (!active()) return;
-    const value = await props.api.authorize(attempt.id, credential);
+    let value: Authorization;
+    try { value = await props.api.authorize(attempt.id, credential); }
+    catch (error) { if (active()) failed(error, t.authorizeUncertain, t.authorizeRefused); return; }
     if (active()) show(registrations, { kind: "authorize", value });
   });
   const confirm = (value: Pending) => run(async () => {

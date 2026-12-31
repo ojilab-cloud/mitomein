@@ -13,7 +13,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
-afterEach(() => { dispose(); root?.remove(); });
+afterEach(() => { dispose(); root?.remove(); history.replaceState(null, "", "/"); });
 function mount(transport: typeof fetch) {
   root = document.createElement("div"); document.body.append(root);
   const navigate = vi.fn();
@@ -40,6 +40,17 @@ it("shows the pending key without confirming it or leaving the page", async () =
   expect(root.textContent).toContain(fingerprint);
   expect(transport.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([[base, "GET"], [`${base}/challenges`, "POST"]]);
   expect(navigate).not.toHaveBeenCalled();
+});
+it.each([[409, true], [200, false]])("uses the failed-authorization mark only as a notice that yields to the Broker's answer (%i)", async (status, shown) => {
+  history.replaceState(null, "", "/webauthn?authorization=failed");
+  const transport = vi.fn<typeof fetch>(async (_url, init) => init?.method !== "POST" ? Response.json({ registrations: [] })
+    : status === 409 ? new Response(null, { status })
+    : Response.json({ id: "pending", fingerprint, options: { challenge: "AA" }, expiresAt: Math.floor(Date.now() / 1000) + 300 }));
+  mount(transport);
+  await vi.waitFor(() => expect(root.querySelector("h2")).not.toBeNull());
+  expect(root.querySelector("[role=status]")!.textContent!.includes(t.authorizationFailed)).toBe(shown);
+  expect(location.pathname + location.search).toBe("/webauthn");
+  expect(transport.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([[base, "GET"], [`${base}/challenges`, "POST"]]);
 });
 it.each([[409, t.refused], [503, t.uncertain]])("offers only consented removal for a current key and does not resend after %i", async (status, expected) => {
   const transport = vi.fn<typeof fetch>(async (_url, init) => init?.method === "POST" ? new Response(null, { status }) : Response.json({ registrations: [row] }));

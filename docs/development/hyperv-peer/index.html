@@ -33,17 +33,6 @@
 <h3>コンパイルだけの安全な確認</h3>
 <p>本人が通常権限の Windows PowerShell 5.1 x64 で対象コミットと転送ファイルの SHA-256 を照合し、既存の <code>host.ps1 -CompileOnly</code> を実行する。新しい CNG 宣言もコンパイルするが、鍵生成、Get-VM、署名、ソケット、設定変更は行わない。成功は compiled-only と終了コードで確認し、拒否された場合は保護設定を変更せず中止する。</p>
 </article>
-<article id="frame-trial-preparation" data-kind="development" data-status="draft">
-<h2>登録フレーム実機試験の実行前の条件</h2>
-<p>適用範囲：内部試作。</p>
-<ul>
-<li>対象のコミットをチェックアウトしたツリーで、依存関係の導入と <code>cargo build --locked -p mitomein</code> を済ませておく。試験中にはビルドしない。照合部品を読むため、Git の履歴に <code>17aeb05</code> が必要である。</li>
-<li>Node.js は <code>.node-version</code> の版、Python 3 は <code>AF_VSOCK</code> に対応した版を使う。対話しない SSH では Node.js の版管理ツールが読み込まれないことがあるため、実行ファイルを絶対パスで指定する。</li>
-<li>事前に同じ利用者、同じ SSH の条件で <code>--offline-only</code> が成功することを確かめる。</li>
-<li>ホストの時計がゲストより進んでいると、入力の時点か照合の時点で拒否する。条件を緩めないため、事前に時刻の同期を確かめる。発行時刻を過去にずらすと、入力の時点でずれを見つけられず、一回の接続を使ってしまう。</li>
-<li>ホストは SSH で入力を送る前に待ち受けを始める。接続から応答の終了までの上限は60秒で、期限までの残りがそれより短ければ、その残りを使う。</li>
-</ul>
-</article>
 <article id="manager-build" data-kind="development" data-status="draft">
 <h2>管理 EXE のビルド</h2>
 <p>適用範囲：内部試作。</p>

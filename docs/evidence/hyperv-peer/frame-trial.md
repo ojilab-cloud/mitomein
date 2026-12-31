@@ -1,6 +1,6 @@
 # 登録フレーム実機試験の記録
 
-[ゲスト側試験プログラムの入出力](../../contracts/hyperv-peer/index.html#frame-trial-guest)と[登録フレーム v1](../../contracts/hyperv-peer/registration-frame.html#frame-v1)に対する観測記録である。port は 50101 で、port 50098 と 50099 の試験とは値もコードも共用しない。
+[登録フレーム v1](../../contracts/hyperv-peer/registration-frame.html#frame-v1)に対する観測記録である。port は 50101 で、port 50098 と 50099 の試験とは値もコードも共用しない。
 
 ## 通信しない検査
 

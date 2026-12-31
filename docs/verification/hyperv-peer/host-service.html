@@ -16,7 +16,7 @@
 <p>適用範囲：内部試作。</p>
 <h3>ローカル検査</h3>
 <p>依存関係を導入したリポジトリのルートで <code>python3 scripts/hyperv-peer/guest-frame/check.py --mono-root &lt;Mono の展開先&gt;</code> を実行する。Linux、<code>.node-version</code> の Node.js、Rust の依存 cache、C コンパイラ、展開済みの Mono 6.8 が必要である。<code>pnpm run check</code> には含めていない。</p>
-<p>検査はスクリプトの <code>main</code> をそのまま呼び、ソケットの生成と接続だけをローカルのソケットペアへ差し替える。<code>AF_VSOCK</code> のソケットは作らない。フレーム単体の検査に続けて、次の経路を1本につなぐ。</p>
+<p>検査はスクリプトの <code>main</code> をそのまま呼び、ソケットの生成と接続だけをローカルのソケットペアへ差し替える。<code>AF_VSOCK</code> はネットワーク名前空間では分離されないため、そのソケットは作らない。フレーム単体の検査に続けて、次の経路を1本につなぐ。</p>
 <ol>
 <li>実 CLI が一時的な合成鍵で登録専用 PoP に署名する。</li>
 <li>guest_registration.pyが PoP をフレームにして送る。</li>

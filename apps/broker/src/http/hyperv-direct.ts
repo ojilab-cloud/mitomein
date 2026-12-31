@@ -1,3 +1,4 @@
+import { base64urlEncode } from '@mitomein/base64url';
 import { withinDaScope } from '../domain/da-assertion.js';
 import { createDaIssuanceState } from '../domain/da-issuance.js';
 import { EnvironmentDaIssuer, type EnvironmentIssueInput, type EnvironmentEvidence } from '../domain/environment-authentication.js';
@@ -7,7 +8,7 @@ import { canonicalJson } from '../domain/request-content.js';
 import { createInstallationToken, revokeInstallationToken, type IssuanceDependencies, type ProviderToken } from '../github/installation-token.js';
 import type { GithubScopeResolver } from '../github/resolver.js';
 import { prepareInstallationTokenRequest, verifyInstallationTokenScope, type ResolvedScope } from '../github/scope.js';
-import { HypervDirectStore } from '../store/hyperv-direct.js';
+import { HypervDirectStore, type HypervDirectWithheldReason } from '../store/hyperv-direct.js';
 import { verifyHypervRequest } from './hyperv-request.js';
 
 type Observation = Extract<Awaited<ReturnType<typeof verifyHypervRequest>>, { status: 'verified' }>['value'];
@@ -51,9 +52,9 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
     const revoke = async () => {
       if (!token || !issuanceId || revocationAttempted) return;
       revocationAttempted = true;
-      try { await deps.store.revocation(issuanceId, 'requested'); } catch { /* still try provider */ }
+      try { await deps.store.revocation(issuanceId, 'requested', deps.provider.now()); } catch { /* still try provider */ }
       const result = await revokeInstallationToken(token, deps.provider);
-      await deps.store.revocation(issuanceId, result);
+      await deps.store.revocation(issuanceId, result, deps.provider.now());
     };
     try {
       const started = deps.provider.now();
@@ -103,7 +104,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       if (authorization.status !== 'issued') return { status: 'rejected' };
       const claimAt = deps.provider.now();
       if (!time(claimAt) || claimAt < evaluatedAt) return { status: 'unavailable' };
-      issuanceId = crypto.randomUUID();
+      issuanceId = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
       const authorizedUntil = Math.min(authorization.delegation.expiresAt, o.signatureUntil, challengeUntil);
       if (!await deps.store.claim(issuanceId, basis, uvRegistrationId, { id: operation.context.request, digest: o.request.requestDigest,
         challenge: o.request.challenge }, authorizedUntil, claimAt)) return { status: 'rejected' };
@@ -120,7 +121,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
         throw new Error('Result persistence unavailable');
       }
       if (result.status !== 'issued') return { status: result.status };
-      let reason: string | undefined;
+      let reason: HypervDirectWithheldReason | undefined;
       if (verifyInstallationTokenScope(verified(scope), result.response, { organizationId: p.organizationId }).status !== 'matched') reason = 'scope-mismatch';
       else if (result.expiresAt <= resultAt || result.expiresAt > claimAt + 3660) reason = 'expiry-out-of-range';
       // Re-read the trusted live environment as well as the database basis. A
@@ -131,7 +132,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       if (canonicalJson(ignoringScreenLock(current)) !== canonicalJson(ignoringScreenLock(environment))) reason ??= 'environment-changed';
       if (!reason && !await deps.store.deliver(issuanceId, deliveryAt)) reason = 'basis-changed';
       if (reason) {
-        await deps.store.withhold(issuanceId, reason);
+        await deps.store.withhold(issuanceId, reason, deliveryAt);
         await revoke();
         return { status: 'withheld' };
       }

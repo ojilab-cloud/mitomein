@@ -420,8 +420,9 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const conflicts = ['', 'OR REPLACE', 'OR IGNORE'];
     const refuse = (challenge: string, changes: string[], modes = conflicts) => refused(challenge, modes.flatMap(or =>
       changes.map(change => `UPDATE ${or} hyperv_direct_issuances SET ${change} WHERE challenge = ?`)));
-    const update = (challenge: string, change: string) =>
-      db.prepare(`UPDATE hyperv_direct_issuances SET ${change} WHERE challenge = ?`).bind(challenge).run();
+    const update = (challenge: string, change: string) => db.prepare(`UPDATE hyperv_direct_issuances SET ${change}
+      ${change.startsWith('revocation') ? `, revocation_updated_at = ${now}` : change.startsWith('withheld') ? `, withheld_at = ${now}` : ''}
+      WHERE challenge = ?`).bind(challenge).run();
     const issue = `state = 'issued', result_at = ${now}, expires_at = ${now + 3600}`;
     const deliver = `state = 'delivered', delivered_at = ${now}`;
     const claimOnly = unsaved[0]!;
@@ -437,7 +438,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       (id, request_id, challenge, ${columns}, ${extra}) SELECT ${keys}, ${columns}, ${values} FROM hyperv_direct_issuances WHERE challenge = ? ${tail}`;
     let rows = 0;
     const row = async (...changes: string[]) => {
-      const key = `row-${rows++}`;
+      const key = `row-${rows++}`.padEnd(43, '_');
       await db.prepare(insert('', `'${key}', '${key}', '${key}'`, 'state', "'claimed'")).bind(done).run();
       for (const change of changes) await update(key, change);
       return key;

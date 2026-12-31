@@ -138,7 +138,7 @@
     <article id="issuance-ledger-order" data-kind="contract" data-status="draft">
       <h2>台帳に記録する事実の順序</h2>
       <p>適用範囲：内部試作。</p>
-      <p>記録した事実の順序は、台帳の SQL 文に加えて専用 schema の trigger でも守る。結果と期限の記録、配送の確定、保留の理由は、それぞれ一回だけ記録でき、後から変更できない。失効を要求した行と保留した行は配送できず、失効の状態は前の段階へ戻せない。IAT を受け取った後に結果の保存が失敗すると、行は <code>claimed</code> のまま残る。この行にも失効の要求と結果を記録できる。失効の要求の保存まで失敗した場合に備え、要求の記録がない行にも失効の結果を記録できる。失効を記録した <code>claimed</code> の行に後から記録できる発行結果は <code>issued</code> だけである。<code>unknown</code> と <code>failed</code> は IAT を受け取った事実と矛盾し、失効の結果も記録できなくなるため拒否する。trigger は記録の矛盾を防ぐもので、GitHub 側の状態を証明しない。</p>
+      <p>記録した事実の順序は、台帳の SQL 文に加えて schema の trigger でも守る。結果と期限の記録、配送の確定、保留の理由は、それぞれ一回だけ記録でき、後から変更できない。失効を要求した行と保留した行は配送できず、失効の状態は前の段階へ戻せない。IAT を受け取った後に結果の保存が失敗すると、行は <code>claimed</code> のまま残る。この行にも失効の要求と結果を記録できる。失効の要求の保存まで失敗した場合に備え、要求の記録がない行にも失効の結果を記録できる。失効を記録した <code>claimed</code> の行に後から記録できる発行結果は <code>issued</code> だけである。<code>unknown</code> と <code>failed</code> は IAT を受け取った事実と矛盾し、失効の結果も記録できなくなるため拒否する。trigger は記録の矛盾を防ぐもので、GitHub 側の状態を証明しない。</p>
     </article>
     <article id="claim-and-delivery-recheck" data-kind="contract" data-status="draft">
       <h2>claim と delivery の再確認と期限</h2>

@@ -53,7 +53,7 @@
     <article id="issued-assertions-unaffected" data-kind="requirement" data-status="accepted">
       <h2>新規発行の停止は既発行分の失効ではない</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>既発行 Assertion は <a href="../../architecture/delegation/index.html#da-roles">#60 の規則</a>に従う。新規発行の停止を既発行分の即時失効とは扱わない。撤回前に発行した未使用 Assertion は満了まで交換でき、交換済み Credential の失効保証は Provider に依存する。</p>
+      <p>認証の根拠が失効しても、<a href="../../contracts/delegation/authority.html">DA がすでに発行した委譲証明</a>や、交換先が発行した Credential が同時に失効するとは限らない。新たな証明の発行を止めた時刻と、権限を行使できなくなった時刻を区別する。</p>
     </article>
   </main>
 </body>

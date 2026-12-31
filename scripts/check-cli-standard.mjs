@@ -209,6 +209,8 @@ process.exit(args.includes('exit-17') ? 17 : 0);
     ['gh pr create -R example/repo --head feature --title Title --body Body', create,
       ['pr', 'create', '--head', 'feature', '--title', 'Title', '--body', 'Body', '-R', 'example/repo']],
     ['gh pr merge 12 -R example/repo --squash', merge, ['pr', 'merge', '12', '--squash', '-R', 'example/repo']],
+    ['gh api repos/example/repo/check-runs/12/annotations', { ...metadata, checks: 'read' },
+      ['api', '--method', 'GET', '--hostname', 'github.com', 'repos/example/repo/check-runs/12/annotations']],
     [`gh api ${checkRuns}`, { ...metadata, checks: 'read' }, ['api', '--method', 'GET', '--hostname', 'github.com', checkRuns]],
     ['gh api repos/example/repo', metadata, ['api', '--method', 'GET', '--hostname', 'github.com', 'repos/example/repo']],
   ]) {

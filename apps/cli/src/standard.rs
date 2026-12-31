@@ -119,6 +119,9 @@ fn gh(args: &[&str]) -> Option<Plan> {
                 ["issues"] | ["issues", _] => json!({"metadata":"read","issues":"read"}),
                 ["pulls"] | ["pulls", _] => json!({"metadata":"read","pull_requests":"read"}),
                 ["branches"] | ["commits"] => json!({"metadata":"read","contents":"read"}),
+                ["check-runs", id, "annotations"] if id.parse::<u64>().is_ok_and(|n| n > 0) => {
+                    json!({"metadata":"read","checks":"read"})
+                }
                 ["commits", sha, "check-runs"]
                     if sha.len() == 40 && sha.bytes().all(|c| c.is_ascii_hexdigit()) =>
                 {

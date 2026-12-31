@@ -119,6 +119,11 @@ fn gh(args: &[&str]) -> Option<Plan> {
                 ["issues"] | ["issues", _] => json!({"metadata":"read","issues":"read"}),
                 ["pulls"] | ["pulls", _] => json!({"metadata":"read","pull_requests":"read"}),
                 ["branches"] | ["commits"] => json!({"metadata":"read","contents":"read"}),
+                ["commits", sha, "check-runs"]
+                    if sha.len() == 40 && sha.bytes().all(|c| c.is_ascii_hexdigit()) =>
+                {
+                    json!({"metadata":"read","checks":"read"})
+                }
                 _ => return None,
             };
             if !path.split('/').all(component) || !matches!(opts, [] | ["--jq", _]) {

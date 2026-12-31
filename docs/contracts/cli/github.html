@@ -39,7 +39,7 @@
           <tr><td>gh issue list</td><td>Issues 読み取り</td></tr>
           <tr><td>gh pr create</td><td>送信済みの同一リポジトリのブランチを <code>--head</code> で指定する。Pull requests 書き込み</td></tr>
           <tr><td>gh pr merge</td><td>PR 番号を指定する。Pull requests 読み取り、Contents 書き込み</td></tr>
-          <tr><td>gh api</td><td><code>repos/OWNER/NAME</code> 以下の GET に限定する。リポジトリ本体、issues、pulls、branches、commits にそれぞれ必要な読み取りのみ</td></tr>
+          <tr><td>gh api</td><td><code>repos/OWNER/NAME</code> 以下の GET に限定する。リポジトリ本体、issues、pulls、branches、commits にそれぞれ必要な読み取りのみ。<code>commits/{sha}/check-runs</code> は40桁の16進数のコミット ID に限定し、<code>metadata:read</code> と <code>checks:read</code> だけを求める</td></tr>
         </tbody>
       </table>
       <p>Git はサブコマンドを先頭に置く。引数なしの fetch、pull、push は origin を指定する。gh の issue と pr は <code>-R</code> または <code>--repo</code> で対象を指定し、省略時は origin を使う。対応しないオプション、gh 拡張、任意の API は拒否する。</p>

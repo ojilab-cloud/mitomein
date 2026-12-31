@@ -16,10 +16,15 @@
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/broker/test/webauthn-registration.test.ts">ローカル workerd と D1 の検査</a>は、並行登録、別 Session、検証中のログアウト、期限、解除との競合、解除時の原文と公開鍵の消去、同じ鍵の再登録、監査失敗時の取り消し、登録済みの行の保護を確認する。検証 port は合成で、認証器の応答は検証していない。</p>
     </article>
+    <article id="response-verifier-check" data-kind="verification" data-status="draft">
+      <h2>応答の検証部品の検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../scripts/check-webauthn-uv.mjs">Chrome の仮想認証器を使う検査</a>は、Broker の検証部品に実際のブラウザの応答を渡し、受理と、原因ごとの拒否を確認する。Chrome が必要なため、CI と標準の検査には含めず、手動で実行する。challenge を一度だけ使う処理は検査側の代用で、store の保証ではない。</p>
+    </article>
     <article id="unverified" data-kind="verification" data-status="draft">
       <h2>未確認の範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>実際の認証器、リモート D1 は未確認である。</p>
+      <p>Windows Hello などの実際の認証器、リモート D1 は未確認である。</p>
       <p>UV は合成であり、鍵解決の結果を使った署名の検証とは接続していない。</p>
     </article>
   </main>

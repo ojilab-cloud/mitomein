@@ -96,6 +96,20 @@
       <p>数える段階と制御する主体は<a href="../../architecture/policy-extensions/index.html#usage-count-units">利用回数を数える段階</a>が定める。</p>
     </article>
 
+    <article id="federated-role-delegation" data-kind="requirement" data-status="draft">
+      <h2>ロールやサービスアカウントを使う権限の委譲</h2>
+      <p>適用範囲：将来構想。</p>
+      <p>個々のデータに対する読み書きの代わりに、RPrv が管理する特定のロールやサービスアカウントを使う権限そのものを委譲する。たとえば、AWS では指定した IAM ロールを引き受けること、Google Cloud では指定したサービスアカウントとして短命な認証情報を取得することを想定する。ロールやサービスアカウントを Resource、その利用を Operation として表せば、<a href="../permissions/index.html#permission-set-outside-da">DA はクラウド固有の権限体系を解釈せずに済む</a>。</p>
+      <p>本人が確定するのは、どの対象をどの条件で使わせるかである。対象にどの権限があるかは RPrv が管理する。たとえば、読み取り専用だったロールに書き込み権限が加わると、Permission Set や Policy が変わらなくても、Workload が書き込めるようになり得る。管理画面では、現在確認できる権限と確認できない範囲を示し、将来の変更にも従うことを本人が明示的に選んだ場合に限り、この方式を使う。読み取りだけを任せたい場合に、ロールの利用で代用しない。</p>
+      <p>同じ対象の権限構成が変わっただけでは委譲規則の変更とはみなさない。ただし、<a href="../system/index.html#delegation-upper-bound">本人が現に持つ権限の上限</a>は変わらず適用する。<a href="../../contracts/delegation/authority.html#assertion-verification">検証者</a>と RPrv が次の条件を確認し、強制できなければ、権限を行使させない。</p>
+      <ul>
+        <li>確定時と同じ対象であることを、再利用されない識別子で照合する。削除後に同じ名前で作り直した対象には引き継がない。</li>
+        <li>本人が現在その対象を使えることと、RPrv がこの委譲を認めていることを別々に確かめる。フェデレーションの発行者への信頼だけでは本人の権限を証明できず、本人の利用資格だけでは委譲を認めたことにならない。本人に課された多要素認証などの条件を迂回させない。</li>
+        <li>別のロールへの切り替えや<a href="../threat-model/scenarios.html#t14-privilege-persistence">権限・信頼設定の書き換え</a>によって、本人が認めた範囲や期間を超えて利用できないようにする。</li>
+      </ul>
+      <p>連携方式の候補は、検証者が Delegation Assertion を検証し、RPrv が受け付けるフェデレーション用の証明に変換する方式である。Workload はその証明を使って RPrv から直接、短命な認証情報を得る。変換後の証明で別の対象も選べる場合は、証明を Workload に渡さない。各サービスで本人の利用資格をどう確かめるか、変換後も証明を提示できる主体を鍵で制限できるか、<a href="../credentials/index.html#da-expiry-and-count">撤回後も利用できる期間</a>をどう制限するか、権限行使をどう監査するかは未決である。</p>
+    </article>
+
     <article id="provider-expansion" data-kind="requirement" data-status="draft">
       <h2>接続先を追加するときの調査</h2>
       <p>適用範囲：将来構想。</p>

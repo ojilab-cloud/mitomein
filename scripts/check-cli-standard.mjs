@@ -197,7 +197,7 @@ process.exit(args.includes('exit-17') ? 17 : 0);
   const write = { metadata: 'read', contents: 'write' };
   const metadata = { metadata: 'read' };
   const issue = { metadata: 'read', issues: 'read' };
-  const create = { metadata: 'read', pull_requests: 'write' };
+  const create = { ...read, pull_requests: 'write' };
   const merge = { metadata: 'read', pull_requests: 'read', contents: 'write' };
   const enable = 'eval "$(mitomein shell)"; ';
   for (const [command, permission, expectedArgs] of [

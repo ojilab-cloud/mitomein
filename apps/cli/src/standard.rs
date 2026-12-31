@@ -146,7 +146,8 @@ fn gh(args: &[&str]) -> Option<Plan> {
             let (permissions, intent) = match (*group, *action) {
                 ("issue", "list") => (json!({"metadata":"read","issues":"read"}), "gh issue list"),
                 ("pr", "create") => (
-                    json!({"metadata":"read","pull_requests":"write"}),
+                    // gh resolves defaultBranchRef even with an explicit base on private repos.
+                    json!({"metadata":"read","pull_requests":"write","contents":"read"}),
                     "gh pr create",
                 ),
                 ("pr", "merge") => (

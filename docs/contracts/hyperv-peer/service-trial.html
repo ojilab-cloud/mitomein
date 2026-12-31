@@ -11,7 +11,7 @@
   <main>
 <h1>専用サービスの一回限りの試験の契約</h1>
 <p>試験用の入口を持つサービス本体を、登録、制限、起動、一回の署名、停止、削除まで一続きで試す部品の入出力と終了コードを定める。試験鍵の作成と削除、署名の依頼、鍵の詳細を回収する受領ファイルの契約もここに置く。試験専用で、<a href="../../operations/hyperv-peer/index.html#deployment-approvals">配備を段階ごとに承認する手順</a>は変えない。</p>
-<p>ここに置くのは試験鍵を使う内部試作の定義であり、Hyper-V の Workload Identity Provider の検証資料として扱う。サービスの登録と起動、一回の試験署名は、Broker へのホスト・ゲスト登録の完了、VM の認証、権限委譲を意味しない。製品の公開 SDK の契約は定めない。</p>
+<p>ここに置くのは試験鍵を使う内部試作の定義であり、Hyper-V 連携（Workload Platform、WPlt）の検証資料として扱う。サービスの登録と起動、一回の試験署名は、Broker へのホスト・ゲスト登録の完了、VM の認証、権限委譲を意味しない。製品の公開 SDK の契約は定めない。</p>
 <p>一回限りの実機試験は実行済みであり、<a href="../../operations/hyperv-peer/index.html#service-trial-launch">再実行の手順としては扱わない</a>。鍵を使わない旧版と試験鍵を使う版の結果は<a href="../../evidence/hyperv-peer/service-trial.md">観測記録</a>に残し、後から加えた受領ファイルなど、未実測の変更の証拠には使わない。</p>
 <article id="flow-order" data-kind="contract" data-status="draft">
 <h2>試験フローの順序と失敗時の扱い</h2>

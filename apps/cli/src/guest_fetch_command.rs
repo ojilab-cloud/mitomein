@@ -272,9 +272,6 @@ fn not_acquired(acquisition: Acquisition) -> &'static str {
         Acquisition::NotRequested => {
             "Broker は、受け取った要求の処理では Credential の発行を申請していないと回答しました。同じ challenge や許可を使う別の要求で発行された可能性は否定できません。再送はしていません。"
         }
-        Acquisition::ConfirmationRequired => {
-            "Broker は本人確認を求め、この要求では Credential の発行を申請していません。本人が Console で本人確認を終えた後に、もう一度実行してください。自動では再送しません。"
-        }
         Acquisition::Unknown | Acquisition::Received => {
             "Credential の発行結果は不明です。受領していないトークンが最長 1 時間有効な可能性があります。再送も失効もしていません。"
         }

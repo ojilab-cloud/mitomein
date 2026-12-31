@@ -133,11 +133,6 @@ fn only_the_brokers_own_statement_rules_out_an_issuance() {
         result(response(400, json, refusal)),
         Acquisition::NotRequested
     );
-    let confirmation = r#"{"issuance":"confirmation-required"}"#;
-    assert_eq!(
-        result(response(403, json, confirmation)),
-        Acquisition::ConfirmationRequired
-    );
     assert_eq!(result(Err(TransportError::NotSent)), Acquisition::NotSent);
     for unknown in [
         Err(TransportError::Lost),
@@ -150,9 +145,8 @@ fn only_the_brokers_own_statement_rules_out_an_issuance() {
             r#"{"status":403,"title":"Forbidden"}"#,
         ),
         response(400, json, r#"{"issuance":"withheld"}"#),
-        response(400, json, confirmation),
         response(403, json, refusal),
-        response(403, "text/html", confirmation),
+        response(403, "text/html", refusal),
         response(503, json, refusal),
         response(200, json, refusal),
         response(201, json, refusal),

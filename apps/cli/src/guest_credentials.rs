@@ -41,9 +41,6 @@ pub enum Acquisition {
     /// The Broker itself stated that handling the request it received asked for no
     /// issuance. Had it been delivered twice, the other copy could still have.
     NotRequested,
-    /// The Broker spent the challenge on asking the human to verify in the Console, and
-    /// asked for no issuance. Another run is up to the user; it takes a new challenge.
-    ConfirmationRequired,
     /// Anything else, including responses a proxy could have produced. A credential
     /// may exist that this guest cannot revoke.
     Unknown,
@@ -215,9 +212,6 @@ pub fn issued(
     })?;
     if response.status == 400 && stated(&response, "not-requested") {
         return Err(Acquisition::NotRequested);
-    }
-    if response.status == 403 && stated(&response, "confirmation-required") {
-        return Err(Acquisition::ConfirmationRequired);
     }
     if response.status != 201 {
         return Err(Acquisition::Unknown);

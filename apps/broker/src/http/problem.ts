@@ -2,7 +2,7 @@ import { PROBLEM_JSON_MEDIA_TYPE, type ProblemDetails } from '@mitomein/problem-
 
 const titles: Record<number, string> = {
   400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found',
-  405: 'Method Not Allowed', 409: 'Conflict', 502: 'Bad Gateway', 503: 'Service Unavailable',
+  405: 'Method Not Allowed', 409: 'Conflict', 503: 'Service Unavailable',
 };
 
 export function problem(status: number, title = titles[status] ?? 'Request Failed', headers?: HeadersInit): Response {

@@ -34,7 +34,6 @@ const consoleRoutes = [['GET', '/v1/console/hyperv/hosts'], ['POST', '/v1/consol
   ['POST', `/v1/console/requests/${id}/decision`]] as const;
 const cliRoutes = [['POST', '/v1/cli-logins'], ['POST', `/v1/cli-logins/${id}/session`],
   ['GET', `/v1/console/cli-logins/${id}`], ['POST', `/v1/console/cli-logins/${id}/decision`]] as const;
-const guestRoutes = [['POST', '/v1/hyperv/challenges'], ['POST', '/v1/hyperv/credentials'], ['POST', '/v1/hyperv/revocations']] as const;
 const request = (method: string, path: string, headers?: HeadersInit) => new Request(origin + path, { method, ...(headers ? { headers } : {}) });
 
 describe('Composed production boundary', () => {
@@ -46,7 +45,7 @@ describe('Composed production boundary', () => {
         '/v1/grants/short', `/v1/grants/${id}x`, `/v1/grants/${id}/credentials/`, '/v1/issuances/short/revocation']) {
         expect((await broker.fetch(request('GET', path))).status).toBe(404);
       }
-      for (const [method, path] of [...signed, ...consoleRoutes, ...cliRoutes, ...guestRoutes, ['GET', '/healthz']]) {
+      for (const [method, path] of [...signed, ...consoleRoutes, ...cliRoutes, ['GET', '/healthz']]) {
         const response = await broker.fetch(request('DELETE', path!));
         expect(response.status).toBe(405);
         expect(response.headers.get('allow')).toBe(path === '/v1/console/delegation' ? 'HEAD, GET, POST'
@@ -67,8 +66,6 @@ describe('Composed production boundary', () => {
         expect((await broker.fetch(request('POST', path, headers))).status).toBe(403);
       }
     }
-    // No GitHub App is configured, so nothing may use up a permit's one attempt.
-    for (const [, path] of guestRoutes.slice(0, 2)) expect((await broker.fetch(request('POST', path))).status).toBe(503);
     const callback = await broker.fetch(request('GET', '/v1/console/callback'));
     expect(callback.status).toBe(401);
     expect(callback.headers.get('set-cookie')).toContain('Max-Age=0');
@@ -130,7 +127,7 @@ describe('Composed production boundary', () => {
 
   it('fails closed with absent configuration but keeps health public', async () => {
     const broker = createBroker(productionDependencies({}));
-    for (const [method, path] of [...signed, ...consoleRoutes, ...cliRoutes, ...guestRoutes]) {
+    for (const [method, path] of [...signed, ...consoleRoutes, ...cliRoutes]) {
       const response = await broker.fetch(request(method, path));
       expect(response.status).toBe(503);
       expect(response.headers.get('cache-control')).toBe('no-store');

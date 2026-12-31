@@ -10,15 +10,12 @@ internal static class UseStopCode
     public const uint SettingsInvalid = 0xE0980041;
     public const uint ListenerUnavailable = 0xE0980042;
     public const uint SignerFailed = 0xE0980043;
-    public const uint RunGenerationUnavailable = 0xE0980044;
 }
 
 /// <summary>Entry point of the use-time service. It has the service name, and so the service SID, of
 /// the registration service, but runs as LocalSystem. The registration entry is left as it is: it
 /// neither accepts session changes nor contains a socket or a signer. This one cannot install itself
-/// and takes no arguments. It cannot issue evidence: no reading of Windows is approved as a run
-/// generation, so it always stops after its own checks. Its build has no listener, run observer or
-/// signer, and no setting adds them.</summary>
+/// and takes no arguments.</summary>
 internal static class UseServiceHost
 {
     private const int ControlStop = 1, ControlInterrogate = 4, ControlShutdown = 5, ControlSessionChange = 14;
@@ -69,7 +66,14 @@ internal static class UseServiceHost
         LogonGeneration logons = new LogonGeneration(delegate { return LogonGeneration.ReadConsole(settings.Human); });
         return Dispatch(delegate { return settings == null ? UseStopCode.SettingsInvalid : CheckIdentity(); },
             // Reached only when the settings, the identity and the provider were accepted.
-            delegate { return UseStopCode.RunGenerationUnavailable; },
+            delegate(CancellationToken stop, ServiceLifecycle.SigningWindow window)
+            {
+                return new UseRequestWorker(settings.Registration, logons,
+                    delegate(ServiceLifecycle.SigningWindow signing, GuestRuntimeBinding binding, Func<long> clock)
+                    {
+                        return RuntimeEvidenceSigner.Sign(signing, settings.KeyFingerprint, binding, clock);
+                    }).Run(stop, window);
+            },
             logons, Abandon, ProviderLimit, StopLimit, SigningLimit) ? 0 : NotStarted;
     }
 

@@ -23,7 +23,7 @@ it('binds an actual guest-signed POST and current challenge to host evidence and
   const sign = (text = body, target = url) => guest.sign(10, { method: 'POST', url: target, body: text, nonce: 'http-nonce-not-host-challenge' });
   const receipt = async (text = body, hostChallenge = challenge) => {
     const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
-      createHash('sha256').update(text).digest('base64url'), hostChallenge, 'vm-1', 'run-1', 'workload', guest.keyId, 10, 90]));
+      createHash('sha256').update(text).digest('base64url'), hostChallenge, 'vm-1', 'workload', guest.keyId, 10, 90]));
     return { payload, signature: new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload)) };
   };
   const send = async (request: Request, observation?: ReturnType<typeof receipt>) => {

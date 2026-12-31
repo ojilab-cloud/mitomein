@@ -11,7 +11,6 @@ interface LoginScope {
 }
 interface VmScope {
   readonly vm: string;
-  readonly runGeneration: string;
   readonly workload: string;
   readonly presenterKeyRef: string;
 }
@@ -20,7 +19,6 @@ export interface CurrentEnvironment extends LoginScope, VmScope {
    * Workload and presenter key under the registered Human and host. */
   readonly guestRegistrationId: string;
   readonly login: 'active' | 'locked' | 'logged-out';
-  readonly running: boolean;
   readonly revoked: boolean;
   readonly hostRegistered: boolean;
   readonly vmPermissionUntil: number;
@@ -54,7 +52,7 @@ export interface EnvironmentIssueInput {
 }
 const sameLogin = (a: LoginScope, b: LoginScope): boolean =>
   a.human === b.human && a.host === b.host && a.loginGeneration === b.loginGeneration;
-const sameVm = (a: VmScope, b: VmScope): boolean => a.vm === b.vm && a.runGeneration === b.runGeneration
+const sameVm = (a: VmScope, b: VmScope): boolean => a.vm === b.vm
   && a.workload === b.workload && a.presenterKeyRef === b.presenterKeyRef;
 const nonempty = (s: string): boolean => typeof s === 'string' && s.length > 0;
 const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
@@ -89,8 +87,8 @@ function evaluateEnvironmentAuthentication(now: number, request: DaIssueRequest,
   if (target.host !== c.host || (target.kind !== 'all-vms' && (target.kind !== 'vm'
     || target.vm !== c.vm || target.presenterKeyRef !== c.presenterKeyRef
     || !nonempty(target.guestRegistrationId) || target.guestRegistrationId !== c.guestRegistrationId))) return unavailable();
-  if (![c.human, c.host, c.loginGeneration, c.vm, c.runGeneration, c.workload, c.presenterKeyRef, c.guestRegistrationId].every(nonempty)
-    || !c.hostRegistered || c.revoked || !c.running || (c.login !== 'active' && c.login !== 'locked')
+  if (![c.human, c.host, c.loginGeneration, c.vm, c.workload, c.presenterKeyRef, c.guestRegistrationId].every(nonempty)
+    || !c.hostRegistered || c.revoked || (c.login !== 'active' && c.login !== 'locked')
     || !time(c.vmPermissionUntil) || !time(c.loginUntil) || c.vmPermissionUntil <= now || c.loginUntil <= now
     || request.parentId !== null || request.context.delegator.kind !== 'human' || request.context.delegator.id !== c.human
     || request.context.delegatee !== c.workload || e.authentication.actor !== c.workload

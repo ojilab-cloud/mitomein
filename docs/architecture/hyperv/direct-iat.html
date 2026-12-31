@@ -84,7 +84,7 @@
       <p>適用範囲：内部試作。</p>
       <p>claim の前の判定は、製品と試作で分ける。どちらも、UV の登録 ID、発行の期限、claim の後に読み直す手段を発行器へ返す。</p>
       <p>製品の判定は、Broker が検証した v2 の証言と、<a href="../../../apps/broker/src/store/hyperv-user-verification.ts">UV の台帳</a>だけを使う。証言のログイン世代に対応する通常 UV を台帳から探し、なければ<a href="../../contracts/hyperv/direct-iat.html#normal-uv">確認待ち</a>を作って終える。読み直すのは UV の台帳だけで、ホストの現在の状態を示す入力はない。その限界は<a href="../../contracts/hyperv/direct-iat.html#signed-evidence-window">署名済みの証言を使える期間</a>が定める。</p>
-      <p>環境ポートは試作だけが使い、製品には実装しない。環境ポートに渡す観測は独立した複製である。発行器は、HTTP 検証器が確認した元の Attestation を直接組み込む。環境ポートが観測時刻・期限・VM を作り直した値では置き換えない。ポートは真正な UV、現在の VM 利用許可・稼働状態・稼働世代・ログイン世代を別に検証する責務を持つ。</p>
+      <p>環境ポートは試作だけが使い、製品には実装しない。環境ポートに渡す観測は独立した複製である。発行器は、HTTP 検証器が確認した元の Attestation を直接組み込む。環境ポートが観測時刻・期限・VM を作り直した値では置き換えない。ポートは真正な UV、現在の VM 利用許可・ログイン世代を別に検証する責務を持つ。</p>
       <p>ポートは、UV の検証に使った <a href="../../contracts/webauthn/index.html">WebAuthn 登録</a>の ID も検証済みの証拠に含める。ID が空なら発行しない。</p>
     </article>
     <article id="guest-request-component" data-kind="architecture" data-status="draft">

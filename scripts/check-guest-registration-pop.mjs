@@ -110,7 +110,7 @@ try {
   const linkedDigest = (await check('prepare', linkedPacket, linkContext, { guestThumbprint })).challenge;
   const observe = async (challenge = linkedDigest, observedVm = vm, observedAt = now, lifetime = 60) => {
     const payload = Buffer.from(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'synthetic-probe-host',
-      'synthetic-request-digest', challenge, observedVm, 'synthetic-run-generation',
+      'synthetic-request-digest', challenge, observedVm,
       'synthetic-workload', 'synthetic-presenter-key', observedAt, observedAt + lifetime]));
     const signature = Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, hostKey.privateKey, payload));
     return JSON.stringify({ publicKey: publicPoint.toString('base64'), payload: payload.toString('base64'), signature: signature.toString('base64') });

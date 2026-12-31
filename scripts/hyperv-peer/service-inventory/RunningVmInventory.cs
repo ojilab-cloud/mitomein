@@ -13,23 +13,6 @@ public sealed class VmInventoryRefusedException : Exception
         : base("VM inventory refused: " + refusal) { Refusal = refusal; }
 }
 
-/// <summary>What the inventory reported about a VM that was running normally. The values were sampled
-/// at an unknown instant between the two Stopwatch timestamps.</summary>
-internal sealed class RunningVmReading
-{
-    public readonly uint ProcessId;
-    public readonly ulong OnTimeMilliseconds;
-    public readonly long Before, After;
-
-    public RunningVmReading(uint processId, ulong onTimeMilliseconds, long before, long after)
-    {
-        ProcessId = processId;
-        OnTimeMilliseconds = onTimeMilliseconds;
-        Before = before;
-        After = after;
-    }
-}
-
 /// <summary>Read-only lookup of one VM in the local Hyper-V WMI v2 namespace, using the
 /// caller's existing rights. It never lists other VMs, elevates, retries or caches.</summary>
 public static class RunningVmInventory
@@ -49,15 +32,6 @@ public static class RunningVmInventory
 
     internal static Guid RequireRunning(Guid acceptedVmId, TimeSpan limit)
     {
-        Look(acceptedVmId, limit, false);
-        return acceptedVmId;
-    }
-
-    /// <summary>Also reads the worker process and the uptime, under the same conditions.</summary>
-    internal static RunningVmReading ReadRun(Guid vmId, TimeSpan limit) { return Look(vmId, limit, true); }
-
-    private static RunningVmReading Look(Guid acceptedVmId, TimeSpan limit, bool withRun)
-    {
         if (acceptedVmId == Guid.Empty) throw Refuse(VmInventoryRefusal.Target);
         Stopwatch elapsed = Stopwatch.StartNew();
         Func<TimeSpan> remaining = delegate
@@ -69,10 +43,9 @@ public static class RunningVmInventory
         if (!Slot.Wait(remaining())) throw Refuse(VmInventoryRefusal.TimedOut);
 
         VmInventoryRefusal? refusal = VmInventoryRefusal.QueryFailed;
-        RunningVmReading reading = null;
         Thread worker = new Thread(delegate()
         {
-            try { reading = Query(acceptedVmId, remaining, withRun); refusal = null; }
+            try { Query(acceptedVmId, remaining); refusal = null; }
             catch (Exception error) { refusal = Classify(error); }
             finally { Slot.Release(); }
         });
@@ -84,49 +57,33 @@ public static class RunningVmInventory
         if (!worker.Join(remaining())) throw Refuse(VmInventoryRefusal.TimedOut);
         remaining();
         if (refusal.HasValue) throw Refuse(refusal.Value);
-        return reading;
+        return acceptedVmId;
     }
 
-    private static RunningVmReading Query(Guid id, Func<TimeSpan> remaining, bool withRun)
+    private static void Query(Guid id, Func<TimeSpan> remaining)
     {
         string name = id.ToString("D").ToUpperInvariant();
         ConnectionOptions connection = new ConnectionOptions { EnablePrivileges = false, Timeout = remaining() };
         ManagementScope scope = new ManagementScope(Namespace, connection);
         scope.Connect();
         // The only variable part is the canonical text of a Guid.
-        ObjectQuery query = new ObjectQuery("SELECT CreationClassName, Name, EnabledState, OperationalStatus, HealthState"
-            + (withRun ? ", ProcessID, OnTimeInMilliseconds" : "") + " FROM " + SystemClass + " WHERE Name = '" + name + "'");
+        ObjectQuery query = new ObjectQuery("SELECT CreationClassName, Name, EnabledState, OperationalStatus, HealthState FROM "
+            + SystemClass + " WHERE Name = '" + name + "'");
         EnumerationOptions options = new EnumerationOptions {
             ReturnImmediately = true, Rewindable = false, Timeout = remaining(),
         };
-        RunningVmReading reading = null;
-        long before = Stopwatch.GetTimestamp();
         using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(scope, query, options))
         using (ManagementObjectCollection systems = searcher.Get())
         using (ManagementObjectCollection.ManagementObjectEnumerator rows = systems.GetEnumerator())
         {
             if (!rows.MoveNext()) throw Refuse(VmInventoryRefusal.NotVisible);
-            long after = Stopwatch.GetTimestamp();
-            using (ManagementBaseObject system = rows.Current)
-            {
-                RequireRunning(system, name);
-                if (withRun) reading = ReadRun(system, before, after);
-            }
+            using (ManagementBaseObject system = rows.Current) RequireRunning(system, name);
             if (rows.MoveNext())
             {
                 rows.Current.Dispose();
                 throw Refuse(VmInventoryRefusal.Ambiguous);
             }
         }
-        return reading;
-    }
-
-    private static RunningVmReading ReadRun(ManagementBaseObject system, long before, long after)
-    {
-        uint? process = system["ProcessID"] as uint?;
-        ulong? onTime = system["OnTimeInMilliseconds"] as ulong?;
-        if (!process.HasValue || process.Value == 0 || !onTime.HasValue) throw Refuse(VmInventoryRefusal.Malformed);
-        return new RunningVmReading(process.Value, onTime.Value, before, after);
     }
 
     // EnabledState alone also covers a VM that is migrating, applying a checkpoint or in

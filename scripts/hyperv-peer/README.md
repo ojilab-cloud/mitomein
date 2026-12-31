@@ -1,10 +1,10 @@
 # Hyper-V Socket の接続元 VM を確認するローカル試作
 
-[実行環境の認証設計](../../docs/requirements/authentication-freshness/index.html)に関連する #98 の、Windows 11 Pro ホストと Linux VM の通信相手を確認する試作です。製品の CLI、Broker、認証セッションには接続しません。既定モードはホストの鍵や署名を扱いません。[任意選択の署名観測](../../docs/contracts/hyperv-peer/index.html#signed-observation-trial)では使い捨て鍵を一時固定して #130 の検証器に接続します。どちらも物理 TPM による保護の第三者確認、UV、稼働世代、VM 内のプロセスは検証しません。
+[実行環境の認証設計](../../docs/requirements/authentication-freshness/index.html)に関連する #98 の、Windows 11 Pro ホストと Linux VM の通信相手を確認する試作です。製品の CLI、Broker、認証セッションには接続しません。既定モードはホストの鍵や署名を扱いません。[任意選択の署名観測](../../docs/contracts/hyperv-peer/index.html#signed-observation-trial)では使い捨て鍵を一時固定して #130 の検証器に接続します。どちらも物理 TPM による保護の第三者確認、UV、VM 内のプロセスは検証しません。
 
 運用鍵の公開鍵と属性を読む準備は、試験から分離した[Windows ホスト鍵の登録準備](../../docs/contracts/hyperv-peer/host-key.html)にまとめています。固定サービス主体、実鍵不要の候補 ACL 検査、配備・生成前の承認条件は[初回セットアップ条件](../../docs/operations/hyperv-peer/index.html#setup-stages)を参照してください。試験用クラスは運用鍵を開かず、登録準備用 inspector も署名しません。
 
-利用時の要求と VM を結び付ける署名対象は、[未接続の部品](service-binding/README.md)として分けています。稼働世代の取得手段がないため、この部品も実際の証言には使えません。
+[利用時サービス](service-binding/README.md)は、新しい接続の相手が登録済み VM であることを確認します。同じ接続で署名前後にそれぞれ新しい乱数を送り、両方の応答を確認した場合だけ証言を返します。
 
 ## 正本
 

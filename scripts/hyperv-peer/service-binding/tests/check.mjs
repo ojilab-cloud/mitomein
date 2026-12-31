@@ -9,7 +9,7 @@ import { createServer } from 'vite';
 
 // Offline: synthetic guest and host keys (Web Crypto), real C# payload builder (Mono),
 // real Broker request verifier with its product path and purpose, and registry (SQLite).
-// Run and login generations are synthetic.
+// Login generations are synthetic.
 assert.equal(process.platform, 'linux');
 const [flag, mono, ...extra] = process.argv.slice(2);
 assert(flag === '--mono-root' && mono && !extra.length, 'usage: check.mjs --mono-root <extracted Mono 6.8 root>');
@@ -26,8 +26,8 @@ try {
     join(here, '../GuestRuntimeBinding.cs'), join(here, 'SyntheticBinding.cs')], { env, encoding: 'utf8' });
   assert.equal(compiled.status, 0, String(compiled.error ?? compiled.stdout + compiled.stderr));
   const bind = cases => {
-    const input = cases.map(c => [c.host, c.guest, c.vm, c.workload, c.key, c.accepted, c.body, c.deadline, c.generation, c.generationAfter,
-      c.login, c.loginAfter, c.change, c.fault, c.inventory, c.before, c.after, c.answered].map(v => Buffer.from(typeof v === 'number' ? String(v) : v).toString('base64')).join(' ')).join('\n') + '\n';
+    const input = cases.map(c => [c.host, c.guest, c.vm, c.workload, c.key, c.accepted, c.body, c.deadline,
+      c.login, c.loginAfter, c.change, c.fault, c.before, c.after, c.answered].map(v => Buffer.from(typeof v === 'number' ? String(v) : v).toString('base64')).join(' ')).join('\n') + '\n';
     const run = spawnSync(runtime, [fixture], { env, input, encoding: 'utf8' });
     assert.equal(run.status, 0, `fixture exit ${run.status}: ${run.stderr}`);
     const lines = run.stdout.trimEnd().split('\n');
@@ -44,7 +44,7 @@ try {
   const { createSigner } = await load('test/support/signer.ts');
   const { migratedSqlite, sqliteAdapter } = await load('test/support/sqlite.ts');
 
-  const now = Math.floor(Date.now() / 1000), generation = 'synthetic-run-"1\\';
+  const now = Math.floor(Date.now() / 1000);
   const random = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
   const login = random(), nextLogin = random();
   const configuration = { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
@@ -65,11 +65,11 @@ try {
       ttl: 20, redelegates: false, parentId: null, approvalId: null, ...operation } };
     const body = canonicalJson(document);
     return { signer, key, document, body, input: { host, guest, vm, workload, key: signer.keyId, accepted: vm, body, deadline: now + 45,
-      generation, generationAfter: generation, login, loginAfter: login, change: 'never', fault: 'none', inventory: vm,
+      login, loginAfter: login, change: 'never', fault: 'none',
       before: now, after: now, answered: now } };
   };
   const payloadOf = line => {
-    assert.match(line, /^payload \S+ glrtigltcglts$/);
+    assert.match(line, /^payload \S+ lrtltclts$/);
     return new Uint8Array(Buffer.from(line.split(' ')[1], 'base64'));
   };
   // The guest signs `body` for `signedFor` and Broker receives it as `use`; the host evidence may
@@ -87,15 +87,11 @@ try {
   // Quotes and backslashes are permitted identifiers; the longest ones must still fit Broker's payload limit.
   const longest = await prepare('"'.repeat(256), 'guest"\\id', '\\'.repeat(256),
     { permissions: [], approvalId: 'approval "1"', redelegates: true, ttl: 0 });
-  longest.input.generation = longest.input.generationAfter = '"'.repeat(128);
   const padded = length => prepare(crypto.randomUUID(), crypto.randomUUID(), 'workload',
     { permissions: [{ resource: 'r'.repeat(length), operation: 'read' }] });
   const largest = await padded(1 + 16384 - (await padded(1)).body.length);
   assert.equal(largest.body.length, 16384);
   let accepted = 0;
-  // A restart that finished before the attempt is harmless: the request arrives in the new run.
-  const [restarted] = bind([{ ...plain.input, generation: 'synthetic-run-2', generationAfter: 'synthetic-run-2' }]);
-  assert.equal(JSON.parse(Buffer.from(payloadOf(restarted)).toString())[5], 'synthetic-run-2');
   for (const f of [plain, longest, largest]) {
     // The request deadline shortens the evidence but never extends it past 60 seconds.
     const deadlines = [[now + 1, now + 1], [now + 45, now + 45], [now + 60, now + 60], [now + 61, now + 60], [Number.MAX_SAFE_INTEGER, now + 60]];
@@ -104,13 +100,13 @@ try {
       const payload = payloadOf(lines[index]);
       const digest = createHash('sha256').update(f.body).digest('base64url');
       assert.equal(Buffer.from(payload).toString(), JSON.stringify(['mitomein-hyperv-host-evidence-v2', f.input.host, digest,
-        f.document.challenge, f.input.vm, f.input.generation, login, f.input.workload, f.signer.keyId, now, validUntil]));
+        f.document.challenge, f.input.vm, login, f.input.workload, f.signer.keyId, now, validUntil]));
       assert(payload.length <= 2048, 'the use response and Broker limit the payload');
       const result = await verify(f, payload);
       assert.equal(result.status, 'verified', 'the real Broker verifier must accept the generated payload');
       const { attestation, request, guest } = result.value;
-      assert.deepEqual([attestation.vm, attestation.runGeneration, attestation.loginGeneration, attestation.observedAt, attestation.validUntil, request.requestDigest, guest.id],
-        [f.input.vm, f.input.generation, login, now, validUntil, digest, f.input.guest]);
+      assert.deepEqual([attestation.vm, attestation.loginGeneration, attestation.observedAt, attestation.validUntil, request.requestDigest, guest.id],
+        [f.input.vm, login, now, validUntil, digest, f.input.guest]);
       assert.deepEqual(request.operation, f.document.operation);
       accepted++;
     }
@@ -134,7 +130,7 @@ try {
     change(fields);
     return new TextEncoder().encode(JSON.stringify(fields));
   };
-  const asV1 = fields => { fields[0] = 'mitomein-hyperv-host-evidence-v1'; fields.splice(6, 1); };
+  const asV1 = fields => { fields[0] = 'mitomein-hyperv-host-evidence-v1'; fields.splice(5, 1); };
   const trialPayload = rewritten(payload, fields => { fields[2] = createHash('sha256').update(trialBody).digest('base64url'); });
   const payloadV1 = rewritten(payload, asV1), trialPayloadV1 = rewritten(trialPayload, asV1);
   assert.equal((await verify(plain, trialPayloadV1, { body: trialBody, use: hypervRequestTrial })).status, 'verified');
@@ -144,7 +140,7 @@ try {
     'other guest key': [payload, { signer: longest.signer }],
     'evidence for another guest key': [misconfigured({ key: longest.signer.keyId })],
     'other host key': [payload, { key: longest.key }],
-    'unregistered VM': [misconfigured({ vm: otherVm, accepted: otherVm, inventory: otherVm })],
+    'unregistered VM': [misconfigured({ vm: otherVm, accepted: otherVm })],
     'unregistered workload': [misconfigured({ workload: 'other', body: otherWorkload }), { body: otherWorkload }],
     'trial purpose and path': [trialPayload, { body: trialBody, signedFor: hypervRequestTrial }],
     'trial purpose': [trialPayload, { body: trialBody }],
@@ -159,49 +155,42 @@ try {
   const changed = change => ({ body: canonicalJson({ ...document, ...change }) });
   const operation = change => changed({ operation: { ...document.operation, ...change } });
   const context = change => operation({ context: { ...document.operation.context, ...change } });
-  const { body } = plain, next = 'synthetic-run-2';
+  const { body } = plain;
   // The last character of a 32-byte value has two unused bits; this one decodes to the same bytes.
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const loose = text => text.slice(0, -1) + alphabet[alphabet.indexOf(text.at(-1)) + 1];
   assert.deepEqual(Buffer.from(loose(document.challenge), 'base64url'), Buffer.from(document.challenge, 'base64url'));
-  // Expected steps up to each refusal: g run generation, l login generation, r receive, t clock,
-  // i inventory, c confirm the second nonce, s respond.
+  // Expected steps up to each refusal: l login generation, r receive, t clock, c confirm the
+  // second nonce, s respond.
   const refusals = [
     ['Configuration', '', [{ host: '' }, { host: 'a b' }, { host: 'x'.repeat(257) }, { guest: '' }, { guest: 'é' }, { vm: zero },
       { workload: '' }, { workload: `${input.workload}\n` }, { key: '' }, { key: loose(input.key) }, { key: `${input.key}\n` }]],
-    ['Request', 'glr', [{ body: '' }, { body: ` ${body}` }, { body: `${body} ` }, { body: `${body}\n` }, { body: `﻿${body}` },
+    ['Request', 'lr', [{ body: '' }, { body: ` ${body}` }, { body: `${body} ` }, { body: `${body}\n` }, { body: `﻿${body}` },
       { body: JSON.stringify(document) }, { body: body.replace('"challenge":', '"challenge":"duplicate","challenge":') },
       { body: body.replace('"host"', '"\\u0068ost"') }, { body: body.replace('"ttl":20', '"ttl":20.0') },
       { body: Buffer.concat([Buffer.from(body.slice(0, -2)), Buffer.from([0xff]), Buffer.from('"}')]) },
       changed({ extra: true }), changed({ purpose: hypervRequestTrial.purpose }), changed({ purpose: challengeUse.purpose }), changed({ purpose: 'mitomein-hyperv-host-evidence-v1' }),
       changed({ challenge: '' }), changed({ challenge: 'short' }), changed({ challenge: loose(document.challenge) }), changed({ host: 1 }),
-      // Neither the VM nor its generation has a place in the request.
-      changed({ vm: input.vm }), changed({ runGeneration: generation }), changed({ loginGeneration: login }),
-      operation({ runGeneration: generation }), operation({ parentId: 'parent' }), operation({ ttl: -1 }), operation({ approvalId: '' }),
+      // Neither the VM nor the login has a place in the request.
+      changed({ vm: input.vm }), changed({ loginGeneration: login }), operation({ loginGeneration: login }), operation({ parentId: 'parent' }), operation({ ttl: -1 }), operation({ approvalId: '' }),
       { body: body.replace('"ttl":20', '"ttl":9007199254740992') }, operation({ permissions: [{ resource: 'x', operation: 1 }] }),
       context({ delegator: { kind: 'workload', id: 'owner' } }), context({ useMode: 'other' }), context({ request: 'é' }), context({ request: 'x\u007f' }),
       context({ request: 'x'.repeat(16384) })]],
-    ['Target', '', [{ accepted: otherVm }, { accepted: otherVm, inventory: otherVm }, { accepted: zero, inventory: zero }, { vm: otherVm }]],
-    ['Target', 'glr', [{ host: 'other-host' }, { guest: 'other-guest' }, { workload: 'other' }, changed({ host: 'other-host' }), changed({ guest: 'other-guest' }),
+    ['Target', '', [{ accepted: otherVm }, { accepted: zero }, { vm: otherVm }]],
+    ['Target', 'lr', [{ host: 'other-host' }, { guest: 'other-guest' }, { workload: 'other' }, changed({ host: 'other-host' }), changed({ guest: 'other-guest' }),
       context({ delegatee: 'other' })]],
-    ['Clock', 'glrt', [{ before: -1 }, { before: Number.MAX_SAFE_INTEGER }, { deadline: now }, { deadline: now - 1 }, { deadline: -1 }]],
-    ['Generation', 'g', ['absent', 'throws', '', ' ', 'a b', 'é', 'x\n', 'x'.repeat(129), zero, input.vm, input.vm.toUpperCase(), `{${input.vm}}`,
-      input.vm.replaceAll('-', '')].map(value => ({ generation: value, generationAfter: value }))],
-    ['Login', 'gl', ['absent', 'throws', '', 'short', loose(login), `${login}\n`, `${login}=`].map(value => ({ login: value, loginAfter: value }))],
-    ['Inventory', 'glrti', [{ inventory: 'absent' }, { inventory: 'throws' }, { inventory: otherVm }, { inventory: zero }]],
-    // The VM restarts, or the login ends, right after the named step and stays changed.
-    ['Generation', 'glrtig', ['g', 'l', 'r', 't', 'i'].flatMap(change =>
-      [next, 'absent', 'throws'].map(generationAfter => ({ change, generationAfter })))],
-    ['Login', 'glrtigl', ['l', 'r', 't', 'i'].flatMap(change =>
+    ['Clock', 'lrt', [{ before: -1 }, { before: Number.MAX_SAFE_INTEGER }, { deadline: now }, { deadline: now - 1 }, { deadline: -1 }]],
+    ['Login', 'l', ['absent', 'throws', '', 'short', loose(login), `${login}\n`, `${login}=`].map(value => ({ login: value, loginAfter: value }))],
+    // The login ends right after the named step and stays changed.
+    ['Login', 'lrtl', ['l', 'r', 't'].flatMap(change =>
       [nextLogin, 'absent', 'throws'].map(loginAfter => ({ change, loginAfter })))],
     // While signing or while the guest returns the second nonce.
-    ['Generation', 'glrtigltcg', [next, 'absent', 'throws'].map(generationAfter => ({ change: 'c', generationAfter }))],
-    ['Login', 'glrtigltcgl', [nextLogin, 'absent', 'throws'].map(loginAfter => ({ change: 'c', loginAfter }))],
-    ['Reception', 'glr', [{ fault: 'receive-throws' }, { fault: 'receive-null' }]],
-    ['Clock', 'glrtiglt', [{ after: now - 1 }, { after: input.deadline }, { deadline: now + 600, after: now + 60 }]],
-    ['Response', 'glrtigltc', [{ fault: 'confirm-throws' }]],
-    ['Clock', 'glrtigltcglt', [{ answered: now - 1 }, { answered: input.deadline }, { deadline: now + 600, answered: now + 60 }]],
-    ['Response', 'glrtigltcglts', [{ fault: 'respond-throws' }]],
+    ['Login', 'lrtltcl', [nextLogin, 'absent', 'throws'].map(loginAfter => ({ change: 'c', loginAfter }))],
+    ['Reception', 'lr', [{ fault: 'receive-throws' }, { fault: 'receive-null' }]],
+    ['Clock', 'lrtlt', [{ after: now - 1 }, { after: input.deadline }, { deadline: now + 600, after: now + 60 }]],
+    ['Response', 'lrtltc', [{ fault: 'confirm-throws' }]],
+    ['Clock', 'lrtltclt', [{ answered: now - 1 }, { answered: input.deadline }, { deadline: now + 600, answered: now + 60 }]],
+    ['Response', 'lrtltclts', [{ fault: 'respond-throws' }]],
   ];
   const cases = refusals.flatMap(([refusal, steps, changes]) => changes.map(change => ({ expected: `refused ${refusal} ${steps}`, change })));
   const lines = bind(cases.map(({ change }) => ({ ...input, ...change })));

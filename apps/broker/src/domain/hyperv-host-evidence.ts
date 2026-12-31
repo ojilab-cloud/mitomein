@@ -29,7 +29,6 @@ export interface HypervHostObservation {
   readonly kind: 'attestation';
   readonly host: string;
   readonly vm: string;
-  readonly runGeneration: string;
   /** v2 only. An opaque name for one host logon that the host service forgets when that
    * logon ends. Not a secret, and only what held when the host signed. */
   readonly loginGeneration?: string;
@@ -45,9 +44,9 @@ const generation = (value: unknown): value is string => typeof value === 'string
 const time = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 /** Internal synthetic prototype, not host registration or TPM verification.
- * Payload is UTF-8 JSON [domain, host, requestDigest, challenge, vm, runGeneration,
- * workload, presenterKeyRef, observedAt, validUntil]; v2 adds loginGeneration right
- * after runGeneration. The signature is P1363 r || s. An omitted version means the
+ * Payload is UTF-8 JSON [domain, host, requestDigest, challenge, vm, workload,
+ * presenterKeyRef, observedAt, validUntil]; v2 adds loginGeneration right after vm.
+ * The signature is P1363 r || s. An omitted version means the
  * trial's v1, whose result has no loginGeneration and so cannot serve the product.
  * Success authenticates the observation only, not a DA request. Current state and
  * freshness remain mandatory; challenge consumption belongs to its verifier. */
@@ -68,16 +67,16 @@ export async function verifyHypervHostEvidence(received: HypervHostEvidence,
     const key = await crypto.subtle.importKey('raw', publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
     if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, payload)) return unavailable();
     const decoded: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(payload));
-    if (!Array.isArray(decoded) || decoded.length !== (version === 'v2' ? 11 : 10)) return unavailable();
-    const loginGeneration: unknown = version === 'v2' ? decoded.splice(6, 1)[0] : undefined;
+    if (!Array.isArray(decoded) || decoded.length !== (version === 'v2' ? 10 : 9)) return unavailable();
+    const loginGeneration: unknown = version === 'v2' ? decoded.splice(5, 1)[0] : undefined;
     if (version === 'v2' && !generation(loginGeneration)) return unavailable();
-    const [domain, claimedHost, requestDigest, challenge, vm, runGeneration, workload, presenterKeyRef, observedAt, validUntil]: unknown[] = decoded;
+    const [domain, claimedHost, requestDigest, challenge, vm, workload, presenterKeyRef, observedAt, validUntil]: unknown[] = decoded;
     if (domain !== `mitomein-hyperv-host-evidence-${version}` || claimedHost !== host
       || requestDigest !== binding.requestDigest || challenge !== binding.challenge
       || workload !== binding.workload || presenterKeyRef !== binding.presenterKeyRef
-      || !nonempty(vm) || !nonempty(runGeneration) || !nonempty(workload) || !nonempty(presenterKeyRef)
+      || !nonempty(vm) || !nonempty(workload) || !nonempty(presenterKeyRef)
       || !time(observedAt) || !time(validUntil)) return unavailable();
-    return { status: 'verified', value: { kind: 'attestation', host, vm, runGeneration,
+    return { status: 'verified', value: { kind: 'attestation', host, vm,
       ...(generation(loginGeneration) ? { loginGeneration } : {}), workload, presenterKeyRef, observedAt, validUntil, requestBinding: binding } };
   } catch { return unavailable(); }
 }

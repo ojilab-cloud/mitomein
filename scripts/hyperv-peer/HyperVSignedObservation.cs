@@ -60,9 +60,9 @@ public sealed class HyperVSignedObservation : IDisposable
             if (!(value >= '0' && value <= '9') && !(value >= 'a' && value <= 'f'))
                 throw new ArgumentException("Invalid challenge.");
         signed = true;
-        // All non-VM identity/generation claims are deliberately synthetic, not guest input.
+        // All non-VM identity claims are deliberately synthetic, not guest input.
         string json = "[\"mitomein-hyperv-host-evidence-v1\",\"synthetic-probe-host\",\"synthetic-request-digest\",\"" + challenge
-            + "\",\"" + observedVm.ToString() + "\",\"synthetic-run-generation\",\"synthetic-workload\",\"synthetic-presenter-key\","
+            + "\",\"" + observedVm.ToString() + "\",\"synthetic-workload\",\"synthetic-presenter-key\","
             + observedAt.ToString(System.Globalization.CultureInfo.InvariantCulture) + ","
             + checked(observedAt + 60).ToString(System.Globalization.CultureInfo.InvariantCulture) + "]";
         byte[] payload = Encoding.UTF8.GetBytes(json);

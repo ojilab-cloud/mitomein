@@ -134,7 +134,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
         ttl: 20, redelegates: false, parentId: null, approvalId: null } });
       const request = await guest.sign(now, { method: 'POST', url, body, nonce: `nonce-${serial}` });
       const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
-        createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', 'workload', guest.keyId, now, now + 300]));
+        createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'workload', guest.keyId, now, now + 300]));
       const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload));
       return (await (await runtime.dispatchFetch(url, { method: 'POST', body, redirect: 'manual', headers: { ...Object.fromEntries(request.headers),
         'x-trial-host-payload': base64urlEncode(payload), 'x-trial-host-signature': base64urlEncode(signature),
@@ -446,7 +446,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
       body: canonicalJson({ purpose: hypervChallengeTrial.purpose, permitId: lasting, humanId: 'owner', host: 'host', guest: 'guest' }) });
     expect(await cookieOnly.json()).toBeNull();
     const reserved = (await challengeFor(lasting))!.challenge;
-    for (const scenario of ['login-mismatch', 'uv-expired', 'stopped']) expect(await issue(reserved, scenario), scenario).toBe('rejected');
+    for (const scenario of ['login-mismatch', 'uv-expired', 'vm-mismatch']) expect(await issue(reserved, scenario), scenario).toBe('rejected');
     expect(minted).toBe(0);
     await db.prepare("UPDATE human_sessions SET revoked_at = ? WHERE id = 'third'").bind(now).run();
     await refusals([['ended session', 401, withdrawal(lasting), { as: 'third' }]], 'withdraw');

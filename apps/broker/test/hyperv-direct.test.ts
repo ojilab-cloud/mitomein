@@ -107,7 +107,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       const request = await signer.sign(now, { method: 'POST', url, body, nonce: `nonce-${serial}`,
         ...(scenario?.startsWith('signature-expiry') ? { expires: now + 30 } : {}) });
       const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
-        createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', 'workload', guest.keyId, attestedAt, attestedAt + 300]));
+        createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'workload', guest.keyId, attestedAt, attestedAt + 300]));
       request.headers.set('x-trial-host-payload', base64urlEncode(payload));
       request.headers.set('x-trial-host-signature', base64urlEncode(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload))));
       request.headers.set('x-test-challenge', challenge);
@@ -195,7 +195,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     ]) expect((await send(await signed(changes))).status).toBe('rejected');
     expect((await send(await signed({}, undefined, other))).status).toBe('rejected');
     expect((await send(await signed({}, 'refresh-attestation', guest, now - 300))).status).toBe('rejected');
-    for (const scenario of ['uv-expired', 'run-mismatch', 'login-mismatch', 'stopped', 'signature-expiry-before-claim', 'challenge-expiry-before-claim']) {
+    for (const scenario of ['uv-expired', 'vm-mismatch', 'login-mismatch', 'signature-expiry-before-claim', 'challenge-expiry-before-claim']) {
       await confirm();
       expect((await send(await signed({}, scenario))).status).toBe('rejected');
     }
@@ -239,7 +239,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect(revoked).toBe(before + 1);
     }
     mode = 'normal';
-    for (const scenario of ['stop-during-provider', 'expiry-during-provider', 'signature-expiry-during-provider', 'challenge-expiry-during-provider']) {
+    for (const scenario of ['expiry-during-provider', 'signature-expiry-during-provider', 'challenge-expiry-during-provider']) {
       await confirm();
       const before = revoked;
       expect((await send(await signed({ operation: { ...operation(), ttl: 120 } }, scenario))).status).toBe('withheld');
@@ -265,7 +265,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const changes: NonNullable<EnvironmentTimeline['after']>[] = [
       { current: locked, uvRegistrationId: 'other-registration' },
       { current: null }, { current: { login: 'logged-out' } }, { uv: { observedAt: now } },
-      ...[{ loginGeneration: 'login-2' }, { runGeneration: 'run-2' }, { guestRegistrationId: 'guest-new' }, { revoked: true },
+      ...[{ loginGeneration: 'login-2' }, { guestRegistrationId: 'guest-new' }, { revoked: true },
         { hostRegistered: false }, { loginUntil: now + 601 }].map(current => ({ current: { ...locked, ...current } })),
     ];
     for (const after of changes) {
@@ -522,7 +522,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       return post(hypervGuestUses.credential, { host: 'host', guest: 'guest', challenge, operation: operation() }, at, async body => {
         // Without a generation this is a well-formed v1 of the trial.
         const payload = new TextEncoder().encode(JSON.stringify([`mitomein-hyperv-host-evidence-${generation === null ? 'v1' : 'v2'}`, 'host',
-          createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', ...(generation === null ? [] : [generation]),
+          createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', ...(generation === null ? [] : [generation]),
           'workload', guest.keyId, observedAt, at + 60]));
         const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload));
         return { [hostEvidenceHeader]: `${base64urlEncode(payload)}.${base64urlEncode(signature)}`, 'x-test-checked-at': String(checkedAt) };

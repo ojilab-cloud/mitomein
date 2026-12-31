@@ -143,9 +143,8 @@ export default {
         }
         const c = o.request.operation.context;
         return { selection: null, current: change.current === null ? { status: 'unavailable', reason: 'Unverified fixture state' } : verified({ human: 'owner', host: 'host', loginGeneration: 'login-1',
-          vm: 'vm-1', runGeneration: scenario === 'run-mismatch' ? 'run-2' : 'run-1', workload: 'workload',
+          vm: scenario === 'vm-mismatch' ? 'vm-2' : 'vm-1', workload: 'workload',
           presenterKeyRef: o.guest.presenterKeyRef, guestRegistrationId: o.guest.id, login: 'active' as const,
-          running: scenario !== 'stopped' && !(scenario === 'stop-during-provider' && observations > 2),
           revoked: false, hostRegistered: true, vmPermissionUntil: now + 600, loginUntil: now + 600, ...change.current }),
           // Do not look up the ID here: the issuing statements must detect removal
           // even if this port continues to report the original registration.

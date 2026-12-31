@@ -67,7 +67,7 @@ const operation = { context: { request: 'request-1', delegator: { kind: 'human',
 const credentialDocument = { purpose: hypervGuestUses.credential.purpose, host: 'host', guest: 'guest', challenge, operation };
 const evidence = async (body: string) => {
   const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v2', 'host',
-    createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', opaque('g'), 'workload-guest', guest.keyId, now, now + 30]));
+    createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', opaque('g'), 'workload-guest', guest.keyId, now, now + 30]));
   return base64urlEncode(payload) + '.' + base64urlEncode(new Uint8Array(
     await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload)));
 };

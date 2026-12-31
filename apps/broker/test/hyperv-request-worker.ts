@@ -21,8 +21,8 @@ export default {
     const { request, guest, attestation } = proof.value;
     const context = request.operation.context;
     const current: CurrentEnvironment = { human: 'owner', host: 'host', loginGeneration: 'login-1', vm: 'vm-1',
-      runGeneration: 'run-1', workload: 'workload', presenterKeyRef: guest.presenterKeyRef, login: 'active',
-      running: true, revoked: false, hostRegistered: true, guestRegistrationId: guest.id, vmPermissionUntil: 100, loginUntil: 100 };
+      workload: 'workload', presenterKeyRef: guest.presenterKeyRef, login: 'active',
+      revoked: false, hostRegistered: true, guestRegistrationId: guest.id, vmPermissionUntil: 100, loginUntil: 100 };
     const state = createDaIssuanceState({ human: 'owner', maxTtl: 40, now: 10 }, verified({ human: 'owner', approvals: [],
       policies: [{ binding: { delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload', recipient: 'local', useMode: 'direct' },
         allowsRedelegation: false, policy: { id: 'policy', delegator: 'owner', permissionSetId: 'set',

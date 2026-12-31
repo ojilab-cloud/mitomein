@@ -36,7 +36,7 @@ assert.deepEqual(interfaces.map(line => line.split(':')[0].trim()), ['lo'], 'ext
 const { createCliHttpsHarness } = await import('./lib/cli-https-harness.mjs');
 const { cliPermitPolicyId } = await import('./lib/cli-delegation-fixture.mjs');
 const h = await createCliHttpsHarness({ executable: '/mitomein', githubPermissions: {
-  metadata: 'read', contents: 'write', issues: 'read', pull_requests: 'write',
+  metadata: 'read', contents: 'write', issues: 'read', pull_requests: 'write', checks: 'read',
 } });
 try {
   const scope = h.scope('standard');
@@ -55,7 +55,7 @@ try {
   await h.db.prepare(`INSERT INTO permission_sets
     (id, human_id, name, description, permissions, created_at, retired_at)
     VALUES (?, 'human', 'standard-gh', 'Synthetic fixture', ?, ?, NULL)`)
-    .bind(setId, JSON.stringify(['issues:read', 'pull_requests:read', 'pull_requests:write'].map(operation => ({
+    .bind(setId, JSON.stringify(['checks:read', 'issues:read', 'pull_requests:read', 'pull_requests:write'].map(operation => ({
       provider: 'github', resource: 'github:repository:3', operation: `github:${operation}`,
     }))), h.now() - 1).run();
   await h.db.prepare(`INSERT INTO delegation_policies
@@ -192,11 +192,12 @@ process.exit(args.includes('exit-17') ? 17 : 0);
     assert.equal(await h.count('cli_logins'), logins, 'script must not silently pair again');
     return recipients;
   }
+  const checkRuns = `repos/example/repo/commits/${'a'.repeat(40)}/check-runs`;
   const read = { metadata: 'read', contents: 'read' };
   const write = { metadata: 'read', contents: 'write' };
   const metadata = { metadata: 'read' };
   const issue = { metadata: 'read', issues: 'read' };
-  const create = { metadata: 'read', pull_requests: 'write' };
+  const create = { ...read, pull_requests: 'write' };
   const merge = { metadata: 'read', pull_requests: 'read', contents: 'write' };
   const enable = 'eval "$(mitomein shell)"; ';
   for (const [command, permission, expectedArgs] of [
@@ -208,6 +209,9 @@ process.exit(args.includes('exit-17') ? 17 : 0);
     ['gh pr create -R example/repo --head feature --title Title --body Body', create,
       ['pr', 'create', '--head', 'feature', '--title', 'Title', '--body', 'Body', '-R', 'example/repo']],
     ['gh pr merge 12 -R example/repo --squash', merge, ['pr', 'merge', '12', '--squash', '-R', 'example/repo']],
+    ['gh api repos/example/repo/check-runs/12/annotations', { ...metadata, checks: 'read' },
+      ['api', '--method', 'GET', '--hostname', 'github.com', 'repos/example/repo/check-runs/12/annotations']],
+    [`gh api ${checkRuns}`, { ...metadata, checks: 'read' }, ['api', '--method', 'GET', '--hostname', 'github.com', checkRuns]],
     ['gh api repos/example/repo', metadata, ['api', '--method', 'GET', '--hostname', 'github.com', 'repos/example/repo']],
   ]) {
     const tool = command.startsWith('git ') ? 'git' : 'gh';

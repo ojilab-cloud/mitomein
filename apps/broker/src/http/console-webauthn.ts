@@ -14,6 +14,8 @@ export const WEBAUTHN_REGISTRATION_COOKIE = '__Host-mitomein-webauthn';
 /** A login state is exactly 43 base64url characters, so "." can never occur in one. */
 const statePrefix = 'webauthn-registration.';
 const consolePage = '/webauthn';
+/** Fixed, so nothing from the OP or the attempt reaches the URL. It is a hint to the Human, never evidence. */
+const failedPage = `${consolePage}?authorization=failed`;
 
 /** Decides the callback's purpose once. A request that names this purpose anywhere is
  * never handed to login, even when it is malformed or refused. */
@@ -64,10 +66,12 @@ export function createConsoleWebauthnHandlers(deps: ConsoleHypervDependencies & 
       const id = random(), binding = random(), challenge = random();
       const expiresAt = await store.begin({ ...ctx.actor, id, challenge, browserBindingHash: await hashCredential(binding) }, ctx.now);
       if (expiresAt === undefined) return problem(409);
+      // Lets the Human tell apart keys that earlier attempts left on the device.
+      const name = `Mitomein ${new Date(ctx.now * 1000).toISOString().slice(0, 19)}Z`;
       const options = {
         rp: { id: ctx.rp.rpId, name: 'Mitomein' },
         // Never stored: the credential is found by its ID, not by this handle.
-        user: { id: random(), name: 'Mitomein', displayName: 'Mitomein' },
+        user: { id: random(), name, displayName: name },
         challenge, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], attestation: 'none', excludeCredentials: [],
         authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' },
         timeout: (expiresAt - ctx.now) * 1000,
@@ -92,9 +96,10 @@ export function createConsoleWebauthnHandlers(deps: ConsoleHypervDependencies & 
     }),
 
     /** Returning from the OP, the Strict session cookie may be absent, so it is not relied on. This neither registers
-     * a key nor creates or changes a session. */
+     * a key nor creates or changes a session. A refusal leaves the cookie to expire:
+     * by now it may belong to a newer attempt. */
     async callback(request: Request): Promise<Response> {
-      const failed = (status: number) => hypervReply(problem(status, undefined, { 'Set-Cookie': cookie('', 0) }));
+      const redirect = (location: string) => hypervReply(new Response(null, { status: 302, headers: { Location: location } }));
       const config = deps.config;
       if (!validConsoleLoginConfig(config)) return hypervReply(problem(503));
       if (new URL(request.url).origin !== config.consoleOrigin) return hypervReply(problem(403));
@@ -104,24 +109,25 @@ export function createConsoleWebauthnHandlers(deps: ConsoleHypervDependencies & 
         const binding = credentialCookie(request, WEBAUTHN_REGISTRATION_COOKIE);
         const state = states[0];
         if (states.length !== 1 || !state?.startsWith(statePrefix)
-          || !/^[A-Za-z0-9_-]{43}$/.test(state.slice(statePrefix.length)) || !binding) return failed(401);
+          || !/^[A-Za-z0-9_-]{43}$/.test(state.slice(statePrefix.length)) || !binding) return hypervReply(problem(401));
         const attempt = await store.consume(await hashCredential(state), await hashCredential(binding), deps.now());
-        if (!attempt) return failed(401);
+        if (!attempt) return hypervReply(problem(401));
         attemptId = attempt.id;
         const code = authorizationCode(params, config.issuer);
         const identity = code ? await exchangeIdentity(config, new OidcClient(config, deps.fetch), params, code, attempt, deps.now)
           .catch(() => undefined) : undefined;
         if (identity && await humans.findHuman(identity) === attempt.humanId
           && await store.authorize(attempt.id, attempt.humanId, deps.now())) {
-          return hypervReply(new Response(null, { status: 302, headers: { Location: consolePage } }));
+          return redirect(consolePage);
         }
-        await store.discard(attempt.id);
-        return failed(401);
       } catch {
-        // The spent state already prevents reuse; expiry removes the row if this fails too.
-        if (attemptId) await store.discard(attemptId).catch(() => {});
-        return failed(503);
+        if (!attemptId) return hypervReply(problem(503));
       }
+      try {
+        // Only a deleted attempt has certainly failed. The spent state prevents reuse either way.
+        await store.discard(attemptId);
+        return redirect(failedPage);
+      } catch { return hypervReply(problem(503)); }
     },
 
     challenge: mutation(async (ctx, body) => {

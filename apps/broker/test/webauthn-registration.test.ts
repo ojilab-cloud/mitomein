@@ -59,8 +59,10 @@ async function fixture() {
   };
   const own = await session('own');
   const start = async (cookie = own) => {
-    const { status, body, response } = await post<{ id: string; options: { challenge: string } }>('/attempts', cookie, {});
+    const { status, body, response } = await post<{ id: string; options: { challenge: string; user: { name: string; displayName: string } } }>('/attempts', cookie, {});
     expect(status).toBe(201);
+    // Distinguishes keys left on the device by their start time, without naming the Human.
+    expect(body.options.user).toMatchObject({ name: 'Mitomein 2027-01-15T08:00:00Z', displayName: 'Mitomein 2027-01-15T08:00:00Z' });
     return { id: body.id, challenge: body.options.challenge, binding: cookieOf(response), response };
   };
   /** Up to the OP's redirect back; the callback itself is left to the caller. */
@@ -135,14 +137,18 @@ it('keeps the callback bound to its purpose, browser, identity, session and sing
   const refused = async (change: (a: Awaited<ReturnType<typeof f.authorize>>) => Promise<string | void> | string | void, spent = true) => {
     const a = await f.authorize(), before = f.rows('human_sessions').length, cookie = await change(a) ?? a.binding;
     const response = await f.callback(a.callback, cookie);
-    expect(response.status).toBe(401);
-    expect(response.headers.getSetCookie()).toEqual([expect.stringMatching(/^__Host-mitomein-webauthn=; .*Max-Age=0$/)]);
+    // Only a spent attempt returns to the page, with nothing from the OP in the URL.
+    expect([response.status, response.headers.get('Location'), response.headers.get('Cache-Control')])
+      .toEqual(spent ? [302, '/webauthn?authorization=failed', 'no-store'] : [401, null, 'no-store']);
+    // The cookie may already belong to a newer attempt.
+    expect(response.headers.getSetCookie()).toEqual([]);
     expect(f.rows('human_sessions')).toHaveLength(before);
     expect(f.db.prepare('SELECT count(*) AS n FROM webauthn_registration_attempts WHERE id = ?').get(a.id)!['n']).toBe(spent ? 0 : 1);
     f.op.controls.claims = {}; f.op.controls.failToken = false; f.op.controls.time = now;
     return a;
   };
-  await refused(a => { a.callback.searchParams.delete('code'); a.callback.searchParams.set('error', 'access_denied'); });
+  await refused(a => { a.callback.searchParams.delete('code'); a.callback.searchParams.set('error', 'access_denied');
+    a.callback.searchParams.set('error_uri', 'https://evil.test/'); });
   await refused(() => { f.op.controls.claims = { sub: 'someone-else' }; });
   await refused(() => { f.op.controls.claims = { nonce: 'other' }; });
   await refused(() => { f.op.controls.failToken = true; });
@@ -163,6 +169,13 @@ it('keeps the callback bound to its purpose, browser, identity, session and sing
   expect((await f.callback(loginCallback, loginCookie)).headers.get('Location')).toBe('/');
   const results = await Promise.all(Array.from({ length: 4 }, () => f.callback(crossed.callback, crossed.binding)));
   expect(results.map(r => r.status).sort()).toEqual([302, 401, 401, 401]);
+
+  // A failed deletion leaves the outcome unconfirmed, so it is not reported as a failed authorization.
+  const stuck = await f.authorize();
+  stuck.callback.searchParams.set('error', 'access_denied');
+  f.db.exec("CREATE TRIGGER reject_discard BEFORE DELETE ON webauthn_registration_attempts BEGIN SELECT RAISE(ABORT, 'injected'); END");
+  expect((await f.callback(stuck.callback, stuck.binding)).status).toBe(503);
+  f.db.exec('DROP TRIGGER reject_discard');
 
   // Logout during the round trip, although the callback request itself never carries the session.
   await refused(() => f.humans.revokeSession({ id: 'own', humanId: 'human', expiresAt: 0 }, now), false);

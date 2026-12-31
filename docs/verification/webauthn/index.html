@@ -14,7 +14,7 @@
     <article id="registration-tests" data-kind="verification" data-status="draft">
       <h2>登録経路の結合検査</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/test/webauthn-registration.test.ts">結合検査</a>は、製品の router とローカルの SQLite に、合成 OP とソフトウェアの鍵をつなぐ。登録の一周と、鍵の差し替え、別のセッションやブラウザ、別の本人、state の重複と用途の混在、再送、並行した確定、期限、ログアウト、UV なし、同期できる鍵、解除した鍵の再登録、監査の失敗を確認する。callback には Console セッションの Cookie を付けず、登録もセッションの作成も起きないことを確認する。</p>
+      <p><a href="../../../apps/broker/test/webauthn-registration.test.ts">結合検査</a>は、製品の router とローカルの SQLite に、合成 OP とソフトウェアの鍵をつなぐ。登録の一周と、鍵の差し替え、別のセッションやブラウザ、別の本人、state の重複と用途の混在、再送、並行した確定、期限、ログアウト、UV なし、同期できる鍵、解除した鍵の再登録、監査の失敗を確認する。state を消費した後の失敗だけが固定の画面へ戻ること、失敗の応答が Cookie を消さないことも確認する。callback には Console セッションの Cookie を付けず、登録もセッションの作成も起きないことを確認する。</p>
     </article>
     <article id="response-verifier-check" data-kind="verification" data-status="draft">
       <h2>応答の検証部品の検査</h2>

@@ -4,7 +4,7 @@ import type { StoreDatabase } from './index.js';
 export type HypervRevocationClaimOutcome = 'recorded' | 'conflict' | 'replayed' | 'missing';
 
 /** The product ledger. Its only basis is a permit whose Human agreed to issuing IATs
- * (0018); trial permits and v1 confirmations are not in that view. Not connected yet. */
+ * (0018); trial permits and v1 confirmations are not in that view. */
 export class HypervGuestLedger extends HypervDirectLedger {
   constructor(db: StoreDatabase, private readonly now: () => number) { super(db, 'hyperv_direct_issuable'); }
 

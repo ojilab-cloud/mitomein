@@ -10,7 +10,7 @@
   <nav><a href="../index.html">境界を越える契約</a></nav>
   <main>
     <h1>鮮度判定と環境証拠の契約</h1>
-    <p>鮮度の計算、現在状態との照合、Policy の対象の照合、都度 UV の束縛と消費、ホスト証言と署名付き申請の検証を定める。どれも内部判定と試験専用の経路であり、製品の認証入口には接続していない。期間と失効の方針は<a href="../../requirements/authentication-freshness/index.html">要件</a>に置く。</p>
+    <p>鮮度の計算、現在状態との照合、Policy の対象の照合、都度 UV の束縛と消費、ホスト証言と署名付き申請の検証を定める。<a href="../hyperv/direct-iat.html#guest-http">ゲストの要求を受け付ける製品の経路</a>が使うのは、ホスト証言と署名付き申請の検証、および既定の期間だけである。それ以外は内部判定と試験専用の経路である。期間と失効の方針は<a href="../../requirements/authentication-freshness/index.html">要件</a>に置く。</p>
     <article id="freshness-evaluation" data-kind="contract" data-status="draft">
       <h2>期限の計算と拒否条件</h2>
       <p>適用範囲：内部試作。</p>
@@ -51,8 +51,8 @@
     <article id="host-evidence" data-kind="contract" data-status="draft">
       <h2>ホスト証言の署名対象と検証</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">ホスト証言の内部検証器</a>は、事前登録済みと仮定したホストの P-256 公開鍵で、受領した生の UTF-8 バイト列に対する ECDSA / SHA-256 署名を確認する。固定順の JSON 配列に、用途識別子、ホスト、検証済み要求のダイジェスト、challenge、VM、稼働世代、Workload、提示鍵、元の観測時刻、証拠期限を含める。公開鍵は証言から採用せず、非同期検証前に信頼入力と受領バイト列を複製し、同じバイト列を厳格な UTF-8 として解釈する。この低層の成功値は照合済みの要求ダイジェスト・challenge・Workload・提示鍵を保持する。DA 申請を持たないゲスト側の署名試験も同じ低層を使う。</p>
-      <p>証言の署名対象をサービス側で作る<a href="../../../scripts/hyperv-peer/service-binding/README.md">未接続の部品</a>はあるが、VM の稼働世代を取得する手段がないため、実際の証言は作れない。</p>
+      <p><a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">ホスト証言の内部検証器</a>は、事前登録済みと仮定したホストの P-256 公開鍵で、受領した生の UTF-8 バイト列に対する ECDSA / SHA-256 署名を確認する。固定順の JSON 配列に、用途識別子、ホスト、検証済み要求のダイジェスト、challenge、VM、稼働世代、Workload、提示鍵、元の観測時刻、証拠期限を含める。用途識別子は証言の版を示し、呼び出し側が指定した版だけを受理する。v1 は上記の10要素で、試作だけが受理する。v2 は用途識別子を <code>mitomein-hyperv-host-evidence-v2</code> とし、稼働世代の直後にログイン世代を加えた11要素で、製品の経路だけが受理する。ログイン世代は32バイトの正規の Base64url で、パディングを付けない。ホストが一つのログオンに付けた不透明な乱数であり、秘密ではない。公開鍵は証言から採用せず、非同期検証前に信頼入力と受領バイト列を複製し、同じバイト列を厳格な UTF-8 として解釈する。この低層の成功値は照合済みの要求ダイジェスト・challenge・Workload・提示鍵を保持する。DA 申請を持たないゲスト側の署名試験も同じ低層を使う。</p>
+      <p>証言の署名対象をサービス側で作る<a href="../../../scripts/hyperv-peer/service-binding/README.md">未接続の部品</a>は、サービスと鍵に接続していないため、実際の証言は作れない。</p>
     </article>
     <article id="host-request-evidence" data-kind="contract" data-status="draft">
       <h2>DA 申請へのホスト証言の束縛</h2>
@@ -62,7 +62,7 @@
     <article id="guest-request-adapter" data-kind="contract" data-status="draft">
       <h2>署名付き POST の内部 HTTP アダプター</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/http/hyperv-request.ts">内部 HTTP アダプター</a>は、CLI Session を使わずに既存の <code>verifyProfile</code>・<code>verifyWithKey</code> で実際の ML-DSA-65 署名付き POST を検証し、上記の要求パケットを作成する。設定された HTTPS origin と固定した試験用 path、POST、専用 purpose をすべて要求し、製品 router には登録しない。本文は purpose・ホスト登録 ID・ゲスト登録 ID・今回の検証者由来 challenge・申請全体だけの閉じた JSON とし、厳格 UTF-8、16 KiB 上限、既存の正規化 JSON 表現との一致を要求する。署名検証と本文解釈は同じ複製済みバイト列を使い、その SHA-256 を要求ダイジェストにする。ホスト証言は循環を避けるため署名付き POST の本文には埋め込まず、別入力として照合する。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-request.ts">内部 HTTP アダプター</a>は、CLI Session を使わずに既存の <code>verifyProfile</code>・<code>verifyWithKey</code> で実際の ML-DSA-65 署名付き POST を検証し、上記の要求パケットを作成する。設定された HTTPS origin、呼び出し側が指定した path と purpose、POST をすべて要求する。試作と製品は異なる path と purpose を指定する。本文は purpose・ホスト登録 ID・ゲスト登録 ID・今回の検証者由来 challenge・申請全体だけの閉じた JSON とし、厳格 UTF-8、16 KiB 上限、既存の正規化 JSON 表現との一致を要求する。署名検証と本文解釈は同じ複製済みバイト列を使い、その SHA-256 を要求ダイジェストにする。ホスト証言は循環を避けるため署名付き POST の本文には埋め込まず、別入力として照合する。</p>
     </article>
     <article id="adapter-registration-lookup" data-kind="contract" data-status="draft">
       <h2>現在の登録との照合</h2>
@@ -72,7 +72,7 @@
     <article id="verifier-non-guarantees" data-kind="contract" data-status="draft">
       <h2>検証器が保証しないこと</h2>
       <p>適用範囲：内部試作。</p>
-      <p>この検証器は合成・試験専用で、ホスト登録や TPM による鍵保護を証明しない。ゲスト公開鍵の登録、VM・OS ユーザー・鍵の対応、challenge の発行と一回性は信頼する外部検証者を前提とし、ホスト署名だけで再送を防ぐとは扱わない。製品の VM 認証入口は未接続である。DA 交換用 nonce は既発行 Assertion の交換にだけ使い、発行前の要求確認には流用しない。この内部接続は同一申請の一回発行や永続的な challenge 消費を新設しない。Windows 側の証言発行と製品の公開契約は未接続である。</p>
+      <p>この検証器は、ホスト登録や TPM による鍵保護を証明しない。ゲスト公開鍵の登録、VM・OS ユーザー・鍵の対応、challenge の発行と一回性は信頼する外部検証者を前提とし、ホスト署名だけで再送を防ぐとは扱わない。DA 交換用 nonce は既発行 Assertion の交換にだけ使い、発行前の要求確認には流用しない。この内部接続は同一申請の一回発行や永続的な challenge 消費を新設しない。Windows 側の証言発行は未接続である。</p>
     </article>
   </main>
 </body>

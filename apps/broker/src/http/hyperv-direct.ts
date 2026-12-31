@@ -1,6 +1,6 @@
 import { base64urlEncode } from '@mitomein/base64url';
 import { withinDaScope } from '../domain/da-assertion.js';
-import { createDaIssuanceState } from '../domain/da-issuance.js';
+import { createDaIssuanceState, type DaIssuanceChecks, type DaPolicy } from '../domain/da-issuance.js';
 import { EnvironmentDaIssuer, type EnvironmentIssueInput, type EnvironmentEvidence } from '../domain/environment-authentication.js';
 import type { HypervHostEvidence } from '../domain/hyperv-host-evidence.js';
 import type { Evidence } from '../domain/policy.js';
@@ -9,7 +9,7 @@ import { createInstallationToken, revokeInstallationToken, type IssuanceDependen
 import type { ProbeRevocation } from '../github/owner.js';
 import type { GithubTargetResolver } from '../github/resolver.js';
 import { prepareInstallationTokenRequest, verifyInstallationTokenScope, type ResolvedScope } from '../github/scope.js';
-import type { DirectBasis, HypervDirectLedger, HypervDirectWithheldReason } from '../store/hyperv-direct.js';
+import type { DirectBasis, HypervDirectChallenged, HypervDirectLedger, HypervDirectWithheldReason } from '../store/hyperv-direct.js';
 import { hypervRequestTrial, verifyHypervRequest, type RegisteredObservation as Observation } from './hyperv-request.js';
 
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
@@ -31,25 +31,67 @@ const ignoringScreenLock = (e: EnvironmentObservation): EnvironmentObservation =
     ? { ...e, current: { ...e.current, value: { ...e.current.value, login: 'active' } } } : e;
 const sameEnvironment = (a: EnvironmentObservation, b: EnvironmentObservation): boolean =>
   canonicalJson(ignoringScreenLock(a)) === canonicalJson(ignoringScreenLock(b));
-/** Trusted host/UV authority, not decoded guest flags. No production implementation
- * exists: UV and the current login/run generations have no product source yet. The
- * observed generations must be live, and the signed host evidence is not that proof.
- * Asked before the claim, after the GitHub check and before delivery. */
+/** The trial's host/UV authority, supplied by tests. It answers with the live state of
+ * the host, which the product has no source for: see hyperv-guest-issuer.ts. Asked before
+ * the claim, after the GitHub check and before delivery. */
 export type HypervEnvironmentPort = (observation: Observation) => Promise<EnvironmentObservation>;
+/** A verified request, and the one permit it may be evaluated against. */
+export interface HypervDirectCandidate {
+  readonly observation: Observation;
+  readonly basis: DirectBasis;
+  readonly challenge: { readonly issuedAt: number; readonly until: number };
+  readonly policy: DaPolicy;
+  readonly checks: Omit<DaIssuanceChecks, 'authentication'>;
+}
+export interface HypervDirectAuthorization {
+  readonly uvRegistrationId: string;
+  /** Before the claim may expire. The issuer shortens it further, never extends it. */
+  readonly until: number;
+  /** Reads again, after the GitHub check and before delivery, what can change and that
+   * this authorizer has a source for. False or an exception stops the issuance. */
+  unchanged(): Promise<boolean>;
+}
+/** Decides on a request before the claim, without changing the issuance ledger. An
+ * exception means the outcome is unknown. */
+export type HypervDirectAuthorizer = (candidate: HypervDirectCandidate) =>
+  Promise<HypervDirectAuthorization | 'rejected' | 'confirmation-required'>;
 export interface HypervDirectIssuance {
   readonly provider: IssuanceDependencies;
   readonly resolveGithubTarget: GithubTargetResolver;
-  readonly environment: HypervEnvironmentPort;
 }
 export interface HypervDirectDependencies extends HypervDirectIssuance {
+  readonly environment: HypervEnvironmentPort;
   readonly database: D1Database;
   readonly store: HypervDirectLedger;
   readonly signatureConfiguration: unknown;
 }
 export type HypervDirectResult =
   | { readonly status: 'delivered'; readonly issuanceId: string; readonly token: ProviderToken; readonly expiresAt: number }
+  /** Nothing was claimed. The challenge is used up by a wait for the Human's UV. */
+  | { readonly status: 'confirmation-required' }
   /** `cancelled`: the attempt is used, but no IAT was requested for the guest. */
   | { readonly status: 'rejected' | 'cancelled' | 'unavailable' | 'withheld' | 'unknown' | 'failed' };
+
+/** The trial's rule: the complete environment/Policy evaluator over a live port. */
+function trialAuthorizer(port: HypervEnvironmentPort, now: () => number): HypervDirectAuthorizer {
+  return async ({ observation: o, basis: { permit: p }, policy, checks }) => {
+    const environment = structuredClone(await port(structuredClone(o)));
+    // The initial read-only path uses normal UV only. It must not accidentally
+    // expose an operation-UV success without its durable one-time consumption.
+    if (environment.evidence.status !== 'verified' || environment.evidence.value.uv.mode !== 'reusable') return 'rejected';
+    const { uvRegistrationId, ...evidence } = environment.evidence.value;
+    if (!uvRegistrationId) return 'rejected';
+    const at = now();
+    if (!time(at)) throw new Error('Clock unavailable');
+    const state = createDaIssuanceState({ human: p.humanId, maxTtl: p.maxTtl, now: at },
+      verified({ human: p.humanId, policies: [policy], approvals: [] }));
+    const result = new EnvironmentDaIssuer(state, () => { throw new Error('Operation UV unsupported'); }).issue(at, {
+      ...environment, evidence: verified({ ...evidence, attestation: structuredClone(o.attestation) }),
+      request: verified(o.request), policy: verified({ policyId: p.id, limits: {}, uvMode: 'reusable' }), checks });
+    return result.status !== 'issued' ? 'rejected' : { uvRegistrationId, until: result.delegation.expiresAt,
+      unchanged: async () => sameEnvironment(structuredClone(await port(structuredClone(o))), environment) };
+  };
+}
 
 /** #128 internal direct-IAT trial, never a DA exchange plan. No product
  * router/configuration enables this path; tests supply the isolated schema and
@@ -67,18 +109,20 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       const observation = await verifyHypervRequest(deps.database, request, hostEvidence,
         verified({ humanId: p.humanId, host: p.host, guest: p.guest, challenge }), deps.signatureConfiguration, started, hypervRequestTrial);
       if (observation.status !== 'verified') return { status: 'rejected' };
-      return await issueHypervDirect(deps, deps.store, { ...challenged, challenge, at: started }, observation.value);
+      return await issueHypervDirect(deps, deps.store, trialAuthorizer(deps.environment, deps.provider.now),
+        { ...challenged, challenge, at: started }, observation.value);
     } catch { return { status: 'unavailable' }; }
   };
 }
 
 /** Issues at most one IAT on a challenge already looked up in `store`, for a request
  * already verified against that row. The product and the trial differ only in their
- * ledger. `rejected` means that this call claimed nothing and asked GitHub nothing.
+ * ledger and authorizer. `rejected` means that this call claimed nothing and asked
+ * GitHub nothing.
  * The probe IAT of `resolveGithubTarget` never leaves the Broker. The guest's IAT
  * outlives the permit by up to one hour, which only a consent to issue accepts. */
-export async function issueHypervDirect(deps: HypervDirectIssuance, store: HypervDirectLedger,
-  challenged: { readonly basis: DirectBasis; readonly until: number; readonly challenge: string; readonly at: number },
+export async function issueHypervDirect(deps: HypervDirectIssuance, store: HypervDirectLedger, authorize: HypervDirectAuthorizer,
+  challenged: HypervDirectChallenged & { readonly challenge: string; readonly at: number },
   o: Observation): Promise<HypervDirectResult> {
   let token: ProviderToken | undefined, issuanceId: string | undefined;
   let revocationAttempted = false;
@@ -102,36 +146,25 @@ export async function issueHypervDirect(deps: HypervDirectIssuance, store: Hyper
       || operation.context.useMode !== 'direct' || operation.context.recipient !== o.guest.workload
       || !withinDaScope(operation.permissions, prepared.capabilities)
       || !withinDaScope(prepared.capabilities, operation.permissions)) return { status: 'rejected' };
-    const environment = structuredClone(await deps.environment(structuredClone(o)));
-    // The initial read-only path uses normal UV only. It must not accidentally
-    // expose an operation-UV success without its durable one-time consumption.
-    if (environment.evidence.status !== 'verified' || environment.evidence.value.uv.mode !== 'reusable') return { status: 'rejected' };
-    const { uvRegistrationId, ...evidence } = environment.evidence.value;
-    if (!uvRegistrationId) return { status: 'rejected' };
-    const evaluatedAt = deps.provider.now();
-    if (!time(evaluatedAt) || evaluatedAt < started) return { status: 'unavailable' };
     const policy = { policy: { id: p.id, delegator: p.humanId, permissionSetId: p.id,
       condition: { kind: 'hyperv' as const, target: { kind: 'vm' as const, host: p.host, vm: o.guest.vm,
         presenterKeyRef: o.guest.presenterKeyRef, guestRegistrationId: p.guest } }, rule: 'Permit' as const,
       validFrom: p.validFrom, validUntil: p.validUntil, maxGrantDuration: p.maxTtl, permissions: prepared.capabilities },
       binding: { delegator: { kind: 'human' as const, id: p.humanId }, delegatee: o.guest.workload,
         recipient: o.guest.workload, useMode: 'direct' as const }, allowsRedelegation: false };
-    const state = createDaIssuanceState({ human: p.humanId, maxTtl: p.maxTtl, now: evaluatedAt },
-      verified({ human: p.humanId, policies: [policy], approvals: [] }));
-    // Reuse the existing complete environment/Policy evaluator. This candidate
-    // supplies only the authorization deadline; no DA record or Assertion is emitted.
-    const authorization = new EnvironmentDaIssuer(state, () => { throw new Error('Operation UV unsupported'); }).issue(evaluatedAt, {
-      ...environment, evidence: verified({ ...evidence, attestation: structuredClone(o.attestation) }),
-      request: verified(o.request), policy: verified({ policyId: p.id, limits: {}, uvMode: 'reusable' }),
+    // Reuse the existing Policy evaluator. Its candidate supplies only the authorization
+    // deadline; no DA record or Assertion is emitted.
+    const authorization = await authorize({ observation: o, basis, challenge: { issuedAt: challenged.issuedAt, until: challengeUntil }, policy,
       checks: { presenter: verified({ context: operation.context, presenterKeyRef: o.guest.presenterKeyRef, sessionUntil: p.validUntil }),
         verifier: verified({ context: operation.context, permissions: prepared.capabilities, audience: 'hyperv-direct-iat' }),
         authority: verified(prepared.capabilities), mandatoryApproval: prepared.mandatoryApproval },
     });
-    if (authorization.status !== 'issued') return { status: 'rejected' };
+    if (typeof authorization === 'string') return { status: authorization };
+    const { uvRegistrationId } = authorization;
     const claimAt = deps.provider.now();
-    if (!time(claimAt) || claimAt < evaluatedAt) return { status: 'unavailable' };
+    if (!time(claimAt) || claimAt < started) return { status: 'unavailable' };
     issuanceId = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
-    const authorizedUntil = Math.min(authorization.delegation.expiresAt, o.signatureUntil, challengeUntil);
+    const authorizedUntil = Math.min(authorization.until, o.signatureUntil, challengeUntil);
     // Before the GitHub check, whose probe IAT a resent request must not multiply.
     unrequested = true;
     if (!await store.claim(issuanceId, basis, uvRegistrationId, { id: operation.context.request, digest: o.request.requestDigest,
@@ -146,7 +179,7 @@ export async function issueHypervDirect(deps: HypervDirectIssuance, store: Hyper
     // The check takes time, so everything it might have outlived is read again. The
     // database comes last and fixes the order against any withdrawal.
     // A probe IAT that may still be valid must not be joined by another IAT.
-    const unchanged = matches && probe === 'confirmed' && sameEnvironment(structuredClone(await deps.environment(structuredClone(o))), environment);
+    const unchanged = matches && probe === 'confirmed' && await authorization.unchanged();
     const checkedAt = deps.provider.now();
     if (!time(checkedAt) || checkedAt < claimAt) throw new Error('Clock unavailable');
     if (!unchanged || !await store.request(issuanceId, checkedAt)) {
@@ -172,12 +205,11 @@ export async function issueHypervDirect(deps: HypervDirectIssuance, store: Hyper
     if (verifyInstallationTokenScope(verified(scope), result.response, { organizationId: p.organizationId }).status !== 'matched'
       || !onlyPrivate(result.response)) reason = 'scope-mismatch';
     else if (result.expiresAt <= resultAt || result.expiresAt > checkedAt + 3660) reason = 'expiry-out-of-range';
-    // Re-read the trusted live environment as well as the database basis. A
-    // post-claim logout/stop must not be hidden by an old input snapshot.
-    const current = structuredClone(await deps.environment(structuredClone(o)));
+    // Read again what the authorizer has a source for, as well as the database basis.
+    const unaltered = await authorization.unchanged();
     const deliveryAt = deps.provider.now();
     if (!time(deliveryAt) || deliveryAt < resultAt) throw new Error('Clock unavailable');
-    if (!sameEnvironment(current, environment)) reason ??= 'environment-changed';
+    if (!unaltered) reason ??= 'environment-changed';
     if (!reason && !await store.deliver(issuanceId, deliveryAt)) reason = 'basis-changed';
     if (reason) {
       await store.withhold(issuanceId, reason, deliveryAt);

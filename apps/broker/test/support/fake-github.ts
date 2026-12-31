@@ -3,12 +3,13 @@ import { expect } from 'vitest';
 import type { InstallationTokenRequest } from '../../src/github/scope.js';
 
 /** Generated synthetic keys only. No provider SDK or network fallback. */
-export function fakeGithub(request: InstallationTokenRequest, now: number, clientId: string, organizationId = 2) {
+export function fakeGithub(request: InstallationTokenRequest, clock: number | (() => number), clientId: string, organizationId = 2) {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const calls: { url: string; method: string | undefined }[] = [];
   const token = 'synthetic-installation-token-do-not-log';
   const fetch: typeof globalThis.fetch = async (input, init) => {
+    const now = typeof clock === 'function' ? clock() : clock;
     const url = String(input);
     calls.push({ url, method: init?.method });
     expect(init?.redirect).toBe('manual');

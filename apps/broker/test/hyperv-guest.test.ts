@@ -24,7 +24,8 @@ let runtime: Awaited<ReturnType<typeof startWorkerd>>, db: D1Database;
 // Stands in for the ledger only to observe what the HTTP layer lets through.
 const authority = { challenge: vi.fn<HypervGuestAuthority['challenge']>(), issue: vi.fn<() => Promise<HypervDirectResult>>(),
   claimRevocation: vi.fn<HypervGuestAuthority['claimRevocation']>() };
-const handlers = (configuration: unknown = signature) => createHypervGuestHandlers({ database: db, signature: configuration, now: () => now, authority: {
+const waitUntil = vi.fn<(work: Promise<unknown>) => void>();
+const handlers = (configuration: unknown = signature) => createHypervGuestHandlers({ database: db, signature: configuration, now: () => now, waitUntil, authority: {
   challenge: authority.challenge, claimRevocation: authority.claimRevocation,
   challenged: async value => value === challenge ? { ...ids, issue: authority.issue } : null } });
 
@@ -65,8 +66,8 @@ const operation = { context: { request: 'request-1', delegator: { kind: 'human',
   ttl: 60, redelegates: false, parentId: null, approvalId: null };
 const credentialDocument = { purpose: hypervGuestUses.credential.purpose, host: 'host', guest: 'guest', challenge, operation };
 const evidence = async (body: string) => {
-  const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
-    createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', 'workload-guest', guest.keyId, now, now + 30]));
+  const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v2', 'host',
+    createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', opaque('g'), 'workload-guest', guest.keyId, now, now + 30]));
   return base64urlEncode(payload) + '.' + base64urlEncode(new Uint8Array(
     await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload)));
 };
@@ -153,10 +154,15 @@ it('states that no IAT was requested only when that is certain, and never leaks 
     authority.issue.mockResolvedValueOnce({ status: outcome });
     expect(await uncertain(await handlers().credential(await credential())), outcome).toBe(status);
   }
+  authority.issue.mockResolvedValueOnce({ status: 'confirmation-required' });
+  expect(await refusal(await handlers().credential(await credential()))).toEqual([4, 'application/json', 'no-store', '{"issuance":"confirmation-required"}']);
+  waitUntil.mockClear();
   authority.issue.mockRejectedValueOnce(new Error(secret));
   const thrown = await handlers().credential(await credential());
   expect(range(thrown.status)).toBe(5);
   expect(await thrown.text()).not.toContain(secret);
+  // The runtime keeps the issuance alive but never sees, and so never logs, its failure.
+  expect(await Promise.all(waitUntil.mock.calls.map(([work]) => work))).toEqual([undefined]);
   authority.challenge.mockRejectedValueOnce(new Error(secret));
   expect((await handlers().challenge(await sign(hypervGuestUses.challenge.path,
     { purpose: hypervGuestUses.challenge.purpose, permitId: 'permit', ...ids }))).status).toBe(503);

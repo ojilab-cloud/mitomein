@@ -90,16 +90,17 @@ it('issues only for the registration and challenge of the looked-up row', async 
   const { challenge } = (await ledger.challenge({ ...target, permitId: await consent(), ...signed() }, now))!;
   const unused = async (): Promise<never> => { throw new Error('Must be refused earlier'); };
   const found = (await createHypervGuestAuthority(db, { provider: { now: () => clock, jwt: unused, fetch: unused },
-    resolveGithubTarget: unused, environment: unused }).challenged(challenge, now))!;
+    resolveGithubTarget: unused, userVerification: { verified: unused, requestConfirmation: unused } }).challenged(challenge, now))!;
   expect(found).toMatchObject(target);
-  const observed = (guest: object, signedChallenge = challenge) => ({ guest: { id: 'guest', humanId: 'owner', host: 'host', workload: 'workload', ...guest },
+  const observed = (guest: object, signedChallenge = challenge) => ({ guest: { id: 'guest', humanId: 'owner', host: 'host', vm: 'vm-1', workload: 'workload', ...guest },
+    signatureUntil: now + 60, attestation: { host: 'host', vm: 'vm-1', loginGeneration: random(), observedAt: now, validUntil: now + 60 },
     request: { challenge: signedChallenge, operation: { context: { request: 'r', delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload', recipient: 'workload', useMode: 'direct' },
       permissions: ['contents', 'metadata'].map(name => ({ resource: 'github:repository:31', operation: `github:${name}:read` })),
       ttl: 20, redelegates: false, parentId: null, approvalId: null } } }) as unknown as RegisteredObservation;
   for (const other of [observed({ id: 'neighbor' }), observed({ host: 'other' }), observed({ humanId: 'other' }), observed({}, random())]) {
     expect(await found.issue(other)).toEqual({ status: 'rejected' });
   }
-  // Control: the matching one goes on to the environment, whose failure issues nothing.
+  // Control: the matching one goes on to the UV, whose failure issues nothing.
   expect(await found.issue(observed({}))).toEqual({ status: 'unavailable' });
   expect(await db.prepare('SELECT count(*) AS n FROM hyperv_direct_issuances WHERE challenge = ?').bind(challenge).first('n')).toBe(0);
 });

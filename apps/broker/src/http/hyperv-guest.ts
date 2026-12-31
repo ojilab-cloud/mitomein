@@ -4,23 +4,27 @@ import type { HypervHostEvidence } from '../domain/hyperv-host-evidence.js';
 import { verifyHypervChallengeRequest } from './hyperv-challenge.js';
 import type { HypervDirectResult } from './hyperv-direct.js';
 import type { HypervGuestAuthority } from './hyperv-guest-authority.js';
-import { authenticateHypervGuest, guestDocument, guestSnapshot, maxSkew, verifyHypervRequest, type HypervGuestUse } from './hyperv-request.js';
+import { authenticateHypervGuest, guestDocument, guestSnapshot, maxSkew, verifyHypervRequest, type HypervCredentialUse, type HypervGuestUse } from './hyperv-request.js';
+import type { StoreDatabase } from '../store/index.js';
 import { problem } from './problem.js';
 
 const use = (path: string, purpose: string): HypervGuestUse => Object.freeze({ path, purpose });
 /** Neither value may ever equal a trial one: that is what keeps signatures apart. */
 export const hypervGuestUses = Object.freeze({
   challenge: use('/v1/hyperv/challenges', 'mitomein-hyperv-challenge-v1'),
-  credential: use('/v1/hyperv/credentials', 'mitomein-hyperv-request-v1'),
+  credential: Object.freeze<HypervCredentialUse>({ ...use('/v1/hyperv/credentials', 'mitomein-hyperv-request-v1'), evidence: 'v2' }),
   revocation: use('/v1/hyperv/revocations', 'mitomein-hyperv-revocation-v1'),
 });
 export const hostEvidenceHeader = 'Mitomein-Host-Evidence';
 
 export interface HypervGuestDependencies {
-  readonly database: D1Database;
+  readonly database: StoreDatabase;
   readonly signature: unknown;
   readonly authority: HypervGuestAuthority;
   readonly now: () => number;
+  /** Lets an issuance end, and an undeliverable IAT be revoked, after the guest has
+   * disconnected. The runtime bounds this, so it does not guarantee either. */
+  readonly waitUntil?: (work: Promise<unknown>) => void;
 }
 
 // An ML-DSA-65 signature is 4412 Base64 characters. The others are short and fixed in form.
@@ -42,13 +46,16 @@ const json = (body: unknown, status: number) => Response.json(body, { status, he
  * message alone, which every copy gets. A used challenge, a lost race, an expired
  * signature or a removed registration may follow an issuance by the first copy. */
 const notRequested = () => json({ issuance: 'not-requested' }, 400);
+/** The challenge was used up by the wait for the Human, in place of a claim, so it can
+ * never lead to an IAT. Copies of the request still get 409. The guest does not resend. */
+const confirmationRequired = () => json({ issuance: 'confirmation-required' }, 403);
 /** Known results after the claim are a 5xx: the attempt is used, and an IAT that was
  * withheld was still issued, and its revocation may have failed. */
-const refusals: Record<Exclude<HypervDirectResult['status'], 'delivered'>, number> =
+const refusals: Record<Exclude<HypervDirectResult['status'], 'delivered' | 'confirmation-required'>, number> =
   { rejected: 409, cancelled: 502, withheld: 502, failed: 502, unknown: 502, unavailable: 503 };
 
-/** Internal handlers only: not registered in the router until the product authority
- * has a real environment port. Errors are dropped, not logged, since they may quote proofs or tokens. */
+/** The guest's requests authenticate themselves; no CLI Session is involved. Errors
+ * are dropped, not logged, since they may quote proofs or tokens. */
 export function createHypervGuestHandlers(deps: HypervGuestDependencies) {
   const guarded = (run: (request: Request, config: SignatureConfig, now: number) => Promise<Response>,
     malformed = () => problem(400)) =>
@@ -81,7 +88,10 @@ export function createHypervGuestHandlers(deps: HypervGuestDependencies) {
         { status: 'verified', value: { humanId: target.humanId, host: target.host, guest: target.guest, challenge } },
         config, now, hypervGuestUses.credential);
       if (verified.status !== 'verified') return problem(401);
-      const result = await target.issue(verified.value);
+      const work = target.issue(verified.value);
+      deps.waitUntil?.(work.catch(() => {}));
+      const result = await work;
+      if (result.status === 'confirmation-required') return confirmationRequired();
       return result.status === 'delivered'
         ? json({ issuanceId: result.issuanceId, token: result.token.reveal(), expiresAt: result.expiresAt,
           revocation: { target: 'github-installation-access-token' } }, 201)

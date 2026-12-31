@@ -5,23 +5,21 @@ import { hypervChallengeTrial, verifyHypervChallengeRequest } from '../src/http/
 import type { CurrentEnvironment, EnvironmentEvidence } from '../src/domain/environment-authentication.js';
 import { createBroker } from '../src/app.js';
 import { createHypervDirectIssuer, type HypervEnvironmentPort } from '../src/http/hyperv-direct.js';
-import { createHypervGuestHandlers, hypervGuestUses } from '../src/http/hyperv-guest.js';
-import { createHypervGuestAuthority } from '../src/http/hyperv-guest-issuer.js';
+import { hypervGuestUses } from '../src/http/hyperv-guest.js';
 import type { StoreDatabase } from '../src/store/index.js';
 import { HypervDirectStore, type HypervDirectChallengeTarget } from '../src/store/hyperv-direct.js';
 import { HypervDirectPermitStore } from '../src/store/hyperv-direct-permits.js';
+import { HypervUserVerificationStore } from '../src/store/hyperv-user-verification.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GitHubInstallationStore } from '../src/store/github-installations.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 1_800_000_000;
 const signatureConfiguration = { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
-/** Synthetic host/UV answers before the claim, after the GitHub check and after the
- * provider replied. `current: null` is an unverified answer, `checked: null` a failing
- * port; `at` moves the clock with the answer. */
+/** The trial's synthetic host/UV answers before the claim and after the provider
+ * replied. `current: null` is an unverified answer; `at` moves the clock with it. */
 export interface EnvironmentTimeline {
   readonly before?: EnvironmentChange;
-  readonly checked?: (EnvironmentChange & { readonly at?: number }) | null;
   readonly after?: EnvironmentChange & { readonly at?: number; readonly uvRegistrationId?: string };
 }
 interface EnvironmentChange {
@@ -31,7 +29,7 @@ interface EnvironmentChange {
 /** Test-only authorities. These commands, header inputs and synthetic UV are not
  * imported by any production entry and must never be used as real verification. */
 export default {
-  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string }): Promise<Response> {
+  async fetch(request: Request, env: { DB: D1Database; APP_PEM: string }, context: ExecutionContext): Promise<Response> {
     const url = new URL(request.url), path = url.pathname;
     // The real permit ledger, decided by a seeded Console Session. The earliest start
     // the ledger accepts leaves room for challenges issued before `now`.
@@ -95,10 +93,30 @@ export default {
       const { target, at } = await request.json<{ target: unknown; at: number }>();
       return Response.json(await store.challenge(target, () => at));
     }
+    // Skips only the WebAuthn signature, which the product's own Console test covers.
+    if (path === '/test/verify-user') {
+      const at = await request.json<number>(), uv = new HypervUserVerificationStore(env.DB);
+      const selected = await uv.select((await uv.list('owner', at))[0]!.id, actor, at);
+      return Response.json(selected && await uv.accept(selected, actor, at));
+    }
+    // The real product router, authorizer and ledgers. Only GitHub and the clock are synthetic.
+    if (Object.values(hypervGuestUses).some(use => use.path === path)) {
+      let clock = Number(request.headers.get('x-test-clock'));
+      const app = { key: await importGithubAppKey(env.APP_PEM), clientId: 'synthetic-client' };
+      const network = { now: () => clock, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await fetch(input as RequestInfo, init);
+        // The last step of the owner check, before the check's IAT is revoked.
+        if (String(input).includes('/memberships/')) clock = Number(request.headers.get('x-test-checked-at') ?? clock);
+        return response;
+      } };
+      return createBroker({ database: env.DB, signature: signatureConfiguration, githubApp: app, ...network,
+        waitUntil: work => context.waitUntil(work), resolveGithubTarget: createGithubTargetResolver({ app, ...network,
+          store: new GitHubInstallationStore(env.DB), identityStore: new GithubIdentityStore(env.DB) }) }).fetch(request);
+    }
     let clock = now;
     let observations = 0;
     const scenario = request.headers.get('x-test-environment');
-    const { before, checked, after } = JSON.parse(request.headers.get('x-test-timeline') ?? '{}') as EnvironmentTimeline;
+    const { before, after } = JSON.parse(request.headers.get('x-test-timeline') ?? '{}') as EnvironmentTimeline;
     const key = await importGithubAppKey(env.APP_PEM);
     const provider = { fetch: globalThis.fetch, now: () => clock, jwt: () => githubAppJwt(key, 'synthetic-client', clock) };
     const resolveGithubTarget = createGithubTargetResolver({ app: { key, clientId: 'synthetic-client' },
@@ -115,8 +133,7 @@ export default {
         if (scenario === 'signature-expiry-before-claim' || (scenario === 'signature-expiry-during-provider' && observations > 2)) clock = now + 31;
         if (scenario === 'challenge-expiry-before-claim') clock = now + 31;
         if (scenario === 'challenge-expiry-during-provider' && observations > 2) clock = now + 11;
-        if (observations === 2 && checked === null) throw new Error('Synthetic port failure');
-        const later = observations === 2 ? checked : observations > 2 ? after : undefined;
+        const later = observations > 2 ? after : undefined;
         clock = later?.at ?? clock;
         const change = { ...before, ...later };
         if (scenario === 'refresh-attestation') {
@@ -139,12 +156,7 @@ export default {
               validUntil: scenario === 'uv-expired' ? now : now + 600, human: 'owner', host: 'host',
               loginGeneration: scenario === 'login-mismatch' ? 'login-2' : 'login-1', ...change.uv } }) };
     };
-    const issuance = { provider, resolveGithubTarget, environment };
-    // The product handlers, issuer and ledger; only GitHub, the clock and this port are synthetic.
-    const use = (Object.keys(hypervGuestUses) as (keyof typeof hypervGuestUses)[]).find(name => hypervGuestUses[name].path === path);
-    if (use) return createHypervGuestHandlers({ database: env.DB, signature: signatureConfiguration, now: provider.now,
-      authority: createHypervGuestAuthority(env.DB, issuance) })[use](request);
-    const issue = createHypervDirectIssuer({ database: env.DB, store, signatureConfiguration, ...issuance });
+    const issue = createHypervDirectIssuer({ database: env.DB, store, signatureConfiguration, provider, resolveGithubTarget, environment });
     const result = await issue(request, {
       payload: base64urlDecode(request.headers.get('x-trial-host-payload') ?? ''),
       signature: base64urlDecode(request.headers.get('x-trial-host-signature') ?? ''),

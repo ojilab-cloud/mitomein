@@ -15,12 +15,12 @@
       <h2>内部発行器が使う既存部品と作らない記録</h2>
       <p>適用範囲：内部試作。</p>
       <p>申請全体を、許可から構成した単一の Hyper-V Policy と既存の環境判定に渡す。内部の発行候補から認可期限だけを採用し、DA の確定記録や Assertion は作らない。別 Policy や CLI Policy へフォールバックしない。<a href="../../contracts/hyperv/direct-iat.html#github-recheck">claim の後</a>に既存の GitHub resolver で現在の本人連携・組織連携・owner 権限・公開範囲を確認し、既存の scope 準備・発行応答検査・失効処理を使う。CLI の Grant・Session は作らない。</p>
-      <p>試作と<a href="../../../apps/broker/src/http/hyperv-guest-issuer.ts">製品用の発行関数</a>は、claim から引き渡しまでの同じ処理を使う。違いは、根拠を読む台帳と、受理する署名の用途だけである。</p>
+      <p>試作と<a href="../../../apps/broker/src/http/hyperv-guest-issuer.ts">製品用の発行関数</a>は、claim から引き渡しまでの同じ処理を使う。違いは、根拠を読む台帳、受理する署名の用途と証言の版、<a href="#environment-port">発行前の判定</a>である。</p>
     </article>
     <article id="permit-confirmation-port" data-kind="architecture" data-status="draft">
       <h2>許可の確定と撤回を認証する境界</h2>
       <p>適用範囲：内部試作。</p>
-      <p>許可の確定と撤回は、<a href="../../../apps/broker/src/http/console-hyperv-permits.ts">Console 用の handler</a> が本人の Console Cookie セッションで認証し、<a href="../../../apps/broker/src/store/hyperv-direct-permits.ts">専用の台帳</a>が記録する。handler は製品の router に接続し、schema は製品 migration の <a href="../../../apps/broker/src/store/migrations/0016_hyperv_direct_permits.sql">0016</a> と <a href="../../../apps/broker/src/store/migrations/0018_hyperv_issuance_permits.sql">0018</a> が定める。発行器、challenge の検証器、発行台帳は接続していない。入出力は<a href="../../contracts/hyperv/direct-iat.html#permit-console-api">許可の操作の Console API</a> が定める。</p>
+      <p>許可の確定と撤回は、<a href="../../../apps/broker/src/http/console-hyperv-permits.ts">Console 用の handler</a> が本人の Console Cookie セッションで認証し、<a href="../../../apps/broker/src/store/hyperv-direct-permits.ts">専用の台帳</a>が記録する。handler は製品の router に接続し、schema は製品 migration の <a href="../../../apps/broker/src/store/migrations/0016_hyperv_direct_permits.sql">0016</a> と <a href="../../../apps/broker/src/store/migrations/0018_hyperv_issuance_permits.sql">0018</a> が定める。入出力は<a href="../../contracts/hyperv/direct-iat.html#permit-console-api">許可の操作の Console API</a> が定める。</p>
       <p>Console セッションは判断を認証するだけで、発行の根拠にはしない。</p>
       <p>許可の変更、操作の記録、<code>audit_events</code> は、すべて確定するか、すべて取り消される。この schema の下では、操作の記録がない許可の作成と撤回を拒否するため、合成の本人確認による経路は使えない。</p>
       <p>操作の記録だけを直接の SQL で追加しても、対応する許可がなければ commit できない。ローカルの workerd はこの拒否を内部エラーとして返すため、通常の拒否はそれより前の trigger で判定する。</p>
@@ -80,15 +80,17 @@
       <p>製品用の台帳は、受領者の失効報告も記録する。記録の内容は<a href="../../contracts/storage/index.html#hyperv-issuance-ledger-records">ゲストへの IAT 発行と失効報告の記録</a>が定める。</p>
     </article>
     <article id="environment-port" data-kind="architecture" data-status="draft">
-      <h2>環境ポートの責務</h2>
+      <h2>発行前の判定と環境ポートの責務</h2>
       <p>適用範囲：内部試作。</p>
-      <p>環境ポートに渡す観測は独立した複製である。発行器は、HTTP 検証器が確認した元の Attestation を直接組み込む。環境ポートが観測時刻・期限・VM を作り直した値では置き換えない。ポートは真正な UV、現在の VM 利用許可・稼働状態・稼働世代・ログイン世代を別に検証する責務を持つ。</p>
+      <p>claim の前の判定は、製品と試作で分ける。どちらも、UV の登録 ID、発行の期限、claim の後に読み直す手段を発行器へ返す。</p>
+      <p>製品の判定は、Broker が検証した v2 の証言と、<a href="../../../apps/broker/src/store/hyperv-user-verification.ts">UV の台帳</a>だけを使う。証言のログイン世代に対応する通常 UV を台帳から探し、なければ<a href="../../contracts/hyperv/direct-iat.html#normal-uv">確認待ち</a>を作って終える。読み直すのは UV の台帳だけで、ホストの現在の状態を示す入力はない。その限界は<a href="../../contracts/hyperv/direct-iat.html#signed-evidence-window">署名済みの証言を使える期間</a>が定める。</p>
+      <p>環境ポートは試作だけが使い、製品には実装しない。環境ポートに渡す観測は独立した複製である。発行器は、HTTP 検証器が確認した元の Attestation を直接組み込む。環境ポートが観測時刻・期限・VM を作り直した値では置き換えない。ポートは真正な UV、現在の VM 利用許可・稼働状態・稼働世代・ログイン世代を別に検証する責務を持つ。</p>
       <p>ポートは、UV の検証に使った <a href="../../contracts/webauthn/index.html">WebAuthn 登録</a>の ID も検証済みの証拠に含める。ID が空なら発行しない。</p>
     </article>
     <article id="guest-request-component" data-kind="architecture" data-status="draft">
       <h2>ゲスト側の申請部品</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/cli/src/guest_fetch.rs">ゲスト側の試作部品</a>は、CLI Session を持たない VM が private git fetch に使う<a href="../../contracts/hyperv/direct-iat.html#guest-broker-requests">三つの要求</a>を組み立てる。既存のゲスト鍵を読み、正規 JSON の POST に署名する。送信、再試行、別経路への切り替えは行わない。Broker の<a href="../../../apps/broker/src/http/hyperv-request.ts">試験用の検証器</a>はパスと用途が異なるため、この要求を受理しない。</p>
+      <p><a href="../../../apps/cli/src/guest_fetch.rs">ゲスト側の試作部品</a>は、CLI Session を持たない VM が private git fetch に使う<a href="../../contracts/hyperv/direct-iat.html#guest-broker-requests">三つの要求</a>を組み立てる。既存のゲスト鍵を読み、正規 JSON の POST に署名する。送信、再試行、別経路への切り替えは行わない。Broker では製品の経路だけがこの要求を受理する。試作はパスと用途が異なるため受理しない。</p>
       <p>署名する内容は<a href="../../contracts/hyperv/direct-iat.html#guest-request-assembly">ゲスト側の申請の組み立て</a>が定める。</p>
     </article>
     <article id="repository-fetch-component" data-kind="architecture" data-status="draft">

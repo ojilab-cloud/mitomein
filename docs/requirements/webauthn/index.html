@@ -14,7 +14,7 @@
     <article id="registration-effect" data-kind="requirement" data-status="draft">
       <h2>登録は鍵の識別情報にとどまる</h2>
       <p>適用範囲：内部試作。</p>
-      <p>登録は、本人の鍵がどれかを Broker に示す。UV、委譲、IAT 発行のいずれも成立させない。発行については、<a href="../hyperv/direct-iat.html">直接 IAT 発行の内部試作</a>が登録の現在性だけを照合し、製品の発行経路には接続していない。</p>
+      <p>登録は、本人の鍵がどれかを Broker に示す。UV、委譲、IAT 発行のいずれも成立させない。発行については、<a href="../hyperv/direct-iat.html">登録 VM への直接 IAT 発行</a>が、登録した鍵による<a href="../../contracts/hyperv/direct-iat.html#normal-uv">通常 UV</a> と、登録の現在性を別に確認する。</p>
     </article>
     <article id="registration-evidence" data-kind="requirement" data-status="draft">
       <h2>登録のたびに求める根拠</h2>

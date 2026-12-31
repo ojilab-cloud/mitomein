@@ -10,7 +10,7 @@
   <nav><a href="index.html">Hyper-V 登録の Console API と確定条件</a></nav>
   <main>
     <h1>直接 IAT 発行の内部試作の契約</h1>
-    <p>登録 VM への直接 IAT 発行の内部試作について、許可の対象確認、一覧、確定、撤回、challenge の要求、発行の確定と引き渡し、ゲストと Broker・ホストの間の通信、ゲスト側の申請の入出力と失敗時の扱いを定める。Broker の製品の router に接続しているのは許可の操作だけで、challenge の要求、発行、引き渡し、失効の報告は接続していない。許可の上限と未決事項は<a href="../../requirements/hyperv/direct-iat.html">試作の要件</a>、台帳が保持する状態は<a href="../../architecture/hyperv/direct-iat.html">試作の構成</a>に置く。</p>
+    <p>登録 VM への直接 IAT 発行の内部試作について、許可の対象確認、一覧、確定、撤回、challenge の要求、発行の確定と引き渡し、ゲストと Broker・ホストの間の通信、ゲスト側の申請の入出力と失敗時の扱いを定める。許可の操作、通常 UV の確認、ゲストからの三つの要求は Broker の製品の router に接続している。ホストの証言を返すサービスは接続していない。許可の上限と未決事項は<a href="../../requirements/hyperv/direct-iat.html">試作の要件</a>、台帳が保持する状態は<a href="../../architecture/hyperv/direct-iat.html">試作の構成</a>に置く。</p>
     <article id="permit-console-api" data-kind="contract" data-status="draft">
       <h2>許可の操作の Console API</h2>
       <p>適用範囲：内部試作。</p>
@@ -42,7 +42,7 @@
     <article id="permit-not-issuance-basis" data-kind="contract" data-status="draft">
       <h2>既存の許可を発行の根拠へ昇格させない規則</h2>
       <p>適用範囲：内部試作。</p>
-      <p>製品には発行の経路がないため、どの許可からも IAT を取得することはできない。発行を製品に接続するときは、<code>explicit-direct-iat-issuance-v2</code> で確定した許可だけを根拠にする。<code>explicit-direct-read-permit-v1</code> で確定した許可は、後から v2 に変更できない。</p>
+      <p>製品の発行経路は、<code>explicit-direct-iat-issuance-v2</code> で確定した許可だけを根拠にする。<code>explicit-direct-read-permit-v1</code> で確定した許可は、後から v2 に変更できない。</p>
       <p>v2 で本人が確認するのは次の内容である。</p>
       <ul>
         <li>private repository 一つの <code>contents:read</code> と <code>metadata:read</code> だけを対象とすること</li>
@@ -51,14 +51,14 @@
         <li><a href="#permit-issuance-limit">発行の試行の上限</a>が1回で、発行直前の GitHub 照合の失敗、発行の失敗、結果不明も数えること</li>
       </ul>
       <p>v2 の確認は、同じ transaction で作る許可一つにだけ結び付く。対象の異なる許可や後から作る許可には転用できない。同時一件の上限は v1 と v2 を合わせて数えるため、v1 の許可が有効な間は、撤回か満了まで v2 を確定できない。</p>
-      <p>確定時に private だった repository は、後で公開範囲が変わり得る。発行を接続するときは、発行の直前に GitHub へ再び照合し、同じ条件で private と確認できなければ発行しない。順序は<a href="#github-recheck">claim 後の GitHub 照合</a>が定める。</p>
+      <p>確定時に private だった repository は、後で公開範囲が変わり得る。発行の直前に GitHub へ再び照合し、同じ条件で private と確認できなければ発行しない。順序は<a href="#github-recheck">claim 後の GitHub 照合</a>が定める。</p>
       <p>内部試作の発行台帳も、Console で確定した許可を、v2 も含めて根拠にしない。challenge の発行、challenge の検索、claim、delivery のそれぞれが、<a href="../../architecture/hyperv/direct-iat.html#trial-permit-mark">試験用の印</a>を持つ許可だけを根拠にする。既に確定した許可には、後から印を付けられない。</p>
     </article>
     <article id="permit-issuance-limit" data-kind="contract" data-status="draft">
       <h2>許可一件あたりの発行の試行の上限</h2>
       <p>適用範囲：内部試作。</p>
       <p>v2 の許可一件で発行を試行できるのは1回だけである。数えるのは引き渡した IAT ではなく claim である。claim 後の GitHub 照合に失敗して発行を申請しなかった場合、GitHub が発行を拒否した場合、応答がなく結果が不明な場合、発行後に引き渡せなかった場合も、その1回を使い切る。一時的な障害による照合の失敗も区別しない。Broker は自動で再試行しない。もう一度試行するには、本人が新しい許可を確定する。</p>
-      <p>0018 の view は上限を示すだけで、使った回数は記録しない。上限は、GitHub に照合する前に発行台帳で消費を確定して守る。製品の発行台帳は未接続である。</p>
+      <p>0018 の view は上限を示すだけで、使った回数は記録しない。上限は、GitHub に照合する前に発行台帳で消費を確定して守る。GitHub App が未設定の Broker は、試行を消費しないよう、challenge と credentials の要求をどちらも503で拒否する。</p>
     </article>
     <article id="permit-confirmation" data-kind="contract" data-status="draft">
       <h2>Console セッションによる許可の確定</h2>
@@ -77,7 +77,7 @@
     <article id="challenge-request" data-kind="contract" data-status="draft">
       <h2>challenge の要求の認証</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/http/hyperv-challenge.ts">challenge の検証器</a>は、呼び出し側が指定した一つの用途とパスへの POST だけを受け付ける。試作では試験専用の値を指定する。本文は、用途、許可 ID、本人、ホスト登録 ID、ゲスト登録 ID だけの正規 JSON である。既存の HTTP 署名の検査を使い、origin・パス・メソッド・本文への署名を、現在有効なゲスト登録の鍵で検証する。本文の ID は、署名を検証するまで登録の検索にだけ使う。製品の router には登録していない。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-challenge.ts">challenge の検証器</a>は、呼び出し側が指定した一つの用途とパスへの POST だけを受け付ける。試作と製品は異なる値を指定する。本文は、用途、許可 ID、本人、ホスト登録 ID、ゲスト登録 ID だけの正規 JSON である。既存の HTTP 署名の検査を使い、origin・パス・メソッド・本文への署名を、現在有効なゲスト登録の鍵で検証する。本文の ID は、署名を検証するまで登録の検索にだけ使う。</p>
       <p>署名の検証だけでは、許可の有効性も再送でないことも示せない。台帳は検証後に時計を読み直し、一つの SQL 文で、現在の許可・登録・連携の確認、署名済み nonce のハッシュの記録、challenge の発行を確定する。許可や登録の解除が先に確定すれば発行しない。拒否した要求は、台帳の nonce と時刻を変更しない。</p>
     </article>
     <article id="nonce-replay" data-kind="contract" data-status="draft">
@@ -123,12 +123,19 @@
       <h2>発行に使う証拠と照合の分担</h2>
       <p>適用範囲：内部試作。</p>
       <p>クライアントの未署名の許可 ID は受け付けない。同じ repository の許可でも、別 Installation・Organization へ入れ替えない。ゲスト署名に含む challenge と登録 ID、およびホスト証言との照合は既存の HTTP 検証器が担う。</p>
-      <p>観測と UV の検証は<a href="../../architecture/hyperv/direct-iat.html#environment-port">環境ポートの責務</a>、署名付き申請とホスト証言の照合は<a href="../authentication-freshness/index.html#guest-request-adapter">署名付き POST の内部 HTTP アダプター</a>が定める。</p>
+      <p>観測と UV の判定は<a href="../../architecture/hyperv/direct-iat.html#environment-port">発行前の判定</a>、署名付き申請とホスト証言の照合は<a href="../authentication-freshness/index.html#guest-request-adapter">署名付き POST の内部 HTTP アダプター</a>が定める。</p>
     </article>
     <article id="webauthn-registration-recheck" data-kind="contract" data-status="draft">
       <h2>UV に使った WebAuthn 登録の再照合</h2>
       <p>適用範囲：内部試作。</p>
       <p>claim と delivery は、UV に使った WebAuthn 登録の ID が許可の本人の現在有効な登録であることを、それぞれの確定と同じ SQL 文で照合する。claim は ID を発行行に固定し、delivery は引数ではなくその値を使う。以前の登録を解除して別の鍵を登録しても、以前の UV では発行も配送もできない。claim より先に解除が確定すれば GitHub に発行を要求せず、claim の後、delivery より先に確定すれば IAT を渡さずに失効を要求する。delivery の後の解除では、渡した IAT は止まらない。</p>
+    </article>
+    <article id="signed-evidence-window" data-kind="contract" data-status="draft">
+      <h2>署名済みの証言を使える期間</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>製品の発行経路が受理するのは、<a href="../authentication-freshness/index.html#host-evidence">ログイン世代を含む v2 の証言</a>だけである。試作は v1 だけを受理する。</p>
+      <p>証言が示すのは、ホストが署名した時点の稼働世代とログイン世代である。Broker にはホストの現在の状態を知る手段がないため、署名の直後にログオフ、VM の停止、復元があっても、その証言を challenge の発行から最長60秒間、一回だけ受理し得る。本人は#191でこの扱いを了承している。Broker は、現在の状態を確認したとは扱わない。</p>
+      <p>観測時刻が Broker の現在時刻より後の証言は拒否する。ホストの時計が Broker より進んでいると、その差が過ぎるまで発行できない。</p>
     </article>
     <article id="normal-uv" data-kind="contract" data-status="draft">
       <h2>通常 UV の確認待ちと再利用</h2>
@@ -141,7 +148,7 @@
         <li>許可、登録、連携が有効でないか、発行の試行の上限に達している</li>
         <li>同じ本人、ホスト、ログイン世代に有効な UV がある</li>
       </ul>
-      <p>UV は、本人、ホスト登録、ログイン世代の組に対して成立し、その組の確認待ちをすべて終わらせる。有効期間は元の challenge の発行から24時間で、Console での確認にかかった時間も含む。有効な間は再確認で延長できない。使えるのは、UV の受理より後の秒に発行された challenge の要求だけである。UV に使った WebAuthn 登録かホスト登録を解除すると、直ちに使えなくなる。</p>
+      <p>UV は、本人、ホスト登録、ログイン世代の組に対して成立し、その組の確認待ちをすべて終わらせる。確認待ちを作るのは、証言、申請の範囲、期限の検査をすべて通った後である。UV があっても発行できない要求では、本人に確認を求めない。有効期間は元の challenge の発行から24時間で、Console での確認にかかった時間も含む。有効な間は再確認で延長できない。使えるのは、UV の受理より後の秒に発行された challenge の要求だけである。UV に使った WebAuthn 登録かホスト登録を解除すると、直ちに使えなくなる。</p>
       <p>ログイン世代は、ホストが証言に署名した時点の事実を示す。台帳は値の一致だけを確認し、そのログインが現在も続いていることは確認しない。</p>
     </article>
     <article id="normal-uv-console-api" data-kind="contract" data-status="draft">
@@ -175,7 +182,7 @@
       <ul>
         <li>対象の ID、権限、組織 binding、GitHub ユーザーが許可と一致し、repository を private と確認できること</li>
         <li>照合用 IAT の失効の結果が <code>confirmed</code> であること</li>
-        <li>照合後に環境ポートへ再照会した結果が、画面ロックを除いて claim 前と同じこと</li>
+        <li>照合後に<a href="../../architecture/hyperv/direct-iat.html#environment-port">発行前の判定</a>が使った事実を読み直し、変わっていないこと。製品では同じ通常 UV が有効なこと、試作では環境ポートの応答が画面ロックを除いて同じこと</li>
         <li>その後の一つの SQL 文で、許可、登録、連携、UV に使った WebAuthn 登録が有効で、claim 時に定めた期限の前であること</li>
       </ul>
       <p>照合用 IAT は Broker の外へ渡さず、保存せず、照合の成否にかかわらず失効を一回要求する。失効の結果は <code>confirmed</code>、<code>failed</code>、<code>unknown</code>、発行されていなければ <code>not_issued</code> として発行台帳に記録し、<code>not_issued</code> 以外は監査にも記録する。発行の応答を受け取れなかった場合は <code>unknown</code> とする。<code>failed</code> と <code>unknown</code> では、照合用 IAT が最長1時間有効であり得る。有効かもしれない IAT を残したまま追加で発行しないため、<code>confirmed</code> 以外では、照合に成功していてもゲスト用 IAT を申請しない。</p>
@@ -190,7 +197,9 @@
       <h2>claim と delivery の再確認と期限</h2>
       <p>適用範囲：内部試作。</p>
       <p>claim と delivery は、それぞれ一つの SQL 文で現在の許可、ホスト・ゲスト登録、本人連携、同じ組織 binding を再確認する。claim は同じ文で、challenge の行が同じ許可・連携に属し、期限内であることも要求する。条件を満たさない claim は challenge の行を変更しない。許可・登録の撤回や連携解除が先に DB で確定すれば、その後の claim・delivery は失敗する。解除して再連携した新しい binding は、進行中の発行が参照した旧 binding を代替しない。</p>
-      <p>claim と delivery は、環境判定が返した短命な認証・委譲の満了、HTTP 署名の受理期限（設定した時刻許容差を含む）、challenge の満了の最短より前に限る。delivery 前には環境ポートにも再照会し、ログアウトや VM 停止などの入力変化を確認した場合は保留する。ただし、<a href="../../requirements/authentication-freshness/index.html#state-change-effects">画面ロックだけでは通常 UV を無効にしない方針</a>に従い、検証済みの現在状態がロックと解除の間で変わっただけなら配送を続ける。この場合も claim 時に定めた期限は延ばさない。ロック中でも、他の変化や未検証の応答があれば保留する。ホストの状態変化と D1 の確定は原子的ではなく、照会後の変化を即時に捕捉できるとは保証しない。</p>
+      <p>claim と delivery は、発行前の判定が返した短命な認証・委譲の満了、HTTP 署名の受理期限（設定した時刻許容差を含む）、challenge の満了の最短より前に限る。</p>
+      <p>製品は delivery 前に通常 UV を読み直し、無効になっていれば保留する。ホストの現在の状態は照会しない。証言の後のログオフ、VM の停止、復元は検出できず、<a href="#signed-evidence-window">署名済みの証言を使える期間</a>の内なら引き渡し得る。</p>
+      <p>試作は delivery 前に環境ポートへ再照会し、ログアウトや VM 停止などの入力変化を確認した場合は保留する。ただし、<a href="../../requirements/authentication-freshness/index.html#state-change-effects">画面ロックだけでは通常 UV を無効にしない方針</a>に従い、検証済みの現在状態がロックと解除の間で変わっただけなら配送を続ける。この場合も claim 時に定めた期限は延ばさない。ロック中でも、他の変化や未検証の応答があれば保留する。ホストの状態変化と D1 の確定は原子的ではなく、照会後の変化を即時に捕捉できるとは保証しない。</p>
     </article>
     <article id="issued-token-check" data-kind="contract" data-status="draft">
       <h2>発行後の照合と失効の要求</h2>
@@ -267,9 +276,11 @@
     <article id="guest-http" data-kind="contract" data-status="draft">
       <h2>ゲストの要求に対する Broker の受理条件と応答</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/http/hyperv-guest.ts">製品用の handler</a> は、challenge、credentials、revocations の三つの要求を扱う。必要な<a href="../../../apps/broker/src/http/hyperv-guest-authority.ts">台帳と発行器</a>は<a href="../../../apps/broker/src/http/hyperv-guest-issuer.ts">製品用の発行関数</a>が結び付ける。UV と、現在の稼働世代・ログイン世代を検証する環境ポートの製品用の実装がないため、発行関数は構成できず、handler は製品の router に登録していない。合成した値や試作の台帳では代用しない。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-guest.ts">製品用の handler</a> は、challenge、credentials、revocations の三つの要求を扱う。必要な<a href="../../../apps/broker/src/http/hyperv-guest-authority.ts">台帳と発行器</a>は<a href="../../../apps/broker/src/http/hyperv-guest-issuer.ts">製品用の発行関数</a>が結び付け、製品の router に登録する。CLI Session や Console セッションでは認証しない。</p>
       <p>時刻許容差は、三つの要求とも試作の challenge と同じく30秒を上限とし、超える設定では503を返す。credentials では、証言と署名のヘッダーのうち、重複しているものと長さの上限を超えるものを拒否する。</p>
       <p>credentials の要求の形式が不正なときは、400と、値 <code>not-requested</code> の issuance だけを持つ <code>application/json</code> の本文を返す。この本文は、今回の要求の処理では GitHub に発行を申請しなかったことだけを示す。同じ許可を使った別の要求で IAT が発行された可能性は否定できない。</p>
+      <p>使える<a href="#normal-uv">通常 UV</a> がなく、確認待ちの記録と challenge の消費を確定したときは、403と、値 <code>confirmation-required</code> の issuance だけを持つ <code>application/json</code> の本文を返す。確定できなければ409とする。WebAuthn 鍵が未登録の場合と、有効な UV の受理が challenge の発行と同じ秒か後の場合も409である。確認待ちの記録が結果不明なら503とする。</p>
+      <p>credentials の処理は、ゲストが切断した後も Worker の <code>waitUntil</code> で続け、発行の結果の記録と、引き渡せない IAT の失効の要求を終わらせる。実行時間には上限があるため、完了は保証しない。201を返した後の応答の喪失は検出できず、台帳では引き渡し済みのままになる。</p>
       <p>同じ要求が経路上で二重に届くと、一方で IAT を発行し、もう一方の拒否だけがゲストに届くことがある。使用済みの challenge や競合による409と、署名の満了や登録の解除などによる401では、先に届いた要求による発行を否定できない。そのため、これらは Problem Details で返し、ゲストは結果不明として扱う。発行の有無を照会する API は設けない。claim 後の取り消し、発行後の保留、GitHub の失敗と結果不明、処理中の例外は5xxの Problem Details とする。ほかの二つの要求の拒否も Problem Details で返す。</p>
       <p>どの応答も no-store とし、失敗の応答とログに例外の内容を含めない。</p>
       <p>失効報告の200は、申告を記録したことだけを示す。Broker が自ら要求した失効の結果とは別に記録する。一つの署名は一回だけ受理し、同じ結果を新しい署名で報告した場合は200とする。使用済みの署名は409、該当する引き渡しがなければ404とする。</p>

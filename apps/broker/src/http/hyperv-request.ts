@@ -1,10 +1,11 @@
+import type { StoreDatabase } from '../store/index.js';
 import { base64urlEncode } from '@mitomein/base64url';
 import { computeDigest } from '@mitomein/digest-fields';
 import { signatureConfig, type SignatureConfig } from '../config/signature.js';
 import { daString, daTime } from '../domain/da-assertion.js';
 import type { DaIssueRequest } from '../domain/da-issuance.js';
-import { verifyHypervHostRequestEvidence, type HypervDaRequestBinding, type HypervHostEvidence } from '../domain/hyperv-host-evidence.js';
-import type { EnvironmentEvidence } from '../domain/environment-authentication.js';
+import { verifyHypervHostRequestEvidence, type HypervDaRequestBinding, type HypervHostEvidence,
+  type HypervHostEvidenceVersion, type HypervRequestAttestation } from '../domain/hyperv-host-evidence.js';
 import { HypervRegistry, type CurrentHypervGuest } from '../store/hyperv-registry.js';
 import type { SignedNonce } from '../store/hyperv-direct.js';
 import { isCapability } from '../domain/policy-content.js';
@@ -15,8 +16,10 @@ import { verifyProfile, verifyWithKey } from './signature.js';
 /** What a guest signature is for. The signature covers both the path and the purpose,
  * so a verifier must be told its use: there is deliberately no default. */
 export interface HypervGuestUse { readonly path: string; readonly purpose: string }
+/** A use that also needs host evidence, in exactly one version. */
+export interface HypervCredentialUse extends HypervGuestUse { readonly evidence: HypervHostEvidenceVersion }
 /** Internal trial only; no route is registered in the deployed Broker. */
-export const hypervRequestTrial: HypervGuestUse = Object.freeze({ path: '/__trial/hyperv/request', purpose: 'mitomein-hyperv-request-trial-v1' });
+export const hypervRequestTrial: HypervCredentialUse = Object.freeze({ path: '/__trial/hyperv/request', purpose: 'mitomein-hyperv-request-trial-v1', evidence: 'v1' });
 export interface HypervRequestTrust {
   readonly humanId: string;
   readonly host: string;
@@ -74,7 +77,7 @@ export const maxSkew = 30;
  * select the current registration until its key verifies them. Success proves neither
  * freshness nor any permission: the ledger must consume the nonce. Null when refused;
  * malformed input may throw. */
-export async function authenticateHypervGuest(db: D1Database, request: Request, config: SignatureConfig, now: number,
+export async function authenticateHypervGuest(db: StoreDatabase, request: Request, config: SignatureConfig, now: number,
   use: HypervGuestUse, keys: readonly string[]): Promise<{ readonly document: Record<string, unknown>; readonly guest: CurrentHypervGuest;
     readonly nonce: SignedNonce } | null> {
   if (config.clockSkewSeconds > maxSkew) return null;
@@ -97,7 +100,7 @@ export async function authenticateHypervGuest(db: D1Database, request: Request, 
 export interface RegisteredObservation {
   readonly guest: CurrentHypervGuest;
   readonly request: HypervDaRequestBinding;
-  readonly attestation: EnvironmentEvidence['attestation'];
+  readonly attestation: HypervRequestAttestation;
   /** Configured HTTP signature acceptance deadline, including allowed skew. */
   readonly signatureUntil: number;
 }
@@ -105,8 +108,8 @@ export interface RegisteredObservation {
 /** The challenge authority identifies the target registrations. Their IDs must also
  * be signed by the guest so re-enrollment with the same keys cannot retarget proof.
  * This read neither consumes the challenge nor reserves authority until issuance. */
-export async function verifyHypervRequest(db: D1Database, request: Request, hostEvidence: HypervHostEvidence,
-  trust: Evidence<HypervRequestTrust>, configuration: unknown, now: number, use: HypervGuestUse): Promise<Evidence<RegisteredObservation>> {
+export async function verifyHypervRequest(db: StoreDatabase, request: Request, hostEvidence: HypervHostEvidence,
+  trust: Evidence<HypervRequestTrust>, configuration: unknown, now: number, use: HypervCredentialUse): Promise<Evidence<RegisteredObservation>> {
   const unavailable = (): Evidence<RegisteredObservation> => ({ status: 'unavailable', reason: 'Guest request not authenticated' });
   try {
     const config = signatureConfig(configuration);
@@ -132,7 +135,7 @@ export async function verifyHypervRequest(db: D1Database, request: Request, host
     const binding = { operation: parsed, workload: guest.workload, challenge: t.challenge,
       presenterKeyRef: profile.selected.keyId, requestDigest: base64urlEncode(await computeDigest('sha-256', body)) };
     const observation = await verifyHypervHostRequestEvidence(receipt, { status: 'verified', value: host },
-      { status: 'verified', value: binding });
+      { status: 'verified', value: binding }, use.evidence);
     if (observation.status !== 'verified' || observation.value.vm !== guest.vm) return unavailable();
     return { status: 'verified', value: { guest, request: binding, attestation: observation.value, signatureUntil: profile.selected.retainUntil } };
   } catch { return unavailable(); }

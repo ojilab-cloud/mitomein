@@ -41,6 +41,8 @@ export interface HypervGuestChallenged {
   readonly host: string;
   readonly guest: string;
   /** Claims and issues once, on the basis of the row found by this lookup.
+   * `confirmation-required` means that the wait for the Human was recorded and used the
+   * challenge up, so that no call for it can issue.
    * `rejected` is allowed only if this call never asked GitHub for an IAT. Another
    * call for the same challenge may have, so the guest is not told that none exists.
    * `issuanceId` must be 32 random bytes in Base64url. */

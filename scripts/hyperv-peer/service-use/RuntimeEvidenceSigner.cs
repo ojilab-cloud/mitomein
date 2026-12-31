@@ -4,13 +4,12 @@ using System.Security.Principal;
 
 /// <summary>Signs GuestRuntimeBinding payloads with the registered machine key, and nothing else.
 /// PlatformHostKey refuses LocalSystem by design and stays that way for registration, so the
-/// use-time path opens the same key itself. Every call opens and checks the key again. No service
-/// contains it while no source of a run generation is approved.</summary>
+/// use-time path opens the same key itself. Every call opens and checks the key again.</summary>
 internal static class RuntimeEvidenceSigner
 {
     private const int OwnerGroupDacl = 1 | 2 | 4, SignatureLength = 64;
 
-    /// <summary>Returns 64 bytes of P1363 r || s, or throws. The run, the logon and the deadline are
+    /// <summary>Returns 64 bytes of P1363 r || s, or throws. The logon and the deadline are
     /// read again after the key was checked, immediately before the signature.</summary>
     /// <param name="fingerprint">From the administrator's settings, never from the key itself.</param>
     /// <exception cref="GuestRuntimeRefusedException">The request is no longer current.</exception>

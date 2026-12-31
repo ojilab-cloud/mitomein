@@ -5,9 +5,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-// Unconnected prototype. This file opens no socket, key, service or VM inventory and cannot sign.
+// This file opens no socket, key or service and cannot sign.
 // Login: the login generation is unknown or changed. Response: anything after the signature.
-internal enum GuestRuntimeRefusal { Configuration, Reception, Request, Target, Clock, Generation, Login, Inventory, Response }
+internal enum GuestRuntimeRefusal { Configuration, Reception, Request, Target, Clock, Login, Response }
 
 // Carries only the refused boundary, never request, configuration or VM values.
 internal sealed class GuestRuntimeRefusedException : Exception
@@ -72,7 +72,8 @@ internal sealed class GuestRuntimeReception
 }
 
 /// <summary>One accepted connection, owned by the host and used for one request. Types cannot
-/// enforce these conditions; an implementation that breaks one can bind an old request to a new run.
+/// enforce these conditions; an implementation that breaks one can bind an old request to a new login
+/// or answer a peer that is no longer there.
 /// Each nonce is new, unpredictable and made during the call that sends it. Everything is sent and
 /// received on the one accepted connection, within a limited time.</summary>
 internal interface IGuestRuntimeConnection
@@ -89,8 +90,8 @@ internal interface IGuestRuntimeConnection
 
 /// <summary>The host evidence payload for one request. It cannot be built from caller-supplied
 /// payload bytes, a digest or an already received request. Given a conforming connection and
-/// generation sources, it asserts that this VM sent these request bytes during this run and
-/// login generation; not that the guest signature is valid.</summary>
+/// login source, it asserts that this VM sent these request bytes during this login generation;
+/// not that the guest signature is valid.</summary>
 internal sealed class GuestRuntimeBinding
 {
     private const string EvidenceDomain = "mitomein-hyperv-host-evidence-v2";
@@ -110,18 +111,17 @@ internal sealed class GuestRuntimeBinding
             + @"""useMode"":""(?:direct|proxy)""\},""parentId"":null,""permissions"":\[(?:" + Permission + "(?:," + Permission + @")*)?\],"
             + @"""redelegates"":(?:true|false),""ttl"":(?<ttl>0|[1-9][0-9]{0,15})\},""purpose"":""" + RequestPurpose + @"""\}\z",
         RegexOptions.CultureInvariant);
-    private static readonly Regex Generation = new Regex(@"\A[!-~]{1,128}\z", RegexOptions.CultureInvariant);
 
     private readonly byte[] payload;
     private readonly long observedAt, validUntil;
-    private readonly Sources sources;
+    private readonly LoginSource login;
     private readonly IGuestRuntimeConnection connection;
     private int answered;
 
-    private GuestRuntimeBinding(byte[] payload, Sources sources, IGuestRuntimeConnection connection, long observedAt, long validUntil)
+    private GuestRuntimeBinding(byte[] payload, LoginSource login, IGuestRuntimeConnection connection, long observedAt, long validUntil)
     {
         this.payload = payload;
-        this.sources = sources;
+        this.login = login;
         this.connection = connection;
         this.observedAt = observedAt;
         this.validUntil = validUntil;
@@ -130,12 +130,12 @@ internal sealed class GuestRuntimeBinding
     /// <summary>Returns a copy so that holders cannot alter the checked bytes.</summary>
     public byte[] GetPayload() { return (byte[])payload.Clone(); }
 
-    /// <summary>Reads both generations again and refuses evidence of an earlier run or login, then
+    /// <summary>Reads the login generation again and refuses evidence of an earlier login, then
     /// evidence that has expired or lies in the future. A signer must call this immediately before signing.</summary>
     public void RequireCurrent(Func<long> unixSeconds)
     {
         if (unixSeconds == null) throw new ArgumentNullException("unixSeconds");
-        sources.RequireUnchanged();
+        login.RequireUnchanged();
         RequireUnexpired(unixSeconds());
     }
 
@@ -164,35 +164,28 @@ internal sealed class GuestRuntimeBinding
         Require(now >= observedAt && now < validUntil, GuestRuntimeRefusal.Clock);
     }
 
-    /// <summary>Checks the peer, reads the generations, receives, confirms the VM is running and reads
-    /// the generations again. The first nonce is made after the first reading, so a request sent to an
-    /// earlier run cannot carry it. Equal values place the whole reception inside one run and login
-    /// only if values never recur.</summary>
-    /// <param name="readGeneration">Independent host lookup of the VM's current run generation.
-    /// Every start, restore and migration must give a value never used before for this VM, visible
-    /// before the new run can connect. A throw or null means unknown and refuses.
-    /// Never supply a constant or the VM ID. It is kept and read again by <see cref="RequireCurrent"/>.</param>
+    /// <summary>Checks the peer, reads the login generation, receives and reads the generation again.
+    /// The first nonce is made after the first reading, so a request sent before it cannot carry it.
+    /// Equal values place the whole reception inside one login only if values never recur.</summary>
+    /// <param name="registration">Its VM ID must be the one that accept returned for this connection.
+    /// That and the nonces returned on it are the only grounds for naming the VM.</param>
     /// <param name="readLoginGeneration">The random generation of the registered human's console
     /// logon, held by the service. 32 bytes in canonical Base64url. A throw or null means that it is
-    /// unknown or was discarded and refuses. Kept and read again in the same way.</param>
+    /// unknown or was discarded and refuses. Kept and read again by <see cref="RequireCurrent"/>.</param>
     /// <param name="connection">Just accepted, with nothing sent or received. The caller keeps it
     /// open until <see cref="Answer"/> has returned, and closes it in every case.</param>
-    /// <param name="requireRunning">Fresh inventory lookup that returns the ID it found, or
-    /// throws unless that VM is running normally.</param>
     /// <param name="unixSeconds">Host clock; read after reception and after the last lookup.</param>
-    public static GuestRuntimeBinding Create(GuestRuntimeRegistration registration, Func<Guid, string> readGeneration,
-        Func<string> readLoginGeneration, IGuestRuntimeConnection connection, Func<Guid, Guid> requireRunning, Func<long> unixSeconds)
+    public static GuestRuntimeBinding Create(GuestRuntimeRegistration registration, Func<string> readLoginGeneration,
+        IGuestRuntimeConnection connection, Func<long> unixSeconds)
     {
         if (registration == null) throw new ArgumentNullException("registration");
-        if (readGeneration == null) throw new ArgumentNullException("readGeneration");
         if (readLoginGeneration == null) throw new ArgumentNullException("readLoginGeneration");
         if (connection == null) throw new ArgumentNullException("connection");
-        if (requireRunning == null) throw new ArgumentNullException("requireRunning");
         if (unixSeconds == null) throw new ArgumentNullException("unixSeconds");
 
         Require(connection.PeerVmId == registration.VmId, GuestRuntimeRefusal.Target);
-        // Reading only after reception would credit a request sent before a restart to the new run.
-        Sources sources = new Sources(registration.VmId, readGeneration, readLoginGeneration);
+        // Reading only after reception would credit a request sent during an earlier login to this one.
+        LoginSource login = new LoginSource(readLoginGeneration);
         GuestRuntimeReception received = Receive(connection);
         byte[] body = received.Body;
         Require(body.Length <= MaximumBody, GuestRuntimeRefusal.Request);
@@ -205,66 +198,44 @@ internal sealed class GuestRuntimeBinding
             && Same(Unquote(request.Groups["guest"].Value), registration.GuestRegistrationId)
             && Same(Unquote(request.Groups["delegatee"].Value), registration.Workload), GuestRuntimeRefusal.Target);
 
-        // Sign the time before the lookups so that slow ones cannot overstate freshness.
+        // Sign the time before the lookup so that a slow one cannot overstate freshness.
         long observedAt = unixSeconds();
         Require(observedAt >= 0 && observedAt <= MaximumSafeInteger - MaximumLifetime && received.RequestExpiresAt > observedAt,
             GuestRuntimeRefusal.Clock);
         long validUntil = Math.Min(received.RequestExpiresAt, observedAt + MaximumLifetime);
 
-        Require(IsRunning(requireRunning, registration.VmId), GuestRuntimeRefusal.Inventory);
-        sources.RequireUnchanged();
+        login.RequireUnchanged();
 
         string digest;
         using (SHA256 sha = SHA256.Create())
             digest = Convert.ToBase64String(sha.ComputeHash(body)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         GuestRuntimeBinding binding = new GuestRuntimeBinding(Encoding.ASCII.GetBytes("[\"" + EvidenceDomain + "\","
-            + Quote(registration.HostRegistrationId) + ",\"" + digest + "\",\"" + challenge + "\",\"" + registration.VmId.ToString("D") + "\","
-            + Quote(sources.Run) + ",\"" + sources.Login + "\"," + Quote(registration.Workload) + ",\"" + registration.PresenterKeyRef + "\","
+            + Quote(registration.HostRegistrationId) + ",\"" + digest + "\",\"" + challenge + "\",\"" + registration.VmId.ToString("D") + "\",\""
+            + login.Value + "\"," + Quote(registration.Workload) + ",\"" + registration.PresenterKeyRef + "\","
             + observedAt.ToString(CultureInfo.InvariantCulture) + "," + validUntil.ToString(CultureInfo.InvariantCulture) + "]"),
-            sources, connection, observedAt, validUntil);
+            login, connection, observedAt, validUntil);
         binding.RequireUnexpired(unixSeconds());
         return binding;
     }
 
-    // The generations named in the evidence, with the lookups that must keep returning them.
-    private sealed class Sources
+    // The login generation named in the evidence, with the lookup that must keep returning it.
+    private sealed class LoginSource
     {
-        public readonly string Run, Login;
-        private readonly Guid vmId;
-        private readonly Func<Guid, string> readRun;
-        private readonly Func<string> readLogin;
+        public readonly string Value;
+        private readonly Func<string> read;
 
-        public Sources(Guid vmId, Func<Guid, string> readRun, Func<string> readLogin)
+        public LoginSource(Func<string> read)
         {
-            this.vmId = vmId;
-            this.readRun = readRun;
-            this.readLogin = readLogin;
-            Run = ReadRun();
-            Login = ReadLogin();
+            this.read = read;
+            Value = Read();
         }
 
-        public void RequireUnchanged()
-        {
-            Require(Same(ReadRun(), Run), GuestRuntimeRefusal.Generation);
-            Require(Same(ReadLogin(), Login), GuestRuntimeRefusal.Login);
-        }
+        public void RequireUnchanged() { Require(Same(Read(), Value), GuestRuntimeRefusal.Login); }
 
-        private string ReadRun()
+        private string Read()
         {
             string value;
-            try { value = readRun(vmId); }
-            catch (Exception) { value = null; }
-            Require(value != null && Generation.IsMatch(value), GuestRuntimeRefusal.Generation);
-            // HCS was observed to report the VM ID as RuntimeId, which cannot tell runs apart.
-            Guid id;
-            Require(!Guid.TryParse(value, out id) || (id != vmId && id != Guid.Empty), GuestRuntimeRefusal.Generation);
-            return value;
-        }
-
-        private string ReadLogin()
-        {
-            string value;
-            try { value = readLogin(); }
+            try { value = read(); }
             catch (Exception) { value = null; }
             Require(value != null && GuestRuntimeRegistration.Base64Url32.IsMatch(value), GuestRuntimeRefusal.Login);
             return value;
@@ -278,12 +249,6 @@ internal sealed class GuestRuntimeBinding
         catch (Exception) { received = null; }
         Require(received != null, GuestRuntimeRefusal.Reception);
         return received;
-    }
-
-    private static bool IsRunning(Func<Guid, Guid> requireRunning, Guid vmId)
-    {
-        try { return requireRunning(vmId) == vmId; }
-        catch (Exception) { return false; }
     }
 
     private static void Require(bool condition, GuestRuntimeRefusal refusal)

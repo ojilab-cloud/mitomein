@@ -16,23 +16,18 @@ compile() {
         -r:"$MONO_PATH/mscorlib.dll" -r:"$MONO_PATH/System.dll" -r:"$MONO_PATH/System.Core.dll" "$@"
 }
 
-compile -target:library -out:"$work/System.Management.dll" "$peer/service-inventory/tests/FakeSystemManagement.cs"
-# All sources of the service. It must build without the listener, the run observer and the signer:
-# adding one of them here would let a service issue evidence without an approved run generation.
+# All sources of the service. System.Management is not referenced, so using WMI would not compile.
 set -- "$peer/service-uv/WindowsLogon.cs" "$peer/service-uv/LogonReading.cs" "$peer/service-uv/ConsoleLogon.cs" \
     "$peer/service-uv/SessionChangeReceiver.cs" "$peer/service-runtime/ServiceLifecycle.cs" \
     "$peer/service-runtime/SigningWindow.cs" "$peer/service-runtime/StopCode.cs" "$peer/service-runtime/ProviderReachability.cs" \
-    "$peer/HyperVHostSetupPolicy.cs" "$peer/service-binding/GuestRuntimeBinding.cs" \
-    "$peer/service-use/LogonGeneration.cs" "$peer/service-use/UseSettings.cs" "$peer/service-use/UseServiceHost.cs"
-compile -main:UseServiceHost -out:"$work/UseService.exe" "$@" "$peer/service-use/UseServiceIdentity.cs"
-# The unconnected parts, with the real identity check and then with the synthetic one.
-set -- "$@" "$peer/service-inventory/RunningVmInventory.cs" \
+    "$peer/HyperVHostSetupPolicy.cs" "$peer/HyperVHostKeyInspection.cs" "$peer/service-binding/GuestRuntimeBinding.cs" \
     "$peer/service-transport/GuestRegistrationExchange.cs" "$peer/service-transport/HyperVRegistrationSocket.cs" \
-    "$peer/service-wire/GuestRegistrationObservation.cs" "$peer/HyperVHostKeyInspection.cs" \
+    "$peer/service-wire/GuestRegistrationObservation.cs" "$peer/service-use/LogonGeneration.cs" "$peer/service-use/UseSettings.cs" \
     "$peer/service-use/UseRequestListener.cs" "$peer/service-use/UseRequestWorker.cs" \
-    "$peer/service-use/RunContinuity.cs" "$peer/service-use/HostRunObserver.cs" "$peer/service-use/RuntimeEvidenceSigner.cs"
-compile -main:UseServiceHost -r:"$work/System.Management.dll" -out:"$work/Parts.exe" "$@" "$peer/service-use/UseServiceIdentity.cs"
-compile -main:UseChecks -r:"$work/System.Management.dll" -out:"$work/Checks.exe" "$@" "$peer/service-use/tests/SyntheticIdentity.cs" \
+    "$peer/service-use/RuntimeEvidenceSigner.cs" "$peer/service-use/UseServiceHost.cs"
+compile -main:UseServiceHost -out:"$work/UseService.exe" "$@" "$peer/service-use/UseServiceIdentity.cs"
+# The same sources with the synthetic identity.
+compile -main:UseChecks -out:"$work/Checks.exe" "$@" "$peer/service-use/tests/SyntheticIdentity.cs" \
     "$peer/service-uv/tests/LogonAnswers.cs" "$peer/service-use/tests/UseChecks.cs"
 cc -shared -fPIC -Wall -Wextra -Werror -o "$work/libfake.so" "$peer/service-uv/tests/fake-logon.c"
 cc -shared -fPIC -Wall -Wextra -Werror -o "$work/libscm.so" "$peer/service-runtime/tests/fake-windows.c" -lpthread

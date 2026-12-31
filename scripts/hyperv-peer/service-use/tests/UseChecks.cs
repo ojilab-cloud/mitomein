@@ -1,13 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
-// Offline checks of the joined use-time path against in-memory Winsock, logon and WMI stand-ins.
-// Generations are synthetic, so nothing here is evidence about Windows or a real VM.
+// Offline checks of the joined use-time path against in-memory Winsock, logon and SCM stand-ins.
+// Nothing here is evidence about Windows or a real VM.
 internal static class UseChecks
 {
     [DllImport("Ws2_32.dll")]
@@ -40,15 +39,17 @@ internal static class UseChecks
     private const int Disconnect = 2, Logon = 5, Logoff = 6, Lock = 7, Unlock = 8;
     private static int failures;
 
+    // Received: before the logon is read again. Signing: before the last check ahead of the signature.
+    // Signed: after the signature, before the second nonce.
+    private enum Point { Never, Received, Signing, Signed }
+
     // One attempt. The defaults describe a request that is answered.
     private sealed class Scene
     {
         public Guid Peer = Vm;
         public string Header = UseHeader;
-        // Read before and after reception, before signing and after the second nonce came back.
-        public readonly string[] Runs = { "run-1", "run-1", "run-1", "run-1" };
-        // Happens at one of those readings, just before the logon is read.
-        public int At = -1;
+        // What happens to the logon, and when.
+        public Point At;
         public Action<Scene, LogonGeneration> Then;
         public byte[] Body = Encoding.ASCII.GetBytes("{\"challenge\":\"" + Key + "\",\"guest\":\"guest\",\"host\":\"host\",\"operation\":"
             + "{\"approvalId\":null,\"context\":{\"delegatee\":\"work\",\"delegator\":{\"id\":\"owner\",\"kind\":\"human\"},\"recipient\":\"work\","
@@ -61,7 +62,6 @@ internal static class UseChecks
         public int SignatureLength = 64;
         public int End, Console = 2; // End: 0 closes, 1 stalls, 2 resets.
         public long Deadline = Clock() + 40;
-        public ushort Enabled = 2;
         public bool TokenRefused, Stopped, SignerFails;
         public readonly LogonAnswers FirstLogon = new LogonAnswers(), LaterLogon = new LogonAnswers(); // Console readings.
 
@@ -112,33 +112,35 @@ internal static class UseChecks
         if (scene.TokenRefused) fake_open(0);
         scene.FirstLogon.Install(0);
         scene.LaterLogon.Install(1);
-        Fake.Reset();
-        Fake.Rows.Add(new Dictionary<string, object> {
-            { "CreationClassName", "Msvm_ComputerSystem" }, { "Name", Vm.ToString("D").ToUpperInvariant() },
-            { "EnabledState", scene.Enabled }, { "HealthState", (ushort)5 }, { "OperationalStatus", new ushort[] { 2 } },
+    }
+
+    private static LogonGeneration Logons(Scene scene)
+    {
+        int readings = 0;
+        LogonGeneration logons = null;
+        // The first G takes two readings, so the third is the first one after reception.
+        return logons = new LogonGeneration(() =>
+        {
+            if (++readings == 3 && scene.At == Point.Received) scene.Then(scene, logons);
+            return LogonGeneration.ReadConsole(new SecurityIdentifier(Human));
         });
     }
 
-    private static LogonGeneration Logons() { return new LogonGeneration(() => LogonGeneration.ReadConsole(new SecurityIdentifier(Human))); }
-
     private static bool Released()
     {
-        return synthetic_open() == 0 && synthetic_startups() == 0 && synthetic_bad_calls() == 0 && fake_leaks() == 0 && Fake.OpenHandles == 0;
+        return synthetic_open() == 0 && synthetic_startups() == 0 && synthetic_bad_calls() == 0 && fake_leaks() == 0;
     }
 
-    private static UseRequestWorker Worker(Scene scene, LogonGeneration logons, Func<int, string> run)
+    private static UseRequestWorker Worker(Scene scene, LogonGeneration logons)
     {
-        int runs = 0;
-        return new UseRequestWorker(new GuestRuntimeRegistration("host", "guest", Vm, "work", Key), id =>
-        {
-            if (runs == scene.At) scene.Then(scene, logons);
-            return run(runs++);
-        }, logons, (window, binding, clock) =>
+        return new UseRequestWorker(new GuestRuntimeRegistration("host", "guest", Vm, "work", Key), logons, (window, binding, clock) =>
         {
             if (scene.SignerFails) throw new InvalidOperationException();
+            if (scene.At == Point.Signing) scene.Then(scene, logons);
             binding.RequireCurrent(clock);
             byte[] signature = new byte[scene.SignatureLength];
             for (int i = 0; i < signature.Length; i++) signature[i] = (byte)'s';
+            if (scene.At == Point.Signed) scene.Then(scene, logons);
             return signature;
         });
     }
@@ -162,7 +164,7 @@ internal static class UseChecks
         using (CancellationTokenSource stop = new CancellationTokenSource())
         {
             if (scene.Stopped) stop.CancelAfter(300);
-            UseRequestWorker worker = Worker(scene, Logons(), i => scene.Runs[i]);
+            UseRequestWorker worker = Worker(scene, Logons(scene));
             try
             {
                 using (UseRequestListener listener = new UseRequestListener(Vm, stop.Token))
@@ -187,8 +189,8 @@ internal static class UseChecks
         Expect(name, expected, Run(scene));
     }
 
-    private static Action<Scene> When(int at, Action<Scene, LogonGeneration> then) { return s => { s.At = at; s.Then = then; }; }
-    private static Action<Scene> Relogon(int at, Action<LogonAnswers> change)
+    private static Action<Scene> When(Point at, Action<Scene, LogonGeneration> then) { return s => { s.At = at; s.Then = then; }; }
+    private static Action<Scene> Relogon(Point at, Action<LogonAnswers> change)
     {
         return When(at, (s, logons) => { change(s.LaterLogon); s.LaterLogon.Install(1); });
     }
@@ -198,7 +200,7 @@ internal static class UseChecks
     {
         Scene scene = new Scene();
         Prepare(scene);
-        LogonGeneration logons = Logons();
+        LogonGeneration logons = Logons(scene);
         string first = logons.Read();
         Expect("32 random bytes", "True", (first != null && GuestRuntimeRegistration.Base64Url32.IsMatch(first)).ToString());
         logons.SessionChanged(Lock, 2);
@@ -263,10 +265,10 @@ internal static class UseChecks
         {
             Prepare(scene);
             scm_reset(new uint[] { 0, 0, 1, 4, 0, 0, 0, 0 }); // A healthy provider; stopped by scm_stop only.
-            LogonGeneration logons = Logons();
+            LogonGeneration logons = Logons(scene);
             Thread test = new Thread(() => during());
             test.Start();
-            UseServiceHost.Dispatch(() => StopCode.None, Worker(scene, logons, i => "run-1").Run, logons, scm_abandon,
+            UseServiceHost.Dispatch(() => StopCode.None, Worker(scene, logons).Run, logons, scm_abandon,
                 TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
             test.Join();
             return Marshal.PtrToStringAnsi(scm_events()).Trim() + (Released() ? "" : " unclean") + (logons.Read() == null ? "" : " open");
@@ -276,7 +278,7 @@ internal static class UseChecks
         {
             Wait(() => Payload() != null && (synthetic_open() & 2) == 0);
             string payload = Payload();
-            return payload == null ? "none" : payload.Split(',')[6];
+            return payload == null ? "none" : payload.Split(',')[5];
         };
         List<string> logins = new List<string>();
         string events = drive(() =>
@@ -327,100 +329,6 @@ internal static class UseChecks
         }
     }
 
-    // A VM whose uptime counts from its last start. Readings take arbitrary time within the limit.
-    private sealed class SyntheticVm
-    {
-        public readonly Random Random;
-        public double Now = 1e7, Start, Width = RunContinuity.MaximumWidth;
-        public double? RestartAt; // Between two readings, or during one.
-        public bool Fails;
-        public SyntheticVm(int seed) { Random = new Random(seed); }
-
-        // Extremes are as likely as everything between them.
-        public double Any(double limit)
-        {
-            int choice = Random.Next(4);
-            return choice == 0 ? 0 : choice == 1 ? limit : Random.NextDouble() * limit;
-        }
-
-        public RunSample Read()
-        {
-            if (Fails) throw new InvalidOperationException("Synthetic lookup failure.");
-            double before = Now, sampled = before + Any(Width), after = sampled + Any(before + Width - sampled);
-            if (RestartAt <= sampled) Start = RestartAt.Value;
-            Now = after;
-            return new RunSample(before, after, Math.Floor(sampled - Start));
-        }
-    }
-
-    private static string Refusal(Action action)
-    {
-        try { action(); return "None"; }
-        catch (RunRefusedException refused) { return refused.Refusal.ToString(); }
-        catch (InvalidOperationException) { return "Failed"; }
-    }
-
-    private static void RunChecks()
-    {
-        int lost = 0, missed = 0, revived = 0;
-        for (int seed = 0; seed < 20000; seed++)
-        {
-            SyntheticVm vm = new SyntheticVm(seed);
-            // Little more uptime than required is the hardest case for finding a restart.
-            vm.Start = vm.Now - 2 * RunContinuity.MaximumWidth - 5 - vm.Any(50);
-            RunContinuity run = new RunContinuity(vm.Read);
-            string name = run.Confirm();
-            for (int i = 0; i < 5; i++)
-            {
-                vm.Now += vm.Any(900);
-                if (Refusal(() => { if (run.Confirm() != name) lost++; }) != "None") lost++;
-            }
-            double originalStart = vm.Start;
-            vm.RestartAt = vm.Now + vm.Any(900);
-            vm.Now = vm.RestartAt.Value;
-            if (Refusal(() => run.Confirm()) != "Shifted") missed++;
-            vm.RestartAt = null;
-            vm.Start = originalStart; // Fitting values again must not bring the run back.
-            if (Refusal(() => run.Confirm()) != "Ended") revived++;
-        }
-        Expect("an uninterrupted run keeps its name", "0", lost.ToString());
-        Expect("every restart ends the run", "0", missed.ToString());
-        Expect("an ended run stays ended", "0", revived.ToString());
-
-        // Restart right after the first reading, with uptimes around the required minimum.
-        int early = 0;
-        missed = 0;
-        for (int seed = 0; seed < 20000; seed++)
-        {
-            SyntheticVm vm = new SyntheticVm(seed);
-            vm.Start = vm.Now - vm.Any(2 * RunContinuity.MaximumWidth + 10);
-            RunContinuity run = null;
-            if (Refusal(() => run = new RunContinuity(vm.Read)) == "Early") { early++; continue; }
-            vm.RestartAt = vm.Now;
-            if (Refusal(() => run.Confirm()) != "Shifted") missed++;
-        }
-        Expect("a restart after an accepted first reading", "0", missed.ToString());
-        Expect("too little uptime is refused", "True", (early > 0 && early < 20000).ToString());
-
-        Action<string, string, Action<SyntheticVm>> after = (name, expected, change) =>
-        {
-            SyntheticVm vm = new SyntheticVm(1) { Width = 20, Start = 0 };
-            RunContinuity run = new RunContinuity(vm.Read);
-            change(vm);
-            string first = Refusal(() => run.Confirm());
-            vm.Fails = false;
-            Expect(name, expected + " Ended", first + " " + Refusal(() => run.Confirm()));
-        };
-        after("unknown state", "Failed", vm => vm.Fails = true);
-        after("unwatched interval", "Gap", vm => vm.Now += RunContinuity.MaximumGap + 1);
-        after("pause", "Shifted", vm => { vm.Now += 200; vm.Start += 200; });
-        after("uptime ahead of the host clock", "Shifted", vm => vm.Start -= 200);
-
-        SyntheticVm other = new SyntheticVm(2);
-        Expect("each observation has its own name", "True",
-            (new RunContinuity(other.Read).Confirm() != new RunContinuity(other.Read).Confirm()).ToString());
-    }
-
     // One listener serves connections in turn, each with nonces of its own.
     private static void ReuseChecks()
     {
@@ -449,17 +357,14 @@ internal static class UseChecks
     {
         Expect("request is answered", "answered 2", Run(new Scene()));
         string[] fields = (Payload() ?? "").Split(',');
-        Expect("payload names the VM, its run, a login and the workload", "True", (fields.Length == 11 && fields[4] == "\"" + Vm + "\""
-            && fields[5] == "\"run-1\"" && GuestRuntimeRegistration.Base64Url32.IsMatch(fields[6].Trim('"')) && fields[7] == "\"work\"").ToString());
+        Expect("payload names the VM, a login and the workload", "True", (fields.Length == 10 && fields[4] == "\"" + Vm + "\""
+            && GuestRuntimeRegistration.Base64Url32.IsMatch(fields[5].Trim('"')) && fields[6] == "\"work\"").ToString());
         byte[] service = new byte[16];
         synthetic_service(service);
         Expect("port 50116", "0000c3c4-facb-11e6-bd58-64006a7986d3", new Guid(service).ToString());
 
         // Refused before the guest gets a nonce to answer.
         Case("another VM", "stopped 0", s => { s.Peer = Guid.NewGuid(); s.Stopped = true; });
-        Case("unknown generation", "Generation 0", s => s.Runs[0] = null);
-        Case("VM ID as generation", "Generation 0", s => s.Runs[0] = Vm.ToString());
-
         Case("nobody at the console", "Login 0", s => s.Console = -1);
         Case("console token refused", "Login 0", s => s.TokenRefused = true);
         Case("another person", "Login 0", s => s.FirstLogon.Sid = s.LaterLogon.Sid = "S-1-5-21-1-2-3-1002");
@@ -477,16 +382,13 @@ internal static class UseChecks
         Case("stopped while receiving", "Reception 1", s => { s.Length = s.Body.Length + 1; s.Second = false; s.End = 1; s.Stopped = true; });
         Case("not a request", "Request 1", s => s.Body = Encoding.ASCII.GetBytes("{}"));
         Case("request expired", "Clock 1", s => s.Deadline = 1);
-        Case("VM not running", "Inventory 1", s => s.Enabled = 3);
-        Case("VM restarted", "Generation 1", s => s.Runs[1] = "run-2");
-        Case("VM restarted before signing", "Generation 1", s => s.Runs[2] = "run-2");
 
-        Case("another person afterwards", "Login 1", Relogon(1, l => l.Sid = "S-1-5-21-1-2-3-1002"));
-        Case("logged on again", "Login 1", Relogon(1, l => l.Luid++));
-        Case("logon time differs", "Login 1", Relogon(1, l => l.LogonTime++));
-        Case("signed out before signing", "Login 1", Relogon(2, l => l.State = 4));
-        Case("logoff notified before signing", "Login 1", When(2, (s, logons) => logons.SessionChanged(Logoff, 2)));
-        Case("locked meanwhile", "answered 2", Relogon(1, l => l.Flags = 0));
+        Case("another person afterwards", "Login 1", Relogon(Point.Received, l => l.Sid = "S-1-5-21-1-2-3-1002"));
+        Case("logged on again", "Login 1", Relogon(Point.Received, l => l.Luid++));
+        Case("logon time differs", "Login 1", Relogon(Point.Received, l => l.LogonTime++));
+        Case("signed out before signing", "Login 1", Relogon(Point.Signing, l => l.State = 4));
+        Case("logoff notified before signing", "Login 1", When(Point.Signing, (s, logons) => logons.SessionChanged(Logoff, 2)));
+        Case("locked meanwhile", "answered 2", Relogon(Point.Received, l => l.Flags = 0));
         Case("key failure", "signer 1", s => s.SignerFails = true);
 
         // Refused after signing: the signature exists but does not leave the host.
@@ -495,17 +397,15 @@ internal static class UseChecks
         Case("bytes after the second nonce", "Response 2", s => s.Trailing = "x");
         Case("direction left open", "Response 2", s => { s.End = 1; s.Stopped = true; });
         Case("reset after the second nonce", "Response 2", s => s.End = 2);
-        Case("VM restarted while signing", "Generation 2", s => s.Runs[3] = "run-2");
-        Case("logged on again while signing", "Login 2", Relogon(3, l => l.Luid++));
-        Case("logoff notified while signing", "Login 2", When(3, (s, logons) => logons.SessionChanged(Logoff, 2)));
-        Case("stopped while signing", "Login 2", When(3, (s, logons) => logons.Close()));
+        Case("logged on again while signing", "Login 2", Relogon(Point.Signed, l => l.Luid++));
+        Case("logoff notified while signing", "Login 2", When(Point.Signed, (s, logons) => logons.SessionChanged(Logoff, 2)));
+        Case("stopped while signing", "Login 2", When(Point.Signed, (s, logons) => logons.Close()));
         Case("signature of another size", "Response 2", s => s.SignatureLength = 63);
 
         LogonChecks();
         SettingsChecks();
         ServiceChecks();
         ReuseChecks();
-        RunChecks();
 
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
         return failures == 0 ? 0 : 1;

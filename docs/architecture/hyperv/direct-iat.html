@@ -19,7 +19,7 @@
     <article id="permit-confirmation-port" data-kind="architecture" data-status="draft">
       <h2>許可の確定と撤回を認証する境界</h2>
       <p>適用範囲：内部試作。</p>
-      <p>許可の確定と撤回は、<a href="../../../apps/broker/src/http/console-hyperv-permits.ts">Console 用の handler</a> が本人の Console Cookie セッションで認証し、<a href="../../../apps/broker/src/store/hyperv-direct-permits.ts">専用の台帳</a>が記録する。handler は製品の router に接続し、schema は製品 migration の <a href="../../../apps/broker/src/store/migrations/0016_hyperv_direct_permits.sql">0016</a> が定める。発行器、challenge の検証器、発行台帳は接続していない。入出力は<a href="../../contracts/hyperv/direct-iat.html#permit-console-api">許可の操作の Console API</a> が定める。</p>
+      <p>許可の確定と撤回は、<a href="../../../apps/broker/src/http/console-hyperv-permits.ts">Console 用の handler</a> が本人の Console Cookie セッションで認証し、<a href="../../../apps/broker/src/store/hyperv-direct-permits.ts">専用の台帳</a>が記録する。handler は製品の router に接続し、schema は製品 migration の <a href="../../../apps/broker/src/store/migrations/0016_hyperv_direct_permits.sql">0016</a> と <a href="../../../apps/broker/src/store/migrations/0018_hyperv_issuance_permits.sql">0018</a> が定める。発行器、challenge の検証器、発行台帳は接続していない。入出力は<a href="../../contracts/hyperv/direct-iat.html#permit-console-api">許可の操作の Console API</a> が定める。</p>
       <p>Console セッションは判断を認証するだけで、発行の根拠にはしない。</p>
       <p>許可の変更、操作の記録、<code>audit_events</code> は、すべて確定するか、すべて取り消される。この schema の下では、操作の記録がない許可の作成と撤回を拒否するため、合成の本人確認による経路は使えない。</p>
       <p>操作の記録だけを直接の SQL で追加しても、対応する許可がなければ commit できない。ローカルの workerd はこの拒否を内部エラーとして返すため、通常の拒否はそれより前の trigger で判定する。</p>
@@ -41,11 +41,12 @@
         </tbody>
       </table>
       <p>確認した binding、GitHub ユーザー、本人の解除履歴の件数は、操作の記録ではなく許可の行に保存する。解除と再連携の後に、以前の許可を区別するためである。Cookie、要求本文、GitHub のログイン名、鍵、トークンも記録しない。記録から現在の許可を推定することはなく、発行は従来どおり許可の行と現在の登録・連携で判断する。記録は変更も削除もできない。</p>
+      <p>IAT の発行に同意した確定は、同じ項目と発行申請の上限を別の表に記録する。0016 の記録は確認 version を一つに固定しており、既存の表を作り直さずに二つを区別するためである。種類は確定に限られるので持たず、撤回は 0016 の記録を共用する。</p>
     </article>
     <article id="trial-permit-mark" data-kind="architecture" data-status="draft">
       <h2>試験用の許可を区別する印</h2>
       <p>適用範囲：内部試作。</p>
-      <p>試作の発行を検査するには、発行の根拠にできる許可が要る。製品の schema が受け付ける確認 version は一つだけなので、許可と操作の記録からは、試験用の許可と Console で確定した許可を区別できない。そこで<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用 schema</a> にだけ、試験用の許可 ID を記録する表と、現在有効な試験用の許可だけを示す view を置く。</p>
+      <p>試作の発行を検査するには、発行の根拠にできる許可が要る。製品の確認 version は、本人が Console で何に同意したかを示すものなので、試験用の許可の区別には使えない。そこで<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用 schema</a> にだけ、試験用の許可 ID を記録する表と、現在有効な試験用の許可だけを示す view を置く。</p>
       <p>印は、許可を作る transaction の中で、許可より先に記録した場合だけ確定する。印を付けるのは検査用 worker の許可作成経路だけで、製品の router を通した確定では付かない。印は本人の同意を示すものではなく、製品へは移さない。</p>
     </article>
     <article id="challenge-ledger" data-kind="architecture" data-status="draft">

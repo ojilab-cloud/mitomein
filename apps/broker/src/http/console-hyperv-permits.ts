@@ -2,7 +2,7 @@ import { validRequestLimits, type RequestLimits } from '../config/limits.js';
 import { authorityOperationId } from '../domain/authority.js';
 import { exactKeys, isObject } from '../domain/request-content.js';
 import type { GithubTargetResolver } from '../github/resolver.js';
-import { HypervDirectPermitStore, type HypervDirectPermitOutcome, type HypervDirectPermitTarget } from '../store/hyperv-direct-permits.js';
+import { HypervDirectPermitStore, type HypervDirectPermitConsent, type HypervDirectPermitOutcome, type HypervDirectPermitTarget } from '../store/hyperv-direct-permits.js';
 import { createConsoleHypervContext, hypervReply as reply, readHypervCandidate, type ConsoleHypervDependencies } from './console-hyperv-guard.js';
 import { problem } from './problem.js';
 
@@ -26,14 +26,20 @@ function githubTarget(value: unknown): GithubTarget | undefined {
   const { organizationId, installationId, repositoryId } = value;
   return id(organizationId) && id(installationId) && id(repositoryId) ? { organizationId, installationId, repositoryId } : undefined;
 }
-function permitTarget(value: unknown): HypervDirectPermitTarget | undefined {
-  if (!isObject(value) || !exactKeys(value, ['confirmation', 'permitId', 'host', 'guest', 'organizationId', 'installationId',
+function permitConsent({ confirmation, maxIssuances }: Record<string, unknown>): HypervDirectPermitConsent | undefined {
+  if (confirmation === 'explicit-direct-read-permit-v1') return { confirmation };
+  return confirmation === 'explicit-direct-iat-issuance-v2' && maxIssuances === 1 ? { confirmation, maxIssuances } : undefined;
+}
+interface PermitDecision { readonly consent: HypervDirectPermitConsent; readonly target: HypervDirectPermitTarget }
+function permitDecision(value: unknown): PermitDecision | undefined {
+  const consent = isObject(value) ? permitConsent(value) : undefined;
+  if (!isObject(value) || !consent || !exactKeys(value, [...Object.keys(consent), 'permitId', 'host', 'guest', 'organizationId', 'installationId',
     'repositoryId', 'bindingId', 'githubUserId', 'validUntil', 'maxTtl'])) return undefined;
-  const { confirmation, permitId, host, guest, organizationId, installationId, repositoryId, bindingId, githubUserId, validUntil, maxTtl } = value;
-  if (confirmation !== 'explicit-direct-read-permit-v1' || !authorityOperationId(permitId)
+  const { permitId, host, guest, organizationId, installationId, repositoryId, bindingId, githubUserId, validUntil, maxTtl } = value;
+  if (!authorityOperationId(permitId)
     || !text(host) || !text(guest) || !text(bindingId) || !id(organizationId) || !id(installationId) || !id(repositoryId)
     || !id(githubUserId) || !id(validUntil) || !id(maxTtl)) return undefined;
-  return { permitId, host, guest, organizationId, installationId, repositoryId, bindingId, githubUserId, validUntil, maxTtl };
+  return { consent, target: { permitId, host, guest, organizationId, installationId, repositoryId, bindingId, githubUserId, validUntil, maxTtl } };
 }
 const refused = (outcome: Exclude<HypervDirectPermitOutcome, 'done'>) => problem(outcome === 'forbidden' ? 403 : 409);
 
@@ -92,22 +98,25 @@ export function createConsoleHypervPermitHandlers(deps: PermitDependencies) {
         if (current.now < ctx.now) return reply(problem(503));
         if (!found || repositoryName === undefined) return reply(problem(409));
         return reply(Response.json({ ...target, organizationLogin: found.organizationLogin, repositoryName,
-          bindingId: found.bindingId, githubUserId: found.githubUserId }));
+          private: found.privateRepositoryIds.has(target.repositoryId), bindingId: found.bindingId, githubUserId: found.githubUserId }));
       } catch { return reply(problem(503)); }
     },
     confirm: (request: Request): Promise<Response> => decide(request, async (candidate, humanId) => {
-      const target = permitTarget(candidate);
-      if (!target) return problem(400);
+      const decision = permitDecision(candidate);
+      if (!decision) return problem(400);
+      const { consent, target } = decision;
       if (!limits) return problem(503);
       if (target.maxTtl > limits.maxTtl) return problem(400);
       const found = await resolve(target, humanId);
       // The link GitHub was checked with must be the one the Human saw. The commit
       // checks again that it is still current.
-      return found && found.bindingId === target.bindingId && found.githubUserId === target.githubUserId ? target : problem(409);
-    }, async (actor, target, now) => {
+      return found && found.bindingId === target.bindingId && found.githubUserId === target.githubUserId
+        // The issuance confirmation names a private repository, so it must be one now.
+        && (consent.confirmation !== 'explicit-direct-iat-issuance-v2' || found.privateRepositoryIds.has(target.repositoryId)) ? decision : problem(409);
+    }, async (actor, { consent, target }, now) => {
       if (!limits) return problem(503);
       if (target.validUntil <= now || target.validUntil - now > limits.maxDurationSeconds) return problem(400);
-      const outcome = await store.confirm(actor, target, now, maxActive);
+      const outcome = await store.confirm(actor, consent, target, now, maxActive);
       return outcome === 'done' ? Response.json({ id: target.permitId, validFrom: now, validUntil: target.validUntil }, { status: 201 }) : refused(outcome);
     }),
     withdraw: (request: Request): Promise<Response> => decide(request, async candidate =>

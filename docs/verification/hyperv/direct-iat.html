@@ -31,6 +31,7 @@
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/broker/test/hyperv-direct-permits.test.ts">専用の結合検査</a>は、実 workerd とローカル D1 の製品 router を使い、確定と撤回の拒否、競合、rollback を確認する。GitHub が示さない repository の拒否、表示する名前の取得、上限の未設定と超過の拒否、並行した確定が一件だけ成立すること、解除・再連携・組織の再連携の後に以前の許可が戻らないことも対象にする。GitHub は合成応答である。</p>
       <p>製品 router で確定した許可は、challenge の発行、challenge の検索、claim、delivery のどの段階でも根拠にならないことを、前の段階を通過した状態の行を直接作って個別に確認する。同じ手順が試験用の許可では成功することも確かめる。撤回と発行の競合は、試験用の許可を製品 router から撤回して確認する。</p>
+      <p>発行に同意した許可も、試作の各段階の根拠にならないことを同じ手順で確認する。その確認の記録については、許可を伴わない記録、既存の許可への後付け、別の許可や対象への転用、途中で失敗した transaction を、通常の INSERT、OR IGNORE、OR REPLACE のそれぞれで拒否し、行が残らないことを確認する。private と確認できない repository の拒否と、v1 と v2 を合わせた同時一件の上限、発行申請の上限の省略と1以外の値の拒否も対象にする。申請回数の消費は発行台帳が担うため、ここでは検査しない。発行直前の公開範囲の再照合は未実装で、検査していない。</p>
     </article>
     <article id="guest-request-component-tests" data-kind="verification" data-status="draft">
       <h2>ゲスト側の申請部品の検査</h2>
@@ -40,7 +41,7 @@
     <article id="direct-iat-unverified" data-kind="verification" data-status="draft">
       <h2>試作で未検証の範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>リモート D1、実 GitHub、実ブラウザーは未確認である。</p>
+      <p>リモート D1、実 GitHub、実ブラウザーは未確認である。実 GitHub の応答に repository の公開範囲を示す項目が含まれることも確認していない。含まれなければ、発行に同意する許可は確定できない。</p>
       <p>時計は固定値で、実時間での満了は確認していない。応答の形式とホスト証言の渡し方は試験用で、製品の通信契約ではない。</p>
       <p>この試作の経路について、ゲスト側の申請部品と Broker の結合、Broker への送信、git への IAT の受け渡し、受領者による失効を確かめる検査はない。VM からの送信と Windows ホストも未確認である。</p>
       <p>復元・複製・移行時の世代の識別、リモート D1 の競合、実 GitHub の利用と失効は未検証である。</p>

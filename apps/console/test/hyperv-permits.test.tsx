@@ -14,7 +14,7 @@ const brokerNow = now - 86400, limits = { maxDurationSeconds: 1800, maxTtl: 900,
 const guest: Guest = { id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", host: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", vm: "vm", uid: "1001", workload: "agent",
   thumbprint: "A".repeat(43), createdAt: now - 100, revokedAt: null, hostRevokedAt: null };
 const permit = { id: "p".repeat(43), host: guest.host, guest: guest.id, organizationId: 20, installationId: 10, repositoryId: 30, bindingId: "binding", githubUserId: 40,
-  validFrom: now - 50, validUntil: now + 5000, maxTtl: 600, revokedAt: null, state: "active" };
+  validFrom: now - 50, validUntil: now + 5000, maxTtl: 600, revokedAt: null, state: "active", confirmation: "explicit-direct-read-permit-v1", maxIssuances: null };
 const organization = { installationId: 10, accountId: 20, accountLogin: "org", suspended: false, removed: false, binding: { id: "binding", boundAt: now - 100 } };
 let root: HTMLDivElement, dispose = () => {};
 beforeEach(() => {
@@ -46,7 +46,7 @@ function mount(options: { permits?: unknown[]; list?: (read: number) => object; 
 const button = (text: string) => Array.from(root.querySelectorAll("button")).find(b => b.textContent === text);
 const input = (selector: string, value: string) => { const e = root.querySelector<HTMLInputElement>(selector)!; e.value = value; e.dispatchEvent(new Event("input", { bubbles: true })); };
 const check = () => root.querySelector<HTMLInputElement>('[type="checkbox"]')!.click();
-const target = { organizationId: 20, organizationLogin: "org", installationId: 10, repositoryId: 30, repositoryName: "repo", bindingId: "binding", githubUserId: 40 };
+const target = { organizationId: 20, organizationLogin: "org", installationId: 10, repositoryId: 30, repositoryName: "repo", private: true, bindingId: "binding", githubUserId: 40 };
 const found = () => Response.json(target);
 async function fill() {
   await vi.waitFor(() => expect(button(t.create)).toBeDefined()); button(t.create)!.click();
@@ -75,15 +75,23 @@ it("sends once the target the Human saw, and rereads instead of resending when t
   expect(targets).toEqual([{ organizationId: 20, installationId: 10, repositoryId: 30 }]);
   button(t.review)!.click(); await vi.waitFor(() => expect(root.querySelector('[type="checkbox"]')).not.toBeNull());
   const shown = Array.from(root.querySelectorAll("dd"), e => e.textContent);
-  for (const value of [guest.id, guest.host, "repo", "30", "org", "20", "10", "binding", "40"]) expect(shown).toContain(value);
-  expect(button(t.create)!.disabled).toBe(true); check();
+  for (const value of [guest.id, guest.host, "repo", "30", "org", "20", "10", "binding", "40", t.attempts(1)]) expect(shown).toContain(value);
+  // Every statement needs its own consent, in any order.
+  const boxes = Array.from(root.querySelectorAll<HTMLInputElement>('[type="checkbox"]'));
+  expect(boxes.map(b => [b.closest("label")!.textContent, b.checked])).toEqual(t.consents.map(label => [label, false]));
+  for (const box of boxes) {
+    for (const other of boxes) if (other !== box) other.click();
+    expect(button(t.create)!.disabled).toBe(true);
+    for (const other of boxes) if (other !== box) other.click();
+  }
+  for (const box of boxes) box.click();
   const submit = button(t.create)!; submit.click(); submit.click();
   await vi.waitFor(() => expect(root.textContent).toContain(t.uncertain)); await vi.waitFor(() => expect(reads()).toBe(3));
   expect(posts).toHaveLength(1);
   const { permitId, ...body } = posts[0]!.body;
   expect(Buffer.from(permitId as string, "base64url")).toHaveLength(32); expect(shown).toContain(permitId); expect(root.textContent).toContain(permitId);
   expect(posts[0]!.url).toBe("/v1/console/hyperv/permits");
-  expect(body).toEqual({ confirmation: "explicit-direct-read-permit-v1", host: guest.host, guest: guest.id, organizationId: 20, installationId: 10,
+  expect(body).toEqual({ confirmation: "explicit-direct-iat-issuance-v2", maxIssuances: 1, host: guest.host, guest: guest.id, organizationId: 20, installationId: 10,
     repositoryId: 30, bindingId: "binding", githubUserId: 40, validUntil: brokerNow + 1805, maxTtl: 900 });
 });
 it.each<[string, () => Response, string]>([
@@ -104,6 +112,16 @@ it("discards a confirmed repository when its ID or organization changes", async 
   button(t.resolve)!.click(); await vi.waitFor(() => expect(root.textContent).toContain(t.resolveFailed));
   input('[name="repository"]', "30"); button(t.resolve)!.click(); await vi.waitFor(() => expect(button(t.review)!.disabled).toBe(false));
   root.querySelector("select")!.dispatchEvent(new Event("change", { bubbles: true })); expect(button(t.review)!.disabled).toBe(true);
+});
+it("does not proceed for a repository the Broker did not confirm as private", async () => {
+  mount({ resolve: () => Response.json({ ...target, private: false }) }); await fill(); button(t.resolve)!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain(t.privateOnly)); expect(button(t.review)!.disabled).toBe(true);
+});
+it("tells a permit that allows issuance from an earlier one that never does", async () => {
+  mount({ permits: [permit, { ...permit, id: "q".repeat(43), confirmation: "explicit-direct-iat-issuance-v2", maxIssuances: 1 }] });
+  await vi.waitFor(() => expect(root.querySelectorAll("li")).toHaveLength(2));
+  const [earlier, issuable] = Array.from(root.querySelectorAll("li"), row => Array.from(row.querySelectorAll("dd"), e => e.textContent));
+  expect(earlier).toContain(t.notIssuable); expect(issuable).toContain(t.issuable); expect(issuable).toContain(t.attempts(1));
 });
 it("offers no unlinked or stopped organization", async () => {
   mount({ installations: [{ ...organization, binding: null }, { ...organization, suspended: true }, { ...organization, removed: true }] });

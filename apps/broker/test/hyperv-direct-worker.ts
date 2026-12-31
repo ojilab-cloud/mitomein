@@ -42,7 +42,7 @@ export default {
       // Only this fixture path marks a permit as a trial basis; the product router cannot.
       const fixture = new HypervDirectPermitStore({ prepare: sql => env.DB.prepare(sql), batch: statements => env.DB.batch([
         env.DB.prepare('INSERT INTO hyperv_direct_trial_permits VALUES (?)').bind(permitId), ...statements as D1PreparedStatement[]]) });
-      return basis !== null && await fixture.confirm(actor, { permitId, host: 'host', guest, organizationId: 29, installationId: 17,
+      return basis !== null && await fixture.confirm(actor, { confirmation: 'explicit-direct-read-permit-v1' }, { permitId, host: 'host', guest, organizationId: 29, installationId: 17,
         repositoryId: 31, bindingId: basis.bindingId, githubUserId: 7, validUntil: permitId === 'short' ? now + 5 : now + 600, maxTtl: 300 },
         permitId === 'scheduled' ? now + 1 : basis.start, 100) === 'done';
     };

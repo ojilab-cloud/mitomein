@@ -4,10 +4,13 @@ import { verifyInstallationTokenScope, type ResolvedScope } from './scope.js';
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const login = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,254}[A-Za-z0-9])?$/.test(v);
 
-/** Current names for display only. IDs remain the authority. */
+/** Current names for display only. IDs remain the authority. A repository missing
+ * from `privateRepositoryIds` is public, internal or of unknown visibility.
+ * Visibility can change at any time, so it holds for this response only. */
 export interface GithubOwnerEvidence {
   readonly organizationLogin: string;
   readonly repositoryNames: ReadonlyMap<number, string>;
+  readonly privateRepositoryIds: ReadonlySet<number>;
 }
 
 /** Owner evidence is independent of App permissions. Non-owner delegation is not supported in this MVP.
@@ -31,9 +34,10 @@ export async function verifyGithubOwner(input: ResolvedScope, userId: number, de
   if (minted.status !== 'issued') return null;
   try {
     if (deps.signal.aborted || verifyInstallationTokenScope({ status: 'verified', value: probeScope }, minted.response, input).status !== 'matched') return null;
-    const repositoryNames = new Map<number, string>();
+    const repositoryNames = new Map<number, string>(), privateRepositoryIds = new Set<number>();
     if (minted.response.status === 'verified') {
-      for (const { id, name } of (minted.response.value as { repositories: { id: number; name?: string }[] }).repositories) {
+      for (const { id, name, private: isPrivate } of (minted.response.value as { repositories: { id: number; name?: string; private?: true }[] }).repositories) {
+        if (isPrivate) privateRepositoryIds.add(id);
         if (name !== undefined && /^[A-Za-z0-9._-]{1,100}$/.test(name)) repositoryNames.set(id, name);
       }
     }
@@ -59,7 +63,7 @@ export async function verifyGithubOwner(input: ResolvedScope, userId: number, de
           && record(membership.user) && membership.user.id === userId && membership.user.login === user.login
           && record(membership.organization) && membership.organization.id === input.organizationId
           && membership.organization.login === organization.login
-          ? { organizationLogin: organization.login, repositoryNames } : null;
+          ? { organizationLogin: organization.login, repositoryNames, privateRepositoryIds } : null;
       })().then(resolve, reject).finally(() => deps.signal.removeEventListener('abort', abort));
     });
   } finally {

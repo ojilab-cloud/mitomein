@@ -34,7 +34,7 @@
           <tr><td>Credential Recipient</td><td>外部サービスの Credential を受け取る</td><td>申請元の Workload</td></tr>
         </tbody>
       </table>
-      <p>Mitomein は現行 MVP でも DA 導入後も、本人から Workload への一段の委譲だけを扱う。委譲を受けた Workload が別の主体へ委譲する再委譲は、仕様自体が<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
+      <p>Mitomein が扱うのは、現行 MVP でも採用済みの DA のモデルでも、本人から Workload への一段の委譲に限る。委譲を受けた Workload が別の主体へ委譲する再委譲は、仕様自体が<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
       <p>MVP では、同じ Human が Delegator と Approver を兼ねる。Broker が <a href="../../architecture/workload/index.html#identity-session-key-grant">Workload Session</a> ごとに一時的な Workload Principal を作成する。同じ Human が複数のセッションを開始しても、それぞれの申請者と Grant は独立している。</p>
       <p>将来構想の <a href="../proxy/index.html#recipient-binding">Proxy 連携</a>では、Delegatee と Credential Recipient が別の主体になり得る。</p>
     </article>
@@ -50,7 +50,7 @@
       <p>委譲元が委譲先に権限の行使を任せる操作を Delegate、それによって成立した事実を Delegation と呼ぶ。Delegation は、誰が、誰に、どの対象と操作を、どの条件で任せたかを表す。成立した Delegation は後から書き換えない。</p>
       <p>Delegation は次の順に成立する。</p>
       <ol>
-        <li>本人が委譲規則を事前に確定する。Mitomein では <a href="policy.html">Delegation Policy</a> がこれに当たる。規則を確定しただけでは、委譲は成立しない。</li>
+        <li>本人が委譲規則を事前に確定する。Mitomein では <a href="policy.html">Delegation Policy</a> がこれに当たる。規則を確定しただけでは、Delegation は成立しない。</li>
         <li>委譲先が具体的な対象と操作を申請する。DA は、その時点で有効な委譲規則に照らして申請を評価する。</li>
         <li>DA が認めた申請について Delegation が成立する。DA はその内容に署名した Delegation Assertion を発行し、Assertion を検証する主体（Verifier、以下「検証者」）に Delegation を証明する。</li>
       </ol>
@@ -67,7 +67,7 @@
         <li>委譲先が、その権限をいま行使できること。</li>
       </ul>
       <p>対象のサービスを提供し、その権限を強制する主体を Resource Provider（RPrv）と呼ぶ。DA は RPrv に依存せず、発行時に照会もしない。このため DA は、保有権限と行使の可否を確かめる手段を持たない。</p>
-      <p>したがって、有効な Assertion を持つだけでは権限を行使できない。委譲元の保有権限、付随する権限を含む実効権限、Provider 必須承認は、RPrv または検証者が確かめて強制する。不足する場合と確かめられない場合は、行使できない。分担は<a href="../../architecture/delegation/index.html#da-roles">DA、検証者、RPrv の責務</a>が定める。</p>
+      <p>したがって、有効な Assertion を持つだけでは権限を行使できない。委譲元の保有権限、付随する権限を含む実効権限、Provider 必須承認は、RPrv または検証者が確かめて強制する。権限が不足する場合や条件を確かめられない場合は、行使できない。分担は<a href="../../architecture/delegation/index.html#da-roles">DA、検証者、RPrv の責務</a>が定める。</p>
     </article>
     <article id="delegation-semantics" data-kind="requirement" data-status="accepted">
       <h2>Delegation の意味論</h2>
@@ -79,7 +79,7 @@
         <li>複数の委譲規則を合算するときも、集合として演算するときも、各権限を支える条件と根拠を保つ。条件を落として権限だけを合算すると、ある規則が条件付きで認めた権限を、その条件を満たさない申請にも認めてしまう。</li>
       </ul>
       <p>包含、付随する権限、実効権限は、サービスの意味を知る RPrv または検証者が判定する。</p>
-      <p>Resource と Operation の名前空間を定める RPrv と、Assertion の提示先は別の事項であり、一方から他方を決めない。Broker が検証する場合、対象の名前は RPrv のものでも、提示先は Broker になる。</p>
+      <p>Resource と Operation の名前空間を定める RPrv と、Assertion の提示先は別の事項であり、一方から他方を決めない。Broker が検証する場合、対象の名前空間は RPrv のものでも、提示先は Broker になる。</p>
       <p>委譲規則の表現形式と、規則を組み合わせる演算の完全な定義は<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
     </article>
     <article id="delegable-upper-bound" data-kind="requirement" data-status="accepted">
@@ -145,7 +145,7 @@ flowchart TB
         </tbody>
       </table>
       <p>権限を行使できることと、その権限を他の主体に委譲できることは別々に確認する。既存の Grant を超える権限が必要になった場合は、新しい申請について改めて委譲の根拠を確認する。</p>
-      <p>委譲を受けた Workload が別の主体へ委譲する経路はない。<a href="../../contracts/delegation/authority.html#parent-child-delegation">旧 DA 設計の再委譲規則</a>は検討資料であり、この表の上限には含めない。</p>
+      <p>現行 MVP でも採用済みの DA のモデルでも、委譲を受けた Workload が別の主体へ委譲する経路はない。<a href="../../contracts/delegation/authority.html#parent-child-delegation">旧 DA 設計の再委譲規則</a>は検討資料であり、この表の上限には含めない。</p>
     </article>
     <article id="blast-radius-units" data-kind="requirement" data-status="accepted">
       <h2>影響範囲を確認する単位</h2>
@@ -158,7 +158,7 @@ flowchart TB
         <tbody>
           <tr><td>Credential</td><td>利用先で操作できる対象と操作の種類、有効期間</td></tr>
           <tr><td>Grant</td><td>同じ申請に基づいて Credential を発行できる回数、期間、受領者</td></tr>
-          <tr><td>Delegation Assertion</td><td>提示先、提示鍵、満了までの期間。根拠を撤回しても、<a href="../../contracts/delegation/authority.html#revocation-and-exposure">発行済みの Assertion は原則として満了まで有効である</a></td></tr>
+          <tr><td>Delegation Assertion</td><td>提示先と提示鍵（束縛は基本案）、満了までの期間。根拠を撤回しても、<a href="../../contracts/delegation/authority.html#revocation-and-exposure">発行済みの Assertion は原則として満了まで有効である</a></td></tr>
           <tr><td>Workload Session</td><td>別々に申請すれば個別承認なしで取得できる権限の全体と、既に取得した権限</td></tr>
           <tr><td>実行環境と利用先</td><td>別のセッションや認証経路、共有データ、後続の自動処理、<a href="../threat-model/scenarios.html#t14-privilege-persistence">利用先で新たに付与できるアクセス権</a>を通じて影響が及ぶ範囲</td></tr>
         </tbody>

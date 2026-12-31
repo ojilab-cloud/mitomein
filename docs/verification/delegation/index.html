@@ -26,11 +26,11 @@
         </thead>
         <tbody>
           <tr><td>委譲元の保有権限が不足する Delegation の Assertion を提示する</td><td>署名が有効でも、検証者は Credential を払い出さず、代理実行もしない</td></tr>
-          <tr><td>DA と検証者を同じ基盤に配置する</td><td>検証者は、署名付き Assertion の検証を経ずに行使させない</td></tr>
-          <tr><td>委譲規則が挙げていない対象や操作を、挙げたものに含まれるという理由で申請する</td><td>DA は Delegation を成立させない</td></tr>
-          <tr><td>根拠を撤回した後に申請する</td><td>DA は、その根拠に依存する Assertion を発行しない</td></tr>
+          <tr><td>DA と検証者を同じ基盤に配置した構成で権限行使を求める</td><td>検証者は、署名付き Assertion の検証を経ずに行使させない</td></tr>
+          <tr><td>委譲規則に明示されていない対象や操作を、包含関係を根拠に申請する</td><td>DA は Delegation を成立させない</td></tr>
+          <tr><td>委譲の根拠を撤回した後に、その根拠に依存する申請を行う</td><td>DA は、その根拠に依存する Assertion を発行しない</td></tr>
           <tr><td>撤回前に発行した Assertion を提示する</td><td>満了までは検証に成功し得る。満了以降は拒否される</td></tr>
-          <tr><td>別の提示先に提示する。提示鍵を所持しない主体が提示する</td><td>検証者は拒否する。提示先と提示鍵への束縛は基本案である</td></tr>
+          <tr><td>別の提示先に Assertion を提示する、または提示鍵を所持しない主体が提示する</td><td>検証者は拒否する。提示先と提示鍵への束縛は基本案である</td></tr>
           <tr><td>委譲を受けた主体が、その Delegation を根拠に別の主体への委譲を申請する</td><td>DA は Delegation を成立させない</td></tr>
         </tbody>
       </table>
@@ -55,7 +55,7 @@
     <article id="da-demonstration-boundary" data-kind="verification" data-status="draft">
       <h2>共通契約の実証と製品導入の境界</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../architecture/delegation-issuance/index.html#prototype-boundary">内部プロトタイプ</a>は、発行判定、ローカル D1 での撤回競合、確定記録からの署名、非接続検証、提示鍵の所持証明と一回交換を実証している。<a href="../../contracts/delegation/issuance/index.html#external-assumptions">形式モデル</a>は外部の真正な入力を仮定した発行確定だけを扱い、複数 Policy の加算評価、提示鍵・宛先、署名・交換や製品実装との一致を証明しない。どちらも実 Provider の保証や #60 全体の完了を意味しない。<a href="../../contracts/delegation/authority.html#prior-design-status">旧 DA 設計</a>に従う検討資料であり、採用済みの DA のモデルを満たす証拠にもならない。</p>
+      <p><a href="../../architecture/delegation-issuance/index.html#prototype-boundary">内部プロトタイプ</a>は、発行判定、ローカル D1 での撤回競合、確定記録からの署名、非接続検証、提示鍵の所持証明と一回交換を実証している。<a href="../../contracts/delegation/issuance/index.html#external-assumptions">形式モデル</a>は外部の真正な入力を仮定した発行確定だけを扱い、複数 Policy の加算評価、提示鍵・宛先、署名・交換や製品実装との一致を証明しない。どちらも実 Provider の保証や #60 全体の完了を意味しない。いずれも<a href="../../contracts/delegation/authority.html#prior-design-status">旧 DA 設計</a>に従う検討資料であり、採用済みの DA のモデルを満たす証拠にもならない。</p>
       <p><a href="../../architecture/delegation-issuance/index.html#verification-keyset">内部試作の鍵集合更新・停止</a>は、事前設定の issuer と一意な kid 付き公開鍵集合を外部入力とし、旧新の併存、旧鍵除去、空集合による全停止を実証する。一回交換の識別には、鍵ではなく issuer と Delegation ID の組を維持する。停止は更新済み設定で開始する検証だけに適用し、非接続検証者への即時反映や交換済み権限の停止を保証しない。配布ツール・到達確認の仕組み・巻き戻し防止・製品鍵配置は導入時に決める。</p>
       <p><a href="../../architecture/delegation-issuance/index.html#provider-result-reconciliation">発行結果照合の内部試作</a>は、合成応答の不一致・確認不能・発行中満了を保留し、失効の確認済み・不明・未要求を区別する。結果不明でも使用済み記録を維持する。実 Provider の応答解析・失効や製品配送を実証するものではない。</p>
       <p><a href="../../architecture/delegation-issuance/index.html#github-adapter">GitHub 解決処理との接続検査</a>は、既存の対象・権限準備と Policy 展開を DA のローカル workerd/D1 に接続し、範囲超過、根拠撤回後の新規発行、固定 1 時間の期限を強制できない直接交換を拒否する。GitHub 応答と認証・確定判断は合成で、製品経路や実 GitHub での実証とは区別する。</p>

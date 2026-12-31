@@ -32,8 +32,8 @@
     <article id="delegation-assertion" data-kind="architecture" data-status="accepted">
       <h2>委譲の証明（Delegation Assertion）</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>Delegation Assertion は、成立した Delegation を DA が検証側に証明する署名付きの文書である。Provider 固有の Credential や Workload の身元証明とは区別する。発行と検証の分担は<a href="../system/index.html#delegation-responsibilities">DA を中心とする責務の分担</a>、撤回と有効期間は<a href="../../requirements/credentials/index.html#da-expiry-and-count">Credential の管理の要件</a>、境界の契約は<a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明</a>が定める。</p>
-      <p><a href="../delegation-issuance/index.html#prototype-boundary">DA の内部プロトタイプ</a>は、同一承認からの複数発行、祖先の根拠撤回、一回交換を含む旧設計に基づく。現在のモデルの採用範囲を示すものではなく、製品の鍵管理、信頼設定、実 Provider の発行にも接続していない。引き継ぐ規則は<a href="../../requirements/policy-extensions/index.html#migration-open-decisions">未決事項</a>として判断する。</p>
+      <p>Delegation Assertion は、成立した Delegation を DA が検証者に証明する署名付きの文書である。Provider 固有の Credential や Workload の身元証明とは区別する。発行と検証の分担は<a href="../system/index.html#delegation-responsibilities">DA を中心とする責務の分担</a>、撤回と有効期間は<a href="../../requirements/credentials/index.html#da-expiry-and-count">Credential の管理の要件</a>、境界の契約は<a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明</a>が定める。</p>
+      <p><a href="../delegation-issuance/index.html#prototype-boundary">DA の内部プロトタイプ</a>は、同一承認からの複数発行、祖先の根拠撤回、一回交換を含む旧 DA 設計に基づく。採用済みの DA のモデルを満たす実装ではなく、製品の鍵管理、信頼設定、実 Provider の発行にも接続していない。どの規則を引き継ぐかは<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>として判断する。</p>
     </article>
 
     <article id="usage-count-units" data-kind="architecture" data-status="draft">

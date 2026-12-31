@@ -14,9 +14,9 @@
     <article id="delegation-authority-model" data-kind="requirement" data-status="accepted">
       <h2>Delegation Authority と Mitomein が目指すモデル</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>Human は、現実に持つ権限を AI エージェントなどに委譲し、自律的に仕事を任せる。任せた後も最終責任は Human が負う。委譲先が侵害された場合の影響は、委譲した範囲に限定する。</p>
+      <p>Human は自分が持つ権限のうち、作業に必要な範囲を AI エージェントなどの Workload に委譲する。Workload がその範囲で自律的に判断しても、結果の最終責任は Human が負う。委譲先が侵害された場合の影響は、委譲した範囲に限定する。</p>
       <p>委譲を検証可能な形で証明する主体を Delegation Authority（DA）と定義する。DA は Web PKI の認証局（CA）に着想を得た独自の概念であり、既存の一般規格ではない。Mitomein は、DA のリファレンス実装と、委譲を管理・利用する環境を目指す。</p>
-      <p>中心となる操作を Delegate、成立した事実を Delegation と呼ぶ。定義は<a href="../delegation/index.html">主体と権限委譲の要件</a>、構成要素の分担は<a href="../../architecture/system/index.html#delegation-responsibilities">DA を中心とする責務の分担</a>が定める。</p>
+      <p>中心となる操作を Delegate、成立した事実を Delegation と呼ぶ。定義は<a href="../delegation/index.html#delegate-and-delegation">主体と権限委譲の要件</a>、構成要素の分担は<a href="../../architecture/system/index.html#delegation-responsibilities">DA を中心とする責務の分担</a>が定める。</p>
       <p>このモデルでは Grant という概念と呼称を使わない。現行 MVP の実装名、公開契約、証拠に現れる Grant は、Broker が発行の根拠として保存する記録を指す。Delegation とは成立条件と効力が異なるため、一括して読み替えない。現行 MVP はこのモデルを満たしておらず、移行時の扱いには<a href="../policy-extensions/index.html#migration-open-decisions">未決事項</a>がある。</p>
     </article>
     <article id="single-human-instance" data-kind="requirement" data-status="accepted">
@@ -24,7 +24,7 @@
       <p>適用範囲：全形態。</p>
       <p>Human が Workload に権限（Permissions）を委譲する。各インスタンスを利用できる Human は、そのインスタンスにあらかじめ登録した本人 1 人だけである。</p>
       <ul>
-        <li>委譲する権限の起点は常にその本人である。別の Human の権限は加えない。現行 MVP と DA のモデルは、いずれも本人から Workload への一段の委譲だけを扱う。<a href="../policy-extensions/index.html#redelegation">再委譲</a>の仕様は未決である。</li>
+        <li>委譲する権限の起点は常にその本人である。別の Human の権限は加えない。現行 MVP と採用済みの DA のモデルは、いずれも本人から Workload への一段の委譲だけを扱う。<a href="../policy-extensions/index.html#redelegation">再委譲</a>の仕様は未決である。</li>
         <li>別の人が利用するには、その人専用のインスタンスを別途デプロイする。デプロイを代行した者は、そのインスタンスの利用者にも承認者にもならない。</li>
         <li>本人が委譲ポリシーを定め、個々の申請を承認または拒否する。本人に委譲権限を付与する別の Mitomein 管理者は設けない。</li>
       </ul>
@@ -38,7 +38,7 @@
       <p>上限を確認する主体は経路によって異なる。</p>
       <ul>
         <li>現行 MVP では、Broker が申請時と発行時に外部サービスの権限を確認する。GitHub で対応するのは、<a href="../github/index.html#owner-only-delegation">連携した Organization の owner</a> である。</li>
-        <li>製品未導入の DA のモデルでは、Resource Provider（RPrv）などの検証側が確認する。DA は本人の保有権限を証明しない。Delegation が成立していても、本人の権限が足りなければ行使できない。</li>
+        <li>製品未導入の DA のモデルでは、Resource Provider（RPrv）または検証者が確認する。DA は本人の保有権限を証明しない。Delegation が成立していても、本人の権限が足りなければ行使できない。</li>
       </ul>
     </article>
     <article id="three-principles" data-kind="requirement" data-status="accepted">

@@ -14,10 +14,10 @@
     <article id="policy-and-delegation" data-kind="requirement" data-status="accepted">
       <h2>Policy、Delegation、Assertion の関係</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>Delegation Policy は、本人が事前に確定する委譲の規則である。Policy を確定しただけでは委譲は成立しない。具体的な申請を規則に照らして認めたときに Delegation が成立し、Delegation Assertion がその事実を証明する。</p>
+      <p>Delegation Policy は、本人が事前に確定する委譲の規則である。Policy を確定しただけでは Delegation は成立しない。DA が具体的な申請を有効な規則に照らして認めたときに Delegation が成立し、Delegation Assertion がその事実を証明する。</p>
       <p>Policy と <a href="../permissions/index.html#permission-set-outside-da">Permission Set</a> は、どちらも Mitomein が管理する不変の概念であり、DA の仕様には含めない。DA は、正当に確定された委譲規則を評価する。</p>
-      <p>複数の Policy を根拠にする場合も、どの条件と根拠がどの権限を支えるかを失わない。権限だけを集合として合算すると、ある Policy の条件付きの権限が、別の Policy の条件で使えるように見えるためである。</p>
-      <p>規則の表現形式と評価の完全な代数は<a href="../policy-extensions/index.html#migration-open-decisions">未決</a>である。以降の項目が定める Condition、Rule、Grant と合算の規則は、現行 MVP に適用する。</p>
+      <p>複数の Policy を根拠にする場合も、どの条件と根拠がどの権限を支えるかを失わない（<a href="index.html#delegation-semantics">Delegation の意味論</a>）。条件を落として権限だけを合算すると、ある Policy が条件付きで認めた権限を、その条件を満たさない申請にも認めてしまうためである。</p>
+      <p>規則の表現形式と評価の完全な代数は<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。以降の項目が定める Condition、Rule、Grant と合算の規則は、現行 MVP に適用する。</p>
     </article>
     <article id="policy-definition" data-kind="requirement" data-status="accepted">
       <h2>Delegation Policy の内容</h2>

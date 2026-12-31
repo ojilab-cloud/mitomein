@@ -1,6 +1,6 @@
 # Mitomein
 
-Mitomein（認印）は、Human が現実に持つ権限を AI エージェントなどの Workload に委譲し、自律的に仕事を任せるためのシステムです。任せた結果の最終責任は Human が負います。**[1 インスタンスにつき利用者は 1 人](docs/requirements/system/index.html#single-human-instance)** です。別の人が使う場合は、その人専用のインスタンスをデプロイします。
+Mitomein（認印）は、利用者（Human）が自分の権限の一部を AI エージェントなどの Workload に委譲し、作業を任せるためのシステムです。Workload が自律的に判断しても、結果の最終責任は利用者が負います。**[1 インスタンスにつき利用者は 1 人](docs/requirements/system/index.html#single-human-instance)** です。別の人が使う場合は、その人専用のインスタンスをデプロイします。
 
 **Workload が委譲を通じて行使できる権限の上限は、本人が現に持つすべての権限の総和です。** Workload が使えるのは、そのうち本人が委譲を認めた範囲だけです。
 
@@ -14,11 +14,11 @@ Mitomein（認印）は、Human が現実に持つ権限を AI エージェン�
 
 ## Delegation Authority と Mitomein
 
-Mitomein は、委譲を証明する主体として Delegation Authority（DA）を定義します。Web PKI の認証局（CA）に着想を得た独自の概念であり、既存の一般規格ではありません。Mitomein は、DA のリファレンス実装と、委譲を管理・利用する環境を目指します。
+Mitomein は、委譲を証明する主体として Delegation Authority（DA）を定義します。DA は Web PKI の認証局（CA）に着想を得た独自の概念であり、既存の一般規格ではありません。Mitomein は、DA のリファレンス実装と、委譲を管理・利用する環境を目指します。
 
-DA は、誰が誰に何をどの条件で委譲したかを、署名付きの Delegation Assertion で証明します。委譲元がその権限を実際に持つか、いま行使できるかは証明しません。それらは、サービスを提供する Resource Provider（RPrv）などの検証側が確かめます。理想は、RPrv が Assertion を検証して短命な認証情報を直接払い出す形です。対応していない RPrv は、Broker や Proxy で補います。
+DA は、誰が誰に何をどの条件で委譲したかを、署名付きの Delegation Assertion で証明します。委譲元がその権限を実際に持つか、いま行使できるかは証明しません。保有権限や行使の可否は、サービスを提供する Resource Provider（RPrv）などの検証側が確かめます。理想は、RPrv が Assertion を検証して短命な認証情報を直接払い出す形です。Assertion に対応していない RPrv は、Broker や Proxy で補います。
 
-この構成は製品に未導入です。現行の MVP は Broker が GitHub のトークンを取得して渡す方式で、これを最終形とはしません。詳しくは[目指すモデル](docs/requirements/system/index.html#delegation-authority-model)と[責務の分担](docs/architecture/system/index.html#delegation-responsibilities)を参照してください。
+この構成は製品に未導入です。現行 MVP は Broker が Assertion を介さずに GitHub のトークンを取得して渡す方式であり、これを最終形とはしません。詳しくは[目指すモデル](docs/requirements/system/index.html#delegation-authority-model)と[責務の分担](docs/architecture/system/index.html#delegation-responsibilities)を参照してください。
 
 ## なぜ権限委譲を管理するのか
 

@@ -15,9 +15,9 @@
       <h2>Delegation Authority と Mitomein が目指すモデル</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>Human は自分が持つ権限のうち、作業に必要な範囲を AI エージェントなどの Workload に委譲する。Workload がその範囲で自律的に判断しても、結果の最終責任は Human が負う。委譲先が侵害された場合の影響は、委譲した範囲に限定する。</p>
-      <p>委譲を検証可能な形で証明する主体を Delegation Authority（DA）と定義する。DA は Web PKI の認証局（CA）に着想を得た独自の概念であり、既存の一般規格ではない。特定の Human や Workload の種別、CLI、認証方式に依存せず、検証者と同居する配置でも署名付き証明の発行と独立した検証を必須とする。Mitomein は、DA のリファレンス実装と、委譲を管理・利用する環境を目指す。</p>
+      <p>委譲を検証可能な形で証明する主体を Delegation Authority（DA）と定義する。DA は Web PKI の認証局（CA）に着想を得た独自の概念であり、既存の一般規格ではない。Mitomein は、DA のリファレンス実装と、委譲を管理・利用する環境を目指す。</p>
       <p>中心となる操作を Delegate、成立した事実を Delegation と呼ぶ。定義は<a href="../delegation/index.html#delegate-and-delegation">主体と権限委譲の要件</a>、構成要素の分担は<a href="../../architecture/system/index.html#delegation-responsibilities">DA を中心とする責務の分担</a>が定める。</p>
-      <p>このモデルでは Grant という概念と呼称を使わない。現行 MVP の実装名、公開契約、証拠に現れる Grant は、Broker が発行の根拠として保存する記録を指す。Delegation とは成立条件と効力が異なるため、一括して読み替えない。現行 MVP はこのモデルを満たしておらず、旧仕様との差分と移行時の扱いは<a href="../policy-extensions/index.html#migration-open-decisions">旧仕様との差分と移行時の確認事項</a>に整理する。</p>
+      <p>このモデルでは Grant という概念と呼称を使わない。現行 MVP の実装名、公開契約、証拠に現れる Grant は、Broker が発行の根拠として保存する記録を指す。Delegation とは成立条件と効力が異なるため、一括して読み替えない。現行 MVP はこのモデルを満たしておらず、移行時の影響と旧データの扱いは<a href="../policy-extensions/index.html#migration-open-decisions">現行 MVP からの移行と旧データの扱い</a>が定める。</p>
     </article>
     <article id="single-human-instance" data-kind="requirement" data-status="accepted">
       <h2>1 インスタンスにつき 1 人の Human</h2>
@@ -66,17 +66,14 @@
           <tr><td>委譲の根拠</td><td>誰が何をいつ承認したか。委譲の根拠と行使時点の保有権限は有効だったか。申請は承認範囲に収まっていたか</td></tr>
         </tbody>
       </table>
-      <p><a href="../delegation/index.html#accountability-and-trace">意思決定の責任を負う Human</a> が、委譲の妥当性と見直しの要否を判断する。Mitomein は現在有効な決定に従う。<a href="../delegation/policy.html#decision-evidence-and-audit">監査記録</a>では、申請者が申告した自然言語の Intent などの自己申告と、検証・確定した事実を区別して残し、当時の判断をたどれるようにする。過去の判断との違いや監査履歴から今回の認可結果を変えない（<a href="../delegation/policy.html#history-independence">履歴に依存しない認可判断</a>）。</p>
+      <p><a href="../delegation/index.html#accountability-and-trace">意思決定の責任を負う Human</a> が、委譲の妥当性と見直しの要否を判断する。Mitomein は現在有効な決定に従い、監査履歴を認可判断に流用しない（<a href="../delegation/policy.html#history-independence">履歴に依存しない認可判断</a>）。<a href="../delegation/policy.html#decision-evidence-and-audit">監査記録</a>では自己申告と検証済みの事実を区別して残し、当時の判断をたどれるようにする。</p>
       <p>行使時に確認できる範囲は接続先によって変わる。Workload が Credential を直接使う場合、操作と発行記録の対応を確かめるには、利用先で両者を結び付けられる監査情報が必要である。委譲の根拠を取り消しても、発行済みの Credential が有効な間は利用が続く可能性がある。発行を止められる時点と、実際に操作できなくなる時点は区別する（<a href="../credentials/index.html#revocation-meaning">失効の意味</a>）。</p>
     </article>
     <article id="privilege-escalation-prevention" data-kind="requirement" data-status="accepted">
       <h2>権限昇格を防ぐ上限</h2>
       <p>適用範囲：全形態。確認の分担は現行 MVP と製品未導入の DA のモデルに分けて記す。</p>
       <p>委譲を受けた Workload は、それまで持っていなかった権限を行使できるようになる。その上限は、委譲元に認められた委譲範囲と、今回の申請に対して有効な承認の両方で決まる。Broker や GitHub App がより広い権限を持っていても、Workload に渡せる範囲は広がらない。</p>
-      <ul>
-        <li>現行 MVP では、Broker が Grant の作成時に委譲の上限を確認する（<a href="../delegation/index.html#escalation-checkpoints">時点ごとの上限</a>）。Credential の発行時には、Grant とその根拠が有効であることを再確認し、外部サービスが暗黙に付与する権限まで含めて照合する（<a href="../credentials/index.html#provider-guarantees">Provider が保証できること</a>）。実効権限が Grant を超える場合や、範囲を確定できない場合は Credential を引き渡さない。</li>
-        <li>製品未導入の DA のモデルでは、DA は申請された Permission ごとに有効な委譲規則と必要な個別承認だけを確認して Delegation を成立させ、RPrv へは照会しない。委譲元の現在の保有権限、暗黙に付随する権限を含む実効範囲、および Provider 必須承認は、RPrv または検証者が行使の時点で強制し、確認不能な場合は拒否する。</li>
-      </ul>
+      <p>現行 MVP では、Broker が Grant 作成時と Credential 発行時に上限と暗黙の権限を照合し、範囲を確定できない場合や上限を超える場合は引き渡さない（<a href="../delegation/index.html#escalation-checkpoints">時点ごとの上限</a>、<a href="../credentials/index.html#provider-guarantees">Provider が保証できること</a>）。製品未導入の DA のモデルでは、DA が有効な委譲規則と必要な承認だけを確かめ、保有権限・実効範囲・Provider 必須承認は RPrv または検証者が行使時に強制する。</p>
     </article>
     <article id="blast-radius-limitation" data-kind="requirement" data-status="accepted">
       <h2>侵害時の影響範囲の限定</h2>

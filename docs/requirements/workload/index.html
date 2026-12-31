@@ -15,12 +15,12 @@
       <h2>Workload の粒度と同一性</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p><a href="../delegation/index.html#principals-and-roles">主体と役割</a>のとおり、DA は Human と Workload を区別せず、どちらも Principal として扱い、特定の CLI や認証方式に依存しない。委譲元と委譲先は、一つの委譲における役割である。Mitomein では、最終責任を負う Human をすべての委譲の根源とする。</p>
-      <p>Identity の意味と識別粒度は認証側（信頼する認証基盤との Binding および認証方式が保証する粒度）が決める。プロセス、ジョブ、VM のどの単位で識別できるかは認証方式によって異なるため、Mitomein は AI エージェントや「仕事」の同一性を独自に定義しない。</p>
+      <p>Identity の意味と識別粒度は認証側（信頼する認証基盤との結び付けと保証粒度）が決める。プロセス、ジョブ、VM のどの単位で識別できるかは認証方式によって異なるため、Mitomein は AI エージェントや仕事の同一性を独自に定義しない。</p>
       <ul>
         <li>保証された単位より細かい主体を区別できるとは扱わない。</li>
         <li>表示名や実行環境が似ていることから、別々の実行を同じ主体と判断しない。</li>
-        <li>別の登録や再登録へ既存の同一性や承認を継承しない（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。</li>
-        <li>委譲と同一性の判断には検証済みの属性だけを使う。申請者が申告した自然言語の Intent などの自己申告は任意の判断・監査補助にとどめ、認可や同一性の判断に入れない（<a href="../delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</li>
+        <li>別の登録や再登録へ既存の同一性や承認を引き継がない（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。</li>
+        <li>委譲と同一性の判断には検証済みの属性だけを使い、自己申告の Intent は判断に入れない（<a href="../delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</li>
       </ul>
       <p>主体と実行の区別は<a href="../../architecture/workload/index.html#principal-execution-roles">主体、実行、提示者、受領者の区別</a>が定める。</p>
     </article>

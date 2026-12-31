@@ -41,25 +41,19 @@
     <article id="precondition-change" data-kind="operation" data-status="accepted">
       <h2>承認の前提が変わったときの対応</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>本人は対象リポジトリごとに、承認の前提となる保護設定と外部の信頼関係を確認する。前提が変わったときは、該当する Policy を取り消して新規発行・再発行・未引き渡し分の取得を止め、再評価する。発行済みの GitHub トークンは、早期失効が確認されるか発行から 1 時間が経過するまで残る可能性があるため、新規発行の停止と既発行トークンの失効結果を区別して確認する。</p>
-      <p>GitHub 側の保護設定の変更を把握する方法は未決であり、<a href="../../requirements/mvp/index.html#open-delegation-and-policy">未決：委譲と Policy</a> が扱う。製品未導入の DA のモデルでの Request Approval 撤回と Policy 撤回の使い分けは <a href="#da-request-approval-review">DA のモデルでの Request Approval の審査と撤回</a>が定める。</p>
+      <p>本人は対象リポジトリごとに、承認の前提となる保護設定と外部の信頼関係を確認する。前提が変わったときは、該当する Policy を取り消して再評価する。新規発行の停止と発行済み GitHub トークンの失効結果は別に確認する。</p>
+      <p>GitHub 側の保護設定の変更を把握する方法は未決であり、<a href="../../requirements/mvp/index.html#open-delegation-and-policy">未決：委譲と Policy</a> が扱う。製品未導入の DA のモデルの撤回手順は <a href="#da-request-approval-review">DA のモデルでの Request Approval の審査と撤回</a>が定める。</p>
     </article>
 
     <article id="da-request-approval-review" data-kind="operation" data-status="accepted">
       <h2>DA のモデルでの Request Approval の審査と撤回</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>DA のモデルでは、ApprovalRequest ルールの Policy または Provider 必須承認に基づく個別承認（Request Approval）は一件一回の発行に限られない。有効期間内であれば、同一の検証済み Identity、Permission、適用条件を満たす後続申請に Permission 単位で再利用され、特別な回数制限も設けない（<a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。Workflow 編集や管理操作での Permit 禁止は維持し、個別承認を必須とする。</p>
-      <p>本人が Request Approval を審査するときは、検証済みの事実と申請者の自己申告を区別して確認する。</p>
+      <p>本人が個別承認（Request Approval）を審査するときは、検証済みの事実と自己申告を区別する。承認は有効期間内に Permission ごとで再利用されるため（<a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）、複数の権限を含む申請でも Permission ごとに影響を確認する。</p>
       <ul>
-        <li>検証済みの事実：再利用の対象となる検証済み Identity（信頼する認証基盤との Binding と保証粒度。別の登録や再登録へは継承されない）、Permission ごとの対象・操作と付随する権限、根拠となる元 Policy と適用条件、承認の有効期間、および撤回後に残り得る最大露出期間（概ね既発行 Assertion の残存期間に Credential の寿命を加えた長さ。GitHub Installation Access Token の 1 時間固定は Integration 固有の制約であり、早期失効の成功には依存しない）。複数 Permission を含む申請では、Permission ごとに再利用の可否と影響を評価する。</li>
-        <li>任意の自己申告：申請に添えられた自然言語の Intent は判断と監査を補助する任意情報にすぎず、認可条件や同一性判断に含まれず、実際の操作も拘束しない。Intent に秘密情報や個人情報が含まれていないことにも注意する（<a href="../../requirements/delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</li>
+        <li>検証済みの事実：検証済み Identity、Permission ごとの対象・操作と付随する権限、元 Policy と適用条件、承認の有効期間、および撤回後に残り得る露出期間（<a href="../../requirements/credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、<a href="../../requirements/credentials/index.html#github-direct-token-exception">GitHub の固定 1 時間の例外</a>）。</li>
+        <li>自己申告：自然言語の Intent は判断と監査の補助であり、実際の操作を拘束しない。秘密情報や個人情報を含めないことにも注意する（<a href="../../requirements/delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</li>
       </ul>
-      <p>承認後に前提が変わったときや利用を止めたいときは、目的に応じて撤回の対象を使い分ける。Request Approval の撤回と元 Policy の撤回は独立した操作である。</p>
-      <ul>
-        <li>特定の個別承認の再利用だけを止めたい場合は、対象の Request Approval を撤回する。元 Policy は有効なまま残り、以後の申請では再び個別承認が求められる。</li>
-        <li>その委譲規則自体を止めたい場合は、元 Policy を撤回する。元 Policy が無効になると、それを根拠とする Request Approval の再利用も停止する。</li>
-      </ul>
-      <p>いずれの撤回も、後続の委譲と Assertion の新規発行を停止する操作である。撤回前に発行された Assertion は自然満了まで有効であり、払い出し済みの Credential も独立の寿命を持つ（<a href="../../requirements/credentials/index.html#da-expiry-and-count">Delegation Assertion の撤回と有効期間</a>）。GitHub の現行の終了時早期失効要求は無断で廃止しないが、早期失効の成功に依存せず、露出期間を踏まえて対応する（<a href="../../requirements/credentials/index.html#github-direct-token-exception">GitHub の初期接続と固定 1 時間の例外</a>）。利用先に別途登録された鍵やアクセス権の確認と取り消しは、利用先で個別に実施する（<a href="../threat-model/index.html#privilege-persistence-response">権限の永続化への対応</a>）。</p>
+      <p>前提が変わったときや利用を止めたいときは、Request Approval の撤回と元 Policy の撤回を目的に応じて使い分ける。特定の承認の再利用だけを止めるなら Request Approval を、委譲規則ごと止めるなら元 Policy を撤回する。どちらも新規発行を止める操作であり、利用先に別途登録された鍵やアクセス権の確認と取り消しは利用先で行う（<a href="../threat-model/index.html#privilege-persistence-response">権限の永続化への対応</a>）。</p>
     </article>
   </main>
 </body>

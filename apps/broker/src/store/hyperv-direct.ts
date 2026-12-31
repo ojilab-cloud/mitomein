@@ -1,5 +1,6 @@
 import { base64urlEncode } from '@mitomein/base64url';
 import type { Evidence } from '../domain/policy.js';
+import type { ProbeRevocation } from '../github/owner.js';
 import type { StoreDatabase } from './index.js';
 
 export interface HypervDirectPermit {
@@ -105,8 +106,9 @@ export class HypervDirectLedger {
   /** One statement orders permission/registration/unlink withdrawal and removal of
    * the UV's WebAuthn registration against claim, and requires the challenge issued
    * under this same basis. No match, no change.
-   * A confirmed claim is never released, even if no provider result is received, and
-   * counts toward the permit's limit in this same statement whatever its result. */
+   * It precedes the GitHub check, so a resent request cannot cause further probe IATs.
+   * A confirmed claim is never released, even if that check fails or no provider result
+   * is received, and counts toward the permit's limit in this same statement. */
   async claim(issuanceId: string, basis: DirectBasis, uvRegistrationId: string, request: { readonly id: string; readonly digest: string; readonly challenge: string },
     until: number, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`INSERT INTO hyperv_direct_issuances
@@ -127,6 +129,33 @@ export class HypervDirectLedger {
     return results.length === 1;
   }
 
+  /** The claimed row's own permit, registrations, link and UV registration, read again. */
+  private get liveBasis(): string {
+    return `EXISTS (
+        SELECT 1 FROM ${this.view} b JOIN webauthn_current_registrations w ON w.human_id = b.human_id
+        WHERE w.id = hyperv_direct_issuances.uv_registration_id AND b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
+          AND b.binding_id = hyperv_direct_issuances.binding_id AND b.github_user_id = hyperv_direct_issuances.github_user_id
+          AND b.unlink_count = hyperv_direct_issuances.unlink_count
+      )`;
+  }
+
+  /** The last database check before GitHub is asked for the guest's IAT. Anything
+   * withdrawn during the GitHub check is refused here. Only after `true` may an IAT
+   * exist for this row. */
+  async request(id: string, probe: ProbeRevocation, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET probe_revocation = ?, checked_at = ?
+      WHERE id = ? AND state = 'claimed' AND probe_revocation IS NULL AND valid_until > ? AND ${this.liveBasis} RETURNING id`)
+      .bind(probe, now, id, now, now, now).all();
+    return results.length === 1;
+  }
+
+  /** Ends a claim for which no IAT was requested for the guest. The attempt stays used. */
+  async cancel(id: string, probe: ProbeRevocation, now: number): Promise<void> {
+    await this.db.prepare(`UPDATE hyperv_direct_issuances SET state = 'cancelled', result_at = ?,
+      probe_revocation = coalesce(probe_revocation, ?), checked_at = coalesce(checked_at, ?) WHERE id = ? AND state = 'claimed'`)
+      .bind(now, probe, now, id).all();
+  }
+
   async result(id: string, state: 'issued' | 'unknown' | 'failed', expiresAt: number | null, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET state = ?, expires_at = ?, result_at = ?
       WHERE id = ? AND state = 'claimed' RETURNING id`).bind(state, expiresAt, now, id).all();
@@ -138,12 +167,7 @@ export class HypervDirectLedger {
   async deliver(id: string, now: number): Promise<boolean> {
     const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET state = 'delivered', delivered_at = ?
       WHERE id = ? AND state = 'issued' AND withheld_reason IS NULL AND revocation = 'not_requested'
-        AND expires_at > ? AND valid_until > ? AND EXISTS (
-        SELECT 1 FROM ${this.view} b JOIN webauthn_current_registrations w ON w.human_id = b.human_id
-        WHERE w.id = hyperv_direct_issuances.uv_registration_id AND b.id = permit_id AND b.valid_from <= ? AND b.valid_until > ?
-          AND b.binding_id = hyperv_direct_issuances.binding_id AND b.github_user_id = hyperv_direct_issuances.github_user_id
-          AND b.unlink_count = hyperv_direct_issuances.unlink_count
-      ) RETURNING id`).bind(now, id, now, now, now, now).all();
+        AND expires_at > ? AND valid_until > ? AND ${this.liveBasis} RETURNING id`).bind(now, id, now, now, now, now).all();
     return results.length === 1;
   }
 

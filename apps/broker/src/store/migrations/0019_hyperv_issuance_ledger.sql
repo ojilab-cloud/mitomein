@@ -81,7 +81,13 @@ CREATE TABLE hyperv_direct_issuances (
   uv_registration_id TEXT NOT NULL REFERENCES webauthn_registrations(id),
   valid_until INTEGER NOT NULL,
   claimed_at INTEGER NOT NULL CHECK (claimed_at < valid_until),
-  state TEXT NOT NULL CHECK (state IN ('claimed', 'issued', 'unknown', 'failed', 'delivered')),
+  -- 'cancelled': the attempt is used, but no IAT was requested for the guest.
+  state TEXT NOT NULL CHECK (state IN ('claimed', 'cancelled', 'issued', 'unknown', 'failed', 'delivered')),
+  -- The GitHub check after the claim uses a read-only IAT that the guest never gets.
+  -- NULL: the check did not end, so one may remain and none was requested for the guest.
+  -- 'failed' and 'unknown': one may remain valid for up to an hour.
+  probe_revocation TEXT CHECK (probe_revocation IN ('not_issued', 'confirmed', 'failed', 'unknown')),
+  checked_at INTEGER,
   expires_at INTEGER,
   result_at INTEGER,
   delivered_at INTEGER,
@@ -92,6 +98,7 @@ CREATE TABLE hyperv_direct_issuances (
   revocation TEXT NOT NULL DEFAULT 'not_requested' CHECK (revocation IN ('not_requested', 'requested', 'confirmed', 'failed', 'unknown')),
   revocation_updated_at INTEGER,
   UNIQUE (permit_id, request_id),
+  CHECK ((probe_revocation IS NULL) = (checked_at IS NULL)),
   CHECK ((withheld_reason IS NULL) = (withheld_at IS NULL)),
   CHECK ((revocation = 'not_requested') = (revocation_updated_at IS NULL))
 ) STRICT, WITHOUT ROWID;
@@ -101,12 +108,13 @@ CREATE TRIGGER hyperv_direct_claim_replace BEFORE INSERT ON hyperv_direct_issuan
       OR (permit_id = NEW.permit_id AND request_id = NEW.request_id));
   SELECT RAISE(ABORT, 'direct claim must start without results') WHERE NEW.state IS NOT 'claimed'
     OR NEW.expires_at IS NOT NULL OR NEW.result_at IS NOT NULL OR NEW.delivered_at IS NOT NULL
+    OR NEW.probe_revocation IS NOT NULL OR NEW.checked_at IS NOT NULL
     OR NEW.withheld_reason IS NOT NULL OR NEW.withheld_at IS NOT NULL
     OR NEW.revocation IS NOT 'not_requested' OR NEW.revocation_updated_at IS NOT NULL;
 END;
 -- The Human agreed to this many attempts. Every claim counts, whatever became of it,
--- because GitHub may have issued an IAT; claims are never deleted. Without a live
--- issuance permit the limit is zero, so this also refuses 0016 permits.
+-- even if the GitHub check failed and no IAT was requested; claims are never deleted.
+-- Without a live issuance permit the limit is zero, so this also refuses 0016 permits.
 CREATE TRIGGER hyperv_direct_claim_limit BEFORE INSERT ON hyperv_direct_issuances BEGIN
   SELECT RAISE(ABORT, 'direct claim limit reached') WHERE
     (SELECT count(*) FROM hyperv_direct_issuances WHERE permit_id = NEW.permit_id)
@@ -126,20 +134,29 @@ CREATE TRIGGER hyperv_direct_claim_update BEFORE UPDATE ON hyperv_direct_issuanc
     OR NEW.binding_id IS NOT OLD.binding_id OR NEW.github_user_id IS NOT OLD.github_user_id
     OR NEW.unlink_count IS NOT OLD.unlink_count OR NEW.uv_registration_id IS NOT OLD.uv_registration_id
     OR NEW.valid_until IS NOT OLD.valid_until OR NEW.claimed_at IS NOT OLD.claimed_at
-    OR (NEW.state IS NOT OLD.state AND ((OLD.state = 'claimed' AND NEW.state IN ('issued', 'unknown', 'failed'))
+    OR (NEW.state IS NOT OLD.state AND ((OLD.state = 'claimed' AND NEW.state IN ('cancelled', 'issued', 'unknown', 'failed'))
       OR (OLD.state = 'issued' AND NEW.state = 'delivered')) IS NOT TRUE);
+END;
+-- The check is recorded once, before any result. Without it no IAT was requested for
+-- the guest, so there is nothing to have been issued, refused or left unknown.
+CREATE TRIGGER hyperv_direct_claim_check BEFORE UPDATE ON hyperv_direct_issuances BEGIN
+  SELECT RAISE(ABORT, 'direct check is recorded once') WHERE
+    (NEW.probe_revocation IS NOT OLD.probe_revocation OR NEW.checked_at IS NOT OLD.checked_at)
+    AND (OLD.probe_revocation IS NULL AND OLD.state = 'claimed' AND NEW.state IN ('claimed', 'cancelled')) IS NOT TRUE;
+  SELECT RAISE(ABORT, 'direct result needs a recorded check') WHERE NEW.state IS NOT OLD.state
+    AND (NEW.probe_revocation IS NULL OR (NEW.state IS NOT 'cancelled' AND OLD.probe_revocation IS NULL));
 END;
 -- These guards order recorded facts; they are not proof of the provider's state.
 CREATE TRIGGER hyperv_direct_claim_result BEFORE UPDATE ON hyperv_direct_issuances BEGIN
   SELECT RAISE(ABORT, 'direct result is recorded once') WHERE
     ((NEW.result_at IS NOT OLD.result_at OR NEW.expires_at IS NOT OLD.expires_at)
-      AND (OLD.state = 'claimed' AND NEW.state IN ('issued', 'unknown', 'failed')) IS NOT TRUE)
-    OR (OLD.state = 'claimed' AND NEW.state IN ('issued', 'unknown', 'failed')
+      AND (OLD.state = 'claimed' AND NEW.state IN ('cancelled', 'issued', 'unknown', 'failed')) IS NOT TRUE)
+    OR (OLD.state = 'claimed' AND NEW.state IN ('cancelled', 'issued', 'unknown', 'failed')
       AND (NEW.result_at IS NULL OR (NEW.state = 'issued') IS NOT (NEW.expires_at IS NOT NULL)));
-  -- Revocation is recorded only after an IAT was received. 'unknown' or 'failed'
+  -- Revocation is recorded only after an IAT was received. Any other result
   -- would contradict that and close the row before the revocation result is saved.
   SELECT RAISE(ABORT, 'direct result contradicts recorded revocation') WHERE OLD.state = 'claimed'
-    AND NEW.state IN ('unknown', 'failed') AND OLD.revocation IS NOT 'not_requested';
+    AND NEW.state IN ('cancelled', 'unknown', 'failed') AND OLD.revocation IS NOT 'not_requested';
 END;
 CREATE TRIGGER hyperv_direct_claim_delivery BEFORE UPDATE ON hyperv_direct_issuances BEGIN
   SELECT RAISE(ABORT, 'direct delivery is not permitted') WHERE
@@ -169,9 +186,15 @@ END;
 CREATE TRIGGER hyperv_direct_claim_audit AFTER INSERT ON hyperv_direct_issuances BEGIN
   INSERT INTO audit_events (entity_id, event, occurred_at) VALUES (NEW.id, 'hyperv_direct_claimed', NEW.claimed_at);
 END;
-CREATE TRIGGER hyperv_direct_state_audit AFTER UPDATE ON hyperv_direct_issuances WHEN NEW.state IS NOT OLD.state BEGIN
-  INSERT INTO audit_events (entity_id, event, occurred_at) VALUES (NEW.id, 'hyperv_direct_' || NEW.state,
-    CASE NEW.state WHEN 'delivered' THEN NEW.delivered_at ELSE NEW.result_at END);
+-- One trigger for both, because one statement may record the check and cancel the
+-- claim, and the order between triggers is undefined.
+CREATE TRIGGER hyperv_direct_state_audit AFTER UPDATE ON hyperv_direct_issuances
+WHEN NEW.state IS NOT OLD.state OR NEW.probe_revocation IS NOT OLD.probe_revocation BEGIN
+  INSERT INTO audit_events (entity_id, event, occurred_at)
+    SELECT NEW.id, 'hyperv_direct_probe_revocation_' || NEW.probe_revocation, NEW.checked_at
+    WHERE NEW.probe_revocation IS NOT OLD.probe_revocation AND NEW.probe_revocation IS NOT 'not_issued';
+  INSERT INTO audit_events (entity_id, event, occurred_at) SELECT NEW.id, 'hyperv_direct_' || NEW.state,
+    CASE NEW.state WHEN 'delivered' THEN NEW.delivered_at ELSE NEW.result_at END WHERE NEW.state IS NOT OLD.state;
 END;
 CREATE TRIGGER hyperv_direct_withheld_audit AFTER UPDATE ON hyperv_direct_issuances
 WHEN NEW.withheld_reason IS NOT OLD.withheld_reason BEGIN

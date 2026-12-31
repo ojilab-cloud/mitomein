@@ -27,7 +27,7 @@
         </tbody>
       </table>
       <p>permitId は呼び出し側が作る32バイト乱数の Base64url である。confirmation は、確定では <code>explicit-direct-iat-issuance-v2</code> か <code>explicit-direct-read-permit-v1</code>、撤回では <code>explicit-direct-permit-withdrawal-v1</code> とする。IAT の発行に同意するのは v2 だけで、違いは<a href="#permit-not-issuance-basis">既存の許可を発行の根拠へ昇格させない規則</a>が定める。Console は v2 だけを送る。</p>
-      <p>maxIssuances は<a href="#permit-issuance-limit">発行申請の上限</a>で、v2 の確定では1だけを受け付ける。省略や他の値は400で拒否し、既定値で補わない。v1 の確定に含めた場合も400で拒否する。一覧では、v1 の許可の maxIssuances は null である。</p>
+      <p>maxIssuances は<a href="#permit-issuance-limit">発行の試行の上限</a>で、v2 の確定では1だけを受け付ける。省略や他の値は400で拒否し、既定値で補わない。v1 の確定に含めた場合も400で拒否する。一覧では、v1 の許可の maxIssuances は null である。</p>
       <p>private は、GitHub の現在の応答で <code>visibility</code> が <code>private</code>、かつ <code>private</code> が真の場合だけ真である。public、internal、項目の欠落、二つの項目の矛盾では偽とし、v2 の確定を409で拒否する。</p>
       <p>limits は、確定で受け付ける上限 maxDurationSeconds、maxTtl、maxActive を返す。上限の設定または GitHub の確認を使えない構成では null であり、確定は503になる。一覧と撤回はその場合も使える。now は Broker の時刻で、画面が validUntil を求める基準にする。</p>
       <p>state は Broker が判定する。active、withdrawn（撤回済み）、expired（満了）、invalidated（登録または連携が確認時と異なる）のいずれかで、active 以外から active には戻らない。active は発行できることを保証しない。</p>
@@ -48,17 +48,17 @@
         <li>private repository 一つの <code>contents:read</code> と <code>metadata:read</code> だけを対象とすること</li>
         <li>IAT を発行し、登録したゲストへ直接渡すこと</li>
         <li>許可の満了や撤回の後も、発行済みの IAT は最長1時間有効であり得ること</li>
-        <li><a href="#permit-issuance-limit">発行申請の上限</a>が1回で、失敗や結果不明も数えること</li>
+        <li><a href="#permit-issuance-limit">発行の試行の上限</a>が1回で、発行直前の GitHub 照合の失敗、発行の失敗、結果不明も数えること</li>
       </ul>
       <p>v2 の確認は、同じ transaction で作る許可一つにだけ結び付く。対象の異なる許可や後から作る許可には転用できない。同時一件の上限は v1 と v2 を合わせて数えるため、v1 の許可が有効な間は、撤回か満了まで v2 を確定できない。</p>
-      <p>確定時に private だった repository は、後で公開範囲が変わり得る。発行を接続するときは、発行の直前に GitHub へ再び照合し、同じ条件で private と確認できなければ発行しない。この再照合は未実装である。</p>
+      <p>確定時に private だった repository は、後で公開範囲が変わり得る。発行を接続するときは、発行の直前に GitHub へ再び照合し、同じ条件で private と確認できなければ発行しない。順序は<a href="#github-recheck">claim 後の GitHub 照合</a>が定める。</p>
       <p>内部試作の発行台帳も、Console で確定した許可を、v2 も含めて根拠にしない。challenge の発行、challenge の検索、claim、delivery のそれぞれが、<a href="../../architecture/hyperv/direct-iat.html#trial-permit-mark">試験用の印</a>を持つ許可だけを根拠にする。既に確定した許可には、後から印を付けられない。</p>
     </article>
     <article id="permit-issuance-limit" data-kind="contract" data-status="draft">
-      <h2>許可一件あたりの発行申請の上限</h2>
+      <h2>許可一件あたりの発行の試行の上限</h2>
       <p>適用範囲：内部試作。</p>
-      <p>v2 の許可一件で GitHub に発行を申請できるのは1回だけである。数えるのは引き渡した IAT ではなく申請である。GitHub が拒否した場合、応答がなく結果が不明な場合、発行後に引き渡せなかった場合も、その1回を使い切る。Broker は自動で再試行しない。もう一度申請するには、本人が新しい許可を確定する。</p>
-      <p>0018 の view は上限を示すだけで、使った回数は記録しない。上限は、GitHub に申請する前に発行台帳で消費を確定して守る。製品の発行台帳は未接続である。</p>
+      <p>v2 の許可一件で発行を試行できるのは1回だけである。数えるのは引き渡した IAT ではなく claim である。claim 後の GitHub 照合に失敗して発行を申請しなかった場合、GitHub が発行を拒否した場合、応答がなく結果が不明な場合、発行後に引き渡せなかった場合も、その1回を使い切る。一時的な障害による照合の失敗も区別しない。Broker は自動で再試行しない。もう一度試行するには、本人が新しい許可を確定する。</p>
+      <p>0018 の view は上限を示すだけで、使った回数は記録しない。上限は、GitHub に照合する前に発行台帳で消費を確定して守る。製品の発行台帳は未接続である。</p>
     </article>
     <article id="permit-confirmation" data-kind="contract" data-status="draft">
       <h2>Console セッションによる許可の確定</h2>
@@ -117,7 +117,7 @@
     <article id="resolver-relink-rejection" data-kind="contract" data-status="draft">
       <h2>照会中の再確認による拒否</h2>
       <p>適用範囲：内部試作。</p>
-      <p>ただし、発行器が claim の前に呼ぶ既存の GitHub resolver は、GitHub への照会の前後で連携時刻を比較する。照会中の再確認で時刻が変わると、その試行を <code>rejected</code> で拒否する。この時点では claim していないため、challenge と申請 ID は未消費である。発行器は自動で再送しない。呼び出し側は、期限内で他の条件も満たしていれば、同じ署名済み要求を送り直せる。応答からは、他の理由による拒否と区別できない。</p>
+      <p>ただし、発行器が claim の後に呼ぶ既存の GitHub resolver は、GitHub への照会の前後で連携時刻を比較する。照会中の再確認で時刻が変わると、その試行を <code>cancelled</code> で終える。claim は消費済みで、同じ署名済み要求は送り直せない。応答からは、他の理由による取り消しと区別できない。</p>
     </article>
     <article id="issuance-evidence" data-kind="contract" data-status="draft">
       <h2>発行に使う証拠と照合の分担</h2>
@@ -135,10 +135,23 @@
       <p>適用範囲：内部試作。</p>
       <p>発行台帳の claim は、署名済み申請 ID と許可 ID の組、および challenge を一回だけ消費する。HTTP nonce を別の CLI セッション台帳へ登録しない。発行を呼ぶのは claim の確定応答を得た後だけで、結果不明でも claim は解放しない。</p>
     </article>
+    <article id="github-recheck" data-kind="contract" data-status="draft">
+      <h2>claim 後の GitHub 照合</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>発行器は、署名、ホスト証言、UV、環境を確認して claim を確定した後に、GitHub へ現在の対象を照合する。照合は、本人が owner であることを確かめるために <code>metadata:read</code> と <code>members:read</code> の短命な照合用 IAT を発行させる。claim より前に照合すると、同じ署名済み要求の再送ごとに照合用 IAT が発行されるため、この順序を変えない。照合用 IAT は、一つの claim につき最大一つである。</p>
+      <p>次のすべてを満たさなければゲスト用 IAT を申請せず、claim を <code>cancelled</code> で終える。</p>
+      <ul>
+        <li>対象の ID、権限、組織 binding、GitHub ユーザーが許可と一致し、repository を private と確認できること</li>
+        <li>照合後に環境ポートへ再照会した結果が、画面ロックを除いて claim 前と同じこと</li>
+        <li>その後の一つの SQL 文で、許可、登録、連携、UV に使った WebAuthn 登録が有効で、claim 時に定めた期限の前であること</li>
+      </ul>
+      <p>照合用 IAT は Broker の外へ渡さず、保存せず、照合の成否にかかわらず失効を一回要求する。失効の結果は <code>confirmed</code>、<code>failed</code>、<code>unknown</code>、発行されていなければ <code>not_issued</code> として発行台帳に記録し、<code>not_issued</code> 以外は監査にも記録する。発行の応答を受け取れなかった場合は <code>unknown</code> とする。<code>failed</code> と <code>unknown</code> では、照合用 IAT が最長1時間有効であり得る。ゲストへは渡していないため、この失効の失敗だけではゲスト用 IAT の発行を止めない。</p>
+      <p>Worker が照合の途中で中断すると、行は照合の記録がない <code>claimed</code> のまま残る。この行ではゲスト用 IAT を申請していないが、照合用 IAT の失効は確認できない。</p>
+    </article>
     <article id="issuance-ledger-order" data-kind="contract" data-status="draft">
       <h2>台帳に記録する事実の順序</h2>
       <p>適用範囲：内部試作。</p>
-      <p>記録した事実の順序は、台帳の SQL 文に加えて schema の trigger でも守る。結果と期限の記録、配送の確定、保留の理由は、それぞれ一回だけ記録でき、後から変更できない。失効を要求した行と保留した行は配送できず、失効の状態は前の段階へ戻せない。IAT を受け取った後に結果の保存が失敗すると、行は <code>claimed</code> のまま残る。この行にも失効の要求と結果を記録できる。失効の要求の保存まで失敗した場合に備え、要求の記録がない行にも失効の結果を記録できる。失効を記録した <code>claimed</code> の行に後から記録できる発行結果は <code>issued</code> だけである。<code>unknown</code> と <code>failed</code> は IAT を受け取った事実と矛盾し、失効の結果も記録できなくなるため拒否する。trigger は記録の矛盾を防ぐもので、GitHub 側の状態を証明しない。</p>
+      <p>記録した事実の順序は、台帳の SQL 文に加えて schema の trigger でも守る。GitHub 照合の記録は一回だけで、その記録がない行には発行結果を記録できない。<code>cancelled</code> からは変更できない。結果と期限の記録、配送の確定、保留の理由は、それぞれ一回だけ記録でき、後から変更できない。失効を要求した行と保留した行は配送できず、失効の状態は前の段階へ戻せない。IAT を受け取った後に結果の保存が失敗すると、行は <code>claimed</code> のまま残る。この行にも失効の要求と結果を記録できる。失効の要求の保存まで失敗した場合に備え、要求の記録がない行にも失効の結果を記録できる。失効を記録した <code>claimed</code> の行に後から記録できる発行結果は <code>issued</code> だけである。<code>cancelled</code>、<code>unknown</code>、<code>failed</code> は IAT を受け取った事実と矛盾し、失効の結果も記録できなくなるため拒否する。trigger は記録の矛盾を防ぐもので、GitHub 側の状態を証明しない。</p>
     </article>
     <article id="claim-and-delivery-recheck" data-kind="contract" data-status="draft">
       <h2>claim と delivery の再確認と期限</h2>
@@ -208,7 +221,7 @@
           <tr><td>それ以外。別の形式の4xx、5xx、応答の喪失を含む</td><td>結果不明。受領していない IAT が残っている可能性がある</td></tr>
         </tbody>
       </table>
-      <p>4xx という状態コードだけでは、経路上のプロキシなどの応答と区別できない。Broker が上の本文を返すのは、要求の形式や用途が不正な 400 に限る。署名の失効や登録解除による 401 は結果不明として扱う。challenge が見つからない場合や、別の要求が既に claim した可能性を排除できない場合は、409 と <code>application/problem+json</code> を返す。claim 後に引き渡しを保留した場合や結果を保存できない場合は 5xx を返す。CLI はいずれも結果不明として扱う。</p>
+      <p>4xx という状態コードだけでは、経路上のプロキシなどの応答と区別できない。Broker が上の本文を返すのは、要求の形式や用途が不正な 400 に限る。署名の失効や登録解除による 401 は結果不明として扱う。challenge が見つからない場合や、別の要求が既に claim した可能性を排除できない場合は、409 と <code>application/problem+json</code> を返す。claim 後に発行を取り消した場合、引き渡しを保留した場合、結果を保存できない場合は 5xx を返す。CLI はいずれも結果不明として扱う。</p>
       <p>CLI が一回だけ送っても、経路上で要求が複製されることはある。一方が発行に進み、もう一方への 401 や 409 だけがゲストに届く場合がある。CLI はどの拒否応答からも、同じ許可で別の要求が IAT を取得していないとは判断しない。</p>
     </article>
     <article id="recipient-revocation-report" data-kind="contract" data-status="draft">
@@ -221,10 +234,10 @@
     <article id="guest-http" data-kind="contract" data-status="draft">
       <h2>ゲストの要求に対する Broker の受理条件と応答</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/http/hyperv-guest.ts">製品用の handler</a> は、challenge、credentials、revocations の三つの要求を扱う。製品の router には登録していない。必要な<a href="../../../apps/broker/src/http/hyperv-guest-authority.ts">台帳と発行器</a>の製品用の実装がなく、試作の台帳と発行器では代用しない。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-guest.ts">製品用の handler</a> は、challenge、credentials、revocations の三つの要求を扱う。必要な<a href="../../../apps/broker/src/http/hyperv-guest-authority.ts">台帳と発行器</a>は<a href="../../../apps/broker/src/http/hyperv-guest-issuer.ts">製品用の発行関数</a>が結び付ける。UV と、現在の稼働世代・ログイン世代を検証する環境ポートの製品用の実装がないため、発行関数は構成できず、handler は製品の router に登録していない。合成した値や試作の台帳では代用しない。</p>
       <p>時刻許容差は、三つの要求とも試作の challenge と同じく30秒を上限とし、超える設定では503を返す。credentials では、証言と署名のヘッダーのうち、重複しているものと長さの上限を超えるものを拒否する。</p>
       <p>credentials の要求の形式が不正なときは、400と、値 <code>not-requested</code> の issuance だけを持つ <code>application/json</code> の本文を返す。この本文は、今回の要求の処理では GitHub に発行を申請しなかったことだけを示す。同じ許可を使った別の要求で IAT が発行された可能性は否定できない。</p>
-      <p>同じ要求が経路上で二重に届くと、一方で IAT を発行し、もう一方の拒否だけがゲストに届くことがある。使用済みの challenge や競合による409と、署名の満了や登録の解除などによる401では、先に届いた要求による発行を否定できない。そのため、これらは Problem Details で返し、ゲストは結果不明として扱う。発行の有無を照会する API は設けない。発行後の保留、GitHub の失敗と結果不明、処理中の例外は5xxの Problem Details とする。ほかの二つの要求の拒否も Problem Details で返す。</p>
+      <p>同じ要求が経路上で二重に届くと、一方で IAT を発行し、もう一方の拒否だけがゲストに届くことがある。使用済みの challenge や競合による409と、署名の満了や登録の解除などによる401では、先に届いた要求による発行を否定できない。そのため、これらは Problem Details で返し、ゲストは結果不明として扱う。発行の有無を照会する API は設けない。claim 後の取り消し、発行後の保留、GitHub の失敗と結果不明、処理中の例外は5xxの Problem Details とする。ほかの二つの要求の拒否も Problem Details で返す。</p>
       <p>どの応答も no-store とし、失敗の応答とログに例外の内容を含めない。</p>
       <p>失効報告の200は、申告を記録したことだけを示す。Broker が自ら要求した失効の結果とは別に記録する。一つの署名は一回だけ受理し、同じ結果を新しい署名で報告した場合は200とする。使用済みの署名は409、該当する引き渡しがなければ404とする。</p>
     </article>

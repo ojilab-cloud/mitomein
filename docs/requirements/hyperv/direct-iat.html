@@ -56,8 +56,9 @@
           <tr><th>確定した時点</th><th>効果</th></tr>
         </thead>
         <tbody>
-          <tr><td>claim より先</td><td>GitHub に発行を要求しない</td></tr>
-          <tr><td>claim と delivery の間</td><td>IAT を渡さずに失効を要求する</td></tr>
+          <tr><td>claim より先</td><td>GitHub に照合も発行も要求しない。発行の試行を消費しない</td></tr>
+          <tr><td>claim とゲスト用 IAT の申請の間</td><td>ゲスト用 IAT を申請しない。発行の試行は消費済みである</td></tr>
+          <tr><td>申請と delivery の間</td><td>IAT を渡さずに失効を要求する</td></tr>
           <tr><td>delivery の後</td><td>新しい発行だけを止める。渡した IAT は止まらず、最長1時間有効であり得る</td></tr>
         </tbody>
       </table>

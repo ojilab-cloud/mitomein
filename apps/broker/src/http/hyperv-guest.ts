@@ -42,13 +42,13 @@ const json = (body: unknown, status: number) => Response.json(body, { status, he
  * message alone, which every copy gets. A used challenge, a lost race, an expired
  * signature or a removed registration may follow an issuance by the first copy. */
 const notRequested = () => json({ issuance: 'not-requested' }, 400);
-/** Known results after GitHub was asked are a 5xx: even a withheld IAT was issued,
- * and its revocation may have failed. */
+/** Known results after the claim are a 5xx: the attempt is used, and an IAT that was
+ * withheld was still issued, and its revocation may have failed. */
 const refusals: Record<Exclude<HypervDirectResult['status'], 'delivered'>, number> =
-  { rejected: 409, withheld: 502, failed: 502, unknown: 502, unavailable: 503 };
+  { rejected: 409, cancelled: 502, withheld: 502, failed: 502, unknown: 502, unavailable: 503 };
 
-/** Internal handlers only: not registered in the router until a product authority
- * exists. Errors are dropped, not logged, since they may quote proofs or tokens. */
+/** Internal handlers only: not registered in the router until the product authority
+ * has a real environment port. Errors are dropped, not logged, since they may quote proofs or tokens. */
 export function createHypervGuestHandlers(deps: HypervGuestDependencies) {
   const guarded = (run: (request: Request, config: SignatureConfig, now: number) => Promise<Response>,
     malformed = () => problem(400)) =>

@@ -14,12 +14,13 @@
     <article id="direct-issuance-tests" data-kind="verification" data-status="draft">
       <h2>発行器の結合検査</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/test/hyperv-direct.test.ts">結合検査</a>は実 workerd・ローカル D1、生成した試験鍵、偽 GitHub を使う。外向き通信を拒否し、実際のゲスト署名とホスト署名から、許可された単一 repository の read IAT の一回発行を確認する。並行再送、結果不明からの再発行、別登録・鍵・対象・書き込み、UV・世代の不一致、元の Attestation の再作成、発行中の失効・満了による拒否と保留を対象にする。発行中のロックまたは解除だけでは配送を妨げず、同時に他の入力変化、未検証の応答、満了があれば保留して失効を一回要求することも確認する。結果の保存に失敗した行への失効の記録と、記録済みの結果・期限・配送・保留・失効を直接の SQL（<code>OR REPLACE</code> と NULL の指定を含む）で書き換えられないことも確認する。challenge については、すり替え、期限と時計の巻き戻り、別登録、再送と並行使用、使用済みの申請 ID の再提出、発行後から claim までの撤回と撤回後の発行拒否、発行から claim まで、および claim から delivery までの解除・再連携（同じ秒の再連携を含む）を確認する。解除を伴わない再確認は、台帳の検索前、claim の直前、delivery の前では発行を妨げず、GitHub への照会中ではその試行だけを拒否することを確認する。</p>
+      <p><a href="../../../apps/broker/test/hyperv-direct.test.ts">結合検査</a>は実 workerd・ローカル D1、生成した試験鍵、偽 GitHub を使う。外向き通信を拒否し、実際のゲスト署名とホスト署名から、許可された単一 repository の read IAT の一回発行を確認する。並行再送、結果不明からの再発行、別登録・鍵・対象・書き込み、UV・世代の不一致、元の Attestation の再作成、発行中の失効・満了による拒否と保留を対象にする。発行中のロックまたは解除だけでは配送を妨げず、同時に他の入力変化、未検証の応答、満了があれば保留して失効を一回要求することも確認する。結果の保存に失敗した行への失効の記録と、記録済みの結果・期限・配送・保留・失効を直接の SQL（<code>OR REPLACE</code> と NULL の指定を含む）で書き換えられないことも確認する。challenge については、すり替え、期限と時計の巻き戻り、別登録、再送と並行使用、使用済みの申請 ID の再提出、発行後から claim までの撤回と撤回後の発行拒否、発行から claim まで、および claim から delivery までの解除・再連携（同じ秒の再連携を含む）を確認する。解除を伴わない再確認は、台帳の検索前、claim の直前、delivery の前では発行を妨げず、GitHub への照会中ではその試行だけを取り消すことを確認する。</p>
+      <p>同じ検査で、製品用の handler、発行関数、台帳を結合し、発行に同意した許可からの発行を確認する。同じ要求の複製と別の署名の並行でも、照合用とゲスト用の IAT の発行が各1回に限られることを確かめる。claim 後の照合については、private と確認できない repository、owner でない本人、照合中の許可の撤回と WebAuthn 登録の解除、VM の再起動、ログアウト、満了、環境ポートの例外のそれぞれで、ゲスト用 IAT を申請せず、試行を使い切り、再送しても照合用 IAT が増えないことを確認する。照合用 IAT の失効の失敗と結果不明が台帳に残ることも対象にする。環境ポートは合成値を返す代役で、UV と世代の真正性は確認しない。</p>
     </article>
     <article id="webauthn-race-tests" data-kind="verification" data-status="draft">
       <h2>WebAuthn 登録の解除と再登録の割り込み</h2>
       <p>適用範囲：内部試作。</p>
-      <p>WebAuthn 登録の解除と別の鍵の登録は、製品 migration の表に直接書き込んで行う。登録の経路は<a href="../webauthn/index.html">別の検査</a>で確認する。claim の直前と、並行再送した申請の GitHub の応答待ちに割り込ませ、前者では発行を要求しないこと、後者では発行と失効が各1回で IAT を渡さないことを確認する。環境ポートの代役は以前の ID を返し続けるため、拒否は確定文の照合によるものである。Human が一人のときは別の本人の登録を作れないため、現在の登録を表す view を差し替えて確認する。登録の検証と UV は合成で、認証器の応答は使わない。</p>
+      <p>WebAuthn 登録の解除と別の鍵の登録は、製品 migration の表に直接書き込んで行う。登録の経路は<a href="../webauthn/index.html">別の検査</a>で確認する。claim の直前と、並行再送した申請の GitHub の応答待ちに割り込ませ、前者では照合も発行も要求しないこと、後者では発行と失効が各1回で IAT を渡さないことを確認する。環境ポートの代役は以前の ID を返し続けるため、拒否は確定文の照合によるものである。Human が一人のときは別の本人の登録を作れないため、現在の登録を表す view を差し替えて確認する。登録の検証と UV は合成で、認証器の応答は使わない。</p>
     </article>
     <article id="challenge-request-tests" data-kind="verification" data-status="draft">
       <h2>署名による challenge の要求の検査</h2>
@@ -31,12 +32,12 @@
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/broker/test/hyperv-direct-permits.test.ts">専用の結合検査</a>は、実 workerd とローカル D1 の製品 router を使い、確定と撤回の拒否、競合、rollback を確認する。GitHub が示さない repository の拒否、表示する名前の取得、上限の未設定と超過の拒否、並行した確定が一件だけ成立すること、解除・再連携・組織の再連携の後に以前の許可が戻らないことも対象にする。GitHub は合成応答である。</p>
       <p>製品 router で確定した許可は、challenge の発行、challenge の検索、claim、delivery のどの段階でも根拠にならないことを、前の段階を通過した状態の行を直接作って個別に確認する。同じ手順が試験用の許可では成功することも確かめる。撤回と発行の競合は、試験用の許可を製品 router から撤回して確認する。</p>
-      <p>発行に同意した許可も、試作の各段階の根拠にならないことを同じ手順で確認する。その確認の記録については、許可を伴わない記録、既存の許可への後付け、別の許可や対象への転用、途中で失敗した transaction を、通常の INSERT、OR IGNORE、OR REPLACE のそれぞれで拒否し、行が残らないことを確認する。private と確認できない repository の拒否と、v1 と v2 を合わせた同時一件の上限、発行申請の上限の省略と1以外の値の拒否も対象にする。申請回数の消費は発行台帳が担うため、ここでは検査しない。発行直前の公開範囲の再照合は未実装で、検査していない。</p>
+      <p>発行に同意した許可も、試作の各段階の根拠にならないことを同じ手順で確認する。その確認の記録については、許可を伴わない記録、既存の許可への後付け、別の許可や対象への転用、途中で失敗した transaction を、通常の INSERT、OR IGNORE、OR REPLACE のそれぞれで拒否し、行が残らないことを確認する。private と確認できない repository の拒否と、v1 と v2 を合わせた同時一件の上限、発行の試行の上限の省略と1以外の値の拒否も対象にする。申請回数の消費は発行台帳が担うため、ここでは検査しない。発行直前の公開範囲の再照合は<a href="#direct-issuance-tests">発行器の結合検査</a>で確認する。</p>
     </article>
     <article id="product-ledger-tests" data-kind="verification" data-status="draft">
       <h2>製品用の発行台帳の検査</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/test/hyperv-guest-ledger.test.ts">台帳の結合検査</a>は、製品 migration だけを適用したローカル D1 を使い、<a href="../../contracts/storage/index.html#hyperv-issuance-ledger-records">発行と失効報告の記録</a>を確認する。対象は、発行に同意していない許可の拒否、同じ署名の並行使用、同じ許可への並行した claim が一件だけ成立すること、失敗・結果不明・保留の後の再発行の拒否である。失効報告については、許可の撤回後の受理、別のゲスト・未引き渡し・解除した登録の拒否、同じ署名の再送、異なる結果の競合、時計の後退、監査の失敗、直接の SQL による書き換えの拒否を確認する。</p>
+      <p><a href="../../../apps/broker/test/hyperv-guest-ledger.test.ts">台帳の結合検査</a>は、製品 migration だけを適用したローカル D1 を使い、<a href="../../contracts/storage/index.html#hyperv-issuance-ledger-records">発行と失効報告の記録</a>を確認する。対象は、発行に同意していない許可の拒否、同じ署名の並行使用、同じ許可への並行した claim が一件だけ成立すること、照合後の取り消し・失敗・結果不明・保留の後の再発行の拒否である。失効報告については、許可の撤回後の受理、別のゲスト・未引き渡し・解除した登録の拒否、同じ署名の再送、異なる結果の競合、時計の後退、監査の失敗、直接の SQL による書き換えの拒否を確認する。</p>
       <p>許可の確認は 0018 の行を直接書き込んで作る。署名の検証、発行器、GitHub、router との結合は確認しない。</p>
     </article>
     <article id="guest-request-component-tests" data-kind="verification" data-status="draft">

@@ -55,6 +55,10 @@ it('records Console permit decisions atomically with their audit, and orders wit
       const response = issuing || revoking ? await fake.fetch(request.url, init)
         : githubOwnerResponse(request.url, init, { installationId: 17, organizationId: 29, repositoryIds: [31], userId: 7, repository });
       if (!response) throw new Error('Unexpected GitHub request');
+      if (issuing) {
+        const value = await response.json() as { repositories: object[] };
+        return MiniflareResponse.json({ ...value, repositories: value.repositories.map(r => ({ ...r, ...repository })) }, { status: response.status });
+      }
       return new MiniflareResponse(response.status === 204 ? null : await response.text(),
         { status: response.status, headers: Object.fromEntries(response.headers) });
     } },
@@ -321,6 +325,11 @@ it('records Console permit decisions atomically with their audit, and orders wit
         github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at, state)
         SELECT replace(id, 'permit', 'result'), id, 'delivery', 'digest', 'delivery-' || id, binding_id, github_user_id, unlink_count, ?, ?, ?, 'claimed'
         FROM hyperv_direct_permits WHERE id = ?`).bind(uv.id, now + 20, now, id).run();
+      // The last check before GitHub is asked reads the same basis; it is recorded
+      // directly where it refuses, so that delivery is still tested on its own.
+      expect(await store.request(id.replace('permit', 'result'), 'confirmed', now), 'request').toBe(allowed);
+      if (!allowed) await db.prepare("UPDATE hyperv_direct_issuances SET probe_revocation = 'confirmed', checked_at = ? WHERE id = ?")
+        .bind(now, id.replace('permit', 'result')).run();
       expect(await store.result(id.replace('permit', 'result'), 'issued', now + 3600, now)).toBe(true);
       expect(await store.deliver(id.replace('permit', 'result'), now), 'delivery').toBe(allowed);
     };

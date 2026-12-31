@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { base64urlEncode } from '@mitomein/base64url';
 import { canonicalJson } from '../src/domain/request-content.js';
 import { prepareGithubDaDirectExchange } from '../src/github/da-scope.js';
+import { hostEvidenceHeader, hypervGuestUses } from '../src/http/hyperv-guest.js';
 import { hypervRequestTrial } from '../src/http/hyperv-request.js';
 import { createSigner } from './support/signer.js';
 import { fakeGithub } from './support/fake-github.js';
@@ -22,8 +23,11 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
   const guest = await createSigner(), other = await createSigner();
   const host = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const fake = fakeGithub({ installationId: 17, body: { repository_ids: [31], permissions: scope.permissions } }, now, 'synthetic-client', 29);
-  let minted = 0, revoked = 0;
+  let minted = 0, revoked = 0, probes = 0, probeDeletion = 204;
   let mode: 'normal' | 'unknown' | 'scope' | 'owner' | 'expiry' = 'normal';
+  // What GitHub reports about the repository to the owner probe and for the IAT.
+  const reported = { private: true, visibility: 'private' };
+  let probed: object = reported, granted: object = reported;
   let onMint: (() => Promise<void>) | undefined;
   let onResolved: (() => Promise<void>) | undefined;
   let beforeClaim: (() => Promise<void>) | undefined;
@@ -42,8 +46,10 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       const isProbeDelete = request.method === 'DELETE' && request.headers.get('authorization') !== `Bearer ${fake.token}`;
       if (isProbe || isProbeDelete || request.method === 'GET') {
         const response = githubOwnerResponse(request.url, init, { installationId: 17, organizationId: mode === 'owner' ? 30 : 29,
-          repositoryIds: [31], userId: 7 });
+          repositoryIds: [31], userId: 7, repository: probed });
         if (!response) throw new Error('Unexpected owner probe');
+        if (isProbe) probes++;
+        if (isProbeDelete && probeDeletion !== 204) return new MiniflareResponse(null, { status: probeDeletion });
         if (path.includes('/memberships/') && onResolved) { const action = onResolved; onResolved = undefined; await action(); }
         return new MiniflareResponse(response.status === 204 ? null : await response.text(), { status: response.status, headers: Object.fromEntries(response.headers) });
       }
@@ -53,8 +59,9 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
         if (mode === 'unknown') return new MiniflareResponse(null, { status: 503 });
       } else if (request.method === 'DELETE') revoked++;
       const response = await fake.fetch(request.url, init);
-      if (request.method === 'POST' && mode !== 'normal') {
+      if (request.method === 'POST') {
         const value = await response.json() as { repositories: { id: number }[]; expires_at: string };
+        value.repositories = value.repositories.map(repository => ({ ...repository, ...granted }));
         if (mode === 'scope') value.repositories = [{ id: 32 }];
         if (mode === 'expiry') value.expires_at = new Date((now + 7200) * 1000).toISOString().replace('.000Z', 'Z');
         return MiniflareResponse.json(value, { status: 201 });
@@ -192,15 +199,15 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect((await send(await signed({}, scenario))).status).toBe('rejected');
     }
     mode = 'owner';
-    expect((await send(await signed())).status).toBe('rejected');
+    expect((await send(await signed())).status).toBe('cancelled');
     expect(minted).toBe(beforeInvalid);
     mode = 'normal';
 
-    // The read of the permit precedes this independently committed withdrawal.
-    // claim must not rely on that snapshot.
+    // The claim precedes this independently committed withdrawal. The request for
+    // the guest's IAT must not rely on that claim.
     onResolved = async () => { expect(await command('withdraw')).toBe(true); };
     const beforePreClaim = minted, pending = await signed(), idle = await signed();
-    expect((await send(pending)).status).toBe('rejected');
+    expect((await send(pending)).status).toBe('cancelled');
     expect(minted).toBe(beforePreClaim);
     // Withdrawal also stops an unused challenge and any further one.
     expect((await send(idle)).status).toBe('rejected');
@@ -301,13 +308,13 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       expect([beforeClaim, onMint]).toEqual([undefined, undefined]);
     }
     // The shared resolver compares the link time around its GitHub reads, so this
-    // attempt fails without a retry. Nothing was claimed: the caller may resend.
+    // attempt fails without a retry, and it is used up.
     const interrupted = await signed(), beforeInterrupted = minted;
     onResolved = reconfirm;
-    expect((await send(interrupted.clone())).status).toBe('rejected');
+    expect((await send(interrupted.clone())).status).toBe('cancelled');
     expect(onResolved).toBeUndefined();
+    expect((await send(interrupted)).status).toBe('rejected');
     expect(minted).toBe(beforeInterrupted);
-    expect((await send(interrupted)).status).toBe('delivered');
     // Neither a permit nor its challenge survives an unlink and relink of the same
     // target, both before the lookup and between the lookup and the claim.
     for (const change of [rebind, () => relink(), relinkSameSecond]) {
@@ -426,7 +433,8 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const issue = `state = 'issued', result_at = ${now}, expires_at = ${now + 3600}`;
     const deliver = `state = 'delivered', delivered_at = ${now}`;
     const claimOnly = unsaved[0]!;
-    await refuse(claimOnly, ["state = 'issued'", `state = 'issued', result_at = ${now}`, `state = 'issued', expires_at = ${now}`,
+    await refuse(claimOnly, ["probe_revocation = 'failed'", 'probe_revocation = NULL, checked_at = NULL', 'checked_at = checked_at + 1',
+      "state = 'cancelled'", "state = 'issued'", `state = 'issued', result_at = ${now}`, `state = 'issued', expires_at = ${now}`,
       `state = 'unknown', result_at = ${now}, expires_at = ${now}`, `result_at = ${now}`, deliver, "withheld_reason = 'x'"]);
     // A late result may still be recorded as evidence, but never delivered.
     await update(claimOnly, issue);
@@ -437,16 +445,26 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     const insert = (or: string, keys: string, extra: string, values: string, tail = '') => `INSERT ${or} INTO hyperv_direct_issuances
       (id, request_id, challenge, ${columns}, ${extra}) SELECT ${keys}, ${columns}, ${values} FROM hyperv_direct_issuances WHERE challenge = ? ${tail}`;
     let rows = 0;
-    const row = async (...changes: string[]) => {
+    const unchecked = async () => {
       const key = `row-${rows++}`.padEnd(43, '_');
       await db.prepare(insert('', `'${key}', '${key}', '${key}'`, 'state', "'claimed'")).bind(done).run();
-      for (const change of changes) await update(key, change);
       return key;
     };
+    const check = `probe_revocation = 'confirmed', checked_at = ${now}`;
+    const row = async (...changes: string[]) => {
+      const key = await unchecked();
+      for (const change of [check, ...changes]) await update(key, change);
+      return key;
+    };
+    // No result of a guest IAT can precede the recorded check, and cancelling is final.
+    const waiting = await unchecked(), results = [issue, ...['unknown', 'failed', 'cancelled'].map(state => `state = '${state}', result_at = ${now}`)];
+    await refuse(waiting, [...results, `${issue}, ${check}`]);
+    await update(waiting, `state = 'cancelled', result_at = ${now}, ${check}`);
+    await refuse(waiting, [issue, "state = 'claimed'", deliver, `revocation = 'requested', revocation_updated_at = ${now}`]);
     // Revocation means the issuer obtained an IAT. A late contradictory result
     // must not strand the row before the revocation outcome can be saved.
     const revoking = await row("revocation = 'requested'");
-    const contradictory = ['unknown', 'failed'].map(state => `state = '${state}', result_at = ${now}`);
+    const contradictory = ['cancelled', 'unknown', 'failed'].map(state => `state = '${state}', result_at = ${now}`);
     await refuse(revoking, contradictory);
     await update(revoking, "revocation = 'confirmed'");
     await refuse(revoking, contradictory);
@@ -476,11 +494,121 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       ...conflicts.flatMap(or => ['id, request_id, challenge', "'fresh', request_id, 'fresh'", "'fresh', 'fresh', challenge"]
         .map(keys => insert(or, keys, 'state', "'claimed'"))),
       ...([['state', "'issued'"], ['state', 'NULL'], ['state, expires_at', "'claimed', 1"], ['state, result_at', "'claimed', 1"],
-        ['state, delivered_at', "'claimed', 1"], ['state, withheld_reason', "'claimed', 'x'"], ['state, revocation', "'claimed', 'confirmed'"],
+        ['state, delivered_at', "'claimed', 1"], ['state, probe_revocation, checked_at', "'claimed', 'confirmed', 1"], ['state, withheld_reason', "'claimed', 'x'"], ['state, revocation', "'claimed', 'confirmed'"],
         ['state, revocation', "'claimed', NULL"]] as const).map(([extra, values]) => insert('OR REPLACE', "'fresh', 'fresh', 'fresh'", extra, values)),
       insert('', 'id, request_id, challenge', 'state', "'claimed'", 'ON CONFLICT (id) DO UPDATE SET expires_at = 1'),
       'DELETE FROM hyperv_direct_issuances WHERE challenge = ?',
     ]);
+    // The product path: real handlers, issuer and ledger on permits that consent to
+    // issuing. The UV and the generations stay synthetic, so this proves neither.
+    const post = async (use: { path: string; purpose: string }, document: object, headers?: (body: string) => Promise<Record<string, string>>) => {
+      const body = canonicalJson({ purpose: use.purpose, ...document });
+      const request = await guest.sign(now, { method: 'POST', url: 'https://broker.example' + use.path, body, nonce: `nonce-${++serial}` });
+      for (const [name, value] of Object.entries(await headers?.(body) ?? {})) request.headers.set(name, value);
+      return request;
+    };
+    const answer = async (request: Pick<Request, 'url' | 'headers' | 'arrayBuffer'>) => {
+      const response = await runtime.dispatchFetch(request.url, { method: 'POST', headers: Object.fromEntries(request.headers), body: await request.arrayBuffer() });
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
+    const consent = async () => { const id = `consent-${++serial}`; expect(await command('consent', id)).toBe(true); return id; };
+    const ask = async (permitId: string) => answer(await post(hypervGuestUses.challenge, target({ permitId })));
+    const credential = async (permitId: string, timeline: EnvironmentTimeline = {}) => {
+      const issued = await ask(permitId);
+      expect(issued.status).toBe(201);
+      const challenge = String(issued.body.challenge);
+      return post(hypervGuestUses.credential, { host: 'host', guest: 'guest', challenge, operation: operation() }, async body => {
+        const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v1', 'host',
+          createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', 'run-1', 'workload', guest.keyId, now, now + 300]));
+        const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload));
+        return { [hostEvidenceHeader]: `${base64urlEncode(payload)}.${base64urlEncode(signature)}`, 'x-test-uv-registration': uv.id,
+          'x-test-timeline': JSON.stringify(timeline) };
+      });
+    };
+    const issued = async (permitId: string) => (await db.prepare(`SELECT state, probe_revocation AS probe, withheld_reason, revocation FROM hyperv_direct_issuances
+      WHERE permit_id = ?`).bind(permitId).all()).results;
+    // Neither a trial permit nor, without its mark, a consent serves the other path.
+    await confirm();
+    expect((await ask(permit)).status).toBe(409);
+    const consented = await consent();
+    expect(await challengeFor({ permitId: consented })).toBeNull();
+
+    // A refusal before the claim asks GitHub nothing and leaves the one attempt unused.
+    const productMinted = minted, productProbes = probes;
+    for (const current of [null, { login: 'logged-out' }, { running: false }, { runGeneration: 'run-2' }] as const) {
+      expect((await answer(await credential(consented, { before: { current } }))).status, JSON.stringify(current)).toBe(409);
+    }
+    expect([minted, probes, await issued(consented)]).toEqual([productMinted, productProbes, []]);
+    // Copies of one request, and another signed request, still cause one IAT.
+    const sent = await credential(consented), second = await credential(consented);
+    const copies = await Promise.all([...Array.from({ length: 4 }, () => sent.clone()), second.clone()].map(answer));
+    expect(copies.map(copy => copy.status).sort()).toEqual([201, 409, 409, 409, 409]);
+    const won = copies.find(copy => copy.status === 201)!.body;
+    expect(won).toEqual({ issuanceId: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), token: fake.token, expiresAt: now + 3600,
+      revocation: { target: 'github-installation-access-token' } });
+    expect((await answer(await credential(consented))).status).toBe(409);
+    const unrevoked = { withheld_reason: null, revocation: 'not_requested' };
+    expect([minted - productMinted, probes - productProbes, await issued(consented)])
+      .toEqual([1, 1, [{ state: 'delivered', probe: 'confirmed', ...unrevoked }]]);
+    expect(await answer(await post(hypervGuestUses.revocation, { humanId: 'owner', host: 'host', guest: 'guest', issuanceId: won.issuanceId, result: 'confirmed' })))
+      .toEqual({ status: 200, body: { issuanceId: won.issuanceId, result: 'confirmed' } });
+
+    // After the claim, a failed check or anything it outlived requests no IAT for the
+    // guest. It uses the attempt, so resending cannot multiply the probe IATs either.
+    const cancelled: [string, (id: string) => void, EnvironmentTimeline?, string?][] = [
+      ['public', () => { probed = { private: false, visibility: 'public' }; }],
+      ['internal', () => { probed = { private: true, visibility: 'internal' }; }],
+      ['unreported', () => { probed = {}; }],
+      ['owner', () => { mode = 'owner'; }],
+      ['withdrawn', id => { onResolved = async () => { expect(await command('withdraw', id)).toBe(true); }; }],
+      ['UV registration removed', () => { onResolved = reregister; }],
+      ['restarted', () => {}, { checked: { current: { runGeneration: 'run-2' } } }],
+      ['logged out', () => {}, { checked: { current: { login: 'logged-out' } } }],
+      ['expired', () => {}, { checked: { at: now + 20 } }],
+      ['probe not revoked', () => { probed = {}; probeDeletion = 403; }, {}, 'failed'],
+      ['probe revocation unknown', () => { probeDeletion = 500; }, { checked: null }, 'unknown'],
+    ];
+    for (const [name, change, timeline, probe = 'confirmed'] of cancelled) {
+      const id = await consent(), request = await credential(id, timeline), other = await credential(id), before = [minted, probes];
+      change(id);
+      expect((await answer(request.clone())).status, name).toBe(timeline?.checked === null ? 503 : 502);
+      expect(onResolved, name).toBeUndefined();
+      probed = reported; mode = 'normal'; probeDeletion = 204;
+      for (const again of [request, other]) expect((await answer(again)).status, name).toBe(409);
+      expect(await issued(id), name).toEqual([{ state: 'cancelled', probe, ...unrevoked }]);
+      expect([minted, probes], name).toEqual([before[0], before[1]! + 1]);
+    }
+    // A probe that could not be revoked stays visible, but gives the guest nothing.
+    const lingering = await consent();
+    probeDeletion = 403;
+    expect((await answer(await credential(lingering))).status).toBe(201);
+    probeDeletion = 204;
+    expect(await issued(lingering)).toEqual([{ state: 'delivered', probe: 'failed', ...unrevoked }]);
+    expect((await db.prepare(`SELECT a.event FROM audit_events a JOIN hyperv_direct_issuances i ON i.id = a.entity_id
+      WHERE i.permit_id = ? ORDER BY a.id`).bind(lingering).all<{ event: string }>()).results.map(r => r.event.replace('hyperv_direct_', '')))
+      .toEqual(['claimed', 'probe_revocation_failed', 'issued', 'delivered']);
+
+    // Once GitHub was asked for the guest's IAT, no outcome hands out the IAT or allows another attempt.
+    const heldBack = (withheld_reason: string) => ({ state: 'issued', probe: 'confirmed', withheld_reason, revocation: 'confirmed' });
+    const spent: [string, (id: string) => void, EnvironmentTimeline, object][] = [
+      ['made public', () => { granted = { private: false, visibility: 'public' }; }, {}, heldBack('scope-mismatch')],
+      ['made internal', () => { granted = { private: true, visibility: 'internal' }; }, {}, heldBack('scope-mismatch')],
+      ['other repository', () => { mode = 'scope'; }, {}, heldBack('scope-mismatch')],
+      ['withdrawn', id => { onMint = async () => { expect(await command('withdraw', id)).toBe(true); }; }, {}, heldBack('basis-changed')],
+      ['restarted', () => {}, { after: { current: { runGeneration: 'run-2' } } }, heldBack('environment-changed')],
+      ['no answer', () => { mode = 'unknown'; }, {}, { state: 'unknown', probe: 'confirmed', ...unrevoked }],
+    ];
+    for (const [name, change, timeline, expected] of spent) {
+      const id = await consent(), request = await credential(id, timeline), other = await credential(id), before = [minted, revoked] as const;
+      change(id);
+      const failed = await answer(request);
+      expect(failed.status, name).toBe(502);
+      expect(JSON.stringify(failed.body), name).not.toContain(fake.token);
+      granted = reported; mode = 'normal';
+      expect((await answer(other)).status, name).toBe(409);
+      expect(await issued(id), name).toEqual([expected]);
+      expect([minted - before[0], revoked - before[1]], name).toEqual([1, name === 'no answer' ? 0 : 1]);
+    }
     // Registration removal also wins against delivery after a confirmed claim.
     const beforeRemoval = await signed(), retarget = await signed({ guest: 'guest-new' });
     onMint = async () => { await db.prepare("UPDATE hyperv_guests SET revoked_at = ? WHERE id = 'guest'").bind(now).run(); };

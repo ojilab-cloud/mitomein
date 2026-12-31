@@ -13,6 +13,11 @@ export interface GithubOwnerEvidence {
   readonly privateRepositoryIds: ReadonlySet<number>;
 }
 
+/** What became of the read-only probe IAT. `unknown` includes one that GitHub may have
+ * issued without the Broker receiving it. It can stay valid for up to an hour unless
+ * `not_issued` or `confirmed`. */
+export type ProbeRevocation = 'not_issued' | 'confirmed' | 'failed' | 'unknown';
+
 /** Owner evidence is independent of App permissions. Non-owner delegation is not supported in this MVP.
  * The read-only probe is never persisted or returned and is revoked even when evidence is unavailable.
  */
@@ -22,15 +27,19 @@ export async function verifyGithubOwner(input: ResolvedScope, userId: number, de
   readonly now: () => number;
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
+  /** The last call holds. After a deadline that is `unknown`, set before the probe. */
+  readonly onProbe?: ((revocation: ProbeRevocation) => void) | undefined;
 }): Promise<GithubOwnerEvidence | null> {
   // Organization policies require membership evidence for every requested repository.
   const probeScope: ResolvedScope = { ...input,
     permissions: { metadata: 'read', members: 'read' } };
+  deps.onProbe?.('unknown');
   const minted = await createInstallationToken({ installationId: input.installationId,
     body: { repository_ids: probeScope.repositoryIds, permissions: probeScope.permissions } }, {
     jwt: async () => deps.jwt, now: deps.now, timeoutMs: deps.timeoutMs,
     fetch: (url, init) => { const fetcher = deps.fetch; return fetcher(url, { ...init, signal: deps.signal }); },
   });
+  if (minted.status === 'failed') deps.onProbe?.('not_issued');
   if (minted.status !== 'issued') return null;
   try {
     if (deps.signal.aborted || verifyInstallationTokenScope({ status: 'verified', value: probeScope }, minted.response, input).status !== 'matched') return null;
@@ -67,6 +76,8 @@ export async function verifyGithubOwner(input: ResolvedScope, userId: number, de
       })().then(resolve, reject).finally(() => deps.signal.removeEventListener('abort', abort));
     });
   } finally {
-    await revokeInstallationToken(minted.token, { fetch: deps.fetch, timeoutMs: deps.timeoutMs });
+    // Not inside the optional call, which would skip the revocation without a listener.
+    const revocation = await revokeInstallationToken(minted.token, { fetch: deps.fetch, timeoutMs: deps.timeoutMs });
+    deps.onProbe?.(revocation);
   }
 }

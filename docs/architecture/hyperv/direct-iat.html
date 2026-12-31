@@ -14,7 +14,8 @@
     <article id="issuer-composition" data-kind="architecture" data-status="draft">
       <h2>内部発行器が使う既存部品と作らない記録</h2>
       <p>適用範囲：内部試作。</p>
-      <p>申請全体を、許可から構成した単一の Hyper-V Policy と既存の環境判定に渡す。内部の発行候補から認可期限だけを採用し、DA の確定記録や Assertion は作らない。別 Policy や CLI Policy へフォールバックしない。既存の GitHub resolver で現在の本人連携・組織連携・owner 権限を確認し、既存の scope 準備・発行応答検査・失効処理を使う。CLI の Grant・Session は作らない。</p>
+      <p>申請全体を、許可から構成した単一の Hyper-V Policy と既存の環境判定に渡す。内部の発行候補から認可期限だけを採用し、DA の確定記録や Assertion は作らない。別 Policy や CLI Policy へフォールバックしない。<a href="../../contracts/hyperv/direct-iat.html#github-recheck">claim の後</a>に既存の GitHub resolver で現在の本人連携・組織連携・owner 権限・公開範囲を確認し、既存の scope 準備・発行応答検査・失効処理を使う。CLI の Grant・Session は作らない。</p>
+      <p>試作と<a href="../../../apps/broker/src/http/hyperv-guest-issuer.ts">製品用の発行関数</a>は、claim から引き渡しまでの同じ処理を使う。違いは、根拠を読む台帳と、受理する署名の用途だけである。</p>
     </article>
     <article id="permit-confirmation-port" data-kind="architecture" data-status="draft">
       <h2>許可の確定と撤回を認証する境界</h2>
@@ -41,7 +42,7 @@
         </tbody>
       </table>
       <p>確認した binding、GitHub ユーザー、本人の解除履歴の件数は、操作の記録ではなく許可の行に保存する。解除と再連携の後に、以前の許可を区別するためである。Cookie、要求本文、GitHub のログイン名、鍵、トークンも記録しない。記録から現在の許可を推定することはなく、発行は従来どおり許可の行と現在の登録・連携で判断する。記録は変更も削除もできない。</p>
-      <p>IAT の発行に同意した確定は、同じ項目と発行申請の上限を別の表に記録する。0016 の記録は確認 version を一つに固定しており、既存の表を作り直さずに二つを区別するためである。種類は確定に限られるので持たず、撤回は 0016 の記録を共用する。</p>
+      <p>IAT の発行に同意した確定は、同じ項目と発行の試行の上限を別の表に記録する。0016 の記録は確認 version を一つに固定しており、既存の表を作り直さずに二つを区別するためである。種類は確定に限られるので持たず、撤回は 0016 の記録を共用する。</p>
     </article>
     <article id="trial-permit-mark" data-kind="architecture" data-status="draft">
       <h2>試験用の許可を区別する印</h2>

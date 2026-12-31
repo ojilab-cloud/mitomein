@@ -11,8 +11,8 @@ export interface HypervGuestRevocationClaim extends SignedNonce {
   readonly result: 'confirmed' | 'failed' | 'unknown';
 }
 
-/** The product ledger and issuer. No implementation exists yet, and the #128 trial
- * must not stand in for one: it reads a test-only permit view. Any thrown error
+/** The product ledger and issuer. The #128 trial must not stand in for it: that
+ * reads a test-only permit view. Any thrown error
  * means the outcome is unknown and is answered with a 5xx.
  *
  * `verifiedAt` is the clock used to verify the signature. The ledger reads its own

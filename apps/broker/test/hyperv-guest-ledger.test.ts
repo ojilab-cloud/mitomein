@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { base64urlEncode } from '@mitomein/base64url';
+import type { RegisteredObservation } from '../src/http/hyperv-request.js';
+import { createHypervGuestAuthority } from '../src/http/hyperv-guest-issuer.js';
 import { HypervDirectPermitStore } from '../src/store/hyperv-direct-permits.js';
 import { HypervGuestLedger } from '../src/store/hyperv-guest-ledger.js';
 import { applyD1Migrations } from './support/migrations.js';
@@ -52,6 +54,7 @@ async function reserve(permitId: string, guest = 'guest') {
 async function deliver(permitId: string, guest = 'guest') {
   const { id, claim } = await reserve(permitId, guest);
   expect(await claim()).toBe(true);
+  expect(await ledger.request(id, 'confirmed', now)).toBe(true);
   expect(await ledger.result(id, 'issued', now + 3600, now)).toBe(true);
   expect(await ledger.deliver(id, now)).toBe(true);
   return id;
@@ -83,6 +86,24 @@ it('issues only on a consent to issue, consumes a signature once, and never on a
   expect(await ledger.challenge({ ...request, ...signed() }, now)).toBeNull();
 });
 
+it('issues only for the registration and challenge of the looked-up row', async () => {
+  const { challenge } = (await ledger.challenge({ ...target, permitId: await consent(), ...signed() }, now))!;
+  const unused = async (): Promise<never> => { throw new Error('Must be refused earlier'); };
+  const found = (await createHypervGuestAuthority(db, { provider: { now: () => clock, jwt: unused, fetch: unused },
+    resolveGithubTarget: unused, environment: unused }).challenged(challenge, now))!;
+  expect(found).toMatchObject(target);
+  const observed = (guest: object, signedChallenge = challenge) => ({ guest: { id: 'guest', humanId: 'owner', host: 'host', workload: 'workload', ...guest },
+    request: { challenge: signedChallenge, operation: { context: { request: 'r', delegator: { kind: 'human', id: 'owner' }, delegatee: 'workload', recipient: 'workload', useMode: 'direct' },
+      permissions: ['contents', 'metadata'].map(name => ({ resource: 'github:repository:31', operation: `github:${name}:read` })),
+      ttl: 20, redelegates: false, parentId: null, approvalId: null } } }) as unknown as RegisteredObservation;
+  for (const other of [observed({ id: 'neighbor' }), observed({ host: 'other' }), observed({ humanId: 'other' }), observed({}, random())]) {
+    expect(await found.issue(other)).toEqual({ status: 'rejected' });
+  }
+  // Control: the matching one goes on to the environment, whose failure issues nothing.
+  expect(await found.issue(observed({}))).toEqual({ status: 'unavailable' });
+  expect(await db.prepare('SELECT count(*) AS n FROM hyperv_direct_issuances WHERE challenge = ?').bind(challenge).first('n')).toBe(0);
+});
+
 it('claims once per permit whatever becomes of the claim, also in parallel', async () => {
   const contested = await consent();
   const attempts = await Promise.all(Array.from({ length: 6 }, () => reserve(contested)));
@@ -92,14 +113,19 @@ it('claims once per permit whatever becomes of the claim, also in parallel', asy
   expect(won.filter(Boolean)).toHaveLength(1);
 
   for (const [end, expected] of [
-    [(id: string) => ledger.result(id, 'failed', null, now), ['claimed', 'failed']],
-    [(id: string) => ledger.result(id, 'unknown', null, now), ['claimed', 'unknown']],
+    [(id: string) => ledger.cancel(id, 'failed', now), ['claimed', 'probe_revocation_failed', 'cancelled']],
+    [(id: string) => ledger.cancel(id, 'not_issued', now), ['claimed', 'cancelled']],
+    [async (id: string) => { await ledger.request(id, 'confirmed', now); await ledger.result(id, 'failed', null, now); },
+      ['claimed', 'probe_revocation_confirmed', 'failed']],
+    [async (id: string) => { await ledger.request(id, 'unknown', now); await ledger.result(id, 'unknown', null, now); },
+      ['claimed', 'probe_revocation_unknown', 'unknown']],
     [async (id: string) => {
+      await ledger.request(id, 'confirmed', now);
       await ledger.result(id, 'issued', now + 3600, now);
       await ledger.withhold(id, 'basis-changed', now);
       await ledger.revocation(id, 'requested', now);
       await ledger.revocation(id, 'confirmed', now + 1);
-    }, ['claimed', 'issued', 'withheld', 'revocation_requested', 'revocation_confirmed']],
+    }, ['claimed', 'probe_revocation_confirmed', 'issued', 'withheld', 'revocation_requested', 'revocation_confirmed']],
   ] as const) {
     const permit = await consent(), first = await reserve(permit), second = await reserve(permit);
     expect(await first.claim()).toBe(true);
@@ -122,6 +148,7 @@ it('records a guest revocation claim apart from the Broker result, once per sign
 
   const undelivered = await reserve(await consent());
   await undelivered.claim();
+  await ledger.request(undelivered.id, 'confirmed', now);
   await ledger.result(undelivered.id, 'issued', now + 3600, now);
   const untouched = await reports();
   expect(await ledger.claimRevocation({ ...first, guest: 'neighbor' }, now)).toBe('missing');
@@ -141,7 +168,7 @@ it('records a guest revocation claim apart from the Broker result, once per sign
   expect(await reports()).toEqual(recorded);
   expect(recorded[0]).toEqual([{ issuance_id: id, result: 'confirmed', claimed_at: now }]);
   expect(await issuance()).toEqual(delivered);
-  expect(await events(id)).toEqual(['claimed', 'issued', 'delivered', 'guest_claimed_revocation_confirmed']);
+  expect(await events(id)).toEqual(['claimed', 'probe_revocation_confirmed', 'issued', 'delivered', 'guest_claimed_revocation_confirmed']);
 
   // Two different first reports cannot both win.
   const contested = await deliver(await consent());

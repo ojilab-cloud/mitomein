@@ -149,7 +149,7 @@ it('passes only a guest request with its own host evidence to issuance', async (
 
 it('states that no IAT was requested only when that is certain, and never leaks or logs a failure', async () => {
   const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(level => vi.spyOn(console, level));
-  for (const [outcome, status] of [['rejected', 409], ['withheld', 502], ['failed', 502], ['unknown', 502], ['unavailable', 503]] as const) {
+  for (const [outcome, status] of [['rejected', 409], ['cancelled', 502], ['withheld', 502], ['failed', 502], ['unknown', 502], ['unavailable', 503]] as const) {
     authority.issue.mockResolvedValueOnce({ status: outcome });
     expect(await uncertain(await handlers().credential(await credential())), outcome).toBe(status);
   }

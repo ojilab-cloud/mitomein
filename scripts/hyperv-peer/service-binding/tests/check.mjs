@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
 // Offline: synthetic guest and host keys (Web Crypto), real C# payload builder (Mono),
-// real Broker host evidence verifier. Generations are synthetic. Broker has no route for the
-// product purpose yet, so its request verifier and registry are not part of this check.
+// real Broker request verifier with its product path and purpose, and registry (SQLite).
+// Generations are synthetic.
 assert.equal(process.platform, 'linux');
 const [flag, mono, ...extra] = process.argv.slice(2);
 assert(flag === '--mono-root' && mono && !extra.length, 'usage: check.mjs --mono-root <extracted Mono 6.8 root>');
@@ -17,7 +17,7 @@ const here = fileURLToPath(new URL('./', import.meta.url)), root = fileURLToPath
 
 const temporary = mkdtempSync(join(tmpdir(), 'mitomein-service-binding-'));
 chmodSync(temporary, 0o700);
-let server;
+let server, db;
 try {
   const runtime = join(mono, 'usr/bin/mono-sgen'), libraries = join(mono, 'usr/lib/mono/4.5');
   const env = { MONO_PATH: libraries, MONO_CFG_DIR: join(mono, 'etc'), HOME: temporary, LC_ALL: 'C.UTF-8' };
@@ -38,36 +38,47 @@ try {
   server = await createServer({ root, configFile: false, logLevel: 'error', appType: 'custom', optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, hmr: false, watch: null } });
   const load = path => server.ssrLoadModule(`/apps/broker/${path}`);
-  const { hypervRequestTrial } = await load('src/http/hyperv-request.ts');
-  const { verifyHypervHostEvidence } = await load('src/domain/hyperv-host-evidence.ts');
+  const { verifyHypervRequest, hypervRequestTrial } = await load('src/http/hyperv-request.ts');
+  const { hypervGuestUses: { credential: product, challenge: challengeUse } } = await load('src/http/hyperv-guest.ts');
   const { canonicalJson } = await load('src/domain/request-content.ts');
   const { createSigner } = await load('test/support/signer.ts');
+  const { migratedSqlite, sqliteAdapter } = await load('test/support/sqlite.ts');
 
   const now = Math.floor(Date.now() / 1000), generation = 'synthetic-run-"1\\';
   const random = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
-  const hostKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
-  const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', hostKey.publicKey));
+  const configuration = { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
+  db = migratedSqlite();
+  db.prepare('INSERT INTO humans VALUES (?,?,?)').run('owner', 'https://op.invalid', 'subject');
 
   const prepare = async (host, guest, workload, operation = {}) => {
     const signer = await createSigner(), vm = crypto.randomUUID(), challenge = random();
-    const document = { purpose: 'mitomein-hyperv-request-v1', host, guest, challenge, operation: {
+    // One physical host has one registration, so each synthetic parent gets its own key.
+    const key = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+    const point = Buffer.from(await crypto.subtle.exportKey('raw', key.publicKey)).toString('base64url');
+    db.prepare('INSERT INTO hyperv_hosts VALUES (?,?,?,?,NULL)').run(host, 'owner', point, 1);
+    db.prepare('INSERT INTO hyperv_guests VALUES (?,?,?,?,?,?,?,?,NULL)')
+      .run(guest, host, vm, '1000', workload, JSON.stringify(signer.publicJwk), signer.keyId, 1);
+    const document = { purpose: product.purpose, host, guest, challenge, operation: {
       context: { request: random(), delegator: { kind: 'human', id: 'owner' }, delegatee: workload, recipient: workload, useMode: 'direct' },
       permissions: ['contents', 'metadata'].map(name => ({ resource: 'github:repository:31', operation: `github:${name}:read` })),
       ttl: 20, redelegates: false, parentId: null, approvalId: null, ...operation } };
     const body = canonicalJson(document);
-    return { signer, document, body, input: { host, guest, vm, workload, key: signer.keyId, accepted: vm, body, deadline: now + 45,
+    return { signer, key, document, body, input: { host, guest, vm, workload, key: signer.keyId, accepted: vm, body, deadline: now + 45,
       generation, generationAfter: generation, restart: 'never', fault: 'none', inventory: vm, before: now, after: now } };
   };
   const payloadOf = line => {
     assert.match(line, /^payload \S+ gorctigt$/);
     return new Uint8Array(Buffer.from(line.split(' ')[1], 'base64'));
   };
-  // Broker received `body`; the host evidence may concern other bytes.
-  const verify = async (f, payload, { body = f.body, challenge = f.document.challenge } = {}) => {
-    const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, hostKey.privateKey, payload));
-    return verifyHypervHostEvidence({ payload, signature }, { status: 'verified', value: { host: f.input.host, publicKey } },
-      { status: 'verified', value: { requestDigest: createHash('sha256').update(body).digest('base64url'), challenge,
-        workload: f.input.workload, presenterKeyRef: f.signer.keyId } });
+  // The guest signs `body` for `signedFor` and Broker receives it as `use`; the host evidence may
+  // concern other bytes. Defaults are the valid request, so each refusal changes only what it names.
+  const verify = async (f, payload, { body = f.body, challenge = f.document.challenge, signer = f.signer, key = f.key,
+    use = product, signedFor = use } = {}) => {
+    const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, payload));
+    const signed = await signer.sign(now, { method: 'POST', url: configuration.publicOrigin + signedFor.path, body, nonce: random() });
+    const request = new Request(configuration.publicOrigin + use.path, { method: 'POST', headers: signed.headers, body });
+    return verifyHypervRequest(sqliteAdapter(db), request, { payload, signature },
+      { status: 'verified', value: { humanId: 'owner', host: f.input.host, guest: f.input.guest, challenge } }, configuration, now, use);
   };
 
   const plain = await prepare(crypto.randomUUID(), crypto.randomUUID(), 'workload');
@@ -95,8 +106,10 @@ try {
       assert(payload.length <= 2048, 'the use response and Broker limit the payload');
       const result = await verify(f, payload);
       assert.equal(result.status, 'verified', 'the real Broker verifier must accept the generated payload');
-      const { vm, runGeneration, observedAt, validUntil: until } = result.value;
-      assert.deepEqual([vm, runGeneration, observedAt, until], [f.input.vm, f.input.generation, now, validUntil]);
+      const { attestation, request, guest } = result.value;
+      assert.deepEqual([attestation.vm, attestation.runGeneration, attestation.observedAt, attestation.validUntil, request.requestDigest, guest.id],
+        [f.input.vm, f.input.generation, now, validUntil, digest, f.input.guest]);
+      assert.deepEqual(request.operation, f.document.operation);
       accepted++;
     }
   }
@@ -106,10 +119,33 @@ try {
   const { document, input } = plain;
   const altered = canonicalJson({ ...document, operation: { ...document.operation, ttl: 21 } });
   const nextChallenge = random(), renewed = canonicalJson({ ...document, challenge: nextChallenge });
-  assert.equal((await verify(plain, payload, { body: altered })).status, 'unavailable');
-  assert.equal((await verify(plain, payload, { body: renewed, challenge: nextChallenge })).status, 'unavailable');
-
   const zero = '00000000-0000-0000-0000-000000000000', otherVm = crypto.randomUUID();
+  // The service was configured with values that differ from the Broker registration.
+  const misconfigured = change => payloadOf(bind([{ ...input, ...change }])[0]);
+  const otherWorkload = canonicalJson({ ...document, operation: { ...document.operation,
+    context: { ...document.operation.context, delegatee: 'other' } } });
+  // The service refuses a trial body, so its evidence is rewritten here to leave only the use different.
+  const trialBody = canonicalJson({ ...document, purpose: hypervRequestTrial.purpose });
+  const fields = JSON.parse(Buffer.from(payload).toString());
+  fields[2] = createHash('sha256').update(trialBody).digest('base64url');
+  const trialPayload = new TextEncoder().encode(JSON.stringify(fields));
+  assert.equal((await verify(plain, trialPayload, { body: trialBody, use: hypervRequestTrial })).status, 'verified');
+  const mismatches = {
+    'altered body': [payload, { body: altered }],
+    'renewed challenge': [payload, { body: renewed, challenge: nextChallenge }],
+    'other guest key': [payload, { signer: longest.signer }],
+    'evidence for another guest key': [misconfigured({ key: longest.signer.keyId })],
+    'other host key': [payload, { key: longest.key }],
+    'unregistered VM': [misconfigured({ vm: otherVm, accepted: otherVm, inventory: otherVm })],
+    'unregistered workload': [misconfigured({ workload: 'other', body: otherWorkload }), { body: otherWorkload }],
+    'trial purpose and path': [trialPayload, { body: trialBody, signedFor: hypervRequestTrial }],
+    'trial purpose': [trialPayload, { body: trialBody }],
+    'trial path': [payload, { signedFor: hypervRequestTrial }],
+    'product purpose for trial': [payload, { use: hypervRequestTrial }],
+  };
+  for (const [name, [evidence, options]] of Object.entries(mismatches))
+    assert.equal((await verify(plain, evidence, options)).status, 'unavailable', name);
+
   const changed = change => ({ body: canonicalJson({ ...document, ...change }) });
   const operation = change => changed({ operation: { ...document.operation, ...change } });
   const context = change => operation({ context: { ...document.operation.context, ...change } });
@@ -126,7 +162,7 @@ try {
       { body: JSON.stringify(document) }, { body: body.replace('"challenge":', '"challenge":"duplicate","challenge":') },
       { body: body.replace('"host"', '"\\u0068ost"') }, { body: body.replace('"ttl":20', '"ttl":20.0') },
       { body: Buffer.concat([Buffer.from(body.slice(0, -2)), Buffer.from([0xff]), Buffer.from('"}')]) },
-      changed({ extra: true }), changed({ purpose: hypervRequestTrial.purpose }), changed({ purpose: 'mitomein-hyperv-challenge-v1' }), changed({ purpose: 'mitomein-hyperv-host-evidence-v1' }),
+      changed({ extra: true }), changed({ purpose: hypervRequestTrial.purpose }), changed({ purpose: challengeUse.purpose }), changed({ purpose: 'mitomein-hyperv-host-evidence-v1' }),
       changed({ challenge: '' }), changed({ challenge: 'short' }), changed({ challenge: loose(document.challenge) }), changed({ host: 1 }),
       // Neither the VM nor its generation has a place in the request.
       changed({ vm: input.vm }), changed({ runGeneration: generation }),
@@ -155,8 +191,9 @@ try {
   for (const [index, { expected, change }] of cases.entries())
     assert.equal(lines[index], expected, `case ${index}: ${Object.keys(change)}`);
 
-  console.log(`Service binding: ${accepted} generated payloads accepted by Broker, 2 substitutions and ${cases.length} inputs refused; synthetic only.`);
+  console.log(`Service binding: ${accepted} generated payloads accepted by Broker, ${Object.keys(mismatches).length} mismatches and ${cases.length} inputs refused; synthetic only.`);
 } finally {
+  db?.close();
   await server?.close();
   rmSync(temporary, { recursive: true, force: true });
 }

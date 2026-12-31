@@ -23,23 +23,11 @@ impl<T: Transport> GithubRevoker<T> {
 impl GithubRevoker<HttpsTransport> {
     /// Fixed Provider origin; only trust and deadlines are shared with the Broker.
     pub fn production(config: &RunConfig) -> Result<Self, HttpsConfigError> {
-        Self::with_trust(
-            TrustAnchors::from_pem(&config.trust_anchors)?,
-            config.connect_timeout_seconds,
-            config.request_timeout_seconds,
-        )
-    }
-    /// The same fixed origin, without any CLI login configuration.
-    pub fn with_trust(
-        trust_anchors: TrustAnchors,
-        connect_timeout_seconds: u64,
-        request_timeout_seconds: u64,
-    ) -> Result<Self, HttpsConfigError> {
         HttpsTransport::new(HttpsConfig {
             origin: BrokerOrigin::parse(ORIGIN).map_err(|_| HttpsConfigError::Tls)?,
-            trust_anchors,
-            connect_timeout_seconds,
-            request_timeout_seconds,
+            trust_anchors: TrustAnchors::from_pem(&config.trust_anchors)?,
+            connect_timeout_seconds: config.connect_timeout_seconds,
+            request_timeout_seconds: config.request_timeout_seconds,
         })
         .map(Self::new)
     }

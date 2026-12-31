@@ -2,7 +2,6 @@
 /cli-sessions / 200
 /hyperv-hosts / 200
 /hyperv-guests / 200
-/webauthn / 200
 /requests / 200
 /requests/history / 200
 /integrations / 200

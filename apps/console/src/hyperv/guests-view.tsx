@@ -1,21 +1,16 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Drawer } from "../components/drawer/index.js";
-import type { GithubApi } from "../github/api.js";
 import { ApiError } from "../requests/api.js";
 import { paths } from "../routes.js";
 import type { Challenge, Host, HostsApi } from "./api.js";
 import { guestCliChallenge, readGuestPackets, validGuestTarget, type Guest, type GuestTarget, type GuestsApi } from "./guests-api.js";
 import { guestStrings as t } from "./guests-strings.js";
-import type { PermitsApi } from "./permits-api.js";
-import { permitStrings } from "./permits-strings.js";
-import { PermitsDrawer } from "./permits-view.js";
 
-export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsApi: PermitsApi; githubApi: GithubApi; onLoggedOut(): void }) {
+export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; onLoggedOut(): void }) {
   const [guests, setGuests] = createSignal<readonly Guest[]>([]);
   const [hosts, setHosts] = createSignal<readonly Host[]>([]);
   const [state, setState] = createSignal<"loading" | "ready" | "failed">("loading");
   const [drawer, setDrawer] = createSignal<"register" | Guest | null>(null);
-  const [permitsGuest, setPermitsGuest] = createSignal<Guest | null>(null);
   const [host, setHost] = createSignal("");
   const [vm, setVm] = createSignal("");
   const [uid, setUid] = createSignal("");
@@ -80,7 +75,6 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsA
   }
   onMount(() => void read());
   return <section><div class="toolbar"><h1>{t.title}</h1><a href={paths["hyperv-hosts"]}>{t.hosts}</a><button disabled={busy() || state() !== "ready"} on:click={begin}>{t.add}</button></div>
-    <p>{t.verification}</p>
     <Show when={message()}><p role="status">{message()}</p></Show>
     <Show when={state() === "loading"}><p role="status">{t.loading}</p></Show>
     <Show when={state() === "failed"}><p role="alert">{t.failed}</p><button on:click={() => void read()}>{t.retry}</button></Show>
@@ -89,12 +83,8 @@ export function GuestsPage(props: { api: GuestsApi; hostsApi: HostsApi; permitsA
       <details><summary>{t.details}</summary><dl><dt>{t.host}</dt><dd><code>{g.host}</code></dd><dt>{t.vm}</dt><dd><code>{g.vm}</code></dd>
         <dt>{t.uid}</dt><dd>{g.uid}</dd><dt>{t.workload}</dt><dd><code>{g.workload}</code></dd><dt>{t.savedThumbprint}</dt><dd><code>{g.thumbprint}</code></dd><dt>{t.created}</dt><dd>{date(g.createdAt)}</dd></dl>
         <Show when={g.hostRevokedAt !== null}><p>{t.parentRevoked}</p></Show>
-        <div class="actions">
-          <button disabled={busy()} on:click={() => setPermitsGuest(g)}>{permitStrings.title}</button>
-          <Show when={g.revokedAt === null}><button disabled={busy()} on:click={() => { edit(); setDrawer(g); }}>{t.remove}</button></Show>
-        </div>
+        <Show when={g.revokedAt === null}><button disabled={busy()} on:click={() => { edit(); setDrawer(g); }}>{t.remove}</button></Show>
       </details></li>}</For></ul></Show></Show>
-    <Show when={permitsGuest()} keyed>{g => <PermitsDrawer guest={g} api={props.permitsApi} githubApi={props.githubApi} onClose={() => setPermitsGuest(null)} onLoggedOut={props.onLoggedOut} />}</Show>
     <Show when={drawer()} keyed>{d => <Drawer title={d === "register" ? t.add : t.remove} busy={busy()} onClose={close}>
       <Show when={d === "register"} fallback={d !== "register" && <>
         <dl><dt>{t.id}</dt><dd><code>{d.id}</code></dd><dt>{t.host}</dt><dd><code>{d.host}</code></dd><dt>{t.vm}</dt><dd><code>{d.vm}</code></dd><dt>{t.uid}</dt><dd>{d.uid}</dd><dt>{t.workload}</dt><dd><code>{d.workload}</code></dd></dl>

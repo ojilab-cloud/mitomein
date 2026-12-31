@@ -9,7 +9,7 @@
 | [src/Console.tsx](src/Console.tsx)、[src/Layout.tsx](src/Layout.tsx) | 認証状態の確認、画面の切り替え、サイドバーの標準リンク |
 | [src/routes.ts](src/routes.ts) | 画面とパスの対応、Navigation API の処理、認証をまたぐ一度限りの復帰 |
 | [src/components/drawer/](src/components/drawer/) | 作成・編集・確認に使う共通 Drawer |
-| `src/requests/`、`src/authority/`、`src/sessions/`、`src/audit/`、`src/github/`、`src/hyperv/`、`src/webauthn/` | 画面ごとの API クライアント、応答の厳格な解析、表示 |
+| `src/requests/`、`src/authority/`、`src/sessions/`、`src/audit/`、`src/github/`、`src/hyperv/` | 画面ごとの API クライアント、応答の厳格な解析、表示 |
 | [public/_redirects](public/_redirects)、[public/_headers](public/_headers) | 固定パスの内部転送と配信ヘッダー |
 | `test/` | Vitest の検査と、実ブラウザを使う検査スクリプト |
 

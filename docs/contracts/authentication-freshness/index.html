@@ -10,7 +10,7 @@
   <nav><a href="../index.html">境界を越える契約</a></nav>
   <main>
     <h1>鮮度判定と環境証拠の契約</h1>
-    <p>鮮度の計算、現在状態との照合、Policy の対象の照合、都度 UV の束縛と消費、ホスト証言と署名付き申請の検証を定める。<a href="../hyperv/direct-iat.html#guest-http">ゲストの要求を受け付ける製品の経路</a>が使うのは、ホスト証言と署名付き申請の検証、および既定の期間だけである。それ以外は内部判定と試験専用の経路である。期間と失効の方針は<a href="../../requirements/authentication-freshness/index.html">要件</a>に置く。</p>
+    <p>鮮度の計算、現在状態との照合、Policy の対象の照合、都度 UV の束縛と消費、ホスト証言の検証と DA 申請への束縛を定める。いずれも製品の経路に接続していない内部判定である。期間と失効の方針は<a href="../../requirements/authentication-freshness/index.html">要件</a>に置く。</p>
     <article id="freshness-evaluation" data-kind="contract" data-status="draft">
       <h2>期限の計算と拒否条件</h2>
       <p>適用範囲：内部試作。</p>
@@ -51,47 +51,17 @@
     <article id="host-evidence" data-kind="contract" data-status="draft">
       <h2>ホスト証言の署名対象と検証</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">ホスト証言の内部検証器</a>は、事前登録済みと仮定したホストの P-256 公開鍵で、受領した生の UTF-8 バイト列に対する ECDSA / SHA-256 署名を確認する。固定順の JSON 配列に、用途識別子、ホスト、検証済み要求のダイジェスト、challenge、VM、Workload、提示鍵、元の観測時刻、証拠期限を含める。用途識別子は証言の版を示し、呼び出し側が指定した版だけを受理する。v1 は上記の9要素で、試作だけが受理する。v3 は用途識別子を <code>mitomein-hyperv-host-evidence-v3</code> とし、VM の直後にログイン世代と本人確認の開始時刻を加えた11要素で、製品の経路だけが受理する。v2 はどちらも受理しない。ログイン世代は32バイトの正規の Base64url で、パディングを付けない。ホストが一つのログオンに付けた不透明な乱数であり、秘密ではない。公開鍵は証言から採用せず、非同期検証前に信頼入力と受領バイト列を複製し、同じバイト列を厳格な UTF-8 として解釈する。この低層の成功値は照合済みの要求ダイジェスト・challenge・Workload・提示鍵を保持する。DA 申請を持たないゲスト側の署名試験も同じ低層を使う。</p>
-      <p>v3 の配列は次の順とする。</p>
-      <table>
-        <thead>
-          <tr><th>位置</th><th>項目</th><th>値</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>0</td><td>domain</td><td>用途識別子</td></tr>
-          <tr><td>1</td><td>host</td><td>ホスト登録 ID</td></tr>
-          <tr><td>2</td><td>requestDigest</td><td>要求本文の SHA-256</td></tr>
-          <tr><td>3</td><td>challenge</td><td>要求本文に含まれる challenge</td></tr>
-          <tr><td>4</td><td>vm</td><td>accept が返し、登録と一致した VM ID</td></tr>
-          <tr><td>5</td><td>loginGeneration</td><td>ログイン世代。v1 には含めない</td></tr>
-          <tr><td>6</td><td>verifiedAt</td><td>成功した本人確認を開始した時刻（Unix 秒）。observedAt 以前とする。v1 には含めない</td></tr>
-          <tr><td>7</td><td>workload</td><td>登録済みの Workload</td></tr>
-          <tr><td>8</td><td>presenterKeyRef</td><td>登録済みの提示鍵の JWK thumbprint</td></tr>
-          <tr><td>9</td><td>observedAt</td><td>元の観測時刻（Unix 秒）</td></tr>
-          <tr><td>10</td><td>validUntil</td><td>証拠期限（Unix 秒）</td></tr>
-        </tbody>
-      </table>
-      <p>v3 の証言は、<a href="../hyperv-peer/use-request.html#use-service">利用時のサービス</a>が、登録済みの VM との要求時の通信と、<a href="../hyperv-peer/use-request.html#use-user-verification">本人確認</a>が有効なことを確かめて署名する。verifiedAt の期限は<a href="../hyperv/direct-iat.html#normal-uv">発行の契約</a>が定める。Windows の実機での発行は確認していない。</p>
+      <p><a href="../../../apps/broker/src/domain/hyperv-host-evidence.ts">ホスト証言の内部検証器</a>は、事前登録済みと仮定したホストの P-256 公開鍵で、受領した生の UTF-8 バイト列に対する ECDSA / SHA-256 署名を確認する。固定順の JSON 配列に、用途識別子、ホスト、検証済み要求のダイジェスト、challenge、VM、Workload、提示鍵、元の観測時刻、証拠期限を含める。配列はこの9要素で、用途識別子は <code>mitomein-hyperv-host-evidence-v1</code> だけを受理する。本人確認の結果は含めない。公開鍵は証言から採用せず、非同期検証前に信頼入力と受領バイト列を複製し、同じバイト列を厳格な UTF-8 として解釈する。この低層の成功値は照合済みの要求ダイジェスト・challenge・Workload・提示鍵を保持する。DA 申請を持たないゲスト側の署名試験も同じ低層を使う。</p>
     </article>
     <article id="host-request-evidence" data-kind="contract" data-status="draft">
       <h2>DA 申請へのホスト証言の束縛</h2>
       <p>適用範囲：内部試作。</p>
       <p>DA 向けの <code>verifyHypervHostRequestEvidence</code> は、信頼する要求検証者が申請全体とダイジェスト・チャレンジ・Workload・提示鍵の対応を確認したパケットを受け取り、低層の署名・生バイト列検証を再利用する。非同期検証前に元の申請を含めて独立に複製し、成功時の Attestation に変更不能なスナップショットとして保持する。発行所有者は、今回の検証済みパケットと Attestation のダイジェスト・challenge・Workload・提示鍵、申請 ID・委譲元・委譲先・受領者・方式・権限集合・TTL・再委譲・親・個別承認 ID を照合する。通常 UV の場合も別申請への転用を拒否し、申請 ID が同じでも内容の不一致を拒否する。発行メソッドは独立した申請引数を受け取らず、DA に渡す唯一の申請をパケットのスナップショットから取得する。その後も鮮度・現在状態・UV・委譲条件の判定を必須とする。</p>
     </article>
-    <article id="guest-request-adapter" data-kind="contract" data-status="draft">
-      <h2>署名付き POST の内部 HTTP アダプター</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/http/hyperv-request.ts">内部 HTTP アダプター</a>は、CLI Session を使わずに既存の <code>verifyProfile</code>・<code>verifyWithKey</code> で実際の ML-DSA-65 署名付き POST を検証し、上記の要求パケットを作成する。設定された HTTPS origin、呼び出し側が指定した path と purpose、POST をすべて要求する。試作と製品は異なる path と purpose を指定する。本文は purpose・ホスト登録 ID・ゲスト登録 ID・今回の検証者由来 challenge・申請全体だけの閉じた JSON とし、厳格 UTF-8、16 KiB 上限、既存の正規化 JSON 表現との一致を要求する。署名検証と本文解釈は同じ複製済みバイト列を使い、その SHA-256 を要求ダイジェストにする。ホスト証言は循環を避けるため署名付き POST の本文には埋め込まず、別入力として照合する。</p>
-    </article>
-    <article id="adapter-registration-lookup" data-kind="contract" data-status="draft">
-      <h2>現在の登録との照合</h2>
-      <p>適用範囲：内部試作。</p>
-      <p>このアダプターは、信頼する検証者が今回の challenge に対応付けた本人・ホスト登録・ゲスト登録の ID を使って、<a href="../hyperv/index.html">D1 の現在の登録</a>から両方の公開鍵を一度の JOIN で解決する。署名された登録 ID と検証者が指定した登録 ID が一致しない場合、鍵が同じでも拒否する。申請の委譲元と Workload は登録した本人と Workload に、ホストが署名した VM ID は登録先の VM に一致する必要がある。OS ユーザーと鍵の対応は本人の登録が根拠である。challenge は署名済み本文にも必須とし、外部入力と照合するため、古いゲスト署名に今回の challenge を含む新しいホスト証言だけを組み合わせても拒否する。HTTP 署名の nonce はこの challenge とは別であり、既存の両署名ヘルパーも本アダプターも消費しない。権限判定は既存 DA の責務を維持する。</p>
-    </article>
     <article id="verifier-non-guarantees" data-kind="contract" data-status="draft">
       <h2>検証器が保証しないこと</h2>
       <p>適用範囲：内部試作。</p>
-      <p>この検証器は、ホスト登録や TPM による鍵保護を証明しない。ゲスト公開鍵の登録、VM・OS ユーザー・鍵の対応、challenge の発行と一回性は信頼する外部検証者を前提とし、ホスト署名だけで再送を防ぐとは扱わない。DA 交換用 nonce は既発行 Assertion の交換にだけ使い、発行前の要求確認には流用しない。この内部接続は同一申請の一回発行や永続的な challenge 消費を新設しない。Windows 側の証言発行は実機で確認していない。</p>
+      <p>この検証器は、ホスト登録や TPM による鍵保護を証明しない。ゲスト公開鍵の登録、VM・OS ユーザー・鍵の対応、challenge の発行と一回性は信頼する外部検証者を前提とし、ホスト署名だけで再送を防ぐとは扱わない。DA 交換用 nonce は既発行 Assertion の交換にだけ使い、発行前の要求確認には流用しない。この内部接続は同一申請の一回発行や永続的な challenge 消費を新設しない。要求に対する証言を発行する Windows 側の部品はない。</p>
     </article>
   </main>
 </body>

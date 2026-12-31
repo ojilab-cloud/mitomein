@@ -66,10 +66,8 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
   try {
     const db = await runtime.getD1Database('DB');
     await applyD1Migrations(db);
-    for (const name of ['webauthn-registration', 'hyperv-direct']) {
-      const schema = await readFile(new URL(`./support/${name}-schema.sql`, import.meta.url), 'utf8');
-      await db.batch(splitSql(schema).map(sql => db.prepare(sql)));
-    }
+    const schema = await readFile(new URL('./support/hyperv-direct-schema.sql', import.meta.url), 'utf8');
+    await db.batch(splitSql(schema).map(sql => db.prepare(sql)));
     await db.batch([
       db.prepare("INSERT INTO humans VALUES ('owner', 'issuer', 'subject')"),
       db.prepare("INSERT INTO hyperv_hosts VALUES ('host', 'owner', ?, ?, NULL)")
@@ -80,7 +78,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       db.prepare("INSERT INTO github_accounts VALUES ('owner', 7, 7, 'synthetic-user', ?)").bind(now - 60),
       db.prepare("INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at) VALUES ('binding', 17, 29, 'owner', 'fixture', 1)"),
     ]);
-    const registrations = uvRegistrations(runtime, 'https://broker.example', 'console');
+    const registrations = uvRegistrations(db, 'console');
     let uv = await registrations.register(now - 60);
     const command = async (path: string, body: unknown = permit) => (await runtime.dispatchFetch('https://broker.example/test/' + path,
       { method: 'POST', body: JSON.stringify(body) })).json();
@@ -256,9 +254,8 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     }
     // A lock hides no other change, including one that would extend a deadline.
     const withheld = { status: 'withheld', minted: 1, revoked: 1, until: now + 20, reason: 'environment-changed' };
-    const otherRegistration = await registrations.register(now);
     const changes: NonNullable<EnvironmentTimeline['after']>[] = [
-      { current: locked, uvRegistrationId: otherRegistration.id },
+      { current: locked, uvRegistrationId: 'other-registration' },
       { current: null }, { current: { login: 'logged-out' } }, { uv: { observedAt: now } },
       ...[{ loginGeneration: 'login-2' }, { runGeneration: 'run-2' }, { guestRegistrationId: 'guest-new' }, { revoked: true },
         { hostRegistered: false }, { loginUntil: now + 601 }].map(current => ({ current: { ...locked, ...current } })),
@@ -345,8 +342,8 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     // keeps repeating the old ID, so these refusals come from the two statements.
     const reregister = async () => {
       const old = uv;
-      expect(await registrations.remove(old.id, now)).toBe(true);
-      uv = await registrations.register(now, old.publicKey);
+      await registrations.remove(old.id, now);
+      uv = await registrations.register(now);
       expect(uv.id).not.toBe(old.id);
     };
     // One Human per instance makes a foreign registration unreachable through the

@@ -14,7 +14,7 @@
     <article id="prototype-scope" data-kind="requirement" data-status="draft">
       <h2>試作が接続する範囲</h2>
       <p>適用範囲：内部試作。</p>
-      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。発行器は製品の router、設定、CLI に接続していない。発行用の schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>にだけ置き、製品 migration には追加していない。製品の router と migration にあるのは、許可の対象確認、一覧、確定、撤回だけである。発行には <a href="../../../apps/broker/test/support/webauthn-registration-schema.sql">WebAuthn 登録の検査用 schema</a> も必要である。</p>
+      <p>#98 の最初の直接利用に向け、<a href="../../../apps/broker/src/http/hyperv-direct.ts">内部発行器</a>は、ゲスト署名とホスト証言から IAT の発行と引き渡しまでを接続する。発行器は製品の router、設定、CLI に接続していない。発行用の schema は<a href="../../../apps/broker/test/support/hyperv-direct-schema.sql">検査用ファイル</a>にだけ置き、製品 migration には追加していない。製品の router と migration にあるのは、許可の対象確認、一覧、確定、撤回だけである。発行には <a href="../webauthn/index.html">WebAuthn 鍵の登録</a>も必要である。</p>
       <p>扱うのは、Human から登録 VM 上の Workload への直接利用だけである。DA の確定記録、Assertion、CLI の Grant と Session は作らない。別の Policy や CLI Policy へフォールバックしない。合成ポートや未検証のフラグを製品認証へ変換する実装はない。</p>
     </article>
     <article id="permit-scope" data-kind="requirement" data-status="draft">

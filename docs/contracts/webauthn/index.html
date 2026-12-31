@@ -4,52 +4,93 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>WebAuthn 登録の確定、解除、鍵解決</title>
+  <title>WebAuthn 鍵の登録、解除、鍵解決</title>
 </head>
 <body>
   <nav><a href="../index.html">境界を越える契約</a></nav>
   <main>
-    <h1>WebAuthn 登録の確定、解除、鍵解決</h1>
-    <p>WebAuthn 登録の<a href="../../../apps/broker/src/store/webauthn-registration.ts">内部 store</a> について、登録の確定条件、期限、解除と再登録、利用時の再照合を定める。製品の router と UI には接続していない。</p>
+    <h1>WebAuthn 鍵の登録、解除、鍵解決</h1>
+    <p>Console から WebAuthn の公開鍵を登録・解除する API と、確定条件、期限、利用時の再照合を定める。</p>
+    <article id="registration-api" data-kind="contract" data-status="draft">
+      <h2>登録・一覧・解除の API</h2>
+      <p>適用範囲：内部試作。</p>
+      <table>
+        <thead>
+          <tr><th>method とパス</th><th>入力</th><th>成功時の出力</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>GET /v1/console/webauthn/registrations</td><td>なし</td><td>200。registrations に、一件ごとの id、fingerprint、createdAt、revokedAt。解除済みも含み、その fingerprint は null</td></tr>
+          <tr><td>POST /v1/console/webauthn/registrations/attempts</td><td>空オブジェクト</td><td>201。id、options、expiresAt と、試行を始めたブラウザを示す Cookie</td></tr>
+          <tr><td>POST /v1/console/webauthn/registrations/authorizations</td><td>id、credential（作成した鍵の応答）</td><td>200。authorizeUrl、fingerprint、expiresAt</td></tr>
+          <tr><td>GET /v1/console/callback</td><td>OP からの戻り</td><td>302 で /webauthn へ移動。失敗時は<a href="#callback-purpose">callback の用途の区別</a>が定める</td></tr>
+          <tr><td>POST /v1/console/webauthn/registrations/challenges</td><td>空オブジェクト</td><td>200。id、fingerprint、options、expiresAt</td></tr>
+          <tr><td>POST /v1/console/webauthn/registrations</td><td>id、confirmed、credential（署名の応答）</td><td>201。id、createdAt</td></tr>
+          <tr><td>POST /v1/console/webauthn/registrations/removals</td><td>id、confirmed</td><td>200。id、revoked</td></tr>
+        </tbody>
+      </table>
+      <p>時刻は Unix 秒である。鍵の名前（options の user の name と displayName）には「Mitomein」と試行の開始日時（UTC、秒まで）を入れ、個人を識別する情報は入れない。端末に残った鍵を、本人が見分けられるようにするためである。user の id は試行ごとの乱数とする。options と credential は、WebAuthn の JSON 表現をそのまま使う。fingerprint は65バイトの非圧縮 P-256 公開点の SHA-256 を小文字64桁の hex で表す。登録と解除では confirmed を true にする。</p>
+      <p>形式の不正は400、未ログインは401、別オリジンからの変更などの拒否は403、条件を満たさない要求は409、依存先の不調や結果不明は503を返す。409は理由を区別しない。確定待ちの試行がないときに challenges が返す409は、通常の動作である。</p>
+      <p>id は英数字、「_」、「-」からなる1文字以上128文字以下の文字列である。一覧の fingerprint は、有効な登録では必ず値を持ち、解除済みでは null である。</p>
+      <p>利用側は <a href="../../requirements/console/screens.html#webauthn-registration">Console の WebAuthn 登録画面</a>である。authorizeUrl は OP の discovery が示す認可エンドポイントを指す。Console は <code>https://accounts.google.com/o/oauth2/v2/auth</code> 以外への移動を拒否するため、Google が認可エンドポイントを変えた場合は Console の更新が必要になる。</p>
+    </article>
+    <article id="callback-purpose" data-kind="contract" data-status="draft">
+      <h2>callback の用途の区別</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>ログインと登録は、OP に登録した同じ callback を使う。登録用の state は用途名と「.」から始まる。ログイン用の state は base64url の43文字だけなので、両者は重ならない。</p>
+      <p>state に登録用のものが一つでもあれば、登録の処理だけが扱う。state の重複、形式の不正、認可の失敗があっても、ログインの処理には渡さない。ログインの処理は登録用の state を受け付けない。</p>
+      <p>登録の callback は、試行に認可済みと記録するだけである。鍵の登録も、セッションの作成や更新も行わない。認可に失敗した試行は消し、最初からやり直す。</p>
+      <table>
+        <thead>
+          <tr><th>callback の結果</th><th>応答</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>認可済みと記録した</td><td>302 で /webauthn へ移動</td></tr>
+          <tr><td>state と専用の Cookie が試行に一致し、state を消費した後に、OP での取り消しや認可の失敗が起き、試行を消した</td><td>302 で /webauthn?authorization=failed へ移動</td></tr>
+          <tr><td>state や専用の Cookie が不正、または有効な未消費の試行に一致しない</td><td>401</td></tr>
+          <tr><td>D1 の不調などで、試行を消せたか確認できない</td><td>503</td></tr>
+        </tbody>
+      </table>
+      <p>移動先は固定で、OP から受け取った値や試行の情報を URL に含めない。どの応答もキャッシュさせない（no-store）。authorization=failed は案内のための目印であり、誰でも付けられる。利用側は、これを試行の状態の根拠にしない。</p>
+      <p>失敗の応答では、専用の Cookie を消さない。同じブラウザで後から始めた試行の Cookie を消すおそれがあるためである。残った Cookie は試行の期限で無効になる。</p>
+    </article>
+    <article id="browser-binding" data-kind="contract" data-status="draft">
+      <h2>試行とブラウザの対応</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>試行を始めたブラウザには、登録専用の短命な Cookie を渡す。属性は Secure、HttpOnly、SameSite=Lax である。</p>
+      <p>OP から戻る要求には、SameSite=Strict の Console セッションの Cookie が付かないことがある。そのため callback は、専用の Cookie で試行を特定し、試行を始めたセッションが今も有効かを D1 で確かめる。最後の確定では、専用の Cookie に加えて、同じ Console セッションの Cookie を必要とする。</p>
+    </article>
+    <article id="fixed-key" data-kind="contract" data-status="draft">
+      <h2>認可の前に鍵を固定する</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>公開鍵と credential ID は、認可 URL を返す前に試行へ固定する。固定した後は変更できず、別の鍵を使うには新しい試行を始める。認可の後に鍵を入れ替えられると、本人が認可した対象と登録される鍵が食い違うためである。</p>
+      <p>新しい試行は、ほかの試行を上書きしない。セッションの Cookie だけを得た者が別のブラウザで試行を始めても、本人の試行の鍵は変わらない。</p>
+    </article>
     <article id="registration-commit" data-kind="contract" data-status="draft">
       <h2>登録の確定条件</h2>
       <p>適用範囲：内部試作。</p>
-      <p>登録用 challenge は Console Session ごとに一つで、新しく発行すると以前のものは使えなくなる。登録を確定する一つの SQL 文で、発行時と同じ Session が有効であること、Human が唯一であること、challenge が一致して期限内であること、credential ID と鍵が後述の重複条件に反しないことを確認する。</p>
+      <p>登録を確定する一つの SQL 文で、試行の ID、Console セッション、ブラウザの対応、認可済みであること、期限、固定した鍵、最新の challenge、Human が唯一であること、有効な登録がないこと、解除済みの鍵でないことを確認する。確定すると、その本人の試行をすべて消す。同じ文で監査も記録し、監査に失敗すれば登録も残さない。</p>
     </article>
     <article id="registration-deadline" data-kind="contract" data-status="draft">
       <h2>期限の判定時点</h2>
       <p>適用範囲：内部試作。</p>
-      <p>期限は、発行から300秒と Session の期限の早い方である。判定には、外部の検証が終わった後に Broker で読んだ時計を使う。このため、検証に時間がかかっても期限は延びない。ただし、D1 が書き込みを確定した時刻との比較ではないため、時計を読んだ後の処理や通信の間に期限を過ぎた要求は確定し得る。Session の失効と登録の解除は時計ではなく D1 の現在の行で照合するので、先に確定していれば拒否する。</p>
+      <p>試行の期限は、開始から600秒とセッションの期限の早い方である。認可や challenge の再発行では延びない。確定時の判定には、署名の検証が終わった後に読んだ時計を使う。</p>
+      <p>ただし、D1 が書き込みを確定した時刻との比較ではない。時計を読んだ後の処理や通信の間に期限を過ぎた要求は、確定し得る。セッションの失効は D1 の現在の行で照合するので、先に確定していれば拒否する。</p>
     </article>
     <article id="unknown-result" data-kind="contract" data-status="draft">
-      <h2>例外が返った場合の扱い</h2>
+      <h2>結果不明の扱い</h2>
       <p>適用範囲：内部試作。</p>
-      <p>例外が返った場合は、確定したかどうかが分からない。同じ要求を再送せず、現在の状態を読み直す。</p>
+      <p>登録または解除が503を返した場合は、確定したかどうかが分からない。自動で再送せず、一覧を読み直す。</p>
     </article>
     <article id="removal" data-kind="contract" data-status="draft">
       <h2>解除の効果</h2>
       <p>適用範囲：内部試作。</p>
-      <p>解除は取り消せない。解除を確定すると、同じ Human の全 Session にある未使用の登録用 challenge も消す。別のタブや端末で解除前に始めた登録が、解除後に確定することを防ぐためである。Session 自体、別の用途の challenge、ほかの登録には影響しない。解除後に発行した challenge は使える。</p>
-    </article>
-    <article id="reregistration" data-kind="contract" data-status="draft">
-      <h2>再登録の可否</h2>
-      <p>適用範囲：内部試作。</p>
-      <p>再登録の可否は次のとおりである。</p>
-      <table>
-        <thead>
-          <tr><th>再登録する組</th><th>現在有効な登録と重複</th><th>解除済みの登録と重複</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>同じ credential ID</td><td>拒否</td><td>拒否</td></tr>
-          <tr><td>別の credential ID と同じ公開鍵</td><td>拒否</td><td>新しい登録 ID でだけ許可</td></tr>
-        </tbody>
-      </table>
-      <p>解除済みの公開鍵の再登録を許可する扱いは<a href="../../requirements/webauthn/index.html#revoked-key-reregistration">未承認の試作判断</a>である。</p>
+      <p>解除は取り消せない。解除を確定する文で credential ID と公開鍵を消し、ハッシュと操作の記録だけを残す。Console セッションには影響しない。ブラウザや認証器に残る鍵は消えないため、本人が別に削除する。</p>
     </article>
     <article id="use-time-recheck" data-kind="contract" data-status="draft">
       <h2>利用時の再照合</h2>
       <p>適用範囲：内部試作。</p>
-      <p>鍵解決の結果は、読んだ時点の状態である。その後に解除が確定する可能性があるため、結果だけを根拠に発行しない。接続する側は証拠を登録 ID に固定し、発行を確定する SQL 文の中で、その ID が現在有効であることを現在の登録を表す view で再照合する。公開鍵や credential ID の一致では、再登録の前後を区別できない。<a href="../../requirements/hyperv/direct-iat.html">直接 IAT 発行の内部試作</a>は、claim と delivery の各 SQL 文でこの再照合を行い、ローカル D1 で解除との競合を検査している。この試作の UV は合成で、鍵解決の結果を使った署名の検証とは接続していない。</p>
+      <p>鍵解決の結果は、読んだ時点の状態である。その後に解除が確定する可能性があるため、結果だけを根拠に発行しない。接続する側は証拠を登録 ID に固定し、発行を確定する SQL 文の中で、その ID が現在有効であることを現在の登録を表す view で再照合する。</p>
+      <p><a href="../../requirements/hyperv/direct-iat.html">直接 IAT 発行の内部試作</a>は、claim と delivery の各 SQL 文でこの再照合を行う。この試作の UV は合成で、鍵解決の結果を使った署名の検証とは接続していない。</p>
     </article>
   </main>
 </body>

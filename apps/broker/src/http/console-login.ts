@@ -1,8 +1,8 @@
-import { s256CodeChallenge } from '@mitomein/pkce';
 import { validConsoleLoginConfig, type ConsoleLoginConfig } from '../config/oidc.js';
 import { OidcClient, type OidcFetch } from '../oidc/client.js';
 import { ConsoleLoginStore, hashCredential } from '../store/login.js';
-import { verifyIdToken, type HumanIdentity } from './oidc-rp.js';
+import { authorizationCode, authorizationUrl, exchangeIdentity } from './oidc-authorization.js';
+import type { HumanIdentity } from './oidc-rp.js';
 import {
   CONSOLE_LOGIN_COOKIE, CONSOLE_SESSION_COOKIE, checkConsoleMutation, credentialCookie, readConsoleSession,
 } from './console-guard.js';
@@ -34,22 +34,14 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
       const ctx = context(request, 'GET');
       if (ctx instanceof Response) return ctx;
       try {
-        const metadata = await ctx.client.discover();
         const state = randomCredential();
         const nonce = randomCredential();
         const codeVerifier = randomCredential();
         const binding = randomCredential();
-        const challenge = await s256CodeChallenge(codeVerifier);
+        const location = await authorizationUrl(ctx.config, ctx.client, { state, nonce, codeVerifier });
         await deps.store.begin({ stateHash: await hashCredential(state), nonce, codeVerifier,
           browserBindingHash: await hashCredential(binding), expiresAt: ctx.now + ctx.config.loginLifetimeSeconds });
-        const location = new URL(metadata.authorization_endpoint);
-        const google = ctx.config.issuer === 'https://accounts.google.com';
-        for (const [name, value] of Object.entries({
-          response_type: 'code', client_id: ctx.config.clientId, scope: google ? 'openid email' : 'openid',
-          redirect_uri: `${ctx.config.consoleOrigin}/v1/console/callback`,
-          state, nonce, code_challenge: challenge, code_challenge_method: 'S256', hd: ctx.config.hostedDomain,
-        })) location.searchParams.set(name, value);
-        return response(302, { Location: location.href,
+        return response(302, { Location: location,
           'Set-Cookie': cookie(CONSOLE_LOGIN_COOKIE, binding, ctx.config.loginLifetimeSeconds, 'Lax') });
       } catch {
         return problem(503);
@@ -70,16 +62,10 @@ export function createConsoleLoginHandlers(deps: ConsoleLoginDependencies) {
         const login = await deps.store.consume(await hashCredential(state), await hashCredential(binding), ctx.now);
         if (!login) return failed();
         // Consume even OP error responses; a code exchange can never be retried for this state.
-        const code = params.get('code');
-        if (params.has('error') || !code || code.length > 8192 || params.getAll('code').length !== 1 ||
-          (params.has('iss') && (params.getAll('iss').length !== 1 || params.get('iss') !== ctx.config.issuer))) return failed();
+        const code = authorizationCode(params, ctx.config.issuer);
+        if (!code) return failed();
         failureStatus = 401;
-        const metadata = await ctx.client.discover();
-        if (metadata.authorization_response_iss_parameter_supported && params.get('iss') !== ctx.config.issuer) return failed();
-        const token = await ctx.client.exchange(metadata, code, login.codeVerifier,
-          `${ctx.config.consoleOrigin}/v1/console/callback`);
-        const keys = await ctx.client.keys(metadata);
-        const identity = await verifyIdToken(token, { ...ctx.config, keys }, login.nonce, deps.now());
+        const identity = await exchangeIdentity(ctx.config, ctx.client, params, code, login, deps.now);
         failureStatus = 503;
         const humanId = await deps.store.findHuman(identity);
         const completedAt = deps.now();

@@ -1,6 +1,6 @@
 -- Isolated #128 issuance trial only; deliberately not a product migration.
 -- Permits themselves come from migration 0016, but none of them is a basis by itself.
--- Issuing also needs webauthn-registration-schema.sql.
+-- Issuing also needs the registrations of migration 0017.
 -- Permits created as fixtures of this trial. A product confirmation leaves no row, and
 -- a row must precede its permit in one transaction: no existing permit can be adopted,
 -- and the deferred key refuses an ID reserved for a later one.

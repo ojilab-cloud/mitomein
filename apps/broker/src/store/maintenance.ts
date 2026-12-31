@@ -33,4 +33,9 @@ export async function maintainStore(db: StoreDatabase, now: number): Promise<voi
           AND d.status = 'evaluated' AND d.outcome = 'require_approval')
       ORDER BY r.approval_expires_at, r.id LIMIT ?
     ) AND state = 'pending'`).bind(now, now, MAINTENANCE_BATCH_SIZE).all();
+
+  // An abandoned registration keeps its key, nonce and PKCE verifier no longer than this.
+  await db.prepare(`DELETE FROM webauthn_registration_attempts WHERE id IN (
+    SELECT id FROM webauthn_registration_attempts WHERE expires_at <= ? ORDER BY expires_at, id LIMIT ?
+  )`).bind(now, MAINTENANCE_BATCH_SIZE).all();
 }

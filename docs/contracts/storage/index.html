@@ -90,6 +90,23 @@
       <p><a href="../../../apps/broker/src/store/migrations/0016_hyperv_direct_permits.sql">0016</a> は、許可の表と、不変な操作記録の表を追加する。発行の台帳は含まない。許可の行は撤回時刻以外を変更できず、削除もできない。期間は制約でも最大3600秒に限る。操作記録が持つ項目は<a href="../../architecture/hyperv/direct-iat.html#permit-action-record">確定と撤回の操作の記録</a>が定める。</p>
       <p>許可の変更、操作記録、監査は D1 の一つの transaction で確定し、監査に失敗すればどれも残さない。保存期間は未決で、定めるまで削除しない。本番への 0016 の適用と配布は、ローカル検査と区別して確認する。</p>
     </article>
+    <article id="webauthn-registration-records" data-kind="contract" data-status="draft">
+      <h2>WebAuthn 鍵の登録の記録</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/store/migrations/0017_webauthn_registrations.sql">0017</a> は、登録の試行の表と、登録の表を追加する。</p>
+      <table>
+        <thead>
+          <tr><th>状態</th><th>保持する内容</th><th>期間</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>webauthn_registration_attempts</td><td>Console セッション、ブラウザを示す Cookie と state のハッシュ、challenge、固定した credential ID と公開鍵、nonce、PKCE の verifier、各段階の時刻</td><td>登録の確定か認可の失敗まで。nonce と verifier は認可の成功時に消す。期限切れの行は、定期保守で毎回最大100件削除する</td></tr>
+          <tr><td>webauthn_registrations</td><td>登録 ID、本人、credential ID と公開鍵の各ハッシュ、登録と解除の時刻、操作したセッション</td><td>既存の登録操作の監査と同じく、期限を定めず保持する。削除できず、変更は一度の解除だけを認める</td></tr>
+          <tr><td>webauthn_registrations の原文</td><td>credential ID、公開鍵</td><td>登録が有効な間だけ。解除を確定する文で消す</td></tr>
+        </tbody>
+      </table>
+      <p>credential ID のハッシュは base64url で表した文字列、公開鍵のハッシュは65バイトの公開点の、それぞれ SHA-256 である。原文とハッシュの対応は store が保証し、schema では確認できない。challenge は秘密ではないため、試行の間だけ原文で持つ。認証器の応答は保存しない。</p>
+      <p>原文は現在の行から消えるが、D1 の復元機能やバックアップに残る過去の状態は対象外である。期限切れの試行は、削除の実行を待たずに拒否する。本番への 0017 の適用と配布は、ローカル検査と区別して確認する。</p>
+    </article>
   </main>
 </body>
 </html>

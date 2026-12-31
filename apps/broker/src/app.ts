@@ -1,6 +1,7 @@
 import { createConsoleHypervHostHandlers } from './http/console-hyperv-hosts.js';
 import { createConsoleHypervGuestHandlers } from './http/console-hyperv-guests.js';
 import { createConsoleHypervPermitHandlers } from './http/console-hyperv-permits.js';
+import { createConsoleWebauthnHandlers, isWebauthnCallback } from './http/console-webauthn.js';
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleAdminHandlers } from './http/console-admin.js';
 import { createConsoleOverviewHandlers } from './http/console-overview.js';
@@ -109,7 +110,15 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.limits ? { limits: dependencies.limits } : {}),
     ...(dependencies.resolveGithubTarget ? { resolveGithubTarget: dependencies.resolveGithubTarget } : {}),
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
+  const consoleWebauthn = dependencies.database ? createConsoleWebauthnHandlers({ database: dependencies.database,
+    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
   const routes: readonly Route[] = [
+    { method: 'GET', pattern: '/v1/console/webauthn/registrations', auth: 'cookie', handle: request => consoleWebauthn?.registrations(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/webauthn/registrations/attempts', auth: 'cookie', handle: request => consoleWebauthn?.start(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/webauthn/registrations/authorizations', auth: 'cookie', handle: request => consoleWebauthn?.authorize(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/webauthn/registrations/challenges', auth: 'cookie', handle: request => consoleWebauthn?.challenge(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/webauthn/registrations', auth: 'cookie', handle: request => consoleWebauthn?.register(request) ?? problem(503) },
+    { method: 'POST', pattern: '/v1/console/webauthn/registrations/removals', auth: 'cookie', handle: request => consoleWebauthn?.remove(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.permits(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.confirm(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/permits/targets', auth: 'cookie', handle: request => consoleHypervPermits?.target(request) ?? problem(503) },
@@ -164,7 +173,8 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     { method: 'POST', pattern: '/v1/grants/:id/credentials', auth: 'signed', handle: (request, caller, params) => credentials?.acquire(request, params.id!, caller) ?? problem(503) },
     { method: 'POST', pattern: '/v1/issuances/:id/revocation', auth: 'signed', handle: (request, caller, params) => credentials?.report(request, params.id!, caller) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/login', auth: 'public', handle: request => console?.login(request) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/console/callback', auth: 'public', handle: request => console?.callback(request) ?? problem(503) },
+    { method: 'GET', pattern: '/v1/console/callback', auth: 'public', handle: request =>
+      (isWebauthnCallback(request) ? consoleWebauthn : console)?.callback(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/session', auth: 'cookie', handle: request => console?.session(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/logout', auth: 'cookie', handle: request => console?.logout(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/requests', auth: 'cookie', handle: request => consoleRequests?.list(request) ?? problem(503) },

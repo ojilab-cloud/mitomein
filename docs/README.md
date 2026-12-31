@@ -8,6 +8,7 @@
 | --- | --- |
 | 誰のために何を実現するか | [プロジェクトの概要](../README.md) |
 | Delegation Authority（DA）が何を証明するか | [委譲の要件](requirements/delegation/index.html)、[DA と検証者の契約](contracts/delegation/authority.html) |
+| 委譲証明をどう検証するか | [提示と検証の契約](contracts/delegation/authority.html#assertion-verification)、[判定基準と検査範囲](verification/delegation/index.html#da-model-verification) |
 | Mitomein が誰の意思に基づき委譲を管理するか | [製品の要件](requirements/system/index.html)、[委譲ポリシー](requirements/delegation/policy.html) |
 | 現行の CLI と GitHub の連携がどこまで動くか | [現行 MVP の構成](architecture/system/index.html)、[完了条件](verification/mvp/index.html)、[観測記録](evidence/README.md) |
 | 設計や実装で何を優先するか | [設計思想](philosophy/README.md) |

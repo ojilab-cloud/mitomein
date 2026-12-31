@@ -25,10 +25,11 @@
           <tr><td>DA が発行のたびに Human の現在の委譲可能範囲を確かめる（<a href="#a-02">A-02</a>）</td><td>DA は保有権限を確かめず、RPrv または検証者が行使の時点で強制する</td></tr>
           <tr><td>親から子への再委譲を含み、<a href="#ancestor-evidence">ancestorEvidence</a> で自身と全祖先の根拠を確かめる</td><td>根源となる Human からの一段だけを扱う。再委譲の仕様は未決である</td></tr>
           <tr><td>主体の型を Human と Workload に分ける</td><td>どちらも Principal として扱い、委譲元と委譲先は役割とする</td></tr>
-          <tr><td>Policy と個別承認の内容をモデル内で定義し、同じ承認から範囲内で複数回発行できる</td><td>委譲規則の表現は DA の仕様に含めない。規則の形式と、一つの承認からの発行回数は<a href="../authority.html#da-open-decisions">未決</a>である</td></tr>
+          <tr><td>Policy と個別承認の内容をモデル内で定義し、同じ承認から範囲内で複数回発行できる</td><td>委譲規則の表現は DA の仕様に含めず、形式は<a href="../authority.html#da-open-decisions">未決</a>である。承認を再利用できる間は発行回数を制限せず、発行のたびに Permission ごとの完全一致と現在の根拠を評価する</td></tr>
+          <tr><td>一つの発行記録が複数の権限、受領者、利用方式、満了を持つ</td><td>一つの Delegation は一つの Permission だけを持つ不変の事実で、期間は Assertion が持つ。Credential の受領者と利用方式は含めない</td></tr>
         </tbody>
       </table>
-      <p>撤回した根拠に依存する新規発行を止め、既発行の記録と期限を変更しない点は、採用済みのモデルと共通する。</p>
+      <p>撤回した根拠に依存する新規発行を止め、既発行の記録を変更しない点は、採用済みのモデルと共通する。提示先、提示鍵、署名、<a href="../authority.html#issuance-retry">発行の再送</a>はこのモデルに含まれず、定理から保証を得られない。</p>
     </article>
 
     <article id="model-scope" data-kind="contract" data-status="draft">

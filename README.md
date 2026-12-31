@@ -20,6 +20,8 @@ DA は、誰が誰に何をどの条件で委譲したかを、署名付きの D
 
 この構成は製品に未導入です。現行 MVP は Broker が Assertion を介さずに GitHub のトークンを取得して渡す方式であり、これを最終形とはしません。詳しくは[目指すモデル](docs/requirements/system/index.html#delegation-authority-model)と[責務の分担](docs/architecture/system/index.html#delegation-responsibilities)を参照してください。
 
+[DA の仕様](docs/contracts/delegation/authority.html#delegation-issuance)では、一つの権限について成立した委譲を、一つの提示先に向けた署名付きの証明にします。委譲先は同じ証明を期限内に何度でも使えますが、提示のたびに鍵の所持を証明します。[検証の範囲](docs/verification/delegation/index.html#da-model-verification)と、[現行 MVP から変更する承認・撤回の扱い](docs/requirements/policy-extensions/index.html#migration-open-decisions)を分けて記載しています。この方式はまだ製品には導入していません。
+
 ## なぜ権限委譲を管理するのか
 
 開発者は複数のプロジェクトにアクセスできても、いま起動したツールが必要とするのは、そのうち一つのリポジトリの読み取りだけかもしれません。長命な認証情報を作業間で共有していると、依存パッケージの侵害や AI エージェントの誤動作が他のプロジェクトにまで及ぶおそれがあります。

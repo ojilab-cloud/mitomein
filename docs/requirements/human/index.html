@@ -65,7 +65,7 @@ sequenceDiagram
     U-&gt;&gt;B: 対象を指定して判断を送信
     B-&gt;&gt;B: Delegator との一致、委譲権限、申請状態を再確認
 </pre>
-      <p>Broker が Require Approval と判定した申請は、Console へのログインが完了しても審査待ちのままである。本人が申請内容を確認し、明示的に承認した場合に限り、Broker はその申請に対する個別承認を記録する。</p>
+      <p>Broker が Require Approval と判定した申請は、Console へのログインが完了しても審査待ちのままである。本人が申請内容を確認し、明示的に承認した場合に限り、Broker はその申請に対する個別承認を記録する。製品未導入の DA のモデルの個別承認は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>が定める。</p>
     </article>
     <article id="request-approval-screen" data-kind="requirement" data-status="accepted">
       <h2>個別承認画面に表示する情報</h2>
@@ -84,6 +84,7 @@ sequenceDiagram
           <tr><td>申請期限、取得可能な期間、取得後の有効期限</td><td>それぞれの期限と、早期失効を保証できるかどうか</td></tr>
         </tbody>
       </table>
+      <p>作業の目的（Intent）と未検証の実行環境情報は自己申告として検証済みの事実と区別し、認可や同一性の判断に使わず秘密情報や個人情報を含めない（<a href="../delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。製品未導入の DA のモデルでは、再利用の対象となる検証済み主体・Permission・適用条件・元 Policy・有効期間と撤回後の露出期間も示す（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。</p>
     </article>
     <article id="cli-login-confirmation" data-kind="requirement" data-status="accepted">
       <h2>CLI ログインの確認画面</h2>

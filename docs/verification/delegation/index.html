@@ -16,10 +16,11 @@
       <p>適用範囲：現行 MVP。</p>
       <p>検証では正常系だけでなく、未一致、上限縮小、提案の並行受理、元の根拠の取り消し、応答喪失も確認する。実行した証拠と未確認の範囲は、<a href="../mvp/index.html#acceptance-scope">完了条件</a>と<a href="../../../packages/base64url/README.md#来歴">検証記録</a>で区別する。</p>
     </article>
-    <article id="da-model-verification" data-kind="verification" data-status="draft">
+    <article id="da-model-verification" data-kind="verification" data-status="accepted">
       <h2>DA のモデルで確認する条件</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p><a href="../../contracts/delegation/authority.html#delegation-issuance">採用済みの DA のモデル</a>を検査する手段はまだない。製品の検査も内部試作の検査も、このモデルを満たす証拠にならない。導入時には、少なくとも次の結果を外部から確認する。検査の方法と合格条件は、<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>が決まってから定める。</p>
+      <p>現在実行できるのは、<a href="../../contracts/delegation/authority.html#trial-presentation">提示の試験プロファイル</a>に対する<a href="../../../apps/broker/test/delegation-trial.test.ts">隔離した検査</a>である。<a href="../../../fixtures/da-conformance/README.md">固定入力と実行手順</a>に従い、同じ Assertion を異なる所持証明で二度提示すると、合成した発行先で二度とも成功する。同じ提示要求を繰り返しても発行は増えない。この検査は一件の Permission に限る。複数の証明をまとめた提示、実際の認証と委譲判断、永続化、複数台での再送防止、実サービスへの接続は対象外である。</p>
+      <p><a href="../../contracts/delegation/authority.html#delegation-issuance">発行契約</a>の検査では申請への応答と確定した委譲を、提示の検査では検証者の応答と外部発行・代理実行の有無を調べる。正しい要求を受理できることを先に確認し、条件を一つずつ変える。宛先や期限を変えるときは再署名し、署名エラーで本来の欠陥が隠れないようにする。</p>
       <table>
         <thead>
           <tr><th>条件</th><th>外部から確認する結果</th></tr>
@@ -30,10 +31,34 @@
           <tr><td>委譲規則に明示されていない対象や操作を、包含関係を根拠に申請する</td><td>DA は Delegation を成立させない</td></tr>
           <tr><td>委譲の根拠を撤回した後に、その根拠に依存する申請を行う</td><td>DA は、その根拠に依存する Assertion を発行しない</td></tr>
           <tr><td>撤回前に発行した Assertion を提示する</td><td>満了までは検証に成功し得る。満了以降は拒否される</td></tr>
-          <tr><td>別の提示先に Assertion を提示する、または提示鍵を所持しない主体が提示する</td><td>検証者は拒否する。提示先と提示鍵への束縛は基本案である</td></tr>
+          <tr><td>別の提示先に Assertion を提示する、または提示鍵を所持しない主体が提示する</td><td>検証者はどちらも拒否する。正しい提示先でも所持証明を省略できない</td></tr>
           <tr><td>委譲を受けた主体が、その Delegation を根拠に別の主体への委譲を申請する</td><td>DA は Delegation を成立させない</td></tr>
         </tbody>
       </table>
+    </article>
+    <article id="product-transition" data-kind="verification" data-status="accepted">
+      <h2>承認の再利用と移行後の製品経路の合格条件</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>本人が同じ操作で二つの Permission を承認する。片方だけを再申請し、次に申告した目的だけを変える。どちらも<a href="../../requirements/delegation/policy.html#request-approval-reuse">再利用条件</a>を満たせば、再承認なしでその一件だけの証明が得られることを確認する。別の Permission、別の Binding、期限ちょうど、承認撤回後、元の Policy 撤回後では、その承認から証明を得られないことを確かめる。他の独立した根拠がある場合は、新しい申請で実際に採用した根拠を照合する。</p>
+      <p>Permit だけで認めた権限に個別承認の記録を作らない。付随する権限を含む全件を同じ委譲元・委譲先・提示鍵・提示先の証明で満たせば、要求した範囲に限って払い出されることを確認する。必須承認を欠く権限を混ぜた場合と、暗黙に付く権限の証明を除いた場合は、要求した Credential が一つも渡らないことを確認する。旧データの識別子や旧形式の証明を送っても新しい許可を得られないことを確認する。</p>
+      <p>撤回と同時発行を競合させ、確定順を入れ替える。撤回が先なら新しい発行はゼロ、発行が先ならその証明だけが満了まで使い得る。同じ申請の再送では新しい委譲が増えないことを記録で確かめる。外部発行の前後で応答を落とし、再起動を挟んで再送する。外部呼び出しの件数と<a href="../../contracts/credentials/index.html#verified-delivery">発行・配送・失効の記録</a>を突き合わせ、重複発行、誤配送、結果不明の成功扱いがないことを確認する。</p>
+      <p>以上は移行後の製品で行う検査である。<a href="../../contracts/delegation/issuance/index.html#adopted-model-differences">旧 Lean モデル</a>からは、撤回と確定の順序や確定記録を保存する性質を検討材料にできる。ただし認証済み入力と承認の前提を新契約で満たすかは再検証が必要であり、旧証明から Permission ごとの承認の再利用、署名や所持証明、配送の安全性は導けない。</p>
+    </article>
+    <article id="platform-cases" data-kind="verification" data-status="accepted">
+      <h2>実行基盤を替えたときの反例</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>次の表は、<a href="../../architecture/workload-identity/index.html#platform-binding-adapter">認証側が保証した情報</a>だけで判断できるかを調べる机上検証である。各行の入力を仮定し、右欄の条件を持つ Policy を適用できるかを考える。各サービスがその入力を提供することや、製品が接続できることを示すものではない。</p>
+      <table>
+        <thead><tr><th>経路</th><th>仮定した入力</th><th>判定と理由</th></tr></thead>
+        <tbody>
+          <tr><td>CLI</td><td>同じ本人が再ログインし、別の Session を開始</td><td>旧 Session 限定の許可は使えない。本人の一致は Session の一致を意味しない</td></tr>
+          <tr><td>Hyper-V</td><td>同じ VM 名と公開鍵でゲストを再登録</td><td>登録の対応が異なるため旧登録の許可は使えない。VM の識別だけでは内部のプロセスにも限定できない</td></tr>
+          <tr><td>GitHub Actions</td><td>Workflow は同じだが Run の識別を保証できない</td><td>特定の Run に限る条件は満たせない。リポジトリの操作権限から実行元も推定しない</td></tr>
+          <tr><td>Kubernetes</td><td>同じ Service Account を共有する二つの Pod</td><td>そのアカウントの識別だけでは特定の Pod に限る条件を満たせない</td></tr>
+          <tr><td>Cloudflare Workers</td><td>実行をまたぐ鍵の永続性はなく、今回の主体と提示鍵の対応だけを確認</td><td>今回の対応で足りる条件なら恒久鍵や CLI Session は不要。前の実行からの継続が必要なら拒否する</td></tr>
+        </tbody>
+      </table>
+      <p>いずれも不足した情報を名前や申告で補わない。逆に、同じ範囲の主体・属性と鍵の対応を保証できる場合、実行基盤の種類だけを理由に委譲判断を変える必要はない。違いは認証側が提示できる根拠と、本人が選んだ条件にある。</p>
     </article>
     <article id="da-common-verification" data-kind="verification" data-status="draft">
       <h2>直接利用と Proxy に共通の判定</h2>

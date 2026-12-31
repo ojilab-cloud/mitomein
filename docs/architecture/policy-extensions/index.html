@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>委譲証明と利用回数の責務区分</title>
+  <title>委譲証明の再利用と再送の区別</title>
 </head>
 <body>
   <nav><a href="../index.html">構成と責務境界</a></nav>
   <main>
-    <h1>委譲証明と利用回数の責務区分</h1>
-    <p><a href="../../requirements/policy-extensions/index.html">Delegation Policy と委譲証明の拡張</a>のうち、どの主体が何を証明し、どの回数を制御するかを定める。</p>
+    <h1>委譲証明の再利用と再送の区別</h1>
+    <p>同じ証明を繰り返し使えるようにしながら、通信の再送で意図せず Credential が増えないようにする。</p>
 
     <article id="proof-kinds" data-kind="architecture" data-status="accepted">
       <h2>認証、Credential、委譲証明の区別</h2>
@@ -33,23 +33,23 @@
       <h2>委譲の証明（Delegation Assertion）</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>Delegation Assertion は、成立した Delegation を DA が検証者に証明する署名付きの文書である。Provider 固有の Credential や Workload の身元証明とは区別する。発行と検証の分担は<a href="../system/index.html#delegation-responsibilities">DA を中心とする責務の分担</a>、撤回と有効期間は<a href="../../requirements/credentials/index.html#da-expiry-and-count">Credential の管理の要件</a>、境界の契約は<a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明</a>が定める。</p>
-      <p><a href="../delegation-issuance/index.html#prototype-boundary">DA の内部プロトタイプ</a>は、同一承認からの複数発行、祖先の根拠撤回、一回交換を含む旧 DA 設計に基づく。採用済みの DA のモデルを満たす実装ではなく、製品の鍵管理、信頼設定、実 Provider の発行にも接続していない。どの規則を引き継ぐかは<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>として判断する。</p>
+      <p><a href="../delegation-issuance/index.html#prototype-boundary">DA の内部プロトタイプ</a>は、同一承認からの複数発行、祖先の根拠撤回、一回交換を含む旧 DA 設計に基づく。採用済みの DA のモデルを満たす実装ではなく、製品の鍵管理、信頼設定、実 Provider の発行にも接続していない。一回交換を新しい検証者の要件にしない。</p>
     </article>
 
-    <article id="usage-count-units" data-kind="architecture" data-status="draft">
-      <h2>利用回数を数える段階と制御主体</h2>
-      <p>適用範囲：将来構想。</p>
+    <article id="usage-count-units" data-kind="architecture" data-status="accepted">
+      <h2>証明を再利用しても同じ要求を二度処理しない</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>発行と提示は別の操作である。どちらも、署名済みの同じ要求を送り直しただけで、新しい操作として扱ってはならない。</p>
       <table>
         <thead>
-          <tr><th>制限の対象</th><th>数えるもの</th><th>制御する主体</th></tr>
+          <tr><th>境界</th><th>同じ要求が再び届いたとき</th><th>新しい要求が届いたとき</th></tr>
         </thead>
         <tbody>
-          <tr><td>Mitomein API 用トークン</td><td>そのトークンで受け付けた対象の要求</td><td>Mitomein</td></tr>
-          <tr><td>Grant</td><td>その委譲に基づく Credential の発行</td><td>Broker</td></tr>
-          <tr><td>Credential の受け渡し</td><td>受領者が取得できる回数</td><td>Broker</td></tr>
-          <tr><td>外部サービスのトークン</td><td>外部サービスが受け付けた API 呼び出し</td><td>外部サービス</td></tr>
+          <tr><td>申請を受ける DA</td><td>同じ申請に対して別の Delegation を成立させない。記録した内容と異なる要求を同じ識別子で受け付けない</td><td>元の承認を再び使える場合も、現在の根拠を評価する</td></tr>
+          <tr><td>提示を受ける検証者</td><td>同じ所持証明を再送しても発行や代理実行を繰り返さない</td><td>同じ Assertion でも新たな所持証明で提示できる。以前の検証結果で今回の権限確認を代替しない</td></tr>
         </tbody>
       </table>
+      <p>検証者が再送を拒むために共有するのは、同じ提示要求を受理できる期間中の識別情報である。外部発行の結果が不明なときの扱いは<a href="../../contracts/credentials/index.html#verified-delivery">検証から引き渡しまでの契約</a>が定める。過去の発行件数や監査記録から現在の許可を推定しない。</p>
     </article>
   </main>
 </body>

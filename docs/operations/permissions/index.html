@@ -10,7 +10,7 @@
   <nav><a href="../index.html">運用と障害復旧</a></nav>
   <main>
     <h1>権限の審査手順</h1>
-    <p>本人が GitHub の権限を事前承認または個別承認するときに確認する事項と、承認の前提が変わったときの対応を定める。どの権限をどの判断に分類するかは<a href="../../requirements/permissions/index.html#classification-basis">権限ごとの承認方針</a>が定める。</p>
+    <p>本人が権限を事前承認または個別承認するときに確認する事項と、承認の前提が変わったときの対応を定める。どの権限をどの判断に分類するかは<a href="../../requirements/permissions/index.html#classification-basis">権限ごとの承認方針</a>、製品未導入の DA のモデルでの個別承認の効力と再利用は <a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>が定める。</p>
 
     <article id="pre-approval-review" data-kind="operation" data-status="accepted">
       <h2>事前承認の前の確認</h2>
@@ -27,8 +27,8 @@
     <article id="workflow-edit-review" data-kind="operation" data-status="accepted">
       <h2>Workflow 編集の承認時の確認</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>CLI でログインした本人は、対象リポジトリ、目的、要求された実効権限と、変更後のジョブが利用し得る権限を Console で確認する。</p>
-      <p>Workflow 変更を伴う PR のマージなど、操作名だけで必要な権限を確定できない場合は、対象の変更と GitHub 側の保護設定も確認する。</p>
+      <p>CLI でログインした本人は、検証済みの対象リポジトリ、要求された実効権限、変更後のジョブが利用し得る権限を Console で確認する。申請に添えられた目的（Intent）は Workload の自己申告であり、実際の操作や権限の範囲を拘束しないため、検証済みの事実と区別して判断する。</p>
+      <p>Workflow 変更を伴う PR のマージなど、操作名だけで必要な権限を確定できない場合は、対象の変更と GitHub 側の保護設定も確認する。製品未導入の DA のモデルで個別承認を審査・撤回する手順は <a href="#da-request-approval-review">DA のモデルでの Request Approval の審査と撤回</a>が定める。</p>
     </article>
 
     <article id="execution-path-review" data-kind="operation" data-status="accepted">
@@ -41,8 +41,19 @@
     <article id="precondition-change" data-kind="operation" data-status="accepted">
       <h2>承認の前提が変わったときの対応</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>本人は対象リポジトリごとに、承認の前提となる保護設定と外部の信頼関係を確認する。前提が変わったときは、該当する Policy を停止し、再評価する。</p>
-      <p>GitHub 側の保護設定の変更を把握する方法は未決であり、<a href="../../requirements/mvp/index.html#open-delegation-and-policy">未決：委譲と Policy</a> が扱う。</p>
+      <p>本人は対象リポジトリごとに、承認の前提となる保護設定と外部の信頼関係を確認する。前提が変わったときは、該当する Policy を取り消して再評価する。新規発行の停止と発行済み GitHub トークンの失効結果は別に確認する。</p>
+      <p>GitHub 側の保護設定の変更を把握する方法は未決であり、<a href="../../requirements/mvp/index.html#open-delegation-and-policy">未決：委譲と Policy</a> が扱う。製品未導入の DA のモデルの撤回手順は <a href="#da-request-approval-review">DA のモデルでの Request Approval の審査と撤回</a>が定める。</p>
+    </article>
+
+    <article id="da-request-approval-review" data-kind="operation" data-status="accepted">
+      <h2>DA のモデルでの Request Approval の審査と撤回</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>本人が個別承認（Request Approval）を審査するときは、検証済みの事実と自己申告を区別する。承認は有効期間内に Permission ごとで再利用されるため（<a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）、複数の権限を含む申請でも Permission ごとに影響を確認する。</p>
+      <ul>
+        <li>検証済みの事実：検証済み Identity、Permission ごとの対象・操作と付随する権限、元 Policy と適用条件、承認の有効期間、および撤回後に残り得る露出期間（<a href="../../requirements/credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、<a href="../../requirements/credentials/index.html#github-direct-token-exception">GitHub の固定 1 時間の例外</a>）。</li>
+        <li>自己申告：自然言語の Intent は判断と監査の補助であり、実際の操作を拘束しない。秘密情報や個人情報を含めないことにも注意する（<a href="../../requirements/delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</li>
+      </ul>
+      <p>前提が変わったときや利用を止めたいときは、Request Approval の撤回と元 Policy の撤回を目的に応じて使い分ける。特定の承認の再利用だけを止めるなら Request Approval を、委譲規則ごと止めるなら元 Policy を撤回する。どちらも新規発行を止める操作であり、利用先に別途登録された鍵やアクセス権の確認と取り消しは利用先で行う（<a href="../threat-model/index.html#privilege-persistence-response">権限の永続化への対応</a>）。</p>
     </article>
   </main>
 </body>

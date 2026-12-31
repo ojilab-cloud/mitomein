@@ -44,7 +44,16 @@ Windows SDK の hvsocket.h は、HVSOCKET_CONNECTED_SUSPEND に非ゼロを指�
 
 ## ファイルの開き直しと削除指定
 
-Microsoft Learn で確認した。
+Microsoft Learn で確認した。`ReOpenFile` の共有条件、`NtCreateFile`、`SetFileInformationByHandle`、`BOOLEAN` の型、`GetLastError` は、2026-12-29 の[調査記録](../evidence/hyperv/host-guest-authentication.md#ファイル削除のどこを切り分けるか)（#194）で参照した出典である。
 
-- [ReOpenFile](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-reopenfile)：元のハンドルは `CreateFile` で作ったものであることを前提とする。
-- [FILE_DISPOSITION_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info)：1 バイトの `BOOLEAN` を持つ。定義は Microsoft の [WinBase.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/WinBase.h) とも一致する。
+- [ReOpenFile](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-reopenfile)：元のハンドルは `CreateFile` で作ったものであることを前提とする。新たに求めるアクセス権は既存ハンドルの共有条件と、新しい共有条件は既存ハンドルのアクセス権と、それぞれ整合しなければならない。
+- [NtCreateFile](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile)：`CreateFile` とは別の API である。作ったハンドルを `ReOpenFile` に渡した場合の動作は、`ReOpenFile` の記載からは決まらない。
+- [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle)：`FileDispositionInfo` は情報クラス 4 である。削除を指定するには、ハンドルに `DELETE` 権限が必要である。
+- [FILE_DISPOSITION_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info)：唯一のメンバーは 1 バイトの `BOOLEAN` で、`BOOL` ではない。[Windows Data Types](https://learn.microsoft.com/en-us/windows/win32/winprog/windows-data-types) は `BOOLEAN` を `BYTE` と定義する。定義は Microsoft の [WinBase.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/WinBase.h) とも一致する。
+- [GetLastError](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror)：呼び出したスレッドの直近の Win32 エラー番号を返す。
+
+## ファイル ID の照会
+
+2026-12-29 の[調査記録](../evidence/hyperv/host-guest-authentication.md#鍵を使わない一時サービスの起動と清掃)（#194）で参照した出典である。
+
+- [fsutil file](https://learn.microsoft.com/ja-jp/windows-server/administration/windows-commands/fsutil-file)：`queryfileid` の用途を定める。出力の末尾が ID であるとは定めていない。

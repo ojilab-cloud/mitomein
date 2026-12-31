@@ -38,7 +38,7 @@
       <h2>実行基盤の属性を Policy の条件に使う</h2>
       <p>適用範囲：将来構想。</p>
       <p>Software Factory では、本人がログインしていない間にも Workload が生まれる。将来は、信頼する実行基盤が証明した発行者、テナント、実行条件から、委譲先の集合を選べるようにする。個々の Workload ID が分からなくても、Human は信頼する範囲と Permission Set を指定できる。</p>
-      <p><a href="../../architecture/workload-identity/index.html#wif-acceptance">WIF</a> の属性対応付けを参考にするが、身元の確認と権限の委譲は別の判断である。発行者を登録しただけで委譲は成立しない。署名された属性でも Workload が自由に指定できる値は事実とみなさず、出所と意味を確認する。自己申告の Intent から権限を増やさない。</p>
+      <p><a href="../../architecture/workload-identity/index.html#wif-acceptance">WIF</a> の属性対応付けを参考にするが、身元の確認と権限の委譲は別の判断である。発行者を登録しただけで委譲は成立しない。署名された属性でも Workload が自由に指定できる値は事実とみなさず、出所と意味を確認する。自己申告の Intent は任意の判断・監査補助にとどめ、認可条件や同一性判断に入れない（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。</p>
       <p>条件を拡張するときも、どの Human のどの不変な Policy を適用したかを記録する。信頼する属性や発行者を変更して委譲先が広がる場合は、新たな本人の決定を必要とする。証明や登録の期限と取り消しも発行停止条件へ反映する。</p>
     </article>
 
@@ -46,8 +46,8 @@
       <h2>申請資格と申請の妥当性</h2>
       <p>適用範囲：将来構想。</p>
       <p><strong>申請資格（Eligibility）</strong> は、Workload ごとに、申請できるサービス、リソース、権限の上限を定める。対象外の要求を人に回す前に判定できれば、承認者が本来扱う必要のない申請を減らせる。</p>
-      <p><strong>申請の妥当性（Necessity）</strong> は、今回の Intent を達成するために、要求された権限が必要十分かを評価する。申請資格の範囲内にも、今回の目的には過剰な権限や、作業に必要な権限が不足した申請があり得る。</p>
-      <p>最初は、目的から説明できる権限と、必要性が不明な権限を、その判断の根拠とともに人に提示する形が候補である。規則や AI による推定を取り入れる場合も、申請者の自己申告、検証した事実、推定結果を区別する。</p>
+      <p><strong>申請の妥当性（Necessity）</strong> は、申請者が申告した自然言語の Intent を達成するために、要求された権限が必要十分かを本人が検討する補助の考え方である。Intent は任意の判断・監査補助であり、認可条件や主体の同一性判断には入れず、秘密情報や個人情報を含めない前提で扱う（<a href="../delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</p>
+      <p>最初は、目的から説明できる権限と、必要性が不明な権限を、その判断の根拠とともに人に提示する形が候補である。規則や AI による推定を取り入れる場合も、申請者の自己申告、検証した事実、推定結果を区別し、推定結果を認可の根拠に昇格させない。</p>
     </article>
 
     <article id="review-assistance" data-kind="requirement" data-status="draft">
@@ -57,11 +57,11 @@
       <p>1 インスタンスにつき Human は引き続き本人 1 人である。代理や外部の審査を導入する場合も、本人の Policy 作成・確定と具体的な申請への個別承認を区別し、新しい権限を誰に認めるかは Human が決める。Policy に版や独立した Policy Approval オブジェクトを追加することは前提にしない。</p>
     </article>
 
-    <article id="assertion-coexistence" data-kind="requirement" data-status="draft">
+    <article id="assertion-coexistence" data-kind="requirement" data-status="accepted">
       <h2>Assertion の導入後も維持する判定</h2>
-      <p>適用範囲：将来構想。</p>
-      <p>製品に Assertion を導入した後も、本人が確定した Policy の条件と根拠、本人の現在の権限と利用先の上限、Provider 必須承認、具体的な申請への個別承認を維持する。証明の検証成功だけで、未委譲の権限や新しい受領者を追加できない。</p>
-      <p>DA が扱うのは委譲の意思と条件である。保有権限、実効権限、Provider 必須承認は <a href="../../architecture/system/index.html#delegation-responsibilities">RPrv または検証者</a>が確かめる。現行 MVP の Broker が一か所で行う判定を、移行時に DA と検証者へどう分けるかは未決である。</p>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>製品に Assertion を導入した後も、本人が確定した Policy の条件と根拠の個別維持、Permit 優先と Provider 必須承認の優先維持、Workflow 編集や管理操作での Permit 禁止、および本人の現在の権限と利用先の上限を維持する。ApprovalRequest に対する個別承認の効力と再利用は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>に従う。証明の検証成功だけで、未委譲の権限や新しい受領者を追加できない。</p>
+      <p>DA が扱うのは委譲元の意思と条件だけである。委譲元の現在の保有権限、暗黙権限を含む実効範囲、および Provider 必須承認は <a href="../../architecture/system/index.html#delegation-responsibilities">RPrv または検証者</a>が強制し、確認不能なら拒否する。DA と検証者が同居する場合も、署名付き Assertion の発行と独立した検証を省略しない。この責務分担は確定済みであり、製品への移行は Phase 3 以降で行う（<a href="#migration-open-decisions">旧仕様との差分と移行時の確認事項</a>）。</p>
     </article>
 
     <article id="cross-request-effects" data-kind="requirement" data-status="draft">
@@ -80,19 +80,40 @@
     </article>
 
     <article id="migration-open-decisions" data-kind="requirement" data-status="draft">
-      <h2>既存の委譲規則を移す前に確認すること</h2>
-      <p>適用範囲：将来構想。</p>
-      <p>既存の Policy や個別承認は、本人が確定したときと同じ範囲でしか使えない。たとえば、CLI Session に限定した条件を外部の Workload にも適用したり、発行を認めた期間を Credential の利用期間に読み替えたりすると、本人の知らないうちに委譲先や権限を行使できる期間が変わる。</p>
-      <p>移行前に、<a href="../../contracts/delegation/authority.html#da-open-decisions">現行 MVP と委譲証明を使う方式の違い</a>を確かめる。個別承認の効力、期限や撤回の保証が変わる場合は、影響を本人に示して判断を求める。判断が済むまで現行の保証を緩めない。</p>
-      <p><a href="../workload-identity/index.html#hyperv-invariants">Hyper-V の登録 VM に固有の条件</a>は別に判断し、DA のモデルの採用を理由に緩和しない。公開 SDK への切り出しは、実環境で成り立つことを確かめた後に行う。</p>
+      <h2>旧仕様との差分と移行時の確認事項</h2>
+      <p>適用範囲：確定済み・製品未導入。現行 MVP と旧 DA 設計との差分、合意済みの移行方針、および Phase 3 以降に委ねる未決事項を整理する。現行 MVP の挙動は現在の事実として残し、製品への移行実行は Phase 3 以降で行う。</p>
+      <p>現行 MVP と旧 DA 設計（#60 の内部試作）から、本人と合意した確定済み・製品未導入の新仕様への主な差分は次のとおりである。旧試作の保証を新仕様の証拠として転記しない。</p>
+      <table>
+        <thead>
+          <tr><th>観点</th><th>現行 MVP（現在の事実）</th><th>旧 DA 設計・内部試作（#60）</th><th>確定済み・製品未導入の新仕様</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>委譲の単位と成立</td><td>申請全体に対する Grant を Broker が保存して参照する</td><td>複数 Permission を束ねた Delegation を作り、DA が RPrv 権限や必須承認も入力確認する</td><td>1 Permission（不透明な RPrv・Resource・Operation）＝1 Delegation（不変の事実、寿命なし）＝1 Assertion＝1 論理 Audience（検証者）。DA は委譲元の意思と条件のみ証明し RPrv へ照会しない（<a href="../delegation/index.html#delegate-and-delegation">Delegate、Delegation、Delegation Assertion</a>）</td></tr>
+          <tr><td>個別承認（Request Approval）の効力と回数</td><td>申請全体への個別承認で成立した Grant からの発行を一回に限る</td><td>同じ有効な承認から複数の Delegation を発行できる</td><td>一定期間、同一の検証済み Identity（信頼 Binding・保証粒度、別登録へ継承不可）・Permission・適用条件の完全一致で再利用可。再評価を省略せず有効な元 Policy 必須。Approval 撤回と Policy 撤回は独立。特別な回数制限を設けない（正本：<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）</td></tr>
+          <tr><td>Assertion の提示束縛と利用回数</td><td>Assertion を発行せず、CLI の取得要求ごとに Broker が根拠を再照合する</td><td>検証者が消費状態を管理して一回だけ交換する（Single Exchange）</td><td>提示鍵に束縛し PoP 必須（DPoP を参考に DA に沿わせる）。短命 Assertion は有効期間内何度でも利用でき、Single Exchange・消費状態・回数カウントを排除する（個々の提示要求のリプレイ防止・発行再送の冪等性は別）。旧 CLI の再照合と一回発行は持ち込まない（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
+          <tr><td>撤回後の露出と期限の扱い</td><td>撤回後の新規発行・再発行・未引き渡し分の取得を止める。GitHub IAT は 1 時間固定で終了時に早期失効を要求する</td><td>撤回後の新規発行を止め、未使用 Assertion は満了まで交換可。Credential 満了が Delegation 満了を超える交換は拒否する</td><td>撤回は後続の委譲・証明の新規発行を停止する。既発行 Assertion は自然満了し、Credential も独立の寿命を持つ。「権限行使最終期限」という別概念は入れず、撤回後の最大露出は概ね Assertion の残存期間と Credential の寿命の和になる。GitHub IAT の 1 時間固定は Integration 固有とし、早期失効の成功には依存しないが現行の早期失効要求は無断で廃止しない（<a href="../credentials/index.html#github-direct-token-exception">GitHub の固定 1 時間</a>）</td></tr>
+          <tr><td>委譲の段数と再委譲</td><td>本人起点の一段のみ</td><td>親 Workload から子への再委譲を許容する</td><td>Mitomein は本人起点の一段のみ。再委譲は未決（<a href="#redelegation">未決：再委譲</a>）</td></tr>
+          <tr><td>Identity と Intent の扱い</td><td>セッション単位の Workload Principal を使い、Intent を自己申告の目的として承認画面に表示する</td><td>委譲元を Human と Workload の種別で分けて記録する</td><td>DA は Principal 種別や特定の CLI・認証方式に依存しない。Identity の意味は認証側が定め、AI エージェントや仕事の同一性を独自定義しない（<a href="../workload/index.html#principal-granularity">Workload の粒度と同一性</a>）。Intent は申告した自然言語として任意の判断・監査補助にとどめ、認可や同一性判断に入れない</td></tr>
+        </tbody>
+      </table>
+      <p>移行方針として、現行 MVP との後方互換性および旧データの保持は要求しない。無理なデータ変換は行わず、現行 MVP で成立した既存の個別承認や Grant を新仕様で再利用しない。一方で、破壊自体を目的とはせず、不変な Policy 評価の原則や標準パッケージなど有用な資産は再利用する。D1 のデータ消去やスキーマ移行の実行は Phase 2 の設計段階では行わず、Phase 3 以降の製品移行で実施する。</p>
+      <p>移行に向けて残る未決事項と後続フェーズの境界は次のとおりである。</p>
+      <ul>
+        <li>有効期間の固定秒数（未決）：短命を原則とするが、Assertion の有効期間や Request Approval の再利用期間について固定秒数の本人合意はない。導入時に本人が運用値と上限を判断する。</li>
+        <li>再委譲（未決）：仕様自体が未決である（<a href="#redelegation">未決：再委譲</a>）。</li>
+        <li>Phantom Token と Proxy（将来候補）：隔離環境向けの将来候補である（<a href="../proxy/index.html">Proxy と Phantom Token</a>）。</li>
+        <li>Hyper-V 固有の保証（Phase 4B）：<a href="../workload-identity/index.html#hyperv-invariants">Hyper-V の登録 VM に固有の条件</a>は Phase 4B で別途扱い、DA のモデルの採用を理由に緩和しない。</li>
+        <li>公開 API と SDK の固定（Phase 7）：公開 API と SDK の形式固定は Phase 7 で行う。</li>
+        <li>契約・構成側の未決事項：検証鍵の配布・停止、PoP の転送形式、台帳や監査の運用条件は <a href="../../contracts/delegation/authority.html#da-open-decisions">DA の契約の未決事項</a>を参照する。</li>
+      </ul>
     </article>
 
     <article id="usage-limits" data-kind="requirement" data-status="draft">
       <h2>利用回数の制限と発行の停止</h2>
-      <p>適用範囲：将来構想。</p>
-      <p>MVP では個別承認を経て成立した Grant からの発行を一回に限る。任意の上限を設定する場合は、どの段階で回数を数えるかを決める必要がある。</p>
-      <p>回数を数える場合は、消費が確定する時点、同時要求の扱い、通信失敗時に再試行できる範囲を定める。取得が一度に限られていても、取得したトークンが何度使えるかは変わらない。GitHub の Installation Access Token には利用回数の設定がない。</p>
-      <p>このほか、権限を持つ Human が対象を指定して Grant を取り消したり、セッションや主体ごとに発行を一括停止したりする手段を検討する。発行済み Credential の失効確認は別に扱う。</p>
+      <p>適用範囲：将来構想。現行 MVP の挙動と、確定済み・製品未導入の DA のモデルで排除した範囲を区別して記す。</p>
+      <p>現行 MVP では、個別承認を経て成立した Grant からの発行を一回に限る。これに対し、確定済み・製品未導入の DA のモデルでは、短命な Assertion を有効期間内何度でも利用でき、一回交換（Single Exchange）、検証者側の消費状態、および回数カウントを新仕様から排除している（<a href="../credentials/index.html#da-expiry-and-count">Delegation Assertion の撤回と有効期間</a>）。Mitomein の ApprovalRequest と Request Approval にも特別な回数制限を設けない（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。旧 CLI の一回発行は新仕様に持ち込まない。</p>
+      <p>個々の提示要求に対するリプレイ防止と、発行要求の再送に対する冪等性は、利用回数の制限とは別の仕組みである。将来の拡張として、Proxy や特定の利用先など DA の中核仕様の外側で任意の利用回数上限を設ける場合は、どの段階で回数を数えるか、消費が確定する時点、同時要求の扱い、通信失敗時の再試行範囲を個別に定める必要がある。取得が一度に限られていても、取得したトークンが何度使えるかは変わらない。GitHub の Installation Access Token には利用回数の設定がない。</p>
+      <p>発行の停止については、現行 MVP では Grant の取り消しやセッション・主体ごとの停止を扱い、製品未導入の DA のモデルでは Policy 撤回と Request Approval 撤回を独立して扱う。いずれも発行済み Credential の失効確認とは別に扱う。</p>
       <p>数える段階と制御する主体は<a href="../../architecture/policy-extensions/index.html#usage-count-units">利用回数を数える段階</a>が定める。</p>
     </article>
 

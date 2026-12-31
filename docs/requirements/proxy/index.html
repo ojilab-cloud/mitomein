@@ -21,7 +21,7 @@
     <article id="recipient-binding" data-kind="requirement" data-status="draft">
       <h2>実 Credential の受領者の限定</h2>
       <p>適用範囲：将来構想。</p>
-      <p><a href="../../architecture/proxy/index.html#direct-vs-proxy">直接利用と Proxy 連携</a>のどちらでも、Broker が<a href="../delegation/index.html#approval-and-grant">委譲の根拠</a>に基づいて Grant を管理する。Proxy を導入する場合は、Grant に記録された受領者だけが実 Credential を受け取れる必要がある。Workload が直接取得に切り替えられると、隔離の目的を果たせない。</p>
+      <p><a href="../../architecture/proxy/index.html#direct-vs-proxy">直接利用と Proxy 連携</a>のどちらでも、委譲の根拠が認めた受領者だけが実 Credential を受け取れる必要がある。現行 MVP では Broker が<a href="../delegation/index.html#approval-and-grant">委譲の根拠</a>に基づいて Grant を管理し、製品未導入の DA のモデルでは Proxy が検証者（Audience）となって Assertion を検証する構成が候補である。Workload が直接取得に切り替えられると、隔離の目的を果たせない。</p>
       <p>隔離環境に外部サービスの Credential を置きたくない場合に、Proxy を検討する。Proxy の採否は、Credential を受け取る主体と通信経路の選択である。利用回数制限の有無とは独立している。</p>
     </article>
 

@@ -23,8 +23,8 @@
       <h2>DA の仕様に含めない Permission の意味</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>Permission Set は、本人が委譲内容を選びやすくするための Mitomein の管理概念であり、DA の仕様には含めない。具体的なサービスの Resource と Operation に関する知識は、Mitomein Management が Integration を通じて扱う。</p>
-      <p>DA は Resource、Operation、Resource Provider（RPrv）の識別子を不透明な値として扱い、権限の包含や暗黙の権限を推論しない（<a href="../delegation/index.html#delegation-semantics">Delegation の意味論</a>）。たとえば、組織の全リポジトリへの委譲が特定のリポジトリを含むかは、DA では判定しない。包含、付随する権限、実効権限は、サービスの意味を知る RPrv または検証者が判定する。</p>
-      <p>以降の項目で Broker が行う包含の判定や Metadata の確認は、現行 MVP の GitHub 経路の規則である。</p>
+      <p>DA は不透明な RPrv、Resource、Operation の組である Permission を単位として完全一致で扱い、権限の包含や暗黙の権限を推論しない（<a href="../delegation/index.html#delegation-semantics">Delegation の意味論</a>）。1 つの Permission の委譲が 1 つの Delegation、1 つの Assertion、1 つの論理 Audience に対応する。複数の規則を合算するときも各 Permission を支える条件と根拠を個別に維持する。たとえば、組織の全リポジトリへの委譲が特定のリポジトリを含むかは、DA では判定しない。包含、暗黙に付随する権限、実効範囲、および Provider 必須承認は、サービスの意味を知る RPrv または検証者が判定して強制する。</p>
+      <p>Mitomein の管理層が担う権限ごとの合算、Permit の優先、Provider 必須承認の優先維持、および Workflow 編集や管理操作での Permit 禁止は、製品未導入の DA のモデルでも維持する（<a href="../delegation/policy.html#policy-and-delegation">Policy、Delegation、Assertion の関係</a>）。以降の項目で Broker が行う包含の判定や Metadata の確認は、現行 MVP の GitHub 経路の規則である。</p>
     </article>
 
     <article id="permission-set-contents" data-kind="requirement" data-status="accepted">
@@ -152,7 +152,7 @@
       <h2>Workflow の編集を含む申請</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>Workflow の変更は、将来のジョブの起動条件、実行するコード、利用する認証情報に影響する。一つの Push に通常の変更と Workflow の編集が含まれる場合は、申請全体を個別に審査する。通常の Push 用の Grant に権限を追加することはできない。</p>
-      <p>個別承認に基づいて発行できるトークンは一つである。直接渡したトークンを、特定の差分や一回の Push に限定する保証はない。</p>
+      <p>現行 MVP では、個別承認に基づいて発行できるトークンは一つである。直接渡したトークンを、特定の差分や一回の Push に限定する保証はない。製品未導入の DA のモデルでの個別承認の再利用条件は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>が定め、その場合も Workflow 編集に対する Permit 禁止は緩めない。</p>
       <p>Broker が確認できるのは、申請内容と発行する権限の範囲である。個別承認を経ずに編集できる経路が残る場合は、その経路に事前承認を適用しない。本人が承認時に確認する事項は <a href="../../operations/permissions/index.html#workflow-edit-review">Workflow 編集の承認時の確認</a>が定める。</p>
     </article>
 

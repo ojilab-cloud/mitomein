@@ -17,6 +17,7 @@ static int request_length, received, sent, chunk, end, delay_ms, send_chunk, sen
 static int pending, startups, open_sockets, bad_calls, spurious_accept, spurious_recv, spurious_send;
 static int listens, accepts, accept_calls, refuse_bind;
 static int failing, fail_code, fail_count;
+static int first_nonce, second_nonce;
 
 void synthetic_reset(const unsigned char *vm, int family, const unsigned char *bytes, int length,
                      int receive_chunk, int ending, int delay, int write_chunk, int reset_on_send) {
@@ -28,10 +29,14 @@ void synthetic_reset(const unsigned char *vm, int family, const unsigned char *b
     send_chunk = write_chunk; send_reset = reset_on_send;
     received = sent = startups = open_sockets = bad_calls = listens = accepts = refuse_bind = 0;
     accept_calls = failing = 0;
+    first_nonce = second_nonce = -1;
     pending = spurious_accept = spurious_recv = spurious_send = 1;
 }
 /* Offers the same request on a further connection; call only while no peer is open. */
 void synthetic_reconnect(void) { received = sent = 0; pending = 1; }
+/* Offsets in the request that carry back the first and second 32 bytes sent. Nothing from an
+ * offset on is available before those bytes were sent. A negative offset is unused. */
+void synthetic_nonces(int first, int second) { first_nonce = first; second_nonce = second; }
 /* The listener stays ready while failures remain, so an unpaced retry shows up in the calls. */
 void synthetic_fail(int stage, int code, int count) { failing = stage; fail_code = code; fail_count = count; }
 int synthetic_accept_calls(void) { return accept_calls; }
@@ -48,6 +53,13 @@ static int fail(int code) { errno = code; return -1; }
 static int spurious(int *once) { int now = *once; *once = 0; return now; }
 static int fails(int stage) { return failing == stage && fail_count > 0 && fail_count--; }
 static void require(int ok) { if (!ok) bad_calls++; }
+static int available(void) {
+    if (first_nonce >= 0 && sent < 32) return first_nonce;
+    if (first_nonce >= 0) memcpy(request + first_nonce, response, 32);
+    if (second_nonce >= 0 && sent < 64) return second_nonce;
+    if (second_nonce >= 0) memcpy(request + second_nonce, response + 32, 32);
+    return request_length;
+}
 
 int WSAStartup(unsigned short version, void *data) { (void)data; require(version == 0x0202); startups++; return 0; }
 int WSACleanup(void) { require(startups > 0); startups--; return 0; }
@@ -78,7 +90,8 @@ int select(int ignored, unsigned char *read, unsigned char *write, void *error, 
     memcpy(&s, set + 8, sizeof s);
     require(count == 1 && !(read && write) && (s == LISTENER ? open_sockets & 1 : s == PEER && open_sockets & 2));
     if (s == LISTENER && fails(FAIL_LISTENER_WAIT)) return fail(fail_code);
-    ready = s == LISTENER ? pending : write ? 1 : received < request_length || end != END_STALL;
+    ready = s == LISTENER ? pending : write ? 1
+        : received < available() || (available() == request_length && end != END_STALL);
     if (ready && s == PEER && delay_ms) usleep((useconds_t)(delay_ms * 1000 < wait ? delay_ms * 1000 : wait));
     if (!ready) usleep((useconds_t)wait);
     return ready;
@@ -95,9 +108,10 @@ long accept(long s, struct address *address, int *length) {
     return PEER;
 }
 int recv(long s, unsigned char *bytes, int length, int flags) {
-    int count = request_length - received;
+    int count = available() - received;
     require(s == PEER && open_sockets & 2 && flags == 0);
     if (spurious(&spurious_recv)) return fail(WOULD_BLOCK);
+    if (!count && available() < request_length) return fail(WOULD_BLOCK);
     if (!count) return end == END_RESET ? fail(RESET) : end == END_OVERLONG ? length + 1 : 0;
     if (count > length) count = length;
     if (count > chunk) count = chunk;

@@ -9,6 +9,7 @@ use mitomein::{
 use socket2::Socket;
 use std::{
     io::{Read, Write},
+    net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     thread,
     time::{Duration, Instant},
@@ -17,23 +18,39 @@ use std::{
 const NOW: u64 = 1_800_000_000;
 const ID: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-/// The request the peer saw up to its end, and what the guest made of the answer.
-fn answer(response: Vec<u8>) -> (Vec<u8>, Result<(String, String), Unavailable>) {
+const ACCEPTED: [u8; 32] = [0xa1; 32];
+const SIGNED: [u8; 32] = [0x5e; 32];
+
+fn request() -> Vec<u8> {
+    let mut request = b"mitomein-hyperv-guest-use-request-v2\n".to_vec();
+    request.extend_from_slice(&ACCEPTED);
+    request.extend_from_slice(b"\0\0\0\0\0\0\x01\x02\0\x02{}");
+    request
+}
+
+/// A host that sends the second nonce only after the whole request.
+fn answer(response: Vec<u8>) -> Result<(String, String), Unavailable> {
     let (guest, mut host) = UnixStream::pair().unwrap();
     let peer = thread::spawn(move || {
-        let mut request = Vec::new();
-        host.read_to_end(&mut request).unwrap();
+        host.write_all(&ACCEPTED).unwrap();
+        let mut received = vec![0; request().len()];
+        host.read_exact(&mut received).unwrap();
+        assert_eq!(received, request());
+        host.write_all(&SIGNED).unwrap();
+        let mut rest = Vec::new();
+        host.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest, SIGNED);
         host.write_all(&response).unwrap();
-        request
     });
     let socket = Socket::from(OwnedFd::from(guest));
     let result = exchange(&socket, b"{}", 0x0102, Duration::from_secs(5));
     drop(socket);
-    (peer.join().unwrap(), result.map(|e| e.header()))
+    peer.join().unwrap();
+    result.map(|e| e.header())
 }
 
 fn frame(length: u16, rest: usize) -> Vec<u8> {
-    let mut frame = b"mitomein-hyperv-guest-use-response-v1\n".to_vec();
+    let mut frame = b"mitomein-hyperv-guest-use-response-v2\n".to_vec();
     frame.extend_from_slice(&length.to_be_bytes());
     frame.resize(frame.len() + rest, 0);
     frame
@@ -41,18 +58,13 @@ fn frame(length: u16, rest: usize) -> Vec<u8> {
 
 #[test]
 fn only_a_complete_host_response_becomes_evidence() {
-    let (request, evidence) = answer(frame(3, 3 + 64));
-    assert_eq!(
-        request,
-        b"mitomein-hyperv-guest-use-request-v1\n\0\0\0\0\0\0\x01\x02\0\x02{}"
-    );
-    let (name, value) = evidence.unwrap();
+    let (name, value) = answer(frame(3, 3 + 64)).unwrap();
     assert_eq!(name, "Mitomein-Host-Evidence");
     assert_eq!(value, format!("AAAA.{}", "A".repeat(86)));
-    assert!(answer(frame(2048, 2048 + 64)).1.is_ok());
+    assert!(answer(frame(2048, 2048 + 64)).is_ok());
 
     let mut other_version = frame(3, 3 + 64);
-    other_version[36] = b'2';
+    other_version[36] = b'1';
     for refused in [
         Vec::new(),
         frame(3, 3 + 63),
@@ -61,23 +73,46 @@ fn only_a_complete_host_response_becomes_evidence() {
         frame(2049, 2049 + 64),
         other_version,
     ] {
-        assert_eq!(answer(refused).1, Err(Unavailable));
+        assert_eq!(answer(refused), Err(Unavailable));
+    }
+}
+
+#[test]
+fn an_incomplete_nonce_is_not_answered() {
+    for (sent, answered) in [
+        (ACCEPTED[..31].to_vec(), Vec::new()),
+        ([&ACCEPTED[..], &SIGNED[..31]].concat(), request()),
+    ] {
+        let (guest, mut host) = UnixStream::pair().unwrap();
+        host.write_all(&sent).unwrap();
+        host.shutdown(Shutdown::Write).unwrap();
+        let socket = Socket::from(OwnedFd::from(guest));
+        let result = exchange(&socket, b"{}", 0x0102, Duration::from_secs(5));
+        assert_eq!(result, Err(Unavailable));
+        drop(socket);
+        let mut received = Vec::new();
+        host.read_to_end(&mut received).unwrap();
+        assert_eq!(received, answered);
     }
 }
 
 #[test]
 fn a_host_that_trickles_cannot_extend_the_limit() {
-    let (guest, mut host) = UnixStream::pair().unwrap();
-    thread::spawn(move || {
-        while host.write_all(b"m").is_ok() {
-            thread::sleep(Duration::from_millis(20));
-        }
-    });
-    let started = Instant::now();
-    let socket = Socket::from(OwnedFd::from(guest));
-    let result = exchange(&socket, b"{}", NOW, Duration::from_millis(200));
-    assert!(result.is_err());
-    assert!(started.elapsed() < Duration::from_secs(2));
+    // Within the first nonce, and within the response.
+    for prefix in [Vec::new(), [ACCEPTED, SIGNED].concat()] {
+        let (guest, mut host) = UnixStream::pair().unwrap();
+        thread::spawn(move || {
+            host.write_all(&prefix).unwrap();
+            while host.write_all(b"m").is_ok() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let socket = Socket::from(OwnedFd::from(guest));
+        let result = exchange(&socket, b"{}", NOW, Duration::from_millis(200));
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
 }
 
 fn response(status: u16, content_type: &str, body: &str) -> Result<HttpResponse, TransportError> {
@@ -90,13 +125,18 @@ fn response(status: u16, content_type: &str, body: &str) -> Result<HttpResponse,
 }
 
 #[test]
-fn only_the_brokers_own_statement_means_not_requested() {
+fn only_the_brokers_own_statement_rules_out_an_issuance() {
     let refusal = r#"{"issuance":"not-requested"}"#;
     let json = "application/json";
     let result = |response| issued(response, NOW).unwrap_err();
     assert_eq!(
         result(response(400, json, refusal)),
         Acquisition::NotRequested
+    );
+    let confirmation = r#"{"issuance":"confirmation-required"}"#;
+    assert_eq!(
+        result(response(403, json, confirmation)),
+        Acquisition::ConfirmationRequired
     );
     assert_eq!(result(Err(TransportError::NotSent)), Acquisition::NotSent);
     for unknown in [
@@ -110,6 +150,9 @@ fn only_the_brokers_own_statement_means_not_requested() {
             r#"{"status":403,"title":"Forbidden"}"#,
         ),
         response(400, json, r#"{"issuance":"withheld"}"#),
+        response(400, json, confirmation),
+        response(403, json, refusal),
+        response(403, "text/html", confirmation),
         response(503, json, refusal),
         response(200, json, refusal),
         response(201, json, refusal),

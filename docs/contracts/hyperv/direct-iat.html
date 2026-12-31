@@ -193,19 +193,9 @@
     <article id="host-evidence-exchange" data-kind="contract" data-status="draft">
       <h2>利用時のホスト証言の受け渡し</h2>
       <p>適用範囲：内部試作。</p>
-      <p>ゲストは credentials の要求に署名した後、AF_VSOCK で親ホスト（CID 2、port 50116）へ一回だけ接続する。整数は big-endian である。ホスト側はこの応答をまだ実装していない。</p>
-      <table>
-        <thead>
-          <tr><th>方向</th><th>順に送る内容</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>ゲストからホスト</td><td><code>mitomein-hyperv-guest-use-request-v1</code> と LF、期限（8 bytes の Unix 秒。credentials の署名の満了）、本文の長さ（2 bytes、1〜16384）、credentials の本文と同じ bytes、送信方向の終了</td></tr>
-          <tr><td>ホストからゲスト</td><td><code>mitomein-hyperv-guest-use-response-v1</code> と LF、payload の長さ（2 bytes、1〜2048）、payload、署名（64 bytes）、接続の終了</td></tr>
-        </tbody>
-      </table>
-      <p>ホストに渡すのは本文と期限だけである。署名ヘッダー、鍵、IAT、Broker の応答は渡さない。</p>
-      <p>署名の64 bytes は、P-256 ECDSA/SHA-256 の P1363 形式であり、応答 v1 だけの規定である。別の署名形式を使う場合は、応答の版を分ける。</p>
-      <p>ホストが拒否するときは、1 byte も返さずに接続を閉じる。ゲストは、接続の終了まで読み、全長が一致した応答だけを使う。接続から終了までの合計時間は署名の満了までとし、受信が続いていても延ばさない。ゲストはホスト公開鍵の信頼設定を持たないため、証言の内容と署名は検査せず、Broker の判断に委ねる。</p>
+      <p>ゲストは credentials の要求に署名した後、親ホストへ一回だけ接続する。送受信の内容、時間の上限、拒否は<a href="../hyperv-peer/use-request.html#use-frame">利用時の要求フレーム</a>が定める。期限には credentials の署名の満了を渡す。ホスト側の部品はサービスと鍵に接続していない。</p>
+      <p>ホストに渡すのは、本文、期限、ホストが作った乱数の返送だけである。署名ヘッダー、鍵、IAT、Broker の応答は渡さない。</p>
+      <p>ゲストは、接続の終了まで読み、全長が一致した応答だけを使う。ホスト公開鍵の信頼設定を持たないため、証言の内容と署名は検査せず、Broker の判断に委ねる。</p>
     </article>
     <article id="single-attempt-outcomes" data-kind="contract" data-status="draft">
       <h2>一回だけの送信と結果の区別</h2>
@@ -218,11 +208,12 @@
         <tbody>
           <tr><td>送信前の失敗</td><td>この実行では発行を要求していない</td></tr>
           <tr><td>400、<code>application/json</code>、本文が値 <code>not-requested</code> の issuance だけ</td><td>Broker は、受け取った要求の処理では GitHub に発行を申請していない。IAT が存在しないとは扱わない</td></tr>
+          <tr><td>403、<code>application/json</code>、本文が値 <code>confirmation-required</code> の issuance だけ</td><td>Broker は本人確認を求め、この要求の処理では GitHub に発行を申請していない。本人が Console で本人確認を終えた後に、利用者がもう一度実行する</td></tr>
           <tr><td>201で token を読める</td><td>受領。ほかの項目が一つでも契約と異なるか、期限が過ぎていれば、利用せずに失効だけを要求する</td></tr>
           <tr><td>それ以外。別の形式の4xx、5xx、応答の喪失を含む</td><td>結果不明。受領していない IAT が残っている可能性がある</td></tr>
         </tbody>
       </table>
-      <p>4xx という状態コードだけでは、経路上のプロキシなどの応答と区別できない。Broker が上の本文を返すのは、要求の形式や用途が不正な 400 に限る。署名の失効や登録解除による 401 は結果不明として扱う。challenge が見つからない場合や、別の要求が既に claim した可能性を排除できない場合は、409 と <code>application/problem+json</code> を返す。claim 後に発行を取り消した場合、引き渡しを保留した場合、結果を保存できない場合は 5xx を返す。CLI はいずれも結果不明として扱う。</p>
+      <p>4xx という状態コードだけでは、経路上のプロキシなどの応答と区別できない。Broker が <code>not-requested</code> を返すのは、要求の形式や用途が不正な 400 に限る。<code>confirmation-required</code> を返すのは、本人確認待ちの作成と challenge の消費を確定した 403 に限る。署名の失効や登録解除による 401 は結果不明として扱う。challenge が見つからない場合や、別の要求が既に claim した可能性を排除できない場合は、409 と <code>application/problem+json</code> を返す。claim 後に発行を取り消した場合、引き渡しを保留した場合、結果を保存できない場合は 5xx を返す。CLI はいずれも結果不明として扱う。</p>
       <p>CLI が一回だけ送っても、経路上で要求が複製されることはある。一方が発行に進み、もう一方への 401 や 409 だけがゲストに届く場合がある。CLI はどの拒否応答からも、同じ許可で別の要求が IAT を取得していないとは判断しない。</p>
     </article>
     <article id="recipient-revocation-report" data-kind="contract" data-status="draft">

@@ -4,7 +4,7 @@
 
 専用アカウントの試験（#98 ③）で使う ITrialDirectory の実装と、ITrialHost のうち配置先を扱う部分（FindDirectory、ReadParentDescriptor、CreateDirectory）です。入口となるプログラムはなく、ライブラリとしてだけコンパイルします。
 
-Windows の[非昇格プローブ](probe/README.md)では、ディレクトリを開き直さない方式で新しい試験ファイルと配置先の清掃に成功しました。**この方式でのサービスの起動と清掃は未確認です。**
+Windows の[非昇格プローブ](../../../../docs/evidence/hyperv-peer/service-trial.md#清掃プローブの開き直さない版の実測)では、ディレクトリを開き直さない方式で新しい試験ファイルと配置先の清掃に成功しました。**この方式でのサービスの起動と清掃は未確認です。**
 
 ## 正本
 

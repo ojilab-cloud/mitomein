@@ -44,58 +44,6 @@
 <p>出力は固定の結果分類と真偽だけで、UID、鍵指紋、packet、署名、challenge、子プロセスのエラー詳細を出さない。失敗時は送信を試みたかだけを区別し、送信結果不明でも再送しない。自動検査は import、引数拒否、offline-only、作業先削除に限り、VM 通信を行わない。</p>
 <p>実行結果は<a href="../../evidence/hyperv-peer/peer-probe.md#port-50099-の登録-pop-との結合">観測記録</a>にある。</p>
 </article>
-<article id="frame-trial-guest" data-kind="contract" data-status="draft">
-<h2>登録フレーム実機試験のゲスト側入出力</h2>
-<p>適用範囲：内部試作。</p>
-<h3>流れ</h3>
-<ol>
-<li>ホスト側から別の SSH 経路で、challenge、期限、ホストの公開点を受け取る。</li>
-<li>実際の CLI で一時鍵を作り、登録専用 PoP に署名する。</li>
-<li><a href="../../../scripts/hyperv-peer/guest-frame/guest_registration.py">guest_registration.py</a> を変更せずに使い、PoP を一回送って観測を受け取る。</li>
-<li>実際の Broker の照合部品 (#148) で、SSH で受け取った公開点と、このプログラムが持つ期待値に観測が一致するかを調べる。</li>
-</ol>
-<p>Broker のデータベースはメモリー上の SQLite である。照合のために、合成した本人と親ホストの行だけを置く。ゲスト登録、登録監査、Grant、発行の行がないことも確認する。照合部品がこのツリーにない間は、<code>17aeb05</code> の内容を Git から読む。</p>
-<h3>引数と入力</h3>
-<table>
-<thead><tr><th>引数</th><th>動作</th></tr></thead>
-<tbody>
-<tr><td><code>--send-once &lt;期待する VM ID&gt;</code></td><td>一回だけ接続する。VM ID は小文字の D 形式</td></tr>
-<tr><td><code>--offline-only</code></td><td>接続せずに、このゲストで部品がそろって動くかを調べる。標準入力は読まない</td></tr>
-</tbody>
-</table>
-<p>port は 50101、origin は <code>https://broker.invalid</code>、親ホストは <code>trial-host-v1</code>、workload は <code>trial-workload-v1</code> に固定している。変更する引数はない。</p>
-<p><code>--send-once</code> は、標準入力から1行の JSON を読む。</p>
-<table>
-<thead><tr><th>項目</th><th>条件</th></tr></thead>
-<tbody>
-<tr><td><code>challenge</code></td><td>32 byte の正規の Base64url</td></tr>
-<tr><td><code>issuedAt</code>、<code>expiresAt</code></td><td>Unix 秒の整数。差はちょうど240秒</td></tr>
-<tr><td><code>publicPoint</code></td><td>P-256 の非圧縮の公開点65 byte の正規の Base64url</td></tr>
-</tbody>
-</table>
-<ul>
-<li>項目の順序は問わない。空白を含まない形式だけを受け付け、重複した項目、余分な項目、BOM は拒否する。行末は LF と CRLF のどちらでも、なくても構わない。</li>
-<li>入力の終わりまで読むため、送る側は1行を書いた後に標準入力を閉じる。30秒以内に閉じなければ拒否する。</li>
-<li>ゲストの時計で発行時刻より前、または期限以後なら、接続せずに拒否する。</li>
-</ul>
-<h3>結果</h3>
-<p>標準出力に1行だけ書く。成功の終了値は 0、拒否は 1 である。<code>connection=none</code> は接続を始めていないことを示す。<code>attempted</code> は送信処理を始めたことだけを示し、ホストに届いたかどうかは分からない。</p>
-<table>
-<thead><tr><th><code>guestTrial=</code> の値</th><th>意味</th></tr></thead>
-<tbody>
-<tr><td><code>matched</code></td><td>照合部品が観測を受理した</td></tr>
-<tr><td><code>offline-checks-passed</code></td><td>通信しない検査がすべて成功した</td></tr>
-<tr><td><code>refused:Arguments</code>、<code>Input</code>、<code>Clock</code></td><td>引数、入力、時刻が条件に合わない</td></tr>
-<tr><td><code>refused:Preparation</code>、<code>Key</code>、<code>Possession</code></td><td>部品の準備、一時鍵の作成、PoP の署名に失敗した</td></tr>
-<tr><td><code>refused:Transport-Connection</code>、<code>Transport-Closed</code>、<code>Transport-Malformed</code>、<code>Transport-Deadline</code>、<code>Transport-Local</code>、<code>Transport-Other</code></td><td>接続、応答前の切断、応答の形式、合計期限、ローカルのソケット、その他の失敗</td></tr>
-<tr><td><code>refused:Match</code></td><td>署名、対象、PoP、時刻のどれかを照合部品が拒否した</td></tr>
-<tr><td><code>refused:Offline</code></td><td>通信しない検査が失敗した</td></tr>
-<tr><td><code>refused:Interrupted</code>、<code>Cleanup</code>、<code>Unexpected</code></td><td>中断、一時鍵の削除の失敗、その他</td></tr>
-</tbody>
-</table>
-<p>識別子、鍵、challenge、受信内容、子プロセスのエラー出力は表示しない。失敗しても再試行しない。もう一度試すには、新しい challenge と承認が必要である。</p>
-<p>実行結果は<a href="../../evidence/hyperv-peer/frame-trial.md">観測記録</a>にある。</p>
-</article>
   </main>
 </body>
 </html>

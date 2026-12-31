@@ -124,11 +124,6 @@
 <p>終了コードが 40 か、<a href="../../contracts/hyperv-peer/service-trial.html#launch-exit-code">起動スクリプトの終了コード</a>の表にない値か、取得できない場合は不明である。再実行、強制終了、清掃をせずに報告する。<strong>監視の終了は試験の終了ではない。</strong> 管理 EXE が動いている可能性がある間は、コンソールのウィンドウを閉じない。</p>
 <p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">観測記録</a>にある。</p>
 </article>
-<article id="frame-trial-cleanup" data-kind="operation" data-status="draft">
-<h2>登録フレーム試験の一時鍵と清掃</h2>
-<p>適用範囲：内部試作。</p>
-<p>鍵の保存場所は <code>/dev/shm</code> の専用ディレクトリで、既存の鍵を指定する方法はない。成功、失敗、SIGINT、SIGTERM、SIGHUP のどれでも、子プロセスの終了を待ってから削除する。SIGKILL や電源断では残る可能性があり、<code>/dev/shm</code> の内容が swap に書かれる可能性もある。残った場合は <code>/dev/shm/mitomein-frame-trial-</code> で始まるディレクトリを削除する。</p>
-</article>
   </main>
 </body>
 </html>

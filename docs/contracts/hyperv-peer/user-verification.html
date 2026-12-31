@@ -48,7 +48,7 @@
 <article id="session-change-receiver" data-kind="contract" data-status="draft">
 <h2>セッション変更通知の受け口</h2>
 <p>適用範囲：内部試作。</p>
-<p><a href="../../../scripts/hyperv-peer/service-uv/SessionChangeReceiver.cs">SessionChangeReceiver.cs</a> は、サービス制御の SERVICE_CONTROL_SESSIONCHANGE を HandlerEx と同じ引数で受け取り、ログオンに結び付いた値の保持者に伝える。<a href="use-request.html#login-generation">利用時のサービス</a>が、ログイン世代の破棄のために受け付けを申告する。通常 UV の保持には、検査の中でだけ接続している。登録用のサービスは、この制御の受け付けを SCM に申告せず、受け取ると未対応として返す。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/SessionChangeReceiver.cs">SessionChangeReceiver.cs</a> は、サービス制御の SERVICE_CONTROL_SESSIONCHANGE を HandlerEx と同じ引数で受け取り、ログオンに結び付いた値の保持者に伝える。通常 UV の保持に、検査の中でだけ接続している。登録用のサービスは、この制御の受け付けを SCM に申告せず、受け取ると未対応として返す。</p>
 <table>
 <thead><tr><th>通知</th><th>扱い</th></tr></thead>
 <tbody>
@@ -64,7 +64,7 @@
 <article id="own-logon" data-kind="contract" data-status="draft">
 <h2>自分のプロセスのログオンの読み取り</h2>
 <p>適用範囲：内部試作。</p>
-<p><a href="../../../scripts/hyperv-peer/service-uv/OwnLogon.cs">OwnLogon.cs</a> は、呼び出したプロセス自身のトークンと、自分のセッションの WTS 情報を読む。引数がなく、プロセス ID、セッション番号、利用者を指定する方法はない。トークンは TOKEN_QUERY だけで開き、特権、昇格、設定の変更は使わない。値と世代の照合規則は <a href="../../../scripts/hyperv-peer/service-uv/WindowsLogon.cs">WindowsLogon.cs</a> にまとめ、通常 UV の保持と共用する。トークンと WTS の値の取り出しは <a href="../../../scripts/hyperv-peer/service-uv/LogonReading.cs">LogonReading.cs</a> にあり、<a href="use-request.html#console-logon">物理コンソールのログオンの読み取り</a>と共用する。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/OwnLogon.cs">OwnLogon.cs</a> は、呼び出したプロセス自身のトークンと、自分のセッションの WTS 情報を読む。引数がなく、プロセス ID、セッション番号、利用者を指定する方法はない。トークンは TOKEN_QUERY だけで開き、特権、昇格、設定の変更は使わない。値と世代の照合規則は <a href="../../../scripts/hyperv-peer/service-uv/WindowsLogon.cs">WindowsLogon.cs</a> にまとめ、通常 UV の保持と共用する。トークンと WTS の値の取り出しは <a href="../../../scripts/hyperv-peer/service-uv/LogonReading.cs">LogonReading.cs</a> にあり、<a href="#console-logon">物理コンソールのログオンの読み取り</a>と共用する。</p>
 <p>次の条件をすべて満たす場合だけ値を返す。</p>
 <ul>
 <li>トークンが昇格しておらず、セッション番号が0ではない。</li>
@@ -77,10 +77,17 @@
 <p>読み取った値は個人情報を含むため、ログや画面に出力しない。拒否は区分だけを返す。</p>
 <p>この結果は、対話アプリが自分について読んだ値である。サービスが受け取っても、相手や本人を認証した根拠にはならない。サービス用の読み取り interface には接続せず、サービスが相手を認証する方法は別に設計する。</p>
 </article>
+<article id="console-logon" data-kind="contract" data-status="draft">
+<h2>物理コンソールのログオンの読み取り</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/ConsoleLogon.cs">ConsoleLogon</a> は、物理コンソールのセッションを Windows に尋ね、そのセッションのトークンと WTS 情報を一回読む。セッションを指定する引数はない。この部品はトークンを照会だけに使い、複製や偽装をしない。</p>
+<p>トークンと WTS のセッション番号の一致、ログオン SID が一つであること、Active、既知のロック状態を求める。一回の読み取りでは二つのログオンの値が混ざる可能性があるため、呼び出し側は後で読み直して照合する。</p>
+<p>前後の一致が示すのは、短い区間で同じログオンだったことだけである。本人がその場にいることや、本人確認を終えたことは示さない。通常 UV の読み取り interface には接続しない。</p>
+</article>
 <article id="own-logon-probe" data-kind="contract" data-status="draft">
 <h2>OwnLogonProbe の入出力</h2>
 <p>適用範囲：内部試作。</p>
-<p><a href="../../../scripts/hyperv-peer/service-uv/OwnLogonProbe.cs">OwnLogonProbe.cs</a> は、<a href="#own-logon">自分のプロセスのログオンの読み取り</a>を一回だけ行う。入力、画面、設定の変更、通信はない。OwnLogon.cs、WindowsLogon.cs と合わせた三つのソースを、C# 5、x64、<code>/unsafe</code> なし、警告をエラー扱いにしてコンパイルする。参照は mscorlib と System だけである。対象本人がサインインしているデスクトップの、昇格していないプロセスから起動する。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/OwnLogonProbe.cs">OwnLogonProbe.cs</a> は、<a href="#own-logon">自分のプロセスのログオンの読み取り</a>を一回だけ行う。入力、画面、設定の変更、通信はない。OwnLogon.cs、LogonReading.cs、WindowsLogon.cs と合わせた四つのソースを、C# 5、x64、<code>/unsafe</code> なし、警告をエラー扱いにしてコンパイルする。参照は mscorlib と System だけである。対象本人がサインインしているデスクトップの、昇格していないプロセスから起動する。</p>
 <table>
 <thead><tr><th>出力</th><th>終了値</th><th>意味</th></tr></thead>
 <tbody>

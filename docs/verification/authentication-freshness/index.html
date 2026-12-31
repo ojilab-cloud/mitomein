@@ -10,7 +10,7 @@
   <nav><a href="../index.html">検証方法と判定基準</a></nav>
   <main>
     <h1>鮮度判定と環境証拠の検査</h1>
-    <p>鮮度判定、対象の照合、ホスト証言と署名付き申請の検証について、検査が確かめる内容と実測していない範囲を定める。</p>
+    <p>鮮度判定、対象の照合、ホスト証言の検証について、検査が確かめる内容と実測していない範囲を定める。</p>
     <article id="synthetic-issuance-tests" data-kind="verification" data-status="draft">
       <h2>発行判定を通す合成検査</h2>
       <p>適用範囲：内部試作。</p>
@@ -21,11 +21,6 @@
       <p>適用範囲：内部試作。</p>
       <p>同じ合成検査で、通常 UV を維持した別の有効な申請へのホスト証言転用が発行を増やさず、その申請自身の証言なら発行できること、同じ申請 ID で TTL を変更しても元の証言を転用できないことを確認する。また、#98 の対象表、同名の別 VM ID、登録済み鍵やゲスト登録 ID との不一致、登録 ID 欠落時の両方式の拒否、全 VM 指定時の別登録 ID の受理と移行・利用停止、指定 Policy の分離と CLI Policy への流用拒否を確認する。</p>
       <p><a href="../../../apps/broker/test/authentication-freshness.test.ts">既存の発行判定検査</a>では、同じホスト・VM・Workload・鍵でも別登録 ID は個別 Policy で拒否し、全 VM Policy では現在有効な登録として扱えること、登録 ID 欠落時は両方で拒否することを確認する。</p>
-    </article>
-    <article id="hyperv-request-tests" data-kind="verification" data-status="draft">
-      <h2>署名付き POST からの結合検査</h2>
-      <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/test/hyperv-request.test.ts">ローカル workerd の結合検査</a>は、既存の署名生成 helper と実際の ML-DSA-65 検証を使い、署名付き POST からホスト証言を経て DA 発行までを確認する。別 URL・CLI 要求の移し替え、本文・鍵・purpose の不一致、古い challenge と新しいホスト証言の組み合わせを拒否し、真正な署名と証言でも Policy 外なら発行しない。ローカル D1 に合成の登録を保存し、ホストの解除後は正しい署名でも拒否されることを確認する。外向き通信は使わない。VM の現在状態・UV と challenge の外部検証は合成である。解除と発行が競合した場合の最終確認は発行確定側に必要である。</p>
     </article>
     <article id="uv-logon-binding-prototype" data-kind="verification" data-status="draft">
       <h2>通常 UV の Windows ログオンへの束縛の試作</h2>

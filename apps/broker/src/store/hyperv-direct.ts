@@ -29,7 +29,8 @@ export interface HypervDirectChallengeTarget {
   readonly host: string;
   readonly guest: string;
 }
-export interface HypervDirectChallengeRequest extends HypervDirectChallengeTarget {
+export interface HypervDirectChallengeRequest extends HypervDirectChallengeTarget, SignedNonce {}
+export interface SignedNonce {
   /** Digest of the nonce covered by the request's signature. */
   readonly nonceHash: string;
   /** First second at which the same signature can no longer be accepted,

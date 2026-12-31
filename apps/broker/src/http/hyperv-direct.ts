@@ -8,9 +8,8 @@ import { createInstallationToken, revokeInstallationToken, type IssuanceDependen
 import type { GithubScopeResolver } from '../github/resolver.js';
 import { prepareInstallationTokenRequest, verifyInstallationTokenScope, type ResolvedScope } from '../github/scope.js';
 import { HypervDirectStore } from '../store/hyperv-direct.js';
-import { verifyHypervRequest } from './hyperv-request.js';
+import { hypervRequestTrial, verifyHypervRequest, type RegisteredObservation as Observation } from './hyperv-request.js';
 
-type Observation = Extract<Awaited<ReturnType<typeof verifyHypervRequest>>, { status: 'verified' }>['value'];
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
 const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0 && Number.isSafeInteger(n + 3660);
 type EnvironmentObservation = Pick<EnvironmentIssueInput, 'current' | 'selection'> & {
@@ -62,7 +61,7 @@ export function createHypervDirectIssuer(deps: HypervDirectDependencies) {
       if (!challenged) return { status: 'rejected' };
       const { basis, until: challengeUntil } = challenged, p = basis.permit;
       const observation = await verifyHypervRequest(deps.database, request, hostEvidence,
-        verified({ humanId: p.humanId, host: p.host, guest: p.guest, challenge }), deps.signatureConfiguration, started);
+        verified({ humanId: p.humanId, host: p.host, guest: p.guest, challenge }), deps.signatureConfiguration, started, hypervRequestTrial);
       if (observation.status !== 'verified') return { status: 'rejected' };
       const o = observation.value, operation = o.request.operation;
       const scope: ResolvedScope = { organizationId: p.organizationId, installationId: p.installationId,

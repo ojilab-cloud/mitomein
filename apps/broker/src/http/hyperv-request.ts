@@ -1,18 +1,22 @@
 import { base64urlEncode } from '@mitomein/base64url';
 import { computeDigest } from '@mitomein/digest-fields';
-import { signatureConfig } from '../config/signature.js';
+import { signatureConfig, type SignatureConfig } from '../config/signature.js';
 import { daString, daTime } from '../domain/da-assertion.js';
 import type { DaIssueRequest } from '../domain/da-issuance.js';
 import { verifyHypervHostRequestEvidence, type HypervDaRequestBinding, type HypervHostEvidence } from '../domain/hyperv-host-evidence.js';
 import type { EnvironmentEvidence } from '../domain/environment-authentication.js';
 import { HypervRegistry, type CurrentHypervGuest } from '../store/hyperv-registry.js';
+import type { SignedNonce } from '../store/hyperv-direct.js';
 import { isCapability } from '../domain/policy-content.js';
 import type { Evidence } from '../domain/policy.js';
 import { canonicalJson, exactKeys, isObject } from '../domain/request-content.js';
 import { verifyProfile, verifyWithKey } from './signature.js';
 
+/** What a guest signature is for. The signature covers both the path and the purpose,
+ * so a verifier must be told its use: there is deliberately no default. */
+export interface HypervGuestUse { readonly path: string; readonly purpose: string }
 /** Internal trial only; no route is registered in the deployed Broker. */
-export const hypervRequestTrial = Object.freeze({ path: '/__trial/hyperv/request', purpose: 'mitomein-hyperv-request-trial-v1' });
+export const hypervRequestTrial: HypervGuestUse = Object.freeze({ path: '/__trial/hyperv/request', purpose: 'mitomein-hyperv-request-trial-v1' });
 export interface HypervRequestTrust {
   readonly humanId: string;
   readonly host: string;
@@ -36,8 +40,8 @@ function operation(value: unknown): DaIssueRequest | null {
     ttl: value.ttl, redelegates: value.redelegates, parentId: null, approvalId: value.approvalId };
 }
 
-/** A bounded copy of a POST to one trial URL, decoupled from the incoming stream. */
-export async function trialSnapshot(request: Request, url: string): Promise<{ readonly snapshot: Request; readonly body: Uint8Array<ArrayBuffer> } | null> {
+/** A bounded copy of a POST to one URL, decoupled from the incoming stream. */
+export async function guestSnapshot(request: Request, url: string): Promise<{ readonly snapshot: Request; readonly body: Uint8Array<ArrayBuffer> } | null> {
   const incoming = request.clone();
   if (incoming.method !== 'POST' || incoming.url !== url || incoming.body === null) return null;
   const buffer = new Uint8Array(16384), reader = incoming.body.getReader();
@@ -54,15 +58,43 @@ export async function trialSnapshot(request: Request, url: string): Promise<{ re
   return { body, snapshot: new Request(incoming.url, { method: 'POST', headers: incoming.headers, body }) };
 }
 
-/** Canonical-only trial JSON rejects duplicate names without another JSON parser. */
-export function trialDocument(body: Uint8Array, purpose: string, keys: readonly string[]): Record<string, unknown> | null {
+/** Canonical-only JSON rejects duplicate names without another JSON parser. */
+export function guestDocument(body: Uint8Array, purpose: string, keys: readonly string[]): Record<string, unknown> | null {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
   const decoded: unknown = JSON.parse(text);
   return canonicalJson(decoded) === text && isObject(decoded) && exactKeys(decoded, ['purpose', ...keys])
     && decoded.purpose === purpose ? decoded : null;
 }
 
-interface RegisteredObservation {
+// Bound retention independently of the currently selected tolerance. Raising
+// this ceiling requires a new replay domain, not a configuration change.
+export const maxSkew = 30;
+
+/** Authenticates a guest request whose body names its own registration. The IDs only
+ * select the current registration until its key verifies them. Success proves neither
+ * freshness nor any permission: the ledger must consume the nonce. Null when refused;
+ * malformed input may throw. */
+export async function authenticateHypervGuest(db: D1Database, request: Request, config: SignatureConfig, now: number,
+  use: HypervGuestUse, keys: readonly string[]): Promise<{ readonly document: Record<string, unknown>; readonly guest: CurrentHypervGuest;
+    readonly nonce: SignedNonce } | null> {
+  if (config.clockSkewSeconds > maxSkew) return null;
+  const received = await guestSnapshot(request, config.publicOrigin + use.path);
+  if (!received) return null;
+  const { snapshot, body } = received, profile = verifyProfile(snapshot, config, now);
+  if (!profile.ok) return null;
+  const document = guestDocument(body, use.purpose, ['humanId', 'host', 'guest', ...keys]);
+  if (!document) return null;
+  const { humanId, host, guest } = document, signature = profile.selected;
+  if (!daString(humanId) || !daString(host) || !daString(guest)) return null;
+  const pair = await HypervRegistry.resolvePair(db, humanId, host, guest);
+  if (pair.status !== 'verified' || pair.value.guest.presenterKeyRef !== signature.keyId
+    || !(await verifyWithKey(snapshot, signature, pair.value.guest.publicJwk)).ok) return null;
+  return { document, guest: pair.value.guest, nonce: { signatureUntil: signature.retainUntil,
+    nonceUntil: signature.retainUntil - config.clockSkewSeconds + maxSkew,
+    nonceHash: base64urlEncode(await computeDigest('sha-256', new TextEncoder().encode(signature.nonce))) } };
+}
+
+export interface RegisteredObservation {
   readonly guest: CurrentHypervGuest;
   readonly request: HypervDaRequestBinding;
   readonly attestation: EnvironmentEvidence['attestation'];
@@ -74,7 +106,7 @@ interface RegisteredObservation {
  * be signed by the guest so re-enrollment with the same keys cannot retarget proof.
  * This read neither consumes the challenge nor reserves authority until issuance. */
 export async function verifyHypervRequest(db: D1Database, request: Request, hostEvidence: HypervHostEvidence,
-  trust: Evidence<HypervRequestTrust>, configuration: unknown, now: number): Promise<Evidence<RegisteredObservation>> {
+  trust: Evidence<HypervRequestTrust>, configuration: unknown, now: number, use: HypervGuestUse): Promise<Evidence<RegisteredObservation>> {
   const unavailable = (): Evidence<RegisteredObservation> => ({ status: 'unavailable', reason: 'Guest request not authenticated' });
   try {
     const config = signatureConfig(configuration);
@@ -83,7 +115,7 @@ export async function verifyHypervRequest(db: D1Database, request: Request, host
     if (hostEvidence.signature.length !== 64 || hostEvidence.payload.length > 2048) return unavailable();
     const receipt = { signature: new Uint8Array(hostEvidence.signature), payload: new Uint8Array(hostEvidence.payload) };
     if (![t.humanId, t.host, t.guest, t.challenge].every(daString)) return unavailable();
-    const received = await trialSnapshot(request, config.publicOrigin + hypervRequestTrial.path);
+    const received = await guestSnapshot(request, config.publicOrigin + use.path);
     if (!received) return unavailable();
     const { snapshot, body } = received;
     const profile = verifyProfile(snapshot, config, now);
@@ -92,7 +124,7 @@ export async function verifyHypervRequest(db: D1Database, request: Request, host
     if (pair.status !== 'verified') return unavailable();
     const { guest, host } = pair.value;
     if (guest.presenterKeyRef !== profile.selected.keyId || !(await verifyWithKey(snapshot, profile.selected, guest.publicJwk)).ok) return unavailable();
-    const decoded = trialDocument(body, hypervRequestTrial.purpose, ['host', 'guest', 'challenge', 'operation']);
+    const decoded = guestDocument(body, use.purpose, ['host', 'guest', 'challenge', 'operation']);
     if (!decoded || decoded.challenge !== t.challenge
       || decoded.host !== host.host || decoded.guest !== guest.id) return unavailable();
     const parsed = operation(decoded.operation);

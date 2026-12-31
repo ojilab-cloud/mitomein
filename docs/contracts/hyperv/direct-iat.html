@@ -60,7 +60,7 @@
     <article id="challenge-request" data-kind="contract" data-status="draft">
       <h2>challenge の要求の認証</h2>
       <p>適用範囲：内部試作。</p>
-      <p><a href="../../../apps/broker/src/http/hyperv-challenge.ts">challenge の検証器</a>は、試験専用のパスへの POST だけを受け付ける。本文は、用途、許可 ID、本人、ホスト登録 ID、ゲスト登録 ID だけの正規 JSON である。既存の HTTP 署名の検査を使い、origin・パス・メソッド・本文への署名を、現在有効なゲスト登録の鍵で検証する。本文の ID は、署名を検証するまで登録の検索にだけ使う。製品の router には登録していない。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-challenge.ts">challenge の検証器</a>は、呼び出し側が指定した一つの用途とパスへの POST だけを受け付ける。試作では試験専用の値を指定する。本文は、用途、許可 ID、本人、ホスト登録 ID、ゲスト登録 ID だけの正規 JSON である。既存の HTTP 署名の検査を使い、origin・パス・メソッド・本文への署名を、現在有効なゲスト登録の鍵で検証する。本文の ID は、署名を検証するまで登録の検索にだけ使う。製品の router には登録していない。</p>
       <p>署名の検証だけでは、許可の有効性も再送でないことも示せない。台帳は検証後に時計を読み直し、一つの SQL 文で、現在の許可・登録・連携の確認、署名済み nonce のハッシュの記録、challenge の発行を確定する。許可や登録の解除が先に確定すれば発行しない。拒否した要求は、台帳の nonce と時刻を変更しない。</p>
     </article>
     <article id="nonce-replay" data-kind="contract" data-status="draft">
@@ -141,6 +141,16 @@
       <p>申請 ID と HTTP nonce は、challenge とは別の32バイト乱数からそれぞれ生成する。呼び出し側はゲスト鍵の保存先と現在時刻も渡す。署名の満了は、渡された時刻の60秒後と challenge の期限の早い方である。Broker は自身の時計と署名の有効期間の設定、台帳の期限で独立に判定する。鍵がない場合や保存領域が安全でない場合は拒否し、鍵の生成や修復は行わない。</p>
       <p>指定された識別子は、登録や許可の根拠にならない。Broker は従来どおり、challenge の行、現在の登録、ホスト証言、本人の許可と照合する。署名済みの申請は、満了または使用までは提示できる証明なので、ログや永続ファイルに残さない。</p>
       <p>同じ部品は、challenge の要求にも同じ鍵で署名する。指定できるのは origin と許可・本人・ホスト・ゲストの ID だけで、用途とパスは部品が固定する。署名の満了は渡された時刻の60秒後である。</p>
+    </article>
+    <article id="guest-http" data-kind="contract" data-status="draft">
+      <h2>ゲストの要求に対する Broker の受理条件と応答</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/http/hyperv-guest.ts">製品用の handler</a> は、challenge、credentials、revocations の三つの要求を扱う。製品の router には登録していない。必要な<a href="../../../apps/broker/src/http/hyperv-guest-authority.ts">台帳と発行器</a>の製品用の実装がなく、試作の台帳と発行器では代用しない。</p>
+      <p>時刻許容差は、三つの要求とも試作の challenge と同じく30秒を上限とし、超える設定では503を返す。credentials では、証言と署名のヘッダーのうち、重複しているものと長さの上限を超えるものを拒否する。</p>
+      <p>credentials の要求の形式が不正なときは、400と、値 <code>not-requested</code> の issuance だけを持つ <code>application/json</code> の本文を返す。この本文は IAT が発行されていないことを示すため、要求の内容だけで決まる拒否に限る。</p>
+      <p>同じ要求が経路上で二重に届くと、一方で IAT を発行し、もう一方の拒否だけがゲストに届くことがある。使用済みの challenge や競合による409と、署名の満了や登録の解除などによる401では、先に届いた要求による発行を否定できない。そのため、これらは Problem Details で返し、ゲストは結果不明として扱う。発行の有無を照会する API は設けない。発行後の保留、GitHub の失敗と結果不明、処理中の例外は5xxの Problem Details とする。ほかの二つの要求の拒否も Problem Details で返す。</p>
+      <p>どの応答も no-store とし、失敗の応答とログに例外の内容を含めない。</p>
+      <p>失効報告の200は、申告を記録したことだけを示す。Broker が自ら要求した失効の結果とは別に記録する。一つの署名は一回だけ受理し、同じ結果を新しい署名で報告した場合は200とする。使用済みの署名は409、該当する引き渡しがなければ404とする。</p>
     </article>
   </main>
 </body>

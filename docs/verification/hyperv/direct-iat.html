@@ -37,6 +37,12 @@
       <p>適用範囲：内部試作。</p>
       <p><a href="../../../apps/cli/tests/guest_fetch.rs">Rust のテスト</a>は、<a href="../../architecture/hyperv/direct-iat.html#guest-request-component">ゲスト側の申請部品</a>が不正な入力を署名前に拒否すること、鍵がない場合に生成しないこと、署名の満了の計算、申請 ID と nonce が毎回異なることを確認する。この部品が作る申請を Broker が受理することは確認しない。</p>
     </article>
+    <article id="guest-http-tests" data-kind="verification" data-status="draft">
+      <h2>製品用の handler の検査</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/test/hyperv-guest.test.ts">handler の検査</a>は、実際のゲスト署名とホスト署名、ローカル D1 の登録を使い、<a href="../../contracts/hyperv/direct-iat.html#guest-http">ゲストの要求に対する受理条件と応答</a>のうち HTTP 層が担う条件を確認する。対象は、試作用と製品用の署名の相互の拒否、別の要求の証言、ヘッダーの重複と長さの超過、発行結果と応答の対応、例外の内容の非開示、失効を申告したゲスト登録の特定である。</p>
+      <p>台帳と発行器は、HTTP 層が渡した値と呼び出しの有無を記録する代役である。nonce の一回消費、申告の冪等性、発行、製品の router を通した要求は確認しない。handler は Node 上で実行し、workerd では実行しない。</p>
+    </article>
     <article id="direct-iat-unverified" data-kind="verification" data-status="draft">
       <h2>試作で未検証の範囲</h2>
       <p>適用範囲：内部試作。</p>

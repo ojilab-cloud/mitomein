@@ -58,7 +58,7 @@ export default {
       const skew = Number(request.headers.get('x-test-skew') ?? 0);
       const clocks = (request.headers.get('x-test-clock') ?? String(now)).split(',').map(Number);
       const signed = new HypervDirectStore(env.DB, { async challenge(candidate, at) {
-        const result = await verifyHypervChallengeRequest(env.DB, candidate as Request, { ...signatureConfiguration, clockSkewSeconds: skew }, at);
+        const result = await verifyHypervChallengeRequest(env.DB, candidate as Request, { ...signatureConfiguration, clockSkewSeconds: skew }, at, hypervChallengeTrial);
         if (request.headers.has('x-test-pause')) await fetch('https://api.github.com/__test/before-claim');
         return result;
       } });

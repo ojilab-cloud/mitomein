@@ -4,6 +4,7 @@ import { HostsPage } from "./hyperv/view.js";
 import { createGuestsApi } from "./hyperv/guests-api.js";
 import { GuestsPage } from "./hyperv/guests-view.js";
 import { createPermitsApi } from "./hyperv/permits-api.js";
+import { createVerificationsApi } from "./hyperv/verifications-api.js";
 import { createSessionsApi } from "./sessions/api.js";
 import { SessionsPage } from "./sessions/view.js";
 import { createWebauthnApi } from "./webauthn/api.js";
@@ -24,6 +25,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
   const hosts = createHostsApi();
   const guests = createGuestsApi();
   const permits = createPermitsApi();
+  const verifications = createVerificationsApi();
   const webauthn = createWebauthnApi();
   const [route, setRoute] = createSignal(initialRoute());
   const [session, setSession] = createSignal<"checking" | "active" | "login" | "leaving" | "failed">("checking");
@@ -89,7 +91,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
       case "request": return <RequestPage api={props.api} id={target.id} onLoggedOut={login} onState={setList} />;
       case "cli-login": return <CliLoginPage api={props.api} id={target.id} requestedHours={target.requestedHours} onLoggedOut={login} onDone={() => { finished = true; }} />;
       case "hyperv-hosts": return <HostsPage api={hosts} onLoggedOut={login} />;
-      case "hyperv-guests": return <GuestsPage api={guests} hostsApi={hosts} permitsApi={permits} githubApi={github} onLoggedOut={login} />;
+      case "hyperv-guests": return <GuestsPage api={guests} hostsApi={hosts} permitsApi={permits} verificationsApi={verifications} githubApi={github} onLoggedOut={login} />;
       case "webauthn": return <WebauthnPage api={webauthn} onLoggedOut={login} navigate={url => location.assign(url)} />;
       case "sessions": return <SessionsPage api={sessions} onLoggedOut={login} />;
       case "integrations": return <GithubPage api={github} onLoggedOut={login} navigate={url => { remember(paths.integrations); location.assign(url); }} />;

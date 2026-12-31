@@ -7,6 +7,7 @@ import { HostsPage } from "../src/hyperv/view.js";
 import { strings as t } from "../src/hyperv/strings.js";
 import { createGuestsApi } from "../src/hyperv/guests-api.js";
 import { GuestsPage } from "../src/hyperv/guests-view.js";
+import { createVerificationsApi } from "../src/hyperv/verifications-api.js";
 import { guestStrings as g } from "../src/hyperv/guests-strings.js";
 import { createPermitsApi } from "../src/hyperv/permits-api.js";
 import { createGithubApi } from "../src/github/api.js";
@@ -87,7 +88,7 @@ it("registers exactly the guest target the Human fixed, saw in full, and confirm
     return Response.json(String(url).endsWith("/challenges") ? issued : { id: "cccccccc-cccc-cccc-cccc-cccccccccccc" }, { status: 201 });
   };
   root = document.createElement("div"); document.body.append(root);
-  dispose = render(() => <GuestsPage api={createGuestsApi(transport)} hostsApi={createHostsApi(transport)} permitsApi={createPermitsApi(transport)} githubApi={createGithubApi(transport)} onLoggedOut={() => {}} />, root);
+  dispose = render(() => <GuestsPage api={createGuestsApi(transport)} hostsApi={createHostsApi(transport)} permitsApi={createPermitsApi(transport)} verificationsApi={createVerificationsApi(transport)} githubApi={createGithubApi(transport)} onLoggedOut={() => {}} />, root);
   await vi.waitFor(() => expect(root.textContent).toContain(g.empty)); click(g.add);
   const drawer = root.querySelector("mitomein-drawer")!, select = drawer.querySelector("select")!;
   select.value = target.host; select.dispatchEvent(new Event("change", { bubbles: true }));

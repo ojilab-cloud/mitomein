@@ -90,7 +90,7 @@
       <h2>利用時の再照合</h2>
       <p>適用範囲：内部試作。</p>
       <p>鍵解決の結果は、読んだ時点の状態である。その後に解除が確定する可能性があるため、結果だけを根拠に発行しない。接続する側は証拠を登録 ID に固定し、発行を確定する SQL 文の中で、その ID が現在有効であることを現在の登録を表す view で再照合する。</p>
-      <p><a href="../../requirements/hyperv/direct-iat.html">直接 IAT 発行の内部試作</a>は、claim と delivery の各 SQL 文でこの再照合を行う。この試作の UV は合成で、鍵解決の結果を使った署名の検証とは接続していない。</p>
+      <p><a href="../../requirements/hyperv/direct-iat.html">直接 IAT 発行の内部試作</a>は、claim と delivery の各 SQL 文でこの再照合を行う。製品の経路が使う UV は、<a href="../hyperv/direct-iat.html#normal-uv-console-api">Console API</a> が登録した鍵で署名を検証して記録する。検査用の試作の UV は合成である。</p>
     </article>
   </main>
 </body>

@@ -1,3 +1,4 @@
+import type { StoreDatabase } from '../store/index.js';
 import { signatureConfig } from '../config/signature.js';
 import { daString } from '../domain/da-assertion.js';
 import type { Evidence } from '../domain/policy.js';
@@ -10,7 +11,7 @@ export const hypervChallengeTrial: HypervGuestUse = Object.freeze({ path: '/__tr
 /** Authenticates which permission a registered guest key asks a challenge for.
  * This proves neither the permission nor freshness: the store checks and consumes
  * both in one statement. It is not evidence of the VM, host, Human or UV. */
-export async function verifyHypervChallengeRequest(db: D1Database, request: Request, configuration: unknown,
+export async function verifyHypervChallengeRequest(db: StoreDatabase, request: Request, configuration: unknown,
   now: number, use: HypervGuestUse): Promise<Evidence<HypervDirectChallengeRequest>> {
   const unavailable = (): Evidence<HypervDirectChallengeRequest> => ({ status: 'unavailable', reason: 'Challenge request not authenticated' });
   try {

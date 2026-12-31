@@ -45,6 +45,12 @@ export interface DirectBasis {
    * reconfirmation, so every product unlink must go through that history. */
   readonly unlinkCount: number;
 }
+/** A challenge row read back, still unused at that moment. */
+export interface HypervDirectChallenged {
+  readonly basis: DirectBasis;
+  readonly issuedAt: number;
+  readonly until: number;
+}
 export type HypervDirectWithheldReason = 'scope-mismatch' | 'expiry-out-of-range' | 'environment-changed' | 'basis-changed';
 /** Limit for collecting the guest signature and host evidence. */
 const challengeLifetime = 60;
@@ -85,8 +91,8 @@ export class HypervDirectLedger {
 
   /** The unverified challenge is only a lookup key. The permission, registrations
    * and deadline come from its row; the caller must still verify the signed copy. */
-  async challenged(challenge: string, now: number): Promise<{ readonly basis: DirectBasis; readonly until: number } | null> {
-    const { results } = await this.db.prepare(`SELECT l.*, c.expires_at AS challenge_until
+  async challenged(challenge: string, now: number): Promise<HypervDirectChallenged | null> {
+    const { results } = await this.db.prepare(`SELECT l.*, c.issued_at AS challenge_from, c.expires_at AS challenge_until
       FROM hyperv_direct_challenges c JOIN ${this.view} l ON l.id = c.permit_id AND l.binding_id = c.binding_id
         AND l.github_user_id = c.github_user_id AND l.unlink_count = c.unlink_count
       WHERE c.challenge = ? AND c.issued_at <= ? AND c.expires_at > ? AND l.valid_from <= ? AND l.valid_until > ?`)
@@ -94,10 +100,10 @@ export class HypervDirectLedger {
         id: string; human_id: string; host_id: string; guest_id: string; organization_id: number;
         installation_id: number; repository_id: number; valid_from: number; valid_until: number;
         max_ttl: number; authority_reference: string; binding_id: string; github_user_id: number;
-        unlink_count: number; challenge_until: number;
+        unlink_count: number; challenge_from: number; challenge_until: number;
       }>();
     const p = results[0];
-    return p ? { until: p.challenge_until, basis: { permit: { id: p.id, humanId: p.human_id, host: p.host_id, guest: p.guest_id,
+    return p ? { issuedAt: p.challenge_from, until: p.challenge_until, basis: { permit: { id: p.id, humanId: p.human_id, host: p.host_id, guest: p.guest_id,
       organizationId: p.organization_id, installationId: p.installation_id, repositoryId: p.repository_id,
       validFrom: p.valid_from, validUntil: p.valid_until, maxTtl: p.max_ttl, authorityReference: p.authority_reference },
       bindingId: p.binding_id, githubUserId: p.github_user_id, unlinkCount: p.unlink_count } } : null;

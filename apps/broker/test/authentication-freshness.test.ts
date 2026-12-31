@@ -99,6 +99,16 @@ describe('current environment and UV scope composed with DA issuance', () => {
     for (const malformed of [fields.slice(0, 9), [...fields, 'extra'], fields.with(0, 'other-domain'), fields.with(4, ''), fields.with(5, null), {}]) {
       expect((await verifyHypervHostEvidence(await sign(new TextEncoder().encode(JSON.stringify(malformed))), registered, verified(binding))).status).toBe('unavailable');
     }
+    // v2 only adds the logon after the run. Neither version passes for the other.
+    const generation = 'g'.repeat(42) + 'A', v2 = ['mitomein-hyperv-host-evidence-v2', ...fields.slice(1, 6), generation, ...fields.slice(6)];
+    const read = async (value: unknown[], version?: 'v2') => verifyHypervHostEvidence(
+      await sign(new TextEncoder().encode(JSON.stringify(value))), registered, verified(binding), version);
+    expect(await read(v2, 'v2')).toMatchObject({ status: 'verified',
+      value: { runGeneration: 'run-1', loginGeneration: generation, observedAt: 10, validUntil: 90 } });
+    for (const other of [v2.with(0, fields[0]), v2.toSpliced(6, 1), v2.toSpliced(6, 2, 'workload', generation), ...['B'.repeat(43), generation + '=', '', null].map(g => v2.with(6, g)), fields]) {
+      expect((await read(other, 'v2')).status, JSON.stringify(other)).toBe('unavailable');
+    }
+    expect((await read(v2)).status).toBe('unavailable');
     // Signed malformed UTF-8 must not become a replacement-character VM identity.
     const invalidUtf8 = new Uint8Array([...new TextEncoder().encode(JSON.stringify(fields.with(4, 'X')))]);
     invalidUtf8[invalidUtf8.indexOf(88)] = 255;

@@ -18,11 +18,7 @@ const onlyPrivate = (response: Evidence<unknown>): boolean => response.status ==
   && (response.value as { readonly repositories: readonly { readonly private?: true }[] }).repositories.every(r => r.private === true);
 const time = (n: number): boolean => Number.isSafeInteger(n) && n >= 0 && Number.isSafeInteger(n + 3660);
 type EnvironmentObservation = Pick<EnvironmentIssueInput, 'current' | 'selection'> & {
-  readonly evidence: Evidence<Omit<EnvironmentEvidence, 'attestation'> & {
-    /** The WebAuthn registration whose key verified this UV, not the key itself:
-     * the same key registered again is a different registration. */
-    readonly uvRegistrationId: string;
-  }>;
+  readonly evidence: Evidence<Omit<EnvironmentEvidence, 'attestation'>>;
 };
 /** Only a verified lock state is folded: a screen lock alone does not stop normal
  * UV, while every other difference, including a logout, must still withhold. */
@@ -44,7 +40,6 @@ export interface HypervDirectCandidate {
   readonly checks: Omit<DaIssuanceChecks, 'authentication'>;
 }
 export interface HypervDirectAuthorization {
-  readonly uvRegistrationId: string;
   /** Before the claim may expire. The issuer shortens it further, never extends it. */
   readonly until: number;
   /** Reads again, after the GitHub check and before delivery, what can change and that
@@ -54,7 +49,7 @@ export interface HypervDirectAuthorization {
 /** Decides on a request before the claim, without changing the issuance ledger. An
  * exception means the outcome is unknown. */
 export type HypervDirectAuthorizer = (candidate: HypervDirectCandidate) =>
-  Promise<HypervDirectAuthorization | 'rejected' | 'confirmation-required'>;
+  Promise<HypervDirectAuthorization | 'rejected'>;
 export interface HypervDirectIssuance {
   readonly provider: IssuanceDependencies;
   readonly resolveGithubTarget: GithubTargetResolver;
@@ -67,8 +62,6 @@ export interface HypervDirectDependencies extends HypervDirectIssuance {
 }
 export type HypervDirectResult =
   | { readonly status: 'delivered'; readonly issuanceId: string; readonly token: ProviderToken; readonly expiresAt: number }
-  /** Nothing was claimed. The challenge is used up by a wait for the Human's UV. */
-  | { readonly status: 'confirmation-required' }
   /** `cancelled`: the attempt is used, but no IAT was requested for the guest. */
   | { readonly status: 'rejected' | 'cancelled' | 'unavailable' | 'withheld' | 'unknown' | 'failed' };
 
@@ -79,8 +72,7 @@ function trialAuthorizer(port: HypervEnvironmentPort, now: () => number): Hyperv
     // The initial read-only path uses normal UV only. It must not accidentally
     // expose an operation-UV success without its durable one-time consumption.
     if (environment.evidence.status !== 'verified' || environment.evidence.value.uv.mode !== 'reusable') return 'rejected';
-    const { uvRegistrationId, ...evidence } = environment.evidence.value;
-    if (!uvRegistrationId) return 'rejected';
+    const evidence = environment.evidence.value;
     const at = now();
     if (!time(at)) throw new Error('Clock unavailable');
     const state = createDaIssuanceState({ human: p.humanId, maxTtl: p.maxTtl, now: at },
@@ -88,7 +80,7 @@ function trialAuthorizer(port: HypervEnvironmentPort, now: () => number): Hyperv
     const result = new EnvironmentDaIssuer(state, () => { throw new Error('Operation UV unsupported'); }).issue(at, {
       ...environment, evidence: verified({ ...evidence, attestation: structuredClone(o.attestation) }),
       request: verified(o.request), policy: verified({ policyId: p.id, limits: {}, uvMode: 'reusable' }), checks });
-    return result.status !== 'issued' ? 'rejected' : { uvRegistrationId, until: result.delegation.expiresAt,
+    return result.status !== 'issued' ? 'rejected' : { until: result.delegation.expiresAt,
       unchanged: async () => sameEnvironment(structuredClone(await port(structuredClone(o))), environment) };
   };
 }
@@ -159,15 +151,14 @@ export async function issueHypervDirect(deps: HypervDirectIssuance, store: Hyper
         verifier: verified({ context: operation.context, permissions: prepared.capabilities, audience: 'hyperv-direct-iat' }),
         authority: verified(prepared.capabilities), mandatoryApproval: prepared.mandatoryApproval },
     });
-    if (typeof authorization === 'string') return { status: authorization };
-    const { uvRegistrationId } = authorization;
+    if (authorization === 'rejected') return { status: 'rejected' };
     const claimAt = deps.provider.now();
     if (!time(claimAt) || claimAt < started) return { status: 'unavailable' };
     issuanceId = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
     const authorizedUntil = Math.min(authorization.until, o.signatureUntil, challengeUntil);
     // Before the GitHub check, whose probe IAT a resent request must not multiply.
     unrequested = true;
-    if (!await store.claim(issuanceId, basis, uvRegistrationId, { id: operation.context.request, digest: o.request.requestDigest,
+    if (!await store.claim(issuanceId, basis, { id: operation.context.request, digest: o.request.requestDigest,
       challenge: o.request.challenge }, authorizedUntil, claimAt)) { unrequested = false; return { status: 'rejected' }; }
     // This proves the current link, Human owner authority and private repository, not
     // just App access. The IAT's own response shows any later change of visibility.

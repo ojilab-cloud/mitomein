@@ -1,11 +1,9 @@
 import { createConsoleHypervHostHandlers } from './http/console-hyperv-hosts.js';
 import { createConsoleHypervGuestHandlers } from './http/console-hyperv-guests.js';
 import { createConsoleHypervPermitHandlers } from './http/console-hyperv-permits.js';
-import { createConsoleHypervUvHandlers } from './http/console-hyperv-uv.js';
 import { createHypervGuestAuthority } from './http/hyperv-guest-issuer.js';
 import { createHypervGuestHandlers, hypervGuestUses } from './http/hyperv-guest.js';
 import { githubAppJwt } from './github/app-auth.js';
-import { HypervUserVerificationStore } from './store/hyperv-user-verification.js';
 import { createConsoleWebauthnHandlers, isWebauthnCallback } from './http/console-webauthn.js';
 import type { GithubUserConfig } from './config/github-user.js';
 import { createConsoleAdminHandlers } from './http/console-admin.js';
@@ -117,13 +115,11 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.limits ? { limits: dependencies.limits } : {}),
     ...(dependencies.resolveGithubTarget ? { resolveGithubTarget: dependencies.resolveGithubTarget } : {}),
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
-  const consoleHypervUv = dependencies.database ? createConsoleHypervUvHandlers({ database: dependencies.database,
-    ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const hypervGuest = dependencies.database && dependencies.resolveGithubTarget ? createHypervGuestHandlers({
     database: dependencies.database, signature: dependencies.signature, now,
     ...(dependencies.waitUntil ? { waitUntil: dependencies.waitUntil } : {}),
     authority: createHypervGuestAuthority(dependencies.database, {
-      userVerification: new HypervUserVerificationStore(dependencies.database), resolveGithubTarget: dependencies.resolveGithubTarget,
+      resolveGithubTarget: dependencies.resolveGithubTarget,
       provider: { now, fetch: (input, init) => (dependencies.fetch ?? globalThis.fetch)(String(input), init), jwt: async () => {
         const app = await dependencies.githubApp;
         if (!app) throw new Error('GitHub App unavailable');
@@ -145,9 +141,6 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     { method: 'POST', pattern: hypervGuestUses.challenge.path, auth: 'public', handle: request => issuing(guest => guest.challenge(request)) },
     { method: 'POST', pattern: hypervGuestUses.credential.path, auth: 'public', handle: request => issuing(guest => guest.credential(request)) },
     { method: 'POST', pattern: hypervGuestUses.revocation.path, auth: 'public', handle: request => hypervGuest?.revocation(request) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/console/hyperv/verifications', auth: 'cookie', handle: request => consoleHypervUv?.verifications(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/hyperv/verifications/challenges', auth: 'cookie', handle: request => consoleHypervUv?.challenge(request) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/hyperv/verifications/confirmations', auth: 'cookie', handle: request => consoleHypervUv?.confirm(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.permits(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/permits', auth: 'cookie', handle: request => consoleHypervPermits?.confirm(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/permits/targets', auth: 'cookie', handle: request => consoleHypervPermits?.target(request) ?? problem(503) },

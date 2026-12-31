@@ -66,8 +66,8 @@ const operation = { context: { request: 'request-1', delegator: { kind: 'human',
   ttl: 60, redelegates: false, parentId: null, approvalId: null };
 const credentialDocument = { purpose: hypervGuestUses.credential.purpose, host: 'host', guest: 'guest', challenge, operation };
 const evidence = async (body: string) => {
-  const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v2', 'host',
-    createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', opaque('g'), 'workload-guest', guest.keyId, now, now + 30]));
+  const payload = new TextEncoder().encode(JSON.stringify(['mitomein-hyperv-host-evidence-v3', 'host',
+    createHash('sha256').update(body).digest('base64url'), challenge, 'vm-1', opaque('g'), now - 60, 'workload-guest', guest.keyId, now, now + 30]));
   return base64urlEncode(payload) + '.' + base64urlEncode(new Uint8Array(
     await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload)));
 };
@@ -154,8 +154,6 @@ it('states that no IAT was requested only when that is certain, and never leaks 
     authority.issue.mockResolvedValueOnce({ status: outcome });
     expect(await uncertain(await handlers().credential(await credential())), outcome).toBe(status);
   }
-  authority.issue.mockResolvedValueOnce({ status: 'confirmation-required' });
-  expect(await refusal(await handlers().credential(await credential()))).toEqual([4, 'application/json', 'no-store', '{"issuance":"confirmation-required"}']);
   waitUntil.mockClear();
   authority.issue.mockRejectedValueOnce(new Error(secret));
   const thrown = await handlers().credential(await credential());

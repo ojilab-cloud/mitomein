@@ -34,9 +34,7 @@ const consoleRoutes = [['GET', '/v1/console/hyperv/hosts'], ['POST', '/v1/consol
   ['POST', `/v1/console/requests/${id}/decision`]] as const;
 const cliRoutes = [['POST', '/v1/cli-logins'], ['POST', `/v1/cli-logins/${id}/session`],
   ['GET', `/v1/console/cli-logins/${id}`], ['POST', `/v1/console/cli-logins/${id}/decision`]] as const;
-const guestRoutes = [['POST', '/v1/hyperv/challenges'], ['POST', '/v1/hyperv/credentials'], ['POST', '/v1/hyperv/revocations'],
-  ['GET', '/v1/console/hyperv/verifications'], ['POST', '/v1/console/hyperv/verifications/challenges'],
-  ['POST', '/v1/console/hyperv/verifications/confirmations']] as const;
+const guestRoutes = [['POST', '/v1/hyperv/challenges'], ['POST', '/v1/hyperv/credentials'], ['POST', '/v1/hyperv/revocations']] as const;
 const request = (method: string, path: string, headers?: HeadersInit) => new Request(origin + path, { method, ...(headers ? { headers } : {}) });
 
 describe('Composed production boundary', () => {

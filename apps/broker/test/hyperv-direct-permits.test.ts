@@ -11,7 +11,6 @@ import { fakeGithub } from './support/fake-github.js';
 import { githubOwnerResponse } from './support/github-owner.js';
 import { applyD1Migrations, splitSql } from './support/migrations.js';
 import { createSigner } from './support/signer.js';
-import { uvRegistrations } from './support/uv-registration.js';
 import { startWorkerd } from './support/workerd.js';
 
 const now = 1_800_000_000, origin = 'https://broker.example';
@@ -88,7 +87,6 @@ it('records Console permit decisions atomically with their audit, and orders wit
       db.prepare(`INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
         VALUES ('elsewhere', 18, 30, 'owner', 'fixture', 1)`),
     ]);
-    const uv = await uvRegistrations(db, 'console').register(now - 60);
     const command = async (path: string, body: unknown) => (await runtime.dispatchFetch(`${origin}/test/${path}`,
       { method: 'POST', body: JSON.stringify(body) })).json();
     const state = async () => (await db.batch<Record<string, unknown>>(['hyperv_direct_permit_actions', 'hyperv_direct_permits', 'audit_events', 'hyperv_direct_issuance_confirmations']
@@ -138,7 +136,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
       const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, host.privateKey, payload));
       return (await (await runtime.dispatchFetch(url, { method: 'POST', body, redirect: 'manual', headers: { ...Object.fromEntries(request.headers),
         'x-trial-host-payload': base64urlEncode(payload), 'x-trial-host-signature': base64urlEncode(signature),
-        'x-test-challenge': challenge, 'x-test-uv-registration': uv.id, ...(scenario ? { 'x-test-environment': scenario } : {}) } })).json() as { status: string }).status;
+        'x-test-challenge': challenge, ...(scenario ? { 'x-test-environment': scenario } : {}) } })).json() as { status: string }).status;
     };
 
     // Refusals at the boundary and in the commit leave no trace.
@@ -319,12 +317,12 @@ it('records Console permit decisions atomically with their audit, and orders wit
       const found = await store.challenged(challenge, now);
       expect(found !== null, 'lookup').toBe(allowed);
       basis ??= found!.basis;
-      expect(await store.claim(id.replace('permit', 'claims'), { ...basis, permit: { ...basis.permit, id } }, uv.id,
+      expect(await store.claim(id.replace('permit', 'claims'), { ...basis, permit: { ...basis.permit, id } },
         { id: 'claim', digest: 'digest', challenge }, now + 20, now), 'claim').toBe(allowed);
       await db.prepare(`INSERT INTO hyperv_direct_issuances (id, permit_id, request_id, request_digest, challenge, binding_id,
-        github_user_id, unlink_count, uv_registration_id, valid_until, claimed_at, state)
-        SELECT replace(id, 'permit', 'result'), id, 'delivery', 'digest', 'delivery-' || id, binding_id, github_user_id, unlink_count, ?, ?, ?, 'claimed'
-        FROM hyperv_direct_permits WHERE id = ?`).bind(uv.id, now + 20, now, id).run();
+        github_user_id, unlink_count, valid_until, claimed_at, state)
+        SELECT replace(id, 'permit', 'result'), id, 'delivery', 'digest', 'delivery-' || id, binding_id, github_user_id, unlink_count, ?, ?, 'claimed'
+        FROM hyperv_direct_permits WHERE id = ?`).bind(now + 20, now, id).run();
       // The last check before GitHub is asked reads the same basis; it is recorded
       // directly where it refuses, so that delivery is still tested on its own.
       expect(await store.request(id.replace('permit', 'result'), now), 'request').toBe(allowed);

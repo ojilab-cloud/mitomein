@@ -38,11 +38,4 @@ export async function maintainStore(db: StoreDatabase, now: number): Promise<voi
   await db.prepare(`DELETE FROM webauthn_registration_attempts WHERE id IN (
     SELECT id FROM webauthn_registration_attempts WHERE expires_at <= ? ORDER BY expires_at, id LIMIT ?
   )`).bind(now, MAINTENANCE_BATCH_SIZE).all();
-
-  // Expired rows are refused before they are removed. Audit events keep the history.
-  for (const [table, deadline] of [['hyperv_uv_attempts', 'expires_at'], ['hyperv_user_verifications', 'valid_until']] as const) {
-    await db.prepare(`DELETE FROM ${table} WHERE id IN (
-      SELECT id FROM ${table} WHERE ${deadline} <= ? ORDER BY ${deadline}, id LIMIT ?
-    )`).bind(now, MAINTENANCE_BATCH_SIZE).all();
-  }
 }

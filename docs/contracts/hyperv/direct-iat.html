@@ -130,6 +130,38 @@
       <p>適用範囲：内部試作。</p>
       <p>claim と delivery は、UV に使った WebAuthn 登録の ID が許可の本人の現在有効な登録であることを、それぞれの確定と同じ SQL 文で照合する。claim は ID を発行行に固定し、delivery は引数ではなくその値を使う。以前の登録を解除して別の鍵を登録しても、以前の UV では発行も配送もできない。claim より先に解除が確定すれば GitHub に発行を要求せず、claim の後、delivery より先に確定すれば IAT を渡さずに失効を要求する。delivery の後の解除では、渡した IAT は止まらない。</p>
     </article>
+    <article id="normal-uv" data-kind="contract" data-status="draft">
+      <h2>通常 UV の確認待ちと再利用</h2>
+      <p>適用範囲：内部試作。</p>
+      <p>署名とホスト証言の検証を通った要求に使える通常 UV がなければ、<a href="../../../apps/broker/src/store/hyperv-user-verification.ts">UV の台帳</a>は確認待ちを作り、その要求の challenge を同じ SQL 文で消費する。<a href="#permit-issuance-limit">発行の試行</a>には数えない。消費した challenge では、後に UV が成立しても発行できない。本人が Console で確認した後、ゲストは新しい要求を送る。</p>
+      <p>確認待ちには、許可、ログイン世代、作成時点で有効な本人の WebAuthn 登録、期限を固定する。本人、ホスト、ゲスト、GitHub の対象は許可から定まる。期限は、元の challenge の発行から600秒と許可の満了の早い方とする。固定した登録を解除すると、別の鍵を登録しても、その確認待ちは使えない。</p>
+      <p>同じ許可、ログイン世代、WebAuthn 登録の有効な確認待ちは一件に限る。後続の要求は challenge だけを消費し、既存の確認待ちの内容と期限を変えない。次の場合は確認待ちを作らず、challenge も変更しない。</p>
+      <ul>
+        <li>本人の WebAuthn 鍵が登録されていない</li>
+        <li>許可、登録、連携が有効でないか、発行の試行の上限に達している</li>
+        <li>同じ本人、ホスト、ログイン世代に有効な UV がある</li>
+      </ul>
+      <p>UV は、本人、ホスト登録、ログイン世代の組に対して成立し、その組の確認待ちをすべて終わらせる。有効期間は元の challenge の発行から24時間で、Console での確認にかかった時間も含む。有効な間は再確認で延長できない。使えるのは、UV の受理より後の秒に発行された challenge の要求だけである。UV に使った WebAuthn 登録かホスト登録を解除すると、直ちに使えなくなる。</p>
+      <p>ログイン世代は、ホストが証言に署名した時点の事実を示す。台帳は値の一致だけを確認し、そのログインが現在も続いていることは確認しない。</p>
+    </article>
+    <article id="normal-uv-console-api" data-kind="contract" data-status="draft">
+      <h2>通常 UV の Console API</h2>
+      <p>適用範囲：内部試作。</p>
+      <p><a href="../../../apps/broker/src/http/console-hyperv-uv.ts">handler</a> の認証と要求の検査は<a href="index.html#console-api-common">ホストとゲストの handler に共通の条件</a>に従う。</p>
+      <table>
+        <thead>
+          <tr><th>method とパス</th><th>入力と出力</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>GET /v1/console/hyperv/verifications</td><td>now、verifications。verifications は本人の有効な確認待ちを新しい順に最大100件含み、一件ごとに id、host、guest、vm、osUser、workload、organizationId、repositoryId、createdAt、expiresAt を持つ</td></tr>
+          <tr><td>POST /v1/console/hyperv/verifications/challenges</td><td>id。200と id、fingerprint、options、expiresAt。options は WebAuthn の要求オプションの JSON 表現</td></tr>
+          <tr><td>POST /v1/console/hyperv/verifications/confirmations</td><td>id と credential。200と id、acceptedAt、validUntil</td></tr>
+        </tbody>
+      </table>
+      <p>challenges は、本人が一件を明示的に選んだときに呼ぶ。呼び直すと以前の WebAuthn challenge は無効になるが、expiresAt は延びない。confirmations は、最後に challenges を呼んだ Console セッションからだけ受け付ける。署名は<a href="../webauthn/index.html">登録済みの鍵</a>で検証し、UV の印がない応答を拒否する。</p>
+      <p>期限切れ、処理済み、別のセッション、許可や登録の解除、署名の不一致は、理由を区別せず409とする。同じ要求が先に成立していた可能性はある。503は利用不可または結果不明である。自動再送せず、一覧を読み直す。期限切れや解除でも一覧から消えるため、消えたことを UV の成立とみなさない。</p>
+      <p>UV の成立は発行の許可ではなく、この API は IAT を発行しない。</p>
+    </article>
     <article id="claim" data-kind="contract" data-status="draft">
       <h2>claim による一回消費</h2>
       <p>適用範囲：内部試作。</p>

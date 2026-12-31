@@ -9,12 +9,13 @@ enum { SESSION = 30, ACCOUNT = 31, SLOTS = 32, PROCESS = -1, TOKEN = 0x1234 };
 typedef struct { uint8_t data[1100]; int32_t length, pointer, ok, size_error, written; } answer_t;
 static size_t stored(int32_t length) { return length < 1100 ? (size_t)length : 1100; }
 static answer_t answers[2][SLOTS]; /* One set per opened token: first and second reading. */
-static int32_t opens, open_ok, handles, buffers, unexpected;
+static int32_t opens, open_ok, handles, buffers, unexpected, console;
 
 void fake_reset(void) {
     memset(answers, 0, sizeof answers);
     opens = handles = buffers = unexpected = 0;
     open_ok = 1;
+    console = -1;
 }
 /* pointer: where an offset must become an absolute address, or -1. */
 void fake_answer(int32_t reading, int32_t slot, const uint8_t *data, int32_t length, int32_t pointer, int32_t ok) {
@@ -29,6 +30,8 @@ void fake_token(int32_t reading, int32_t slot, int32_t size_error, int32_t writt
     a->size_error = size_error; a->written = written;
 }
 void fake_open(int32_t ok) { open_ok = ok; }
+/* The console session. Setting it makes the console, not the caller's own session, the expected target. */
+void fake_console(int32_t session) { console = session; }
 int32_t fake_leaks(void) { return handles + buffers + unexpected; }
 
 static const answer_t *current(int slot) { return &answers[opens > 1][slot]; }
@@ -41,6 +44,15 @@ int32_t CloseHandle(void *handle) {
 }
 int32_t OpenProcessToken(void *process, int32_t access, void **token) {
     if (process != (void *)(intptr_t)PROCESS || access != 8) unexpected++;
+    *token = 0;
+    if (!open_ok) return 0;
+    opens++; handles++;
+    *token = (void *)TOKEN;
+    return 1;
+}
+int32_t WTSGetActiveConsoleSessionId(void) { return console; }
+int32_t WTSQueryUserToken(int32_t session, void **token) {
+    if (session != console || session <= 0) unexpected++;
     *token = 0;
     if (!open_ok) return 0;
     opens++; handles++;
@@ -67,7 +79,7 @@ int32_t GetTokenInformation(void *token, int32_t kind, uint8_t *buffer, int32_t 
     return 1;
 }
 int32_t WTSQuerySessionInformationW(void *server, int32_t session, int32_t info, void **data, int32_t *bytes) {
-    if (server || session != -1 || info != 25) unexpected++;
+    if (server || session != console || info != 25) unexpected++;
     const answer_t *a = current(SESSION);
     *data = 0; *bytes = a->length;
     if (!a->ok) return 0;

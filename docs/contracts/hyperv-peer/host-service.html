@@ -61,7 +61,7 @@
 </article>
 <article id="identity-check" data-kind="contract" data-status="draft">
 <h2>実行主体の確認</h2>
-<p>適用範囲：内部試作。</p>
+<p>適用範囲：内部試作。登録と鍵の検査に適用する。利用時の経路は<a href="use-request.html#use-identity">別の条件</a>に従う。</p>
 <ul>
 <li>Windows に <code>NT SERVICE\MitomeinHyperVHostEvidence</code> を解決させ、その SID がプロセスの TokenUser と完全に一致することを求める。LocalSystem、NetworkService、対話ユーザー、別サービスのアカウントは受け入れない。</li>
 <li>グループは、Users 以外の BUILTIN グループ、ローカルまたはドメインのアカウント領域のグループ、SYSTEM を拒否する。Administrators と Hyper-V Administrators もここに含まれる。無効または拒否専用の所属も拒否する。</li>

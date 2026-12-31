@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>利用時の要求の受信と照合の契約</title>
+</head>
+<body>
+  <nav><a href="index.html">Hyper-V ホスト側試作の契約</a></nav>
+  <main>
+<h1>利用時の要求の受信と照合の契約</h1>
+<p>登録済みの VM から利用時の要求を一件受信し、管理者が指定した対象、Windows のログオン、VM の稼働と照合する部品の入出力を定める。署名対象の形式は<a href="../authentication-freshness/index.html#host-evidence">ホスト証言の契約</a>が定める。</p>
+<article id="use-frame" data-kind="contract" data-status="draft">
+<h2>利用時の要求フレーム</h2>
+<p>適用範囲：内部試作。</p>
+<p>ゲストは <code>AF_VSOCK</code> の CID 2、port 50116 へ接続し、次を順に送って <code>SHUT_WR</code> で終える。整数は big-endian である。</p>
+<table>
+<thead><tr><th>項目</th><th>長さ</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>用途</td><td>37 bytes</td><td><code>mitomein-hyperv-guest-use-request-v1</code> と LF</td></tr>
+<tr><td>要求の期限</td><td>8 bytes</td><td>Unix 秒。ゲストの申告であり、証拠期限を短くすることにだけ使う</td></tr>
+<tr><td>本文の長さ</td><td>2 bytes</td><td>1〜16384</td></tr>
+<tr><td>本文</td><td>上の長さ</td><td>Broker に送る利用申請の本文と同じ bytes</td></tr>
+</tbody>
+</table>
+<p>1 接続で 1 要求だけを受け付ける。用途、長さ、終端のどれかが違えば拒否する。成功でも拒否でも、ホストは 1 byte も返さない。署名を返す応答は、署名を接続する変更で定める。</p>
+<p>port は<a href="registration-frame.html#frame-v1">登録フレーム</a>と同じ番号を排他で使う。登録用の待ち受けと同時には動かさない。用途の値が異なるため、登録の要求が誤って届いても利用時の要求とは解釈しない。</p>
+</article>
+<article id="use-attempt" data-kind="contract" data-status="draft">
+<h2>利用時の照合の順序と拒否</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-use/UseRequestAttempt.cs">UseRequestAttempt</a> は、サービスの起動ごとに一回だけ試行する。拒否した場合も一回と数え、再試行しない。ホスト登録 ID、ゲスト登録 ID、VM ID、Workload、提示鍵、本人の Windows アカウントの SID は管理者が指定する。ゲストの値で補わない。</p>
+<ol>
+<li>実行主体を<a href="#use-identity">利用時の条件</a>で確認する。</li>
+<li>物理コンソールのログオンを読む。利用者の SID が指定と一致し、セッションが Active であることを求める。</li>
+<li>VM の稼働世代を読む。不明なら、待ち受けを作らずに拒否する。</li>
+<li>待ち受けを新しく作り、最初の接続だけを受ける。accept が返した VM ID が指定と違えば、本文を読まずに拒否する。</li>
+<li>本文を登録の対応と照合し、時計を読み、<a href="host-service.html#running-vm-inventory">稼働状態の照会</a>を行い、稼働世代を読み直す。</li>
+<li>ログオンを読み直し、同じログオンであることと、証拠期限の前であることを確かめる。</li>
+</ol>
+<p>画面のロックと解除は、<a href="user-verification.html#uv-change-handling">ログオンの変化として扱わない</a>。</p>
+<p>制限時間は、接続後の受信が 20 秒、待機と受信の全体が 120 秒である。WMI の照会には別に 5 秒の制限がある。WTS の呼び出しは打ち切れない。</p>
+<p>拒否は段階の区分だけを返す。SID、セッション番号、ログオンの識別子、VM ID、本文は、例外にも出力にも含めない。</p>
+<p>成功時の戻り値は署名対象であり、署名ではない。稼働世代の取得元がないため、製品のコードはこの部品を生成しない。VM ID、RuntimeId、プロセス ID、稼働時間、固定値を世代の代わりに渡してはいけない。</p>
+</article>
+<article id="use-identity" data-kind="contract" data-status="draft">
+<h2>利用時に限る実行主体の条件</h2>
+<p>適用範囲：内部試作。</p>
+<p>利用時の経路だけは、TokenUser が LocalSystem で、専用サービス <code>NT SERVICE\MitomeinHyperVHostEvidence</code> の SID がトークンで有効であることを求める。物理コンソールの利用者のトークンを得る <a href="https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsqueryusertoken">WTSQueryUserToken</a> が LocalSystem を要求するためである。</p>
+<p>登録と鍵の検査には適用しない。それらは従来どおり<a href="host-service.html#identity-check">LocalSystem を拒否する条件</a>に従う。鍵と ACL も変えない。</p>
+<p>この確認は、サービスの登録内容や実行ファイルの真正性を証明しない。専用サービスの SID への許可だけで鍵を開けたことの証明にもならない。ゲストの入力を LocalSystem のプロセスで解析する危険は残る。</p>
+</article>
+<article id="console-logon" data-kind="contract" data-status="draft">
+<h2>物理コンソールのログオンの読み取り</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/service-uv/ConsoleLogon.cs">ConsoleLogon</a> は、物理コンソールのセッションを Windows に尋ね、そのセッションのトークンと WTS 情報を一回読む。セッションを指定する引数はない。トークンは照会だけに使い、複製や偽装には使わない。</p>
+<p>トークンと WTS のセッション番号の一致、ログオン SID が一つであること、Active、既知のロック状態を求める。一回の読み取りでは二つのログオンの値が混ざる可能性があるため、呼び出し側は後で読み直して照合する。</p>
+<p>前後の一致が示すのは、短い区間で同じログオンだったことだけである。本人がその場にいることや、本人確認を終えたことは示さない。通常 UV の読み取り interface には接続しない。</p>
+</article>
+  </main>
+</body>
+</html>

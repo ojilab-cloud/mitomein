@@ -77,11 +77,7 @@ fn git(args: &[&str]) -> Option<Plan> {
         _ => return None,
     };
     let repository = github(&url)?.to_owned();
-    let (owner, name) = repository.split_once('/')?;
-    if !component(owner) || !component(name) {
-        return None;
-    }
-    let helper = credential_helper(&repository, TokenSource::Environment);
+    let helper = credential_helper(&repository, TokenSource::Environment)?;
     for setting in settings(&helper) {
         cmd.args(["-c", setting]);
     }

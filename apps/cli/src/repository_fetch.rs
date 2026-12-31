@@ -3,7 +3,7 @@
 //! `Credentials`; no command supplies one yet.
 use crate::{
     exec::{Credential, Credentials, Execution, ProcessResult, execute_with},
-    git::{TokenSource, component, credential_helper, isolated, settings},
+    git::{TokenSource, credential_helper, isolated, settings},
 };
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use std::{
@@ -17,6 +17,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+/// The caller's PATH must not choose what receives the credential. Git and the
+/// shell are named absolutely; this covers the programs Git itself looks up.
+const SYSTEM_PATH: &str = "/usr/bin:/bin";
+const GIT: &str = "/usr/bin/git";
 const FETCHED: &str = "refs/mitomein/fetched";
 /// PIPE_BUF: always fits in an empty pipe, so writing before spawn cannot block.
 const MAX_LINE: usize = 4096;
@@ -64,18 +68,11 @@ pub enum CommitCheck {
 pub struct FetchOutcome {
     /// A transfer stopped by `transfer_limit` is reported as ended by SIGKILL.
     pub execution: Execution,
-    /// False when github.com never asked for the credential, as for a public
-    /// repository. Such a transfer is not evidence of authorized private access.
-    pub credential_used: bool,
+    /// Whether the pipe holding the credential was found empty after the transfer.
+    /// True means only that some child read it, not that it was sent or that the
+    /// server accepted it. A public repository is readable without either.
+    pub credential_pipe_drained: bool,
     pub commit: CommitCheck,
-}
-
-impl FetchOutcome {
-    /// Whether the expected commit was read with this credential. Revocation is not
-    /// part of this answer and must be reported on its own.
-    pub fn fetched_as_expected(&self) -> bool {
-        self.credential_used && self.commit == CommitCheck::Matched
-    }
 }
 
 /// Prepare, acquire once, fetch at most once, revoke once, then compare the commit.
@@ -86,10 +83,10 @@ pub fn fetch(
     credentials: &mut impl Credentials,
 ) -> Result<FetchOutcome, FetchError> {
     let checkout = Checkout::prepare(target)?;
-    let mut credential_used = false;
+    let mut credential_pipe_drained = false;
     let execution = execute_with(credentials, |credential| {
-        let (process, used) = checkout.transfer(credential, target.transfer_limit);
-        credential_used = used;
+        let (process, drained) = checkout.transfer(credential, target.transfer_limit);
+        credential_pipe_drained = drained;
         process
     })
     .map_err(|_| FetchError::NotAcquired)?;
@@ -101,7 +98,7 @@ pub fn fetch(
     };
     Ok(FetchOutcome {
         execution,
-        credential_used,
+        credential_pipe_drained,
         commit,
     })
 }
@@ -116,9 +113,10 @@ struct Checkout {
 impl Checkout {
     fn prepare(target: &FetchTarget<'_>) -> Result<Self, FetchError> {
         let commit = target.expected_commit.as_bytes();
-        if !component(target.owner)
-            || !component(target.repository)
-            || target.repository.ends_with(".git")
+        let repository = format!("{}/{}", target.owner, target.repository);
+        let helper = credential_helper(&repository, TokenSource::Descriptor9)
+            .ok_or(FetchError::InvalidTarget)?;
+        if target.repository.ends_with(".git")
             || commit.len() != 40
             || !commit
                 .iter()
@@ -128,7 +126,7 @@ impl Checkout {
             return Err(FetchError::InvalidTarget);
         }
         let branch = format!("refs/heads/{}", target.branch);
-        let valid = quiet(isolated("git").args(["check-ref-format", &branch]));
+        let valid = quiet(system(GIT).args(["check-ref-format", &branch]));
         if !valid.map_err(|_| FetchError::Preparation)? {
             return Err(FetchError::InvalidTarget);
         }
@@ -138,7 +136,7 @@ impl Checkout {
             .create(target.directory)
             .map_err(|_| FetchError::Preparation)?;
         let created = quiet(
-            isolated("git")
+            system(GIT)
                 .args(["init", "--quiet", "--template=", "--initial-branch=main"])
                 .current_dir(target.directory),
         );
@@ -146,8 +144,6 @@ impl Checkout {
             return Err(FetchError::Preparation);
         }
 
-        let repository = format!("{}/{}", target.owner, target.repository);
-        let helper = credential_helper(&repository, TokenSource::Descriptor9);
         let mut transfer = Vec::new();
         for setting in settings(&helper).into_iter().chain([
             "http.sslVerify=true",
@@ -178,12 +174,14 @@ impl Checkout {
 
     /// Every outcome returns, so the shared sequence always reaches revocation.
     fn transfer(&self, credential: &Credential, limit: Duration) -> (ProcessResult, bool) {
-        let mut command = isolated("/bin/sh");
+        let mut command = system("/bin/sh");
         command
-            .args(["-c", TO_DESCRIPTOR_9, "sh", "git"])
+            .args(["-c", TO_DESCRIPTOR_9, "sh", GIT])
             .args(&self.transfer)
             .current_dir(&self.directory)
             .stdout(Stdio::null())
+            // Server text and the target are not repeated to the caller's terminal.
+            .stderr(Stdio::null())
             .process_group(0);
         let unread = match credential_stdin(&mut command, credential) {
             Ok(unread) => unread,
@@ -196,12 +194,12 @@ impl Checkout {
             Ok(child) => wait_group(child, limit),
             Err(error) => ProcessResult::SpawnFailed(error.kind()),
         };
-        (process, unread.was_consumed())
+        (process, unread.was_drained())
     }
 
     /// Runs after revocation and without any credential.
     fn compare(&self, expected: &str) -> CommitCheck {
-        let output = isolated("git")
+        let output = system(GIT)
             .args(["rev-parse", "--verify", "--quiet"])
             .arg(format!("{FETCHED}^{{commit}}"))
             .current_dir(&self.directory)
@@ -219,6 +217,12 @@ impl Checkout {
             _ => CommitCheck::NotFetched,
         }
     }
+}
+
+fn system(program: &str) -> Command {
+    let mut command = isolated(program);
+    command.env("PATH", SYSTEM_PATH);
+    command
 }
 
 fn quiet(command: &mut Command) -> io::Result<bool> {
@@ -273,7 +277,7 @@ struct Unread(PipeReader);
 impl Unread {
     /// Empties the pipe. Never waits for EOF before revocation: a descendant that
     /// left the process group may still hold the pipe.
-    fn was_consumed(mut self) -> bool {
+    fn was_drained(mut self) -> bool {
         let mut rest = Zeroizing::new([0; MAX_LINE]);
         rustix::fs::fcntl_setfl(&self.0, rustix::fs::OFlags::NONBLOCK).is_ok()
             && match self.0.read(rest.as_mut_slice()) {

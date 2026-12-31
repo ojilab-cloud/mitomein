@@ -64,15 +64,20 @@ pub enum TokenSource {
     Descriptor9,
 }
 
-/// `repository` is `owner/name`, both already accepted by `component`.
+/// None unless `repository` is `owner/name` with two valid components: the value is
+/// placed inside a shell function, so nothing else may reach it.
 /// Git broadcasts store/erase to all configured helpers. After `settings` resets the
 /// list, this one answers only get, and only for this exact github.com repository.
-pub fn credential_helper(repository: &str, source: TokenSource) -> String {
+pub fn credential_helper(repository: &str, source: TokenSource) -> Option<String> {
+    let (owner, name) = repository.split_once('/')?;
+    if !component(owner) || !component(name) {
+        return None;
+    }
     let read = match source {
         TokenSource::Environment => "t=$GH_TOKEN",
         TokenSource::Descriptor9 => "IFS= read -r t <&9",
     };
-    format!(
+    Some(format!(
         r#"credential.helper=!f() {{ [ "$1" = get ] || exit 0; while IFS= read -r field; do case "$field" in protocol=https) p=1;; host=github.com) h=1;; path={repository}|path={repository}.git) r=1;; esac; done; if [ "$p$h$r" = 111 ] && {read}; then printf 'username=x-access-token\npassword=%s\n' "$t"; else echo quit=true; fi; }}; f"#
-    )
+    ))
 }

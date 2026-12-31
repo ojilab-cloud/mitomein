@@ -54,7 +54,7 @@ async function reserve(permitId: string, guest = 'guest') {
 async function deliver(permitId: string, guest = 'guest') {
   const { id, claim } = await reserve(permitId, guest);
   expect(await claim()).toBe(true);
-  expect(await ledger.request(id, 'confirmed', now)).toBe(true);
+  expect(await ledger.request(id, now)).toBe(true);
   expect(await ledger.result(id, 'issued', now + 3600, now)).toBe(true);
   expect(await ledger.deliver(id, now)).toBe(true);
   return id;
@@ -115,12 +115,13 @@ it('claims once per permit whatever becomes of the claim, also in parallel', asy
   for (const [end, expected] of [
     [(id: string) => ledger.cancel(id, 'failed', now), ['claimed', 'probe_revocation_failed', 'cancelled']],
     [(id: string) => ledger.cancel(id, 'not_issued', now), ['claimed', 'cancelled']],
-    [async (id: string) => { await ledger.request(id, 'confirmed', now); await ledger.result(id, 'failed', null, now); },
+    [async (id: string) => { await ledger.request(id, now); await ledger.result(id, 'failed', null, now); },
       ['claimed', 'probe_revocation_confirmed', 'failed']],
-    [async (id: string) => { await ledger.request(id, 'unknown', now); await ledger.result(id, 'unknown', null, now); },
-      ['claimed', 'probe_revocation_unknown', 'unknown']],
+    [async (id: string) => { await ledger.request(id, now); await ledger.result(id, 'unknown', null, now); },
+      ['claimed', 'probe_revocation_confirmed', 'unknown']],
+    [(id: string) => ledger.cancel(id, 'unknown', now), ['claimed', 'probe_revocation_unknown', 'cancelled']],
     [async (id: string) => {
-      await ledger.request(id, 'confirmed', now);
+      await ledger.request(id, now);
       await ledger.result(id, 'issued', now + 3600, now);
       await ledger.withhold(id, 'basis-changed', now);
       await ledger.revocation(id, 'requested', now);
@@ -148,7 +149,7 @@ it('records a guest revocation claim apart from the Broker result, once per sign
 
   const undelivered = await reserve(await consent());
   await undelivered.claim();
-  await ledger.request(undelivered.id, 'confirmed', now);
+  await ledger.request(undelivered.id, now);
   await ledger.result(undelivered.id, 'issued', now + 3600, now);
   const untouched = await reports();
   expect(await ledger.claimRevocation({ ...first, guest: 'neighbor' }, now)).toBe('missing');

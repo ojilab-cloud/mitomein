@@ -85,7 +85,8 @@ CREATE TABLE hyperv_direct_issuances (
   state TEXT NOT NULL CHECK (state IN ('claimed', 'cancelled', 'issued', 'unknown', 'failed', 'delivered')),
   -- The GitHub check after the claim uses a read-only IAT that the guest never gets.
   -- NULL: the check did not end, so one may remain and none was requested for the guest.
-  -- 'failed' and 'unknown': one may remain valid for up to an hour.
+  -- 'failed' and 'unknown': one may remain valid for up to an hour. Only 'confirmed'
+  -- allows a request for the guest; anything else ends in 'cancelled'.
   probe_revocation TEXT CHECK (probe_revocation IN ('not_issued', 'confirmed', 'failed', 'unknown')),
   checked_at INTEGER,
   expires_at INTEGER,
@@ -142,7 +143,8 @@ END;
 CREATE TRIGGER hyperv_direct_claim_check BEFORE UPDATE ON hyperv_direct_issuances BEGIN
   SELECT RAISE(ABORT, 'direct check is recorded once') WHERE
     (NEW.probe_revocation IS NOT OLD.probe_revocation OR NEW.checked_at IS NOT OLD.checked_at)
-    AND (OLD.probe_revocation IS NULL AND OLD.state = 'claimed' AND NEW.state IN ('claimed', 'cancelled')) IS NOT TRUE;
+    AND (OLD.probe_revocation IS NULL AND OLD.state = 'claimed' AND (NEW.state = 'cancelled'
+      OR (NEW.state = 'claimed' AND NEW.probe_revocation = 'confirmed'))) IS NOT TRUE;
   SELECT RAISE(ABORT, 'direct result needs a recorded check') WHERE NEW.state IS NOT OLD.state
     AND (NEW.probe_revocation IS NULL OR (NEW.state IS NOT 'cancelled' AND OLD.probe_revocation IS NULL));
 END;

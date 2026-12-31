@@ -458,7 +458,7 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
     };
     // No result of a guest IAT can precede the recorded check, and cancelling is final.
     const waiting = await unchecked(), results = [issue, ...['unknown', 'failed', 'cancelled'].map(state => `state = '${state}', result_at = ${now}`)];
-    await refuse(waiting, [...results, `${issue}, ${check}`]);
+    await refuse(waiting, [...results, `${issue}, ${check}`, ...['not_issued', 'failed', 'unknown'].map(probe => `probe_revocation = '${probe}', checked_at = ${now}`)]);
     await update(waiting, `state = 'cancelled', result_at = ${now}, ${check}`);
     await refuse(waiting, [issue, "state = 'claimed'", deliver, `revocation = 'requested', revocation_updated_at = ${now}`]);
     // Revocation means the issuer obtained an IAT. A late contradictory result
@@ -565,8 +565,10 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       ['restarted', () => {}, { checked: { current: { runGeneration: 'run-2' } } }],
       ['logged out', () => {}, { checked: { current: { login: 'logged-out' } } }],
       ['expired', () => {}, { checked: { at: now + 20 } }],
-      ['probe not revoked', () => { probed = {}; probeDeletion = 403; }, {}, 'failed'],
-      ['probe revocation unknown', () => { probeDeletion = 500; }, { checked: null }, 'unknown'],
+      // The check itself succeeds here: only a confirmed revocation may go on.
+      ['probe not revoked', () => { probeDeletion = 403; }, {}, 'failed'],
+      ['probe revocation unknown', () => { probeDeletion = 500; }, {}, 'unknown'],
+      ['port failure', () => {}, { checked: null }],
     ];
     for (const [name, change, timeline, probe = 'confirmed'] of cancelled) {
       const id = await consent(), request = await credential(id, timeline), other = await credential(id), before = [minted, probes];
@@ -577,16 +579,10 @@ it('issues only explicitly permitted registered-VM read IATs with real workerd/D
       for (const again of [request, other]) expect((await answer(again)).status, name).toBe(409);
       expect(await issued(id), name).toEqual([{ state: 'cancelled', probe, ...unrevoked }]);
       expect([minted, probes], name).toEqual([before[0], before[1]! + 1]);
+      expect((await db.prepare(`SELECT a.event FROM audit_events a JOIN hyperv_direct_issuances i ON i.id = a.entity_id
+        WHERE i.permit_id = ? ORDER BY a.id`).bind(id).all<{ event: string }>()).results.map(r => r.event.replace('hyperv_direct_', '')))
+        .toEqual(['claimed', `probe_revocation_${probe}`, 'cancelled']);
     }
-    // A probe that could not be revoked stays visible, but gives the guest nothing.
-    const lingering = await consent();
-    probeDeletion = 403;
-    expect((await answer(await credential(lingering))).status).toBe(201);
-    probeDeletion = 204;
-    expect(await issued(lingering)).toEqual([{ state: 'delivered', probe: 'failed', ...unrevoked }]);
-    expect((await db.prepare(`SELECT a.event FROM audit_events a JOIN hyperv_direct_issuances i ON i.id = a.entity_id
-      WHERE i.permit_id = ? ORDER BY a.id`).bind(lingering).all<{ event: string }>()).results.map(r => r.event.replace('hyperv_direct_', '')))
-      .toEqual(['claimed', 'probe_revocation_failed', 'issued', 'delivered']);
 
     // Once GitHub was asked for the guest's IAT, no outcome hands out the IAT or allows another attempt.
     const heldBack = (withheld_reason: string) => ({ state: 'issued', probe: 'confirmed', withheld_reason, revocation: 'confirmed' });

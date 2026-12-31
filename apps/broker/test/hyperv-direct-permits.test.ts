@@ -327,7 +327,7 @@ it('records Console permit decisions atomically with their audit, and orders wit
         FROM hyperv_direct_permits WHERE id = ?`).bind(uv.id, now + 20, now, id).run();
       // The last check before GitHub is asked reads the same basis; it is recorded
       // directly where it refuses, so that delivery is still tested on its own.
-      expect(await store.request(id.replace('permit', 'result'), 'confirmed', now), 'request').toBe(allowed);
+      expect(await store.request(id.replace('permit', 'result'), now), 'request').toBe(allowed);
       if (!allowed) await db.prepare("UPDATE hyperv_direct_issuances SET probe_revocation = 'confirmed', checked_at = ? WHERE id = ?")
         .bind(now, id.replace('permit', 'result')).run();
       expect(await store.result(id.replace('permit', 'result'), 'issued', now + 3600, now)).toBe(true);

@@ -140,12 +140,13 @@ export class HypervDirectLedger {
   }
 
   /** The last database check before GitHub is asked for the guest's IAT. Anything
-   * withdrawn during the GitHub check is refused here. Only after `true` may an IAT
+   * withdrawn during the GitHub check is refused here. The caller must have seen the
+   * probe IAT's revocation confirmed, which this records. Only after `true` may an IAT
    * exist for this row. */
-  async request(id: string, probe: ProbeRevocation, now: number): Promise<boolean> {
-    const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET probe_revocation = ?, checked_at = ?
+  async request(id: string, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`UPDATE hyperv_direct_issuances SET probe_revocation = 'confirmed', checked_at = ?
       WHERE id = ? AND state = 'claimed' AND probe_revocation IS NULL AND valid_until > ? AND ${this.liveBasis} RETURNING id`)
-      .bind(probe, now, id, now, now, now).all();
+      .bind(now, id, now, now, now).all();
     return results.length === 1;
   }
 

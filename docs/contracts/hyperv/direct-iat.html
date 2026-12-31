@@ -142,16 +142,17 @@
       <p>次のすべてを満たさなければゲスト用 IAT を申請せず、claim を <code>cancelled</code> で終える。</p>
       <ul>
         <li>対象の ID、権限、組織 binding、GitHub ユーザーが許可と一致し、repository を private と確認できること</li>
+        <li>照合用 IAT の失効の結果が <code>confirmed</code> であること</li>
         <li>照合後に環境ポートへ再照会した結果が、画面ロックを除いて claim 前と同じこと</li>
         <li>その後の一つの SQL 文で、許可、登録、連携、UV に使った WebAuthn 登録が有効で、claim 時に定めた期限の前であること</li>
       </ul>
-      <p>照合用 IAT は Broker の外へ渡さず、保存せず、照合の成否にかかわらず失効を一回要求する。失効の結果は <code>confirmed</code>、<code>failed</code>、<code>unknown</code>、発行されていなければ <code>not_issued</code> として発行台帳に記録し、<code>not_issued</code> 以外は監査にも記録する。発行の応答を受け取れなかった場合は <code>unknown</code> とする。<code>failed</code> と <code>unknown</code> では、照合用 IAT が最長1時間有効であり得る。ゲストへは渡していないため、この失効の失敗だけではゲスト用 IAT の発行を止めない。</p>
+      <p>照合用 IAT は Broker の外へ渡さず、保存せず、照合の成否にかかわらず失効を一回要求する。失効の結果は <code>confirmed</code>、<code>failed</code>、<code>unknown</code>、発行されていなければ <code>not_issued</code> として発行台帳に記録し、<code>not_issued</code> 以外は監査にも記録する。発行の応答を受け取れなかった場合は <code>unknown</code> とする。<code>failed</code> と <code>unknown</code> では、照合用 IAT が最長1時間有効であり得る。有効かもしれない IAT を残したまま追加で発行しないため、<code>confirmed</code> 以外では、照合に成功していてもゲスト用 IAT を申請しない。</p>
       <p>Worker が照合の途中で中断すると、行は照合の記録がない <code>claimed</code> のまま残る。この行ではゲスト用 IAT を申請していないが、照合用 IAT の失効は確認できない。</p>
     </article>
     <article id="issuance-ledger-order" data-kind="contract" data-status="draft">
       <h2>台帳に記録する事実の順序</h2>
       <p>適用範囲：内部試作。</p>
-      <p>記録した事実の順序は、台帳の SQL 文に加えて schema の trigger でも守る。GitHub 照合の記録は一回だけで、その記録がない行には発行結果を記録できない。<code>cancelled</code> からは変更できない。結果と期限の記録、配送の確定、保留の理由は、それぞれ一回だけ記録でき、後から変更できない。失効を要求した行と保留した行は配送できず、失効の状態は前の段階へ戻せない。IAT を受け取った後に結果の保存が失敗すると、行は <code>claimed</code> のまま残る。この行にも失効の要求と結果を記録できる。失効の要求の保存まで失敗した場合に備え、要求の記録がない行にも失効の結果を記録できる。失効を記録した <code>claimed</code> の行に後から記録できる発行結果は <code>issued</code> だけである。<code>cancelled</code>、<code>unknown</code>、<code>failed</code> は IAT を受け取った事実と矛盾し、失効の結果も記録できなくなるため拒否する。trigger は記録の矛盾を防ぐもので、GitHub 側の状態を証明しない。</p>
+      <p>記録した事実の順序は、台帳の SQL 文に加えて schema の trigger でも守る。GitHub 照合の記録は一回だけで、照合用 IAT の失効が <code>confirmed</code> と記録された行でなければ発行結果を記録できない。<code>cancelled</code> からは変更できない。結果と期限の記録、配送の確定、保留の理由は、それぞれ一回だけ記録でき、後から変更できない。失効を要求した行と保留した行は配送できず、失効の状態は前の段階へ戻せない。IAT を受け取った後に結果の保存が失敗すると、行は <code>claimed</code> のまま残る。この行にも失効の要求と結果を記録できる。失効の要求の保存まで失敗した場合に備え、要求の記録がない行にも失効の結果を記録できる。失効を記録した <code>claimed</code> の行に後から記録できる発行結果は <code>issued</code> だけである。<code>cancelled</code>、<code>unknown</code>、<code>failed</code> は IAT を受け取った事実と矛盾し、失効の結果も記録できなくなるため拒否する。trigger は記録の矛盾を防ぐもので、GitHub 側の状態を証明しない。</p>
     </article>
     <article id="claim-and-delivery-recheck" data-kind="contract" data-status="draft">
       <h2>claim と delivery の再確認と期限</h2>

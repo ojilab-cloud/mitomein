@@ -138,17 +138,18 @@ export async function issueHypervDirect(deps: HypervDirectIssuance, store: Hyper
       challenge: o.request.challenge }, authorizedUntil, claimAt)) { unrequested = false; return { status: 'rejected' }; }
     // This proves the current link, Human owner authority and private repository, not
     // just App access. The IAT's own response shows any later change of visibility.
-    probe = 'unknown';
+    probe = 'unknown' as ProbeRevocation; // the callback below may change it
     const resolved = await deps.resolveGithubTarget(structuredClone(scope), p.humanId, revocation => { probe = revocation; });
     const matches = resolved.status === 'verified' && canonicalJson(resolved.value.scope) === canonicalJson(scope)
       && resolved.value.bindingId === basis.bindingId && resolved.value.githubUserId === basis.githubUserId
       && resolved.value.privateRepositoryIds.has(p.repositoryId);
     // The check takes time, so everything it might have outlived is read again. The
     // database comes last and fixes the order against any withdrawal.
-    const unchanged = matches && sameEnvironment(structuredClone(await deps.environment(structuredClone(o))), environment);
+    // A probe IAT that may still be valid must not be joined by another IAT.
+    const unchanged = matches && probe === 'confirmed' && sameEnvironment(structuredClone(await deps.environment(structuredClone(o))), environment);
     const checkedAt = deps.provider.now();
     if (!time(checkedAt) || checkedAt < claimAt) throw new Error('Clock unavailable');
-    if (!unchanged || !await store.request(issuanceId, probe, checkedAt)) {
+    if (!unchanged || !await store.request(issuanceId, checkedAt)) {
       await store.cancel(issuanceId, probe, checkedAt);
       unrequested = false;
       return { status: 'cancelled' };

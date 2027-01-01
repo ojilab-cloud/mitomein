@@ -10,7 +10,7 @@
   <nav><a href="../index.html">運用と障害復旧</a></nav>
   <main>
     <h1>権限の審査手順</h1>
-    <p>本人が権限を事前承認または個別承認するときに確認する事項と、承認の前提が変わったときの対応を定める。どの権限をどの判断に分類するかは<a href="../../requirements/permissions/index.html#classification-basis">権限ごとの承認方針</a>、製品未導入の DA のモデルでの個別承認の効力と再利用は <a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>が定める。</p>
+    <p>本人が権限を事前承認または個別承認するときに確認する事項と、承認の前提が変わったときの対応を定める。どの権限をどの判断に分類するかは<a href="../../requirements/permissions/index.html#classification-basis">権限ごとの承認方針</a>、製品未導入の DA のモデルでの承認範囲は<a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認の効力</a>が定める。</p>
 
     <article id="pre-approval-review" data-kind="operation" data-status="accepted">
       <h2>事前承認の前の確認</h2>
@@ -48,12 +48,12 @@
     <article id="da-request-approval-review" data-kind="operation" data-status="accepted">
       <h2>DA のモデルでの Request Approval の審査と撤回</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>本人が個別承認（Request Approval）を審査するときは、検証済みの事実と自己申告を区別する。承認は有効期間内に Permission ごとで再利用されるため（<a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）、複数の権限を含む申請でも Permission ごとに影響を確認する。</p>
+      <p>本人が個別承認（Request Approval）を審査するときは、検証済みの事実と自己申告を区別する。承認は今回の申請に限るが、発行後の証明は繰り返し提示できる。複数の権限を含む申請では Permission ごとに影響を確認する。</p>
       <ul>
-        <li>検証済みの事実：検証済み Identity、Permission ごとの対象・操作と付随する権限、元 Policy と適用条件、承認の有効期間、および撤回後に残り得る露出期間（<a href="../../requirements/credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、<a href="../../requirements/credentials/index.html#github-direct-token-exception">GitHub の固定 1 時間の例外</a>）。</li>
+        <li>検証済みの事実：検証済み Identity、Permission ごとの対象・操作と付随する権限、元 Policy と適用条件、証明の有効期間、および撤回後に残り得る露出期間（<a href="../../requirements/credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、<a href="../../requirements/credentials/index.html#github-direct-token-exception">GitHub の固定 1 時間の例外</a>）。</li>
         <li>自己申告：自然言語の Intent は判断と監査の補助であり、実際の操作を拘束しない。秘密情報や個人情報を含めないことにも注意する（<a href="../../requirements/delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</li>
       </ul>
-      <p>前提が変わったときや利用を止めたいときは、Request Approval の撤回と元 Policy の撤回を目的に応じて使い分ける。特定の承認の再利用だけを止めるなら Request Approval を、委譲規則ごと止めるなら元 Policy を撤回する。どちらも新規発行を止める操作であり、利用先に別途登録された鍵やアクセス権の確認と取り消しは利用先で行う（<a href="../threat-model/index.html#privilege-persistence-response">権限の永続化への対応</a>）。</p>
+      <p>前提が変わったときや利用を止めたいときは、Request Approval の撤回と元 Policy の撤回を目的に応じて使い分ける。今回の申請に対する承認だけを取り消すなら Request Approval を、委譲規則ごと止めるなら元 Policy を撤回する。どちらも新規発行を止める操作であり、利用先に別途登録された鍵やアクセス権の確認と取り消しは利用先で行う（<a href="../threat-model/index.html#privilege-persistence-response">権限の永続化への対応</a>）。</p>
     </article>
   </main>
 </body>

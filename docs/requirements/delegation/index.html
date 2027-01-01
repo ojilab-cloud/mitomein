@@ -55,7 +55,7 @@
         <li>DA が認めた Permission ごとに Delegation が成立する。DA はその内容に署名した Delegation Assertion を発行し、Assertion を検証する主体（Verifier、以下「検証者」）に Delegation を証明する。</li>
       </ol>
       <p>一つの Permission（不透明な RPrv、Resource、Operation の組）の委譲を一つの Delegation とし、一つの Assertion で一つの論理的な提示先（Audience、すなわち検証者）に証明する。提示先は RPrv とは独立である。DA と検証者が同じ基盤に同居しても、署名付き Assertion の発行と独立した検証を省略しない。</p>
-      <p>Assertion は提示鍵（Presenter Key）に束縛し、検証者への提示時に所持証明（PoP）を求める。PoP は DPoP の考え方を参考にしつつ DA の仕様に沿わせ、OAuth 固有の仕組みには依存しない。Assertion の繰り返し利用と撤回後の期間は<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、個別承認の再利用は <a href="policy.html#request-approval-reuse">個別承認の効力と再利用</a>が定める。</p>
+      <p>Assertion は提示鍵（Presenter Key）に束縛し、検証者への提示時に所持証明（PoP）を求める。PoP は DPoP の考え方を参考にしつつ DA の仕様に沿わせ、OAuth 固有の仕組みには依存しない。Assertion の繰り返し利用と撤回後の期間は<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、本人が審査する範囲は <a href="policy.html#request-approval-reuse">個別承認の効力</a>が定める。</p>
       <p>このモデルに Grant という概念と呼称はない。現行 MVP の <a href="#approval-and-grant">Grant</a> は、Broker が Credential を発行するたびに参照する記録であり、実装名、公開契約、証拠ではこの名前を使い続ける。Grant は検証者に提示する証明を伴わず、撤回後の効力も異なるため、Delegation の別名として読み替えない。</p>
     </article>
     <article id="da-proof-scope" data-kind="requirement" data-status="accepted">
@@ -116,7 +116,7 @@ flowchart TB
     A --&gt;|"拒否・期限切れ"| X
     G --&gt; C["Credential 発行時の再確認"]
 </pre>
-      <p>同じ Workload でも申請ごとに独立した Grant を使う。追加の権限を申請したときも同じ規則で評価する。委譲の根拠を確認できない場合は発行を止める。製品未導入の DA のモデルの個別承認は <a href="policy.html#request-approval-reuse">個別承認の効力と再利用</a>が定める。</p>
+      <p>同じ Workload でも申請ごとに独立した Grant を使う。追加の権限を申請したときも同じ規則で評価する。委譲の根拠を確認できない場合は発行を止める。製品未導入の DA のモデルの個別承認は <a href="policy.html#request-approval-reuse">個別承認の効力</a>が定める。</p>
     </article>
     <article id="accountability-and-trace" data-kind="requirement" data-status="accepted">
       <h2>意思決定の責任と追跡の範囲</h2>
@@ -158,7 +158,7 @@ flowchart TB
         <tbody>
           <tr><td>Credential</td><td>利用先で操作できる対象と操作の種類、有効期間</td></tr>
           <tr><td>Grant（現行 MVP）</td><td>同じ申請に基づいて Credential を発行できる回数、期間、受領者</td></tr>
-          <tr><td>Request Approval（製品未導入）</td><td>再利用できる有効期間、検証済み Identity・Permission・適用条件、元 Policy の有効性（<a href="policy.html#request-approval-reuse">個別承認の効力と再利用</a>）</td></tr>
+          <tr><td>Request Approval（製品未導入）</td><td>本人が審査した一件の申請、検証済み Identity・Permission・適用条件、元 Policy の有効性（<a href="policy.html#request-approval-reuse">個別承認の効力</a>）</td></tr>
           <tr><td>Delegation Assertion（製品未導入）</td><td>提示先と提示鍵への束縛（PoP 必須）、および満了までの期間。根拠を撤回しても満了まで有効で、Credential も独立した有効期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
           <tr><td>Workload Session</td><td>別々に申請すれば個別承認なしで取得できる権限の全体と、既に取得した権限</td></tr>
           <tr><td>実行環境と利用先</td><td>別のセッションや認証経路、共有データ、後続の自動処理、<a href="../threat-model/scenarios.html#t14-privilege-persistence">利用先で新たに付与できるアクセス権</a>を通じて影響が及ぶ範囲</td></tr>

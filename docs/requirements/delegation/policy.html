@@ -10,28 +10,23 @@
   <nav><a href="index.html">主体と権限委譲の要件</a></nav>
   <main>
     <h1>Delegation Policy の要件</h1>
-    <p>本人が確定する Delegation Policy の内容、申請ごとの評価、個別承認（Request Approval）の効力と再利用、取り消し、履歴に依存しない認可判断を定める。Policy の入力と応答の形式は<a href="../../contracts/console/delegation.html#changes">委譲管理 API の契約</a>、不変条件を保護する部分は<a href="../../architecture/delegation/index.html#invariant-owners">不変条件と責任境界</a>、保存時の確定は<a href="../../contracts/storage/index.html#management-atomicity">管理操作の原子性</a>が定める。将来の拡張と移行は<a href="../policy-extensions/index.html#mvp-boundary">Policy の拡張</a>が扱う。</p>
+    <p>本人が確定する Delegation Policy の内容、申請ごとの評価、個別承認（Request Approval）の効力、取り消し、履歴に依存しない認可判断を定める。Policy の入力と応答の形式は<a href="../../contracts/console/delegation.html#changes">委譲管理 API の契約</a>、不変条件を保護する部分は<a href="../../architecture/delegation/index.html#invariant-owners">不変条件と責任境界</a>、保存時の確定は<a href="../../contracts/storage/index.html#management-atomicity">管理操作の原子性</a>が定める。将来の拡張と移行は<a href="../policy-extensions/index.html#mvp-boundary">Policy の拡張</a>が扱う。</p>
     <article id="policy-and-delegation" data-kind="requirement" data-status="accepted">
       <h2>Policy、Delegation、Assertion の関係</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>Delegation Policy は、本人が事前に確定する不変の委譲規則である。すべての決定（Permission Set、Policy、Request Approval、Delegation、撤回）は不変であり、状態は現在有効な事実と現在時刻から導出する。Policy と <a href="../permissions/index.html#permission-set-outside-da">Permission Set</a> は Mitomein の管理概念であり、DA の仕様には含めない。</p>
-      <p>Permit ルールでは Policy の確定自体が事前承認であり、別個の Approval を作らない。ApprovalRequest ルールと Provider 必須承認には <a href="#request-approval-reuse">個別承認の効力と再利用</a>を適用する。複数 Policy は Permission ごとの完全一致で合算し、各 Permission の条件と根拠を個別に保つ（<a href="index.html#delegation-semantics">Delegation の意味論</a>）。同一 Permission では Permit を優先するが、Provider 必須承認は優先して維持し、Workflow 編集や管理操作での Permit 禁止は緩めない。</p>
+      <p>Permit ルールでは Policy の確定自体が事前承認であり、別個の Approval を作らない。ApprovalRequest ルールと Provider 必須承認には <a href="#request-approval-reuse">個別承認の効力</a>を適用する。複数 Policy は Permission ごとの完全一致で合算し、各 Permission の条件と根拠を個別に保つ（<a href="index.html#delegation-semantics">Delegation の意味論</a>）。同一 Permission では Permit を優先するが、Provider 必須承認は優先して維持し、Workflow 編集や管理操作での Permit 禁止は緩めない。</p>
       <p>汎用的な規則表現の形式は<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。以下の Condition、Grant、一回発行の規則は現行 MVP に適用する。</p>
     </article>
     <article id="request-approval-reuse" data-kind="requirement" data-status="accepted">
-      <h2>個別承認（Request Approval）の効力と再利用</h2>
+      <h2>個別承認（Request Approval）の効力</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
       <p>ApprovalRequest ルールの Policy、または Provider 必須承認に該当する権限は、具体的な申請に対する本人の明示的な個別承認（Request Approval）を要する。Provider 必須承認に該当する権限にも、根拠となる有効な ApprovalRequest の Policy が必要である。Request Approval は不変の決定であり、状態は現在の事実と時刻から導出する。</p>
-      <p>成立した Request Approval は、一定の有効期間内に限り、次の三つがすべて一致する後続の申請で再利用できる。判定は申請全体の集合ではなく、<strong>Permission ごとの完全一致</strong>で行う。</p>
-      <ul>
-        <li>検証済み Identity：信頼する認証基盤との結び付け（Binding）と保証粒度によって同一と定まる主体であること。別の登録や再登録へ既存の承認を引き継がない（<a href="../workload/index.html#principal-granularity">Workload の粒度と同一性</a>）。</li>
-        <li>Permission：不透明な RPrv、Resource、Operation の組が完全一致すること。複数権限をまとめて承認した場合も、根拠と条件は Permission ごとに個別に保つ。</li>
-        <li>適用条件：元の承認に紐付く条件を満たすこと。</li>
-      </ul>
-      <p>承認の再利用は申請ごとの再評価を省略しない。新たな Delegation と Assertion を発行するたびに、現在時刻が承認の有効期間内かつ未撤回であること、<strong>元の Policy が現在も有効</strong>（未撤回かつ期限内。別 Policy への差し替えは不可）であること、および検証済み Identity・Permission・適用条件・認証の鮮度を改めて確かめる。成立した Delegation には元の Policy と再利用した承認を根拠として関連付ける。</p>
-      <p>Request Approval の撤回と元 Policy の撤回は別である。承認だけを撤回すると再利用による新規発行は止まるが、元 Policy は有効なまま残り、次の申請では再び個別承認を求められる。元 Policy を撤回すると、それを根拠とする承認の再利用も止まる。いずれも発行済みの Assertion や Credential を即時に失効させない（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）。</p>
-      <p>ApprovalRequest と Request Approval には特別な回数制限を設けない。再利用期間は Assertion の有効期間とは別に決める（<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>）。</p>
-      <p>申請に添える自然言語の Intent は、本人の審査判断と監査を補助する任意の申告であり、認可条件や承認再利用の同一性判定には入れない。秘密情報や個人情報を含めない前提で扱う（<a href="#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。現行 MVP での一回限りの発行は<a href="#approval-scope-and-issuance-count">現行 MVP の規則</a>として区別する。</p>
+      <p>本人が承認するのは審査した一件の申請に限る。検証済み Identity、Permission、適用条件がすべて同じでも、別の申請にその承認を使えない。後続の申請も本人の審査なしに認めたい場合は、事前承認が許される範囲で Permit を使う。個別承認を後続の申請に引き継ぐと、本人が今回だけ認めた操作まで事前承認として扱うことになる。</p>
+      <p>複数の権限をまとめて承認しても、各 Delegation には Permission ごとに採用した根拠と条件を残す。確定時には、個別承認がその申請に対して有効で、元の Policy が未撤回かつ期限内であること、<a href="../workload/index.html#principal-granularity">検証済み Identity と Binding</a>、Permission の完全一致、適用条件、認証の鮮度を改めて確かめる。別の Policy への差し替えや再登録先への転用は認めない。</p>
+      <p><a href="../../contracts/delegation/authority.html#issuance-retry">同一申請の再送</a>で本人に再承認を求めたり、同じ委譲を重ねて成立させたりしない。発行済みの Assertion を有効期間内に繰り返し提示することも、新しい委譲の申請には当たらない。</p>
+      <p>個別承認を撤回すると、その承認に依存する新規発行は止まるが、元の Policy は残る。元の Policy を撤回すると、その Policy に依存するすべての申請で新規発行が止まる。どちらの撤回も発行済みの Assertion や Credential を即時に失効させない（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）。</p>
+      <p>申請に添える自然言語の Intent は、本人の審査判断と監査を補助する任意の申告であり、認可条件には入れない。秘密情報や個人情報を含めない前提で扱う（<a href="#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。現行 MVP での一回限りの発行は<a href="#approval-scope-and-issuance-count">現行 MVP の規則</a>として区別する。</p>
     </article>
     <article id="policy-definition" data-kind="requirement" data-status="accepted">
       <h2>Delegation Policy の内容</h2>
@@ -92,14 +87,14 @@
       <p>適用範囲：現行 MVP。</p>
       <p>ApprovalRequest は、その権限を具体的な申請へ含めるたびに本人の判断を求める Rule である。Policy 作成時の確定は個々の申請への承認を兼ねない。</p>
       <p>RequireApproval の Grant は一回の発行に限る。Permit の Grant は同じ申請範囲で再発行できるが、取得要求ごとに元の根拠を再確認する（<a href="../../contracts/credentials/index.html#reissuance">再発行時の判断</a>）。新しい対象や操作には新しい申請が必要である。発行回数は GitHub API の操作回数を制限しない。</p>
-      <p>Grant の期間は、根拠となる Policy の maxGrantDuration と有効期限、セッションの期限、Provider の制約を超えない。Policy が持つ全権限をまとめて渡すこともない。製品未導入の DA のモデルでは <a href="#request-approval-reuse">個別承認の効力と再利用</a>に従う。</p>
+      <p>Grant の期間は、根拠となる Policy の maxGrantDuration と有効期限、セッションの期限、Provider の制約を超えない。Policy が持つ全権限をまとめて渡すこともない。製品未導入の DA のモデルでは <a href="#request-approval-reuse">個別承認の効力</a>に従う。</p>
     </article>
     <article id="policy-change-and-revocation" data-kind="requirement" data-status="accepted">
       <h2>変更と失効</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>Policy の内容は変更できない。条件を変える場合は別の Policy を作成し、不要な Policy を本人が明示的に取り消す。新しい Policy の作成が古い Policy を自動的に置き換えたり失効させたりすることはない。</p>
       <p>取り消しは不可逆である。Broker は判断、個別承認、発行、引き渡しで元の根拠の有効性を確認する。Grant が依存する Policy の取り消しや期限切れ、セッション終了、本人や Installation の権限縮小があれば、その根拠に基づく新規発行・再発行・未引き渡し分の取得を止める。別の Policy を追加しても、既存 Grant の根拠へ差し替えない。</p>
-      <p>引き渡し済みの Credential が利用できなくなる時点は、<a href="../credentials/index.html#revocation-meaning">Provider の失効条件</a>に従う。DA のモデルの撤回は<a href="#request-approval-reuse">個別承認の効力と再利用</a>と<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>が定める。</p>
+      <p>引き渡し済みの Credential が利用できなくなる時点は、<a href="../credentials/index.html#revocation-meaning">Provider の失効条件</a>に従う。DA のモデルの撤回は<a href="#request-approval-reuse">個別承認の効力</a>と<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>が定める。</p>
     </article>
     <article id="history-independence" data-kind="requirement" data-status="accepted">
       <h2>履歴に依存しない認可判断</h2>
@@ -111,7 +106,7 @@
       <h2>Decision の根拠と監査記録</h2>
       <p>適用範囲：全形態。現行 MVP の Grant 経路と製品未導入の DA のモデルを分けて記す。</p>
       <p>監査記録では、申請者の自己申告（自然言語の Intent や未検証の端末・環境情報）と、検証・確定した事実を区別する。Intent は審査と監査を補助する任意の申告であり、認可や同一性の根拠にも実際の操作の証拠にも使わない。秘密情報や個人情報を申告欄や監査記録に残さない。</p>
-      <p>現行 MVP では、Decision に根拠となった Policy ID と各 Policy が支えた具体的な権限を決定的に記録する（<a href="../../contracts/storage/index.html#decision-evidence">Decision と具体的な根拠</a>）。監査では不変な Policy・Permission Set、操作した Human と Console セッション、時刻、Decision、必要な Request Approval、Grant、各発行を関連付ける。DA のモデルでは、Permission ごとの Delegation に検証済み主体、適用した Policy、必要な Request Approval（再利用分を含む）、条件、時刻を関連付け、DA の証明と RPrv・検証者の行使時確認を区別して残す。Permit に Request Approval はない。監査の読み出しは認可状態を変えない。</p>
+      <p>現行 MVP では、Decision に根拠となった Policy ID と各 Policy が支えた具体的な権限を決定的に記録する（<a href="../../contracts/storage/index.html#decision-evidence">Decision と具体的な根拠</a>）。監査では不変な Policy・Permission Set、操作した Human と Console セッション、時刻、Decision、必要な Request Approval、Grant、各発行を関連付ける。DA のモデルでは、Permission ごとの Delegation に検証済み主体、適用した Policy、その申請に必要な Request Approval、条件、時刻を関連付け、DA の証明と RPrv・検証者の行使時確認を区別して残す。Permit に Request Approval はない。監査の読み出しは認可状態を変えない。</p>
     </article>
     <article id="multi-request-impact" data-kind="requirement" data-status="accepted">
       <h2>複数の申請を通じた影響</h2>

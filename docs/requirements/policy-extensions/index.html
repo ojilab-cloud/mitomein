@@ -38,7 +38,7 @@
       <h2>実行基盤の属性を Policy の条件に使う</h2>
       <p>適用範囲：将来構想。</p>
       <p>Software Factory では、本人がログインしていない間にも Workload が生まれる。将来は、信頼する実行基盤が証明した発行者、テナント、実行条件から、委譲先の集合を選べるようにする。個々の Workload ID が分からなくても、Human は信頼する範囲と Permission Set を指定できる。</p>
-      <p><a href="../../architecture/workload-identity/index.html#wif-acceptance">WIF</a> の属性対応付けを参考にするが、身元の確認と権限の委譲は別の判断である。発行者を登録しただけで委譲は成立しない。署名された属性でも Workload が自由に指定できる値は事実とみなさず、出所と意味を確認する。自己申告の Intent は認可や同一性の判断に使わない（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。</p>
+      <p><a href="../../architecture/workload-identity/index.html#wif-acceptance">WIF</a> の属性対応付けを参考にするが、身元の確認と権限の委譲は別の判断である。発行者を登録しただけで委譲は成立しない。署名された属性でも Workload が自由に指定できる値は事実とみなさず、出所と意味を確認する。自己申告の Intent は認可や同一性の判断に使わない（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>）。</p>
       <p>条件を拡張するときも、どの Human のどの不変な Policy を適用したかを記録する。信頼する属性や発行者を変更して委譲先が広がる場合は、新たな本人の決定を必要とする。証明や登録の期限と取り消しも発行停止条件へ反映する。</p>
     </article>
 
@@ -60,7 +60,7 @@
     <article id="assertion-coexistence" data-kind="requirement" data-status="accepted">
       <h2>Assertion の導入後も維持する判定</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>製品に Assertion を導入した後も、本人が確定した Policy の条件と根拠、Permit 優先と Provider 必須承認、Workflow 編集や管理操作での Permit 禁止、本人の現在の権限と利用先の上限を維持する。個別承認は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>に従い、証明の検証成功だけで未委譲の権限や新しい受領者を追加できない。</p>
+      <p>製品に Assertion を導入した後も、本人が確定した Policy の条件と根拠、Permit 優先と Provider 必須承認、Workflow 編集や管理操作での Permit 禁止、本人の現在の権限と利用先の上限を維持する。個別承認は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>に従い、証明の検証成功だけで未委譲の権限や新しい受領者を追加できない。</p>
       <p>DA が扱うのは委譲の意思と条件だけである。保有権限、実効範囲、Provider 必須承認は <a href="../../architecture/system/index.html#delegation-responsibilities">RPrv または検証者</a>が確認して強制する。</p>
     </article>
 
@@ -89,7 +89,7 @@
         </thead>
         <tbody>
           <tr><td>委譲の単位</td><td>申請全体に対する Grant を Broker が保存して参照する</td><td>Permission ごとに不変な Delegation と短命な Assertion を発行する（<a href="../delegation/index.html#delegate-and-delegation">委譲の要件</a>）</td></tr>
-          <tr><td>個別承認の効力</td><td>一件の申請に対する一回限りの発行である</td><td>同一の検証済み主体・Permission・適用条件で期間内に再利用でき、回数制限を設けない（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）</td></tr>
+          <tr><td>個別承認の効力</td><td>一件の申請に対する一回限りの発行である</td><td><a href="../delegation/policy.html#request-approval-reuse">承認した一件の申請</a>に限る。発行済みの Assertion は繰り返し提示できる</td></tr>
           <tr><td>撤回後の効力</td><td>発行・取得のたびに根拠を再確認して止める</td><td>新規発行を止め、発行済みの Assertion は満了まで有効で、Credential も独立の期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
           <tr><td>発行と検証の境界</td><td>Broker が根拠の確認と直接発行を一か所で行う</td><td>DA が委譲を証明し、RPrv または検証者が保有権限と実効範囲を強制する（<a href="../delegation/index.html#da-proof-scope">DA が証明する範囲</a>）</td></tr>
         </tbody>
@@ -101,7 +101,7 @@
     <article id="usage-limits" data-kind="requirement" data-status="draft">
       <h2>利用回数の制限と発行の停止</h2>
       <p>適用範囲：将来構想。</p>
-      <p>現行 MVP では個別承認の Grant からの発行を一回に限るが、採用済みの DA のモデルでは Assertion にも Request Approval にも利用回数制限を設けない（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力と再利用</a>）。</p>
+      <p>現行 MVP では個別承認の Grant からの発行を一回に限る。製品未導入のモデルでは、<a href="../delegation/policy.html#request-approval-reuse">個別承認</a>に基づく <a href="../credentials/index.html#da-expiry-and-count">Assertion</a> も有効期間内に繰り返し提示できる。</p>
       <p>将来、Proxy や外部連携側で任意の利用回数上限を設ける場合は、数える段階、消費が確定する時点、同時要求と再試行の扱いを別に定める。取得回数を制限しても、発行済みトークンが外部サービスで何度使えるかは変わらない。証明の再利用と再送の区別は<a href="../../architecture/policy-extensions/index.html#usage-count-units">構成</a>が定める。</p>
     </article>
 

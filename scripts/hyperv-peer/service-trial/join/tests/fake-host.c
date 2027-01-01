@@ -8,7 +8,7 @@
 #include <string.h>
 
 typedef uint16_t wide;
-#define NAME "MitomeinHyperVHostEvidence"
+#define NAME "MitomeinHyperVTrial418dc0f1"
 #define SERVICES "HKLM\\SYSTEM\\CurrentControlSet\\Services"
 #define PROFILES "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
 
@@ -32,6 +32,17 @@ int32_t scm_StartServiceW(void *service, int32_t count, void *arguments);
 void *scm_CreateServiceW(void *manager, const wide *name, const wide *display, int32_t access, int32_t type, int32_t start,
                          int32_t control, const wide *path, const wide *group, void *tag, const wide *dependencies,
                          const wide *account, const wide *password);
+/* fake-pipe.c, and fake-cng.c with the public example key */
+void pipe_reset(int plan, int at);
+int pipe_open(void);
+int pipe_violations(void);
+int pipe_owns(intptr_t handle);
+int pipe_CloseHandle(intptr_t handle);
+void key_reset(int plan);
+int key_left(void);
+void cng_fake_reset(void);
+int cng_fake_open_handles(void);
+int cng_fake_bad_calls(void);
 /* Included, because its list of opened keys has to be emptied during a long wait. */
 #define fake_reset queries_fake_reset
 #define fake_open_handles queries_fake_open_handles
@@ -65,14 +76,17 @@ void join_reset(const uint8_t *parent, int parent_size, const char *folder, cons
     snprintf(sid, sizeof sid, "%s", service_sid);
     fake_key(SERVICES, 0); fake_key(PROFILES, 0); fake_sid(0, sid);
     fake_right(0, 0, "S-1-5-80-0", -1);
+    pipe_reset(0, -1); key_reset(0); cng_fake_reset();
     created = 0; queries = violations = 0; query_fault = -1; now = 1000;
 }
 void join_fail_query(int at) { query_fault = at; }
 int join_queries(void) { return queries; }
 int join_file_calls(void) { return files_fake_calls(); }
 void join_plan_files(int fault, int at, int action) { files_fake_plan(fault, at, action); }
-int join_open_handles(void) { return files_fake_open_handles() + fake_get(2) + queries_fake_open_handles(); }
-int join_violations(void) { return violations + files_fake_violations() + fake_get(3) + fake_bad_calls(); }
+int join_open_handles(void) { return files_fake_open_handles() + fake_get(2) + queries_fake_open_handles() + pipe_open() + cng_fake_open_handles(); }
+int join_violations(void) {
+    return violations + files_fake_violations() + fake_get(3) + fake_bad_calls() + pipe_violations() + cng_fake_bad_calls();
+}
 
 /* One clock for the flow and the service. */
 int32_t QueryUnbiasedInterruptTime(int64_t *ticks) { *ticks = now; return 1; }
@@ -81,6 +95,10 @@ void Sleep(int32_t milliseconds) {
     now += (int64_t)milliseconds * 10000;
     fake_pass(milliseconds);
 }
+
+/* A wait for the pipe. The service that is asked is the process of the first start. */
+void fake_elapse(int milliseconds) { now += (int64_t)milliseconds * 10000; fake_pass(milliseconds); }
+int fake_client_process(void) { return 100; }
 
 /* The queries see the service of the synthetic SCM, in SCM and in the registry. */
 void *OpenSCManagerW(const wide *machine, const wide *database, int32_t access) {
@@ -112,7 +130,7 @@ void *FindFirstFileW(const wide *pattern, void *data) {
 void *CreateServiceW(void *manager, const wide *name, const wide *display, int32_t access, int32_t type, int32_t start,
                      int32_t control, const wide *path, const wide *group, void *tag, const wide *dependencies,
                      const wide *account, const wide *password) {
-    const char *expected = "\"C:\\Program Files\\MitomeinHyperVServiceTrial\\ServiceHost.exe\"";
+    const char *expected = "\"C:\\Program Files\\MitomeinHyperVTrial418dc0f1\\ServiceHost.exe\"";
     size_t i = 0;
     while (expected[i] && path[i] == (uint8_t)expected[i]) i++;
     if (expected[i] || path[i]) violate("image path");
@@ -137,8 +155,10 @@ int32_t StartServiceW(void *service, int32_t count, void *arguments) {
 }
 int SetFileInformationByHandle(intptr_t handle, int kind, const uint8_t *data, int length) {
     if (fake_get(0)) violate("files are removed while the service exists");
+    if (key_left()) violate("files are removed while the key exists");
     return files_SetFileInformationByHandle(handle, kind, data, length);
 }
 int32_t CloseHandle(void *handle) {
+    if (pipe_owns((intptr_t)handle)) return pipe_CloseHandle((intptr_t)handle);
     return (intptr_t)handle < 0x1000 ? files_CloseHandle((intptr_t)handle) : scm_CloseHandle(handle);
 }

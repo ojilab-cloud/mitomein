@@ -10,8 +10,10 @@ internal static class TrialPolicy
 {
     // The one place of the trial. A host whose Program Files is elsewhere is refused.
     public const string ParentPath = @"C:\Program Files";
-    public const string DirectoryName = "MitomeinHyperVServiceTrial";
+    public const string DirectoryName = "MitomeinHyperVTrial418dc0f1";
     public const string FileName = "ServiceHost.exe";
+    // Next to the directory of the trial, and left for the caller of the launcher.
+    public const string ReceiptName = "MitomeinHyperVTrialReceipt418dc0f1.txt";
     private const string ExecutablePath = ParentPath + "\\" + DirectoryName + "\\" + FileName;
     private const string AllServices = "S-1-5-80-0";
 

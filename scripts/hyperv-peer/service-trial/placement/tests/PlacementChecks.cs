@@ -82,7 +82,7 @@ internal static class PlacementChecks
         {
             TrialPolicy.RequirePlacement(directory.Read(), Content);
             Check("the fixed path is reported and present", placement.FindDirectory() == Presence.Present
-                && directory.ExecutablePath == @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe");
+                && directory.ExecutablePath == @"C:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe");
             Check("a reader cannot observe a partial executable", fake_reader_seen() == 0);
             Check("a reader and the image loader can open the file",
                 Opens(1, ReadData, ShareRead) && Opens(1, Execute | ReadData, ShareReadDelete));

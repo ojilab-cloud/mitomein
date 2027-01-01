@@ -17,6 +17,7 @@ internal static class SignerChecks
     private enum Fault { WrongKey = 1, Damaged, Short }
 
     [DllImport("fake")] private static extern void fake_fail(int call);
+    [DllImport("fake")] private static extern void fake_fail_release(int number);
     [DllImport("fake")] private static extern void fake_signature(int fault);
     [DllImport("fake")] private static extern void fake_blob(int offset, byte value, int length);
     [DllImport("fake")] private static extern void fake_tpm(int version);
@@ -243,6 +244,21 @@ internal static class SignerChecks
             Refused("self-verification failure " + call, HostSignerRefusal.Signature, delegate { fake_fail((int)call); }, 1);
     }
 
+    // No signature and no other refusal is reported while the key may still be open. Each case leaves
+    // exactly the one handle open whose release failed.
+    private static void CheckRelease()
+    {
+        foreach (int number in new[] { 1, 2 })
+        {
+            string name = number == 1 ? "key" : "provider";
+            Both(name + " not released after signing", "Release 1 1", Registered, delegate { fake_fail_release(number); });
+            Both(name + " not released after a refusal", "Release 0 1", Registered,
+                delegate { Property("Export Policy", 1); fake_fail_release(number); });
+        }
+        Both("provider not released without a key", "Release 0 1", Registered,
+            delegate { fake_fail((int)Call.OpenKey); fake_fail_release(1); });
+    }
+
     private static string Attempt(Signer signer, ServiceLifecycle.SigningWindow window)
     {
         byte[] payload;
@@ -343,6 +359,7 @@ internal static class SignerChecks
         CheckAccess();
         CheckTpmAndPublicKey();
         CheckSignature();
+        CheckRelease();
         Console.WriteLine(failures == 0 ? "synthetic-checks-passed" : failures + " failed");
         return failures == 0 ? 0 : 1;
     }

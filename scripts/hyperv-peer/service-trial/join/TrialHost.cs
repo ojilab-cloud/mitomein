@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-// Joins the queries, the placement and the SCM adapter into the host of one trial.
+// Joins the queries, the placement, the SCM adapter and the key channel into the host of one trial.
 // It decides nothing: every answer and every exception of the parts reaches the flow unchanged.
 // Trial only. It has no entry point and has never run on Windows.
 internal sealed class TrialHost : ITrialHost, IDisposable
@@ -51,6 +51,9 @@ internal sealed class TrialHost : ITrialHost, IDisposable
 
     public Presence FindDirectory() { return OpenPlacement().FindDirectory(); }
     public byte[] ReadParentDescriptor() { return OpenPlacement().ReadParentDescriptor(); }
+
+    // On the clock of the flow, which does not count sleep.
+    public ITrialKeyChannel OpenKeyChannel() { return TrialKeyChannel.Open(delegate { return Elapsed; }); }
 
     public Creation CreateDirectory(out ITrialDirectory directory)
     {

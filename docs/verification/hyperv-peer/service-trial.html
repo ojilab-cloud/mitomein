@@ -76,14 +76,15 @@
 <h2>結合部の合成検査</h2>
 <p>適用範囲：内部試作。</p>
 <h3>合成検査</h3>
-<p>Linux で <a href="../../../scripts/hyperv-peer/service-trial/join/tests/check.sh">scripts/hyperv-peer/service-trial/join/tests/check.sh</a> に、Mono 6.8 を展開したディレクトリを渡す。gcc と <code>unshare</code> も必要である。フロー、構成照合、三つの部品、結合部の製品コードをすべて変更せずにコンパイルし、<a href="../../../scripts/hyperv-peer/service-trial/join/tests/fake-host.c">一台分の偽のホスト</a>につなぐ。</p>
+<p>Linux で <a href="../../../scripts/hyperv-peer/service-trial/join/tests/check.sh">scripts/hyperv-peer/service-trial/join/tests/check.sh</a> に、Mono 6.8 を展開したディレクトリを渡す。gcc、OpenSSL のヘッダー、<code>unshare</code> も必要である。フロー、構成照合、三つの部品、<a href="../../architecture/hyperv-peer/index.html#trial-signing-layout">署名の部品</a>の管理側、結合部の製品コードをすべて変更せずにコンパイルし、<a href="../../../scripts/hyperv-peer/service-trial/join/tests/fake-host.c">一台分の偽のホスト</a>につなぐ。</p>
 <p>偽のホストは各部品の偽ライブラリを再利用し、部品をまたぐ関係だけを加える。具体的には、SCM とレジストリに同じサービスが見えること、起動時に実行ファイルを開けること、初回起動でプロファイルが現れること、時計が一つであることを再現する。</p>
 <p>正常な試験、変更前の拒否に加え、次を一つずつ起こす。</p>
 <ul>
 <li>ファイル操作と SCM の全呼び出しの失敗と、その直前に起きる他の管理者の操作</li>
+<li>パイプの全呼び出しの失敗、サービスの不正な返答や無応答、鍵の作成や削除の失敗</li>
 <li>事前照会のうち、SCM への接続、レジストリのキー、LSA のポリシー、プロファイル用ディレクトリの検索の失敗</li>
 </ul>
-<p>すべての場合で、サービスが存在する間はファイルを消さないこと、実際に残ったサービス、配置先、プロセスを「なし」と報告しないこと、プロセスが動いている間の対象と他者のファイルが入った配置先を Cleanup としないこと、ハンドルを残さないことを確かめる。部品ごとの詳しい拒否条件は、それぞれの検査で確かめる。</p>
+<p>すべての場合で、サービスか鍵が存在する間はファイルを消さないこと、残った鍵を隠さないこと、実際に残ったサービス、配置先、プロセスを「なし」と報告しないこと、プロセスが動いている間の対象と他者のファイルが入った配置先を Cleanup としないこと、ハンドルを残さないことを確かめる。部品ごとの詳しい拒否条件は、それぞれの検査で確かめる。</p>
 <h3>未確認の範囲</h3>
 <p>偽のホストは Windows の仕様についての想定を写したもので、実際の挙動の証拠にはならない。部品ごとの未確認事項に加え、次が残る。</p>
 <ul>
@@ -93,6 +94,44 @@
 <li>手動昇格後の成果物の受け渡しと環境変数の制限は起動元に依存する。応答しない Windows API を打ち切る処理はない</li>
 </ul>
 <p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#結合部の合成検査">観測記録</a>にある。</p>
+</article>
+<article id="signing-check" data-kind="verification" data-status="draft">
+<h2>試験鍵による署名の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p>末尾の未確認の一覧は、実機で一度も実行していない時点の記載である。その後の実機試験は接続元の照合まで成功し、署名の要求まで進んだかは不明である（<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験">試験鍵を使う版の記録</a>）。</p>
+<h3>合成検査</h3>
+<p><a href="../../../scripts/hyperv-peer/service-trial/signing/tests/check.sh"><code>scripts/hyperv-peer/service-trial/signing/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。gcc と OpenSSL のヘッダーが必要である。両端の製品コードを、偽のパイプと公開例の鍵を持つ偽の CNG につなぐ。パイプの呼び出しを一つずつ失敗させるほか、別プロセスの接続、他者のパイプ、違う鍵、途中での鍵の交換（属性や SD も違う場合を含む）、ハンドルの解放の失敗、別アカウント、二回目の要求を確かめる。実際のサービスが返さない不正な返答は、<a href="#join-check">結合部の検査</a>で与える。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial/signing/tests/check-real-key.sh"><code>scripts/hyperv-peer/service-trial/signing/tests/check-real-key.sh</code></a> は、代役を使わずに、実際の鍵部品、管理側、サービス側の署名部品を一つの偽の鍵ストアにつなぐ。置き換えるのは Windows API、昇格の確認、サービスのアカウントと状態報告である。鍵ストアへの呼び出しを一つずつ失敗させ、署名側の解放に失敗したら結果が Unknown になり、鍵を一度も削除せず、残存を報告することを確かめる。</p>
+<p>同じ検査で、管理 EXE の 32 件とサービス本体の 16 件を代役なしでコンパイルし、実行せずに名前を調べる。運用のサービス名はどちらの EXE にもない。運用の鍵名はサービス本体にはないが、管理 EXE には <code>HyperVHostKeyInspection.cs</code> の定数として入る。管理 EXE のほかのソースが、その鍵名と、その鍵を開く処理を使わないことを確かめる。</p>
+<p><a href="../../../scripts/hyperv-peer/service-trial/identity/tests/check.sh"><code>scripts/hyperv-peer/service-trial/identity/tests/check.sh</code></a> は、試験用に写した SD の判定、公開点の扱い、時間の上限が運用版と同じことを確かめる。</p>
+<h3>未確認の範囲</h3>
+<ul>
+<li><a href="../../contracts/hyperv-peer/service-trial.html#trial-signing">契約が定める ACL のパイプ</a>に専用サービスが接続できることと、接続元の番号を得られること</li>
+<li>実際の TPM の署名時間。30秒を超えるとサービスは自ら終了し、結果は Unknown になる</li>
+<li>実際の鍵の ACL の下で、作成時のハンドルから鍵を削除できること。管理 EXE とサービス本体は代役なしでコンパイルし、偽の Windows API で結合を検査したが、実際の鍵を使った結合は未確認である</li>
+<li>管理 EXE の強制終了や電源断。鍵が残っても報告は得られず、<a href="../../contracts/hyperv-peer/service-trial.html#receipt-file">受領ファイル</a>は空のまま残る</li>
+</ul>
+</article>
+<article id="trial-key-check" data-kind="verification" data-status="draft">
+<h2>試験鍵の管理部品の合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p>末尾の未確認の一覧は、実機で一度も実行していない時点の記載である。その後の実機試験は鍵の作成を試みる段階に達したが、作成、署名、削除の成否は不明で、一覧の項目は未確認のままである（<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験">試験鍵を使う版の記録</a>）。</p>
+<h3>検査</h3>
+<p>Linux で <a href="../../../scripts/hyperv-peer/machine-key-trial/tests/check.sh"><code>scripts/hyperv-peer/machine-key-trial/tests/check.sh</code></a> に Mono 6.8 を展開したディレクトリを渡す。C# 5、x64、警告をエラーとして扱う設定で、製品用のライブラリと検査をコンパイルする。合成 CNG は Windows の動作を仮定したもので、PCP の証拠にはならない。各ネイティブ呼び出しを一つずつ失敗させ、削除の回数、残存の報告、ハンドルの解放を確かめる。昇格の判定は検査用に差し替えるため、製品側の判定は Windows 以外での拒否だけを確認している。</p>
+<h3>未確認の範囲</h3>
+<ul>
+<li>候補 SD が最初の永続化と同時に適用されるか。この試験に合格しても分からないため、報告は常に initialProtection=unconfirmed を含む。運用鍵には、最初に保存された時点からサービス以外に読取を許さないことを求める（<a href="../../requirements/hyperv-peer/index.html#setup-open-conditions">管理者操作を依頼する前に解決する条件</a>）。</li>
+<li>Finalize 後に PCP が GENERIC_READ をそのまま返すか。別のマスクに変換されれば、不一致として止まる。refusedDescriptor には、アカウント名や SID を含めずに形だけを記録する。</li>
+<li>管理者が作成ハンドルで鍵を削除できるか。拒否されれば試験鍵が残る。SD は緩めない。</li>
+<li>専用サービスが GENERIC_READ だけで署名できるか。</li>
+</ul>
+</article>
+<article id="receipt-check" data-kind="verification" data-status="draft">
+<h2>受領ファイルの合成検査</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="#manager-check">管理 EXE の合成検査</a>と同じ <a href="../../../scripts/hyperv-peer/service-trial/entry/tests/check.sh"><code>scripts/hyperv-peer/service-trial/entry/tests/check.sh</code></a> で、管理 EXE を合成環境で実行するたびに、読み取り側の EXE で受領ファイルを読み、コンソールの出力と照合する。書き込みの失敗、途中で切れた内容、各行の欠落・重複・不正値、保護の不足、リンク、保持中、別の試験の終了コードも与え、回収成功にならないことを確かめる。<a href="../../../scripts/hyperv-peer/service-trial/signing/tests/check-real-key.sh"><code>scripts/hyperv-peer/service-trial/signing/tests/check-real-key.sh</code></a> は、実際の鍵部品が返す報告をすべて受領ファイルの形式で表せることを確かめる。</p>
+<p>受領ファイルの書き込みと読み取りは、Windows では一度も動かしていない。Program Files への作成と一般権限での読み取りは、Windows の実機では未確認である。</p>
+<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の合成検査と-windows-ビルド">観測記録</a>にある。</p>
 </article>
 <article id="manager-check" data-kind="verification" data-status="draft">
 <h2>管理 EXE の合成検査</h2>

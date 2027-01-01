@@ -2,9 +2,9 @@
 
 [初回セットアップ条件](../../../docs/operations/hyperv-peer/index.html#setup-stages) · [サービス本体](../service-runtime/README.md)
 
-鍵を使わない[サービス本体](../service-runtime/README.md)を、登録、制限、起動、停止、削除まで一続きで試すための判断と順序です。試験専用で、[配備を段階ごとに承認する契約](../../../docs/operations/hyperv-peer/index.html#deployment-approvals)は変えません。
+試験用の入口を持つ[サービス本体](signing/README.md)を、登録、制限、起動、一回の署名、停止、削除まで一続きで試すための判断と順序です。試験専用で、[配備を段階ごとに承認する契約](../../../docs/operations/hyperv-peer/index.html#deployment-approvals)は変えません。
 
-実機で実行した範囲は[サービス試験の記録](../../../docs/evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験)にあります。この文書は実機操作の許可ではありません。Windows で呼び出すと実際にファイルやサービスを作成するため、本人の承認なしに実行しないでください。
+[試験鍵を使う版の実機試験](../../../docs/evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験)ではサービスは正常停止しましたが、鍵の処理に合格せず、登録と配置先が残りました。鍵を使わない旧版で実行した範囲は[サービス試験の記録](../../../docs/evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験)にあります。この文書は実機操作の許可ではありません。Windows で呼び出すと実際にファイルやサービスを作成するため、本人の承認なしに実行しないでください。
 
 ## 正本
 

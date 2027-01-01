@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 
-// One supervised trial of the keyless service: create, restrict, start once, stop, remove.
+// One supervised trial of the service: create, restrict, start once, one signature with a new key, stop, remove.
 // Trial only; staged approvals still apply (docs/operations/hyperv-peer/index.html#setup-stages).
 // The first failure ends the flow. Only a run without any failure deletes something, and only
-// through the handles of what it created.
+// through the handles of what it created. The key has its own rules, behind ITrialKeyChannel.
 internal sealed class ServiceTrial
 {
     // Changed: made by this run, but its content or protection is no longer confirmed.
@@ -28,6 +28,8 @@ internal sealed class ServiceTrial
     private ITrialDirectory directory;
     private ITrialService service;
     private ITrialProcess process;
+    private ITrialKeyChannel channel;
+    private KeyTrialResult key = new KeyTrialResult(KeyOutcome.NotAttempted);
     private Ownership directoryOwner, serviceOwner;
 
     private ServiceTrial(ITrialHost host, byte[] content, byte[] expectedSha256, string expectedPath)
@@ -53,7 +55,9 @@ internal sealed class ServiceTrial
             Check();
             Place();
             Register();
-            StartAndStop();
+            Start();
+            UseKey();
+            Stop();
             Remove();
             stage = TrialStage.Completed;
         }
@@ -62,6 +66,7 @@ internal sealed class ServiceTrial
         Residue processResidue = ObserveProcess();
         if (directoryOwner == Ownership.Ours) try { ConfirmPlacement(); } catch (Exception) { }
         // Released first: an open handle would keep a deleted service visible.
+        Release(channel);
         Release(process);
         Release(service);
         Release(directory);
@@ -75,7 +80,7 @@ internal sealed class ServiceTrial
                 processResidue == Residue.None ? ManualAction.None : ManualAction.Investigate),
             DescribeProfile(processResidue),
             DescribeLogonRight(),
-        });
+        }, key);
     }
 
     private void Check()
@@ -89,6 +94,8 @@ internal sealed class ServiceTrial
         TrialPolicy.RequireLogonRight(facts);
         logonRight = facts;
         TrialPolicy.RequireFileDescriptor(host.ReadParentDescriptor());
+        channel = host.OpenKeyChannel();
+        TrialPolicy.Require(channel != null);
     }
 
     private void Place()
@@ -133,7 +140,7 @@ internal sealed class ServiceTrial
         TrialPolicy.Require(service.Inspect(ServiceTrialStage.DemandStart).Matches);
     }
 
-    private void StartAndStop()
+    private void Start()
     {
         stage = TrialStage.Start;
         startAttempted = true;
@@ -156,12 +163,31 @@ internal sealed class ServiceTrial
             host.Pause(PollInterval);
             TrialPolicy.Require(ReadOwnStatus() == TrialServiceState.Running);
         }
+    }
 
+    // Until here no key was used, and a service that is not healthy never gets one.
+    private void UseKey()
+    {
+        stage = TrialStage.Connect;
+        channel.Accept(process);
+        stage = TrialStage.Key;
+        key = new KeyTrialResult(KeyOutcome.Unknown); // Holds if the call breaks its promise and throws.
+        try { key = channel.Run() ?? key; }
+        catch (Exception) { }
+    }
+
+    // Also after a failed key, so that the service is judged on its own.
+    private void Stop()
+    {
         stage = TrialStage.Stop;
+        TrialPolicy.Require(ReadOwnStatus() == TrialServiceState.Running);
         stopAttempted = true;
         service.RequestStop();
         TrialPolicy.Require(AwaitStop(false) && exitCode == 0 && specificExitCode == 0);
         passed = true;
+        if (key.Outcome == KeyOutcome.Passed) return;
+        stage = TrialStage.Key; // The first failure, which also keeps everything in place.
+        TrialPolicy.Require(false);
     }
 
     private void Remove()

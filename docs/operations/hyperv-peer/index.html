@@ -62,6 +62,7 @@
 </tbody>
 </table>
 <p>清掃プローブの初回実測で残した試験データと、サービス試験で残ったプロファイルは削除していない。清掃には別の承認が必要である。</p>
+<p>試験鍵を使う版の専用サービス試験も一回実行した（<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験">記録</a>）。記録の時点で、鍵の処理に合格せず、サービス登録、配置先、プロファイルが残り、試験鍵の残存は不明である。<a href="#executor-and-consent">実行者と承認</a>の定めにより、再実行、鍵の再操作、清掃には別の承認が必要である。</p>
 </article>
 <article id="pre-finalize-restrictions" data-kind="operation" data-status="accepted">
 <h2>未完成鍵の観測後の制限</h2>
@@ -79,6 +80,7 @@
 <p>適用範囲：内部試作。</p>
 <p>初回セットアップは、サービス配備、鍵生成、サービス主体での再確認に分ける。現在実装したのは、固定サービス構成の定数と、生成時に指定する候補の鍵 owner/DACL の純粋な検査だけである。配備、鍵生成、サービス起動、登録署名は実装していない。この項目は管理者操作や実鍵の作成を許可するものではない。</p>
 <p>配備とは別に、鍵を使わないサービスを一回だけ試して取り除く<a href="../../../scripts/hyperv-peer/service-trial/README.md">試験フロー</a>がある。サービスの構成の合否は<a href="../../../scripts/hyperv-peer/service-trial-inspection/README.md">構成照合部品</a>だけが判定する。<a href="../../../scripts/hyperv-peer/service-trial/entry/README.md">試験専用の管理 EXE</a> は実際にサービスを作成する。合成検査の成功は Windows での動作や実行許可を意味しない。</p>
+<p>運用鍵の生成とは別に、固定の新規名の試験鍵を一件だけ作って削除する<a href="../../../scripts/hyperv-peer/machine-key-trial/README.md">試験部品</a>がある。Windows 実機では鍵の作成を試みる段階に達したが、作成、署名、削除の成否は不明である（<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験">記録</a>）。</p>
 </article>
 <article id="deployment-approvals" data-kind="operation" data-status="draft">
 <h2>実配備時に本人へ依頼する承認</h2>
@@ -110,19 +112,12 @@
 </ol>
 <p>これは将来の実装に必要な手順であり、鍵生成や設定変更を今回承認・実施した記録ではない。現行 MVP のログイン、Policy、Credential 経路には接続せず、ホスト登録だけで VM に権限を与えない。</p>
 </article>
-<article id="service-trial-launch" data-kind="operation" data-status="draft">
-<h2>サービス試験の Windows 担当への依頼</h2>
+<article id="service-trial-launch" data-kind="operation" data-status="superseded">
+<h2>実行済みサービス試験の扱い</h2>
 <p>適用範囲：内部試作。</p>
-<p>昇格（UAC）の判断と、スクリプトの置き場所 <code>C:\Program Files\MitomeinHyperVTrialControl2</code> の作成と清掃は、<a href="../../../scripts/hyperv-peer/service-trial/launch/run-service-trial.ps1">起動スクリプト</a>の外で行う。順番どおりに進め、一つでも満たせなければ止めて報告する。やり直しはしない。</p>
-<ol>
-<li><strong>承認の値を受け取る</strong>：スクリプト、TrialManager.exe、TrialPayload.exe の SHA-256 を、ビルド出力とは別の経路で承認から受け取る。</li>
-<li><strong>昇格の前に確かめる</strong>：実行ポリシーがローカルのスクリプトを許可していることと、利用者とマシンの環境変数に COR_、COMPLUS_、APPDOMAIN_MANAGER_ で始まる名前と DEVPATH がないことを確かめる。拒否される設定なら、変更も回避もせずに止める。</li>
-<li><strong>スクリプトを保護する</strong>：上の置き場所を新規作成し、スクリプトを置く。起動用の <code>MitomeinHyperVTrialLaunch</code> とサービス用の <code>MitomeinHyperVServiceTrial</code> は事前に作らない。いずれかが既存なら触れず中止する。親を含め一般ユーザーが書き換えられず、再解析ポイントがないことを確認する。既存の ACL は変更しない。置いた後の SHA-256 を承認の値と照合する。</li>
-<li><strong>一回だけ起動する</strong>：昇格した <code>C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe</code> に <code>-NoProfile</code> と <code>-File</code> を付け、スクリプトの絶対パス、二つの EXE があるローカルのディレクトリ、承認された二つの SHA-256（小文字の16進数64文字）を渡す。<code>-NoExit</code>、出力のリダイレクト、別のホストでは起動前に止まる。</li>
-<li><strong>終了コードを受け取る</strong>：起動したプロセスのハンドルから32 bit の終了コードを読み、<a href="../../contracts/hyperv-peer/service-trial.html#launch-exit-code">起動スクリプトの終了コード</a>の表で判断する。キー入力や画面の確認は不要である。表示は参考用で、ファイルには出力しない。</li>
-</ol>
-<p>終了コードが 40 か、<a href="../../contracts/hyperv-peer/service-trial.html#launch-exit-code">起動スクリプトの終了コード</a>の表にない値か、取得できない場合は不明である。再実行、強制終了、清掃をせずに報告する。<strong>監視の終了は試験の終了ではない。</strong> 管理 EXE が動いている可能性がある間は、コンソールのウィンドウを閉じない。</p>
-<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">観測記録</a>にある。</p>
+<p>一回限りの実機試験は実行済みであり、ここには再実行の手順を置かない。残した試験部品と合成検査は、鍵の保護、失敗時の残存報告、誤削除防止の保証範囲を調べるための資料であり、現行 MVP の製品要件や実機操作の指示ではない。再実行、鍵の再操作、残存物や受領ファイルの清掃は、<a href="#executor-and-consent">実行者と承認</a>に従い別途判断する。</p>
+<p>試験後に加えた<a href="../../contracts/hyperv-peer/service-trial.html#receipt-reader">受領ファイルの読み取り</a>は合成検査だけの結果であり、過去の実行の詳細を回収したものではない。観測できなかった値を、この部品の追加によって確認済みにしない。</p>
+<p>実行結果は、試験鍵を使う版が<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験">その観測記録</a>、鍵を使わない旧版が<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">旧版の観測記録</a>にある。旧版の手順は、置き場所とサービス用ディレクトリの名前が異なり、鍵の詳細を受け取る手順がなかった。試験鍵を使う版の実機試験も、鍵の詳細を受け取る手順を加える前に実行した。</p>
 </article>
   </main>
 </body>

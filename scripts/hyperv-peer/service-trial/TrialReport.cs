@@ -4,7 +4,7 @@ using System.Collections.ObjectModel;
 // The step that was running when the trial ended.
 internal enum TrialStage
 {
-    Artifact, Preflight, Place, Register, Restrict, Enable, Start, Observe, Stop,
+    Artifact, Preflight, Place, Register, Restrict, Enable, Start, Observe, Connect, Key, Stop,
     Recheck, RemoveService, RemoveFiles, Completed,
 }
 
@@ -45,9 +45,11 @@ internal sealed class TrialReport
     // service was seen running in a process that is not known to be from that start.
     public readonly uint? ExitCode, SpecificExitCode;
     public readonly ReadOnlyCollection<ItemReport> Items;
+    // Judged apart from the service: neither of the two results says anything about the other.
+    public readonly KeyTrialResult Key;
 
     public TrialReport(TrialStage stage, bool changeAttempted, bool servicePassed, uint? exitCode,
-        uint? specificExitCode, IList<ItemReport> items)
+        uint? specificExitCode, IList<ItemReport> items, KeyTrialResult key)
     {
         Stage = stage;
         ChangeAttempted = changeAttempted;
@@ -55,6 +57,7 @@ internal sealed class TrialReport
         ExitCode = exitCode;
         SpecificExitCode = specificExitCode;
         Items = new List<ItemReport>(items).AsReadOnly();
+        Key = key;
     }
 
     public bool ManualActionRequired
@@ -62,7 +65,7 @@ internal sealed class TrialReport
         get
         {
             foreach (ItemReport item in Items) if (item.Action != ManualAction.None) return true;
-            return false;
+            return Key.MayRemain;
         }
     }
 }

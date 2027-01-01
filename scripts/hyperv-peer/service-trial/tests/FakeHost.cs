@@ -8,7 +8,7 @@ internal enum Fault { None, ThrowBefore, ThrowAfter }
 // the checks can compare the report with the truth. It is no evidence of Windows behaviour.
 internal sealed class FakeHost : ITrialHost
 {
-    public const string Folder = @"C:\Program Files\MitomeinHyperVServiceTrial";
+    public const string Folder = @"C:\Program Files\MitomeinHyperVTrial418dc0f1";
     private const string AdminFull = "O:BAG:BAD:(A;;FA;;;SY)(A;;FA;;;BA)";
     public const string FileSddl = AdminFull + "(A;;0x1200a9;;;BU)(A;;0x1200a9;;;S-1-15-2-1)";
     public const string FolderSddl = AdminFull + "(A;OICIIO;GA;;;CO)(A;;0x1200a9;;;BU)(A;OICIIO;GXGR;;;BU)";
@@ -17,6 +17,8 @@ internal sealed class FakeHost : ITrialHost
     public bool ServiceThere, ServiceForeign, FolderThere, FolderForeign, ProfileThere, ExtraFile;
     public bool OwnProcessAlive, OtherProcessAlive, Marked;
     public int OpenHandles;
+    public bool KeyThere;
+    public double RunningBeforeKey = -1; // How long the service had been running, if a key was made.
     // The flow waited far longer than its limits add up to. It may swallow the exception.
     public bool Overrun;
 
@@ -30,6 +32,9 @@ internal sealed class FakeHost : ITrialHost
     public int AlterPlacementFrom = 1; // The first reading that is altered.
     // Replaces the verdict of an inspection. What leads to one is checked with the inspection itself.
     public Func<ServiceTrialStage, ServiceTrialVerdict, ServiceTrialVerdict> AlterVerdict = delegate(ServiceTrialStage stage, ServiceTrialVerdict verdict) { return verdict; };
+    // What the key part answers, and whether its key really is left. A null answer breaks its promise.
+    public KeyTrialResult KeyAnswer = new KeyTrialResult(KeyOutcome.Passed);
+    public bool LeavesKey;
     public bool MakesProfile = true, IgnoresStop, ProcessLingers, StaysMarked, HangsInStart, ExitsAtOnce, HidesProcess, HidesStatus;
     public double ExitsAfter = double.MaxValue;
     public uint ExitCode, SpecificExitCode, StopExitCode;
@@ -126,6 +131,8 @@ internal sealed class FakeHost : ITrialHost
     }
     public byte[] ReadParentDescriptor() { return Call("ReadParentDescriptor", delegate { return ParentBytes ?? Descriptor(ParentSddl); }); }
 
+    public ITrialKeyChannel OpenKeyChannel() { return Call("OpenKeyChannel", delegate { return new FakeChannel(this); }); }
+
     public Creation CreateDirectory(out ITrialDirectory directory)
     {
         ITrialDirectory made = null;
@@ -168,6 +175,26 @@ internal sealed class FakeHost : ITrialHost
         {
             if (closed) return;
             Host.Call(GetType().Name + ".Dispose", delegate { closed = true; Host.OpenHandles--; Closed(); });
+        }
+    }
+
+    private sealed class FakeChannel : Handle, ITrialKeyChannel
+    {
+        private bool accepted;
+        public FakeChannel(FakeHost host) : base(host) { }
+        public void Accept(ITrialProcess process)
+        {
+            Host.Call("Accept", delegate { Need(!accepted && process.Id == 100 && Host.OwnProcessAlive); accepted = true; });
+        }
+        public KeyTrialResult Run()
+        {
+            return Host.Call("RunKey", delegate
+            {
+                Need(accepted && Host.RunningBeforeKey < 0);
+                Host.RunningBeforeKey = Host.now - Host.changedAt;
+                Host.KeyThere = Host.LeavesKey;
+                return Host.KeyAnswer;
+            });
         }
     }
 

@@ -16,7 +16,7 @@ internal struct Plan
 // real inspection down to the synthetic SCM.
 internal sealed class ScmHost : ITrialHost
 {
-    public const string Program = @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
+    public const string Program = @"C:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe";
     private const string Files = "O:BAG:BAD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)";
     private const string Service = "O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
 
@@ -53,6 +53,15 @@ internal sealed class ScmHost : ITrialHost
         descriptor.GetBinaryForm(bytes, 0);
         return bytes;
     }
+
+    // The key is not the subject here: it passes at once and touches nothing.
+    private sealed class PassingKey : ITrialKeyChannel
+    {
+        public void Accept(ITrialProcess process) { }
+        public KeyTrialResult Run() { return new KeyTrialResult(KeyOutcome.Passed); }
+        public void Dispose() { }
+    }
+    public ITrialKeyChannel OpenKeyChannel() { return new PassingKey(); }
 
     public TimeSpan Elapsed { get { return TimeSpan.FromSeconds(now); } }
     public void Pause(TimeSpan duration) { now += duration.TotalSeconds; fake_pass((int)duration.TotalMilliseconds); }

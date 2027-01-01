@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -7,7 +8,8 @@ using System.Text;
 
 // The entry of the one trial. Started by hand from an elevated process; never elevates itself.
 // Confirms how it was started, reads the approved artifact and runs the trial at most once.
-// Writes fixed words and exit codes only: no path, account, SID or exception text.
+// Writes fixed words and exit codes only, to the console and to the receipt: no path, account, SID
+// or exception text.
 internal static class TrialManager
 {
     private enum Result { NotRun, Reported, Unknown }
@@ -17,12 +19,13 @@ internal static class TrialManager
 
     // Part of what is approved with this executable. Spelled out, because the flow compares it
     // with TrialPolicy: a value taken from there would be compared with itself.
-    private const string ApprovedPath = @"C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe";
+    private const string ApprovedPath = @"C:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe";
 
     /// <param name="args">Only the approved SHA-256 of the artifact, as 64 hexadecimal digits.</param>
     public static int Main(string[] args)
     {
         byte[] content, expectedSha256;
+        ReceiptFile receipt = null;
         Refusal checking = Refusal.Argument;
         try
         {
@@ -46,17 +49,27 @@ internal static class TrialManager
             // The console is shared with whoever started this. An interruption during the trial
             // would skip stopping and removing the service; the flow has its own time limits.
             Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; };
+            receipt = ReceiptFile.Create();
             Console.Out.WriteLine("run=Starting");
             Console.Out.Flush();
         }
-        catch (Exception) { return Write(Result.NotRun, checking, null) ? ResultCode.Of(checking) : Unknown; }
+        catch (Exception)
+        {
+            if (receipt != null) receipt.Dispose(); // Stays empty, which the reader refuses.
+            return Write(Result.NotRun, checking, null) ? ResultCode.Of(checking) : Unknown;
+        }
 
         TrialReport report;
         int code;
         try
         {
-            report = TrialHost.Run(content, expectedSha256, ApprovedPath);
-            code = ResultCode.Of(report);
+            using (receipt)
+            {
+                report = TrialHost.Run(content, expectedSha256, ApprovedPath);
+                code = ResultCode.Of(report);
+                // Before the console, whose writes a selection of text can block.
+                receipt.TryWrite(code, report.Key);
+            }
         }
         catch (Exception)
         {
@@ -93,7 +106,13 @@ internal static class TrialManager
             Add(text, "servicePassed", report == null ? "Unknown" : report.ServicePassed.ToString());
             Add(text, "exitCode", Code(report, report == null ? null : report.ExitCode));
             Add(text, "specificExitCode", Code(report, report == null ? null : report.SpecificExitCode));
-            bool manual = false;
+            // Before any run no key was used. Without a report of a run nothing is known.
+            KeyTrialResult key = report != null ? report.Key
+                : new KeyTrialResult(result == Result.NotRun ? KeyOutcome.NotAttempted : KeyOutcome.Unknown);
+            Add(text, "key.outcome", key.Outcome);
+            Add(text, "key.mayRemain", key.MayRemain);
+            foreach (KeyValuePair<string, string> fact in key.Facts) Add(text, "key." + fact.Key, fact.Value);
+            bool manual = key.MayRemain;
             foreach (TrialItem item in Enum.GetValues(typeof(TrialItem)))
             {
                 ItemReport found = Find(report, item);

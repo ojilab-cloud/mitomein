@@ -66,6 +66,7 @@
 <tr><td>サービス、プロファイル、ログオン権利</td><td>事前照会</td></tr>
 <tr><td>配置先の有無、親の保護、ディレクトリの新規作成</td><td>配置</td></tr>
 <tr><td>サービスの新規作成</td><td>SCM アダプター</td></tr>
+<tr><td>試験鍵、サービスへの署名の依頼</td><td><a href="#trial-signing-layout">署名の部品</a></td></tr>
 <tr><td>経過時間と待機</td><td>結合部</td></tr>
 </tbody>
 </table>
@@ -77,6 +78,21 @@
 <li><strong>スリープを数えない</strong>：経過時間にはスリープ中の時間を含めない。含めると、動作を観察していない時間が観察時間に数えられる。</li>
 </ul>
 <p>結合部は、昇格、権限や ACL の変更、プロセスの強制終了、再起動をしない。</p>
+</article>
+<article id="trial-signing-layout" data-kind="architecture" data-status="draft">
+<h2>試験鍵による署名の部品の配置</h2>
+<p>適用範囲：内部試作。</p>
+<p>専用サービスが試験鍵を独立に開いて一回だけ署名し、管理側がその署名を検証する部分は、<a href="../../../scripts/hyperv-peer/service-trial/signing/README.md">scripts/hyperv-peer/service-trial/signing/</a> の三つの場所に分ける。</p>
+<table>
+<thead><tr><th>場所</th><th>入る EXE</th><th>役割</th></tr></thead>
+<tbody>
+<tr><td><code>shared/</code></td><td>両方</td><td>固定長の要求と返答、署名対象、パイプの読み書き</td></tr>
+<tr><td><code>manager/</code></td><td>管理 EXE</td><td>パイプの作成、接続元の確認、署名の検証、鍵部品の呼び出し</td></tr>
+<tr><td><code>service/</code></td><td>サービス本体</td><td>試験用の入口、鍵の確認、一回の署名と返答</td></tr>
+</tbody>
+</table>
+<p>管理 EXE だけに<a href="../../../scripts/hyperv-peer/machine-key-trial/README.md">試験鍵を作成・削除する部品</a>を組み込む。署名の部品は、その型と呼び出し方だけに依存する。サービス本体には、鍵の作成と削除の部品を入れない。運用の <code>ServiceHost.cs</code> と <code>PlatformHostKey.cs</code> は変更せずに使う。入口は <code>TrialServiceHost</code> とし、鍵名と署名対象の型は <a href="../../../scripts/hyperv-peer/service-trial/signing/service/TrialKeyTypes.cs">TrialKeyTypes.cs</a> で定義する。</p>
+<p>順序、パイプの条件、返答の意味は<a href="../../contracts/hyperv-peer/service-trial.html#trial-signing">試験鍵による一回だけの署名</a>が定める。</p>
 </article>
 <article id="placement-handles" data-kind="architecture" data-status="draft">
 <h2>配置部品のハンドルの保持と共有</h2>

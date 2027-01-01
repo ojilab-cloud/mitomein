@@ -118,7 +118,7 @@ void *CreateServiceW(void *manager, const wide *name, const wide *display, int32
                      int32_t control, const wide *path, const wide *group, void *tag, const wide *dependencies,
                      const wide *account, const wide *password) {
     if (enter("CreateService")) return NULL;
-    need(manager == MANAGER && is(name, "MitomeinHyperVHostEvidence") && is(account, "NT SERVICE\\MitomeinHyperVHostEvidence")
+    need(manager == MANAGER && is(name, "MitomeinHyperVTrial418dc0f1") && is(account, "NT SERVICE\\MitomeinHyperVTrial418dc0f1")
          && type == 0x10 && start == 4 && control == 1 && !group && !tag && !dependencies && !password);
     if (now.exists) { fail(1073); return NULL; }
     now.exists = 1; now.start = start; now.access = access; now.exit = plan.ran_before ? 0 : 1077;

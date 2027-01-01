@@ -54,6 +54,16 @@ internal sealed class TrialPlacement : IDisposable
         return result;
     }
 
+    // Readable, but not writable, for the ordinary user who asked for the trial. Anything but a new
+    // file is a refusal.
+    public FileObject CreateReceipt()
+    {
+        RequireProtectedParent();
+        FileObject created;
+        TrialPolicy.Require(parent.CreateFile(TrialPolicy.ReceiptName, TrialDirectory.CreateDescriptor(), out created) == Creation.Created);
+        return created;
+    }
+
     // Write access to the parent would be enough to replace a protected directory in it.
     public void RequireProtectedParent() { TrialPolicy.RequireFileDescriptor(ReadParentDescriptor()); }
 

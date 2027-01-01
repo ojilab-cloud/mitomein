@@ -10,27 +10,30 @@
   <nav><a href="index.html">Hyper-V ホスト側試作の契約</a></nav>
   <main>
 <h1>専用サービスの一回限りの試験の契約</h1>
-<p>鍵を使わないサービス本体を、登録、制限、起動、停止、削除まで一続きで試す部品の入出力と終了コードを定める。試験専用で、<a href="../../operations/hyperv-peer/index.html#deployment-approvals">配備を段階ごとに承認する手順</a>は変えない。</p>
+<p>試験用の入口を持つサービス本体を、登録、制限、起動、一回の署名、停止、削除まで一続きで試す部品の入出力と終了コードを定める。試験鍵の作成と削除、署名の依頼、鍵の詳細を回収する受領ファイルの契約もここに置く。試験専用で、<a href="../../operations/hyperv-peer/index.html#deployment-approvals">配備を段階ごとに承認する手順</a>は変えない。</p>
+<p>ここに置くのは試験鍵を使う内部試作の定義であり、Hyper-V 連携（Workload Platform、WPlt）の検証資料として扱う。サービスの登録と起動、一回の試験署名は、Broker へのホスト・ゲスト登録の完了、VM の認証、権限委譲を意味しない。製品の公開 SDK の契約は定めない。</p>
+<p>一回限りの実機試験は実行済みであり、<a href="../../operations/hyperv-peer/index.html#service-trial-launch">再実行の手順としては扱わない</a>。鍵を使わない旧版と試験鍵を使う版の結果は<a href="../../evidence/hyperv-peer/service-trial.md">観測記録</a>に残し、後から加えた受領ファイルなど、未実測の変更の証拠には使わない。</p>
 <article id="flow-order" data-kind="contract" data-status="draft">
 <h2>試験フローの順序と失敗時の扱い</h2>
 <p>適用範囲：内部試作。</p>
 <ol>
-<li><strong>変更前の確認</strong>：成果物の SHA-256、承認された実行ファイルの絶対パス、同名のサービス・配置先・プロファイルの不在、ログオン権利、配置先の親の ACL を確かめる。一つでも不一致か不明なら、何も変更せずに終わる。</li>
+<li><strong>変更前の確認</strong>：成果物の SHA-256、承認された実行ファイルの絶対パス、同名のサービス・配置先・プロファイルの不在、ログオン権利、配置先の親の ACL を確かめ、署名の依頼に使うパイプを作る。一つでも不一致か不明なら、何も変更せずに終わる。</li>
 <li><strong>配置</strong>：専用ディレクトリと実行ファイル一つを新規作成し、内容、ファイルの一覧、リンクの有無、ACL を読み戻す。</li>
 <li><strong>登録</strong>：サービスを無効な状態で新規作成する。service SID と必要特権（<code>SeChangeNotifyPrivilege</code> のみ）を設定し、回復操作がないこと、ACL、残りの構成を読み戻す。</li>
 <li><strong>手動起動への変更</strong>：変更後に配置を照合し直し、プロファイルがまだないことを確かめ、最後に構成と未起動の状態を照合する。</li>
 <li><strong>起動と観察</strong>：一回だけ起動する。RUNNING は PCP の確認より先に報告されるため、確認の上限30秒より長い35秒の間、同じプロセスで RUNNING が続くことを求める。</li>
+<li><strong>鍵</strong>：接続元が起動したプロセスであることを確かめてから、新しい試験鍵を一つ作り、サービスに<a href="#trial-signing">一回だけ署名</a>させ、鍵を削除する。ここまでに失敗していれば鍵を作らない。鍵の処理で失敗しても、次の停止には進む。</li>
 <li><strong>停止</strong>：一回だけ要求する。終了コード 0 の STOPPED と、起動したプロセスの終了の両方を確認できた場合だけ合格である。</li>
-<li><strong>削除</strong>：配置、起動したプロセスの終了、構成と停止状態の順に照合し直し、サービス、実行ファイル、ディレクトリの順に削除する。サービスの不在を確認するまで、ファイルには触れない。</li>
+<li><strong>削除</strong>：鍵も合格した場合に限る。配置、起動したプロセスの終了、構成と停止状態の順に照合し直し、サービス、実行ファイル、ディレクトリの順に削除する。サービスの不在を確認するまで、ファイルには触れない。</li>
 </ol>
 <p>サービスの構成と状態の条件は<a href="../../../scripts/hyperv-peer/service-trial-inspection/README.md">構成照合部品</a>だけが持ち、フローは無効、手動、清掃前の段階を指定して合否を受け取る。</p>
-<p>最初の失敗で流れを終え、<strong>一度でも失敗したら何も削除しない。</strong> 起動後の失敗では、動いているプロセスが今回の起動によるものと確認できる場合に限り、通常の停止を一回だけ要求する。プロセスのハンドルを取得できなかった場合は確認できないため、停止を要求せず、動いたまま報告する。停止を要求する直前の再確認に失敗した場合も、停止を要求しない。照会の失敗が一時的でも再要求せず、別のプロセスを見つけない限り、停止の上限30秒まで終了を待つ。それでも動いていれば、サービス、配置先、プロセスを Present と Investigate で報告する。この場合は手動での停止が必要である。操作の対象は、作成時に得たハンドルだけである。プロファイルの削除、プロセスの強制終了、再起動、権利や ACL の変更、名前を指定した削除は、<a href="../../../scripts/hyperv-peer/service-trial/ITrialHost.cs">アダプターの契約</a>に入口がない。</p>
+<p>最初の失敗で流れを終え、<strong>一度でも失敗したら、サービスと配置先は削除しない。</strong> 鍵だけは、作成が確実で、使用中でないと分かる場合に、鍵部品が作成時のハンドルで一回だけ削除を試みる（<a href="#trial-key-deletion">試験鍵の削除の条件</a>）。起動後の失敗では、動いているプロセスが今回の起動によるものと確認できる場合に限り、通常の停止を一回だけ要求する。プロセスのハンドルを取得できなかった場合は確認できないため、停止を要求せず、動いたまま報告する。停止を要求する直前の再確認に失敗した場合も、停止を要求しない。照会の失敗が一時的でも再要求せず、別のプロセスを見つけない限り、停止の上限30秒まで終了を待つ。それでも動いていれば、サービス、配置先、プロセスを Present と Investigate で報告する。この場合は手動での停止が必要である。操作の対象は、作成時に得たハンドルだけである。プロファイルの削除、プロセスの強制終了、再起動、権利や ACL の変更、名前を指定した削除は、<a href="../../../scripts/hyperv-peer/service-trial/ITrialHost.cs">アダプターの契約</a>に入口がない。</p>
 </article>
 <article id="approved-values" data-kind="contract" data-status="draft">
 <h2>承認から渡す値</h2>
 <p>適用範囲：内部試作。</p>
 <p>呼び出し側は、成果物の SHA-256 と、引用符のない実行ファイルの絶対パスを、どちらも承認から渡す。成果物の入手元、アダプター、<code>TrialPolicy</code> から得た値を渡すと、照合の意味がなくなる。</p>
-<p>パスは <code>C:\Program Files\MitomeinHyperVServiceTrial\ServiceHost.exe</code> の一通りだけである。承認の値が <a href="../../../scripts/hyperv-peer/service-trial/TrialPolicy.cs">TrialPolicy</a> の固定値と違えば、何も変更せずに終わる。Program Files が別の場所にあるホストも、配置部品が作成前に拒否する。アダプターが報告する実際の配置先は、書込み、登録、起動、削除の前に承認の値と照合する。</p>
+<p>パスは <code>C:\Program Files\MitomeinHyperVTrial418dc0f1\ServiceHost.exe</code> の一通りだけである。承認の値が <a href="../../../scripts/hyperv-peer/service-trial/TrialPolicy.cs">TrialPolicy</a> の固定値と違えば、何も変更せずに終わる。Program Files が別の場所にあるホストも、配置部品が作成前に拒否する。アダプターが報告する実際の配置先は、書込み、登録、起動、削除の前に承認の値と照合する。</p>
 <p>承認が本物かどうかは、試験フローでは確かめられない。承認を得て値を渡す側が責任を持つ。</p>
 </article>
 <article id="result-reading" data-kind="contract" data-status="draft">
@@ -54,11 +57,23 @@
 <p>Process が対象とするのは、今回作成したサービスだけである。変更前に見つかった同名のサービスが動いているかどうかは調べない。</p>
 <p>終了コードは、起動の要求が成功した後の STOPPED から読む。起動が成功しなかった場合と、今回の起動と確認できないプロセスを見つけた後は記録しない。</p>
 <p>ログオン権利の Present は、保持者が実行前から変わったことを示す。Cleanup は観測時点の判断なので、清掃の直前に対象を確認し直す。</p>
+<p>鍵の結果は、サービスの合否とは別に報告する。失敗した段階や状態値は、<a href="#receipt-file">受領ファイル</a>から一般権限で回収する。</p>
+<table>
+<thead><tr><th>鍵の結果</th><th>意味</th></tr></thead>
+<tbody>
+<tr><td>NotAttempted</td><td>鍵を作っていない</td></tr>
+<tr><td>Passed</td><td>署名を検証し、鍵を削除して不在を確認した</td></tr>
+<tr><td>Failed</td><td>失敗したが、鍵は残っていない</td></tr>
+<tr><td>FailedMayRemain</td><td>失敗し、鍵が残っている可能性がある</td></tr>
+<tr><td>SignedMayRemain</td><td>署名は検証できたが、鍵が残っている可能性がある</td></tr>
+<tr><td>Unknown</td><td>鍵部品の報告を得られない。残っている可能性がある</td></tr>
+</tbody>
+</table>
 </article>
 <article id="residue-not-reported" data-kind="contract" data-status="draft">
 <h2>残るものと報告しないもの</h2>
 <p>適用範囲：内部試作。</p>
-<p><strong>正常に終わっても、プロファイルは残る見込みである。</strong> 初回起動で Windows が専用アカウントのプロファイルを作り、サービスを削除しても消えないと考えられる。試験フローは削除せず、手動対応として報告する。固定名から決まる SID は本配備でも同じため、残ったプロファイルはそこへ引き継がれる。</p>
+<p><strong>正常に終わっても、プロファイルは残る見込みである。</strong> 初回起動で Windows が専用アカウントのプロファイルを作り、サービスを削除しても消えないと考えられる。試験フローは削除せず、手動対応として報告する。サービス名は、本配備とは別の<a href="../../../scripts/hyperv-peer/service-trial/identity/TrialIdentity.cs">試験専用の固定名</a>である。残ったプロファイルは本配備に引き継がれないが、同じ名前での次の試験は変更前に拒否される。<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">鍵を使わない以前の試験</a>は本配備と同じ名前を使ったため、そのプロファイルが残っていれば本配備に引き継がれる。</p>
 <p>次の項目は、試験フローでは検出も報告もしない。</p>
 <ul>
 <li>イベントログ、Prefetch などの実行履歴、Defender による検査と検体送信</li>
@@ -87,7 +102,7 @@
 <tr><td>起動</td><td>「無効」の段階では無効、ほかの段階では手動。遅延起動なし</td></tr>
 <tr><td>エラー制御</td><td>NORMAL</td></tr>
 <tr><td>実行パス</td><td>渡されたパスを引用符で囲んだものと完全一致。引数なし</td></tr>
-<tr><td>アカウント</td><td><code>NT SERVICE\MitomeinHyperVHostEvidence</code></td></tr>
+<tr><td>アカウント</td><td><code>NT SERVICE\</code> とサービス名。サービス名は一緒にコンパイルする固定の定義で決まり、試験では<a href="../../../scripts/hyperv-peer/service-trial/identity/TrialIdentity.cs">試験専用の名前</a></td></tr>
 <tr><td>表示名</td><td>サービス名と同じ</td></tr>
 <tr><td>依存関係</td><td>依存先、読み込み順グループ、タグなし</td></tr>
 <tr><td>回復</td><td>操作、リセット期間、コマンド、メッセージ、異常終了以外での回復がすべてなし</td></tr>
@@ -132,7 +147,7 @@
 <article id="preflight" data-kind="contract" data-status="draft">
 <h2>事前照会の答えの決め方</h2>
 <p>適用範囲：内部試作。</p>
-<p>調べる対象は <a href="../../../scripts/hyperv-peer/HyperVHostSetupPolicy.cs">HyperVHostSetupPolicy</a> の固定サービス名だけで、名前や SID を引数で受け取らない。「ない」と答えるのは、Windows が不在を示す特定の結果を返したときだけである。アクセス拒否、削除中のキー、親のキーやディレクトリの欠落、予期しない値は <code>Unknown</code> か例外にする。試験の流れは、どちらも拒否として扱う。例外には名前、SID、パスを含めない。</p>
+<p>調べる対象は <a href="../../../scripts/hyperv-peer/service-trial/identity/TrialIdentity.cs">TrialIdentity</a> の試験専用の固定サービス名だけで、名前や SID を引数で受け取らない。「ない」と答えるのは、Windows が不在を示す特定の結果を返したときだけである。アクセス拒否、削除中のキー、親のキーやディレクトリの欠落、予期しない値は <code>Unknown</code> か例外にする。試験の流れは、どちらも拒否として扱う。例外には名前、SID、パスを含めない。</p>
 <table>
 <thead><tr><th>質問</th><th>調べるもの</th><th>「ある」とする条件</th></tr></thead>
 <tbody>
@@ -174,7 +189,7 @@
 <p>適用範囲：内部試作。</p>
 <h3>触れるもの</h3>
 <ul>
-<li>作成するのは、固定名 <code>MitomeinHyperVHostEvidence</code> と同名の専用仮想アカウントのサービス一件である。呼び出し側が選べるのは実行ファイルのパスだけで、構成照合部品が受け付けないパスなら何も作らない。無効な状態で作り、同名があれば開かずに終わる。</li>
+<li>作成するのは、試験専用の固定名 <code>MitomeinHyperVTrial418dc0f1</code> と同名の専用仮想アカウントのサービス一件である。呼び出し側が選べるのは実行ファイルのパスだけで、構成照合部品が受け付けないパスなら何も作らない。無効な状態で作り、同名があれば開かずに終わる。</li>
 <li>変更、起動、停止、削除には、今回の作成で得たハンドルだけを使う。名前でサービスを開く処理はない。</li>
 <li>ハンドルの権利は、構成と状態の読み取り、構成の変更、起動、停止、削除、READ_CONTROL に限る。ACL と所有者は変えられない。</li>
 <li>特権の有効化、プロセスの強制終了、再起動の処理はない。プロセスは、限定的な照会と終了の待機の権利だけで開く。</li>
@@ -214,6 +229,85 @@
 <li>照合で拒否した項目は、試験の報告に残らない。</li>
 </ul>
 </article>
+<article id="trial-signing" data-kind="contract" data-status="draft">
+<h2>試験鍵による一回だけの署名</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="#flow-order">試験フロー</a>の中で、専用サービスが試験鍵を独立に開いて一回だけ署名し、管理側がその署名を検証する。部品の分担は<a href="../../architecture/hyperv-peer/index.html#trial-signing-layout">試験鍵による署名の部品の配置</a>、鍵の作成と削除は<a href="#trial-key-flow">試験鍵の作成から削除までの流れ</a>が定める。</p>
+<h3>順序</h3>
+<ol>
+<li>変更前に、管理側が三つの SID（事前照会の固定値、鍵部品の固定値、Windows がサービス名から導いた値）の一致を確認し、パイプを新規作成する。同名のパイプがあれば、何も変更せずに終わる。</li>
+<li>サービスは RUNNING の前に、自分の SID が鍵部品の固定値と一致することを確かめる。PCP を確認した後、パイプに一回接続して待つ。</li>
+<li>管理側は、サービスが35秒動き続けた後に、接続元が起動したプロセスであることを確かめる。ここまでに失敗すれば鍵を作らない。</li>
+<li>鍵部品が鍵を作ると、管理側は指紋と乱数を一回だけ送る。</li>
+<li>サービスは SID を再確認し、固定名の鍵を開いて指紋を比べる。一致した場合だけ <code>PlatformHostKey</code> が鍵を開き直し、<a href="host-service.html#signing-conditions">署名の全条件</a>を照合して一回署名する。署名側のハンドルの解放を確認してから返答する。</li>
+<li>管理側は、鍵の作成時に得た公開点で署名を検証する。その後、鍵部品が鍵を削除する。</li>
+</ol>
+<h3>パイプ</h3>
+<ul>
+<li>インスタンスは一つだけで、遠隔からの接続を拒否する。所有者は Administrators、接続できるのは試験サービスの SID だけである。インスタンスを作る権利は与えない。</li>
+<li>サービスは、パイプの所有者を確かめ、なりすましを許さない設定で接続する。</li>
+<li>接続は10秒、往復は45秒で打ち切る。長さの過不足、形式の違い、二回目の要求は受け付けない。</li>
+</ul>
+<h3>返答の意味</h3>
+<table>
+<thead><tr><th>返答</th><th>意味</th></tr></thead>
+<tbody>
+<tr><td>Signed</td><td>署名が管理側でも検証できた</td></tr>
+<tr><td>DifferentKey</td><td>最初の確認か署名時に開いた鍵の指紋が違った。署名していない</td></tr>
+<tr><td>Refused</td><td>要求を送っていないか、サービスが明確に拒否し、ハンドルの解放も確認できた。最初の確認の後に拒否した場合は、拒否したハンドルの指紋も一致している</td></tr>
+<tr><td>Unknown</td><td>上のどれとも言えない。返答がない、遅い、形式が違う、署名を検証できない、ハンドルの解放に失敗した、署名時に開いた鍵の指紋を確認できない場合を含む</td></tr>
+</tbody>
+</table>
+<p>サービスは署名に失敗しても停止要求を待ち、サービスの失敗としては報告しない。鍵の合否は返答だけで決め、サービスの合否とは別に報告する。</p>
+</article>
+<article id="trial-key-target" data-kind="contract" data-status="draft">
+<h2>試験鍵の固定対象</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="../../../scripts/hyperv-peer/machine-key-trial/README.md">試験鍵の管理部品</a>は、管理者側で PCP の machine 鍵を一件だけ新規に作り、専用サービスの試験に使わせてから削除する。ライブラリだけで、実行入口はない。</p>
+<p>対象は <a href="../../../scripts/hyperv-peer/machine-key-trial/MachineKeyTrialTarget.cs">MachineKeyTrialTarget</a> の定数である。鍵名、SID、ハンドルを入力として受け取らない。運用鍵の名前とは分け、別の試験にも再利用しない。</p>
+<p>試験用のサービス名とその SID の対応、およびサービスとプロファイルの不在は、Windows 側の担当から受けた<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版のサービス名と-sid-の事前報告">実測の報告</a>に基づく。サービスを作る側は、作成時にこれらを確認し直し、不一致、既存、不明のどれでも止める。鍵部品が確認するのは鍵名の衝突だけである。</p>
+</article>
+<article id="trial-key-flow" data-kind="contract" data-status="draft">
+<h2>試験鍵の作成から削除までの流れ</h2>
+<p>適用範囲：内部試作。</p>
+<ol>
+<li>昇格済みの管理者であること、PCP が hardware 実装で SD に対応すること、ローカル TPM が 2.0 であることを確認する。</li>
+<li>上書きを指定せずに鍵を作る。同名の鍵があれば、開かずに止まる。</li>
+<li>Export Policy 0、署名専用、<a href="../../requirements/hyperv-peer/index.html#candidate-key-acl">候補 SD</a> を設定し、読み戻して照合してから Finalize する。</li>
+<li>作成ハンドルで、属性、SD、公開点、PCP Name を検査する。</li>
+<li>新しい provider ハンドルから名前で開き直し、同じ鍵か比べる。</li>
+<li>管理側のコールバックを一度だけ呼び、指紋と、作成ハンドルから得た公開点（65 バイト）のコピーを渡して、判定を受け取る。</li>
+<li>作成ハンドルで鍵を削除し、同名の鍵が見つからないことを確認する。</li>
+</ol>
+<p>どの段階も再試行しない。Finalize の後で SD や属性を直すこともない。</p>
+<h3>管理者の開き直しとサービスの確認</h3>
+<p>候補 SD は専用サービスだけに読取を許す。このため、手順 5 は拒否されることがある。鍵を開く呼び出し自体がアクセス拒否を返した場合だけ、Denied と記録して手順 6 に進む。これは独立した確認には数えない。ほかの失敗や不一致では、サービスに渡さない。</p>
+<p>サービスは自分で鍵を開き、署名前に Key Type、Export Policy、Key Usage、SD、渡された指紋を照合し、同じハンドルで署名する。管理側のコールバックは、返ってきた署名を作成ハンドルの公開点で独立に検証する。</p>
+<table>
+<thead><tr><th>判定</th><th>返す条件</th></tr></thead>
+<tbody>
+<tr><td>Passed</td><td>全項目の照合、固定した試験署名、双方の検証が成功し、署名ハンドルも閉じた</td></tr>
+<tr><td>Failed</td><td>明確に拒否され、サービスが鍵のハンドルを持っていない。サービスを開始できなかった場合を含む</td></tr>
+<tr><td>DifferentKey</td><td>サービスが開いた鍵の指紋が違った</td></tr>
+<tr><td>Unknown</td><td>通信を始めた後で、鍵の解放を確認できない</td></tr>
+</tbody>
+</table>
+<p>全体の合格には Passed が必要である。コールバックの例外は Unknown として扱う。報告の useStarted が False なら、コールバックは呼ばれておらず、鍵はサービスに渡っていない。</p>
+</article>
+<article id="trial-key-deletion" data-kind="contract" data-status="draft">
+<h2>試験鍵の削除の条件</h2>
+<p>適用範囲：内部試作。</p>
+<table>
+<thead><tr><th>状態</th><th>動作</th></tr></thead>
+<tbody>
+<tr><td>Finalize の成功前に失敗した、または結果が不明</td><td>削除せず、ハンドルだけを解放する</td></tr>
+<tr><td>管理者かサービスが、同じ名前で別の鍵を検出した</td><td>削除しない</td></tr>
+<tr><td>判定が Unknown、または定義にない値だった</td><td>使用中の可能性があるため削除しない</td></tr>
+<tr><td>Finalize に成功し、上のどれにも当たらない</td><td>作成ハンドルで一度だけ削除を試みる</td></tr>
+</tbody>
+</table>
+<p>不在を確認できなければ、mayRemain が True になる。名前を指定して後から削除することはない。残った鍵は自動では処理せず、本人の判断を待つ。</p>
+</article>
 <article id="manager-start-conditions" data-kind="contract" data-status="draft">
 <h2>管理 EXE の起動条件</h2>
 <p>適用範囲：内部試作。</p>
@@ -231,6 +325,7 @@
 <tr><td>カレントディレクトリ</td><td>作業先</td></tr>
 <tr><td>環境変数</td><td><code>SystemRoot</code>、<code>windir</code>、<code>SystemDrive</code>、<code>PATH</code>、<code>TEMP</code>、<code>TMP</code> の 6 件だけ。<code>PATH</code> は System32、Windows の順の 2 件、<code>TEMP</code> と <code>TMP</code> は作業先</td></tr>
 <tr><td>標準出力</td><td>コンソールへ直接つながっていること。ファイルやパイプへの転送は拒否する</td></tr>
+<tr><td><a href="#receipt-file">受領ファイル</a></td><td>同名のものがなく、新規作成できること。できなければ <code>Output</code> として拒否する</td></tr>
 </tbody>
 </table>
 <p>起動側は、両ファイルを読み取り専用かつ読み取りだけの共有で開いたまま、管理 EXE を起動できる。</p>
@@ -255,6 +350,9 @@
 <tr><td><code>stage</code></td><td><a href="../../../scripts/hyperv-peer/service-trial/TrialReport.cs"><code>TrialReport.cs</code></a> の <code>TrialStage</code> の語。報告がなければ <code>Unknown</code></td></tr>
 <tr><td><code>changeAttempted</code>、<code>servicePassed</code></td><td><code>True</code>、<code>False</code>、<code>Unknown</code></td></tr>
 <tr><td><code>exitCode</code>、<code>specificExitCode</code></td><td><code>0x</code> と 16 進 8 桁、<code>NotRecorded</code>、<code>Unknown</code></td></tr>
+<tr><td><code>key.outcome</code>、<code>key.mayRemain</code></td><td><a href="../../../scripts/hyperv-peer/service-trial/KeyTrialResult.cs"><code>KeyTrialResult.cs</code></a> の <code>KeyOutcome</code> の語と、鍵が残っている可能性。報告がなければ <code>Unknown</code></td></tr>
+<tr><td><code>key.initialProtection</code></td><td>鍵部品の報告があれば、合否を問わず <code>unconfirmed</code>。初回の保存と保護が同時だったことは、保存前後の照合では確認できない</td></tr>
+<tr><td><code>key.&lt;項目&gt;</code></td><td>鍵部品が報告した段階や状態値。鍵を使った場合だけ出す</td></tr>
 <tr><td><code>residue.&lt;対象&gt;</code></td><td><code>TrialReport.cs</code> の <code>Residue</code> の語</td></tr>
 <tr><td><code>action.&lt;対象&gt;</code></td><td><code>TrialReport.cs</code> の <code>ManualAction</code> の語</td></tr>
 <tr><td><code>manualActionRequired</code></td><td><code>True</code>、<code>False</code></td></tr>
@@ -271,10 +369,10 @@
 <thead><tr><th>ビット</th><th>内容</th></tr></thead>
 <tbody>
 <tr><td>31〜24</td><td>マーカー <code>0x53</code></td></tr>
-<tr><td>23〜20</td><td>段階。0 から順に <code>Artifact</code>、<code>Preflight</code>、<code>Place</code>、<code>Register</code>、<code>Restrict</code>、<code>Enable</code>、<code>Start</code>、<code>Observe</code>、<code>Stop</code>、<code>Recheck</code>、<code>RemoveService</code>、<code>RemoveFiles</code>、<code>Completed</code>（12）。13 は <code>NotRun</code>、14 と 15 は予約</td></tr>
+<tr><td>23〜20</td><td>段階。0 から順に <code>Artifact</code>、<code>Preflight</code>、<code>Place</code>、<code>Register</code>、<code>Restrict</code>、<code>Enable</code>、<code>Start</code>、<code>Observe</code>、<code>Stop</code>、<code>Recheck</code>、<code>RemoveService</code>、<code>RemoveFiles</code>、<code>Completed</code>（12）。13 は <code>NotRun</code>、14 は <code>Connect</code>、15 は <code>Key</code>。14 と 15 は、実行順では <code>Observe</code> と <code>Stop</code> の間</td></tr>
 <tr><td>19</td><td><code>changeAttempted</code></td></tr>
 <tr><td>18</td><td><code>servicePassed</code></td></tr>
-<tr><td>17〜15</td><td><code>NotRun</code> の場合の <code>refused</code>。1 から順に <code>Argument</code>、<code>Platform</code>、<code>Elevation</code>、<code>Location</code>、<code>Environment</code>、<code>Payload</code>、<code>Output</code>（7）。それ以外の場合は 0</td></tr>
+<tr><td>17〜15</td><td><code>NotRun</code> の場合の <code>refused</code>。1 から順に <code>Argument</code>、<code>Platform</code>、<code>Elevation</code>、<code>Location</code>、<code>Environment</code>、<code>Payload</code>、<code>Output</code>（7）。それ以外は鍵の結果。0 から順に <code>NotAttempted</code>、<code>Passed</code>、<code>Failed</code>、<code>FailedMayRemain</code>、<code>SignedMayRemain</code>、<code>Unknown</code>（5）</td></tr>
 <tr><td>14〜12</td><td><code>LogonRight</code> の残存</td></tr>
 <tr><td>11〜9</td><td><code>Profile</code> の残存</td></tr>
 <tr><td>8〜6</td><td><code>Process</code> の残存</td></tr>
@@ -295,18 +393,81 @@
 <tr><td>40: 不明</td><td>40</td><td>不定</td><td>なし</td></tr>
 </tbody>
 </table>
-<p>マーカーのないほかの値、予約値、上の形式に反する値、応答なしは、不明として手動で確認する。正常に終わってもサービス用アカウントのプロファイルが残るので、成功時は <code>0x53CC1649</code>、分類 10 の見込みである。</p>
+<p>マーカーのないほかの値、予約値、上の形式に反する値、応答なしは、不明として手動で確認する。正常に終わってもサービス用アカウントのプロファイルが残るので、成功時は <code>0x53CC9649</code>、分類 10 の見込みである。</p>
 <p>マーカーは、CLR の異常終了などの値と区別するためのものである。値の真正性は示さない。起動側は、自分が起動したプロセスのハンドルから読む。</p>
-<p>実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">観測記録</a>にある。</p>
+<p>試験鍵を使う版の実行結果は<a href="../../evidence/hyperv-peer/service-trial.md#試験鍵を使う版の-windows-実機試験">観測記録</a>にある。鍵を使わない旧版の<a href="../../evidence/hyperv-peer/service-trial.md#管理-exe-の-windows-実機試験">記録</a>にある値は、段階 14 と 15 を予約とし、<code>NotRun</code> 以外ではビット 17〜15 を 0 とした当時の形式で読む。</p>
 </article>
 <article id="manager-interruption" data-kind="contract" data-status="draft">
 <h2>管理 EXE の中断と出力の失敗</h2>
 <p>適用範囲：内部試作。</p>
 <ul>
-<li>開始前にコンソールへ書けなければ、試験を始めず、40 で終わる。試験中は何も書かないので、出力の失敗で停止や削除が省略されることはない。</li>
+<li>開始前にコンソールへ書けなければ、試験を始めず、40 で終わる。試験中はコンソールにも受領ファイルにも書かないので、出力の失敗で停止や削除が省略されることはない。</li>
 <li>試験を始める直前から、Ctrl+C と Ctrl+Break を無視する。コンソールを閉じる操作、ログオフ、強制終了は防げない。その場合はサービスが残り得る。</li>
 <li>コンソールで文字を選択している間は、Windows が書き込みを止めることがある。試験が終わっていても、報告と終了が遅れる。</li>
 </ul>
+</article>
+<article id="receipt-file" data-kind="contract" data-status="draft">
+<h2>受領ファイルの作成と内容</h2>
+<p>適用範囲：内部試作。</p>
+<p><a href="#manager-exit-code">管理 EXE の終了コード</a>は、鍵の結果を <code>FailedMayRemain</code> などの一語でしか示さない。詳細はコンソールに出るが、呼び出し側のプログラムはそれを回収できない。このため管理 EXE は同じ詳細を受領ファイルにも書き、呼び出し側は一般権限の <a href="#receipt-reader"><code>ReceiptReader.exe</code></a> で読む。</p>
+<h3>受領ファイル</h3>
+<ul>
+<li>場所は <code>C:\Program Files\MitomeinHyperVTrialReceipt418dc0f1.txt</code> だけである。引数、環境変数、起動側から場所や内容を指定する方法はない。</li>
+<li>管理 EXE が、起動条件をすべて確かめた後、試験の直前に新規作成する。同名のものがあるか作成できなければ、<code>Output</code> の拒否として試験を始めない。</li>
+<li>所有者は Administrators である。変更できるのは SYSTEM と Administrators だけで、一般ユーザーは読むだけである。この保護は作成と同時に付く。</li>
+<li>試験が終わるまでは空のまま、他者が開けない設定で保持する。報告を得た後、コンソールより先に、一回だけ書く。</li>
+<li>書けなくても、試験の流れ、終了コード、コンソールの出力は変わらない。</li>
+</ul>
+<p><code>changeAttempted</code> と残存の報告は、試験が作るものだけを対象とし、受領ファイルを含まない。</p>
+<h3>内容</h3>
+<p>ASCII の <code>項目=値</code> が決まった順に並ぶ。先頭行は形式名、最終行は <code>end=Complete</code> である。値は <a href="../../../scripts/hyperv-peer/service-trial/TrialReceipt.cs">TrialReceipt.cs</a> の一覧にある語か、<code>0x</code> と 16 進 8 桁だけである。書く側と読む側が同じ一覧で検査する。例外の文、パス、SID、鍵名、指紋、公開鍵は入らない。拒否された SD の形も入れない。</p>
+<table>
+<thead><tr><th>項目</th><th>意味</th></tr></thead>
+<tbody>
+<tr><td><code>exitCode</code></td><td>管理 EXE が返す予定の終了コード</td></tr>
+<tr><td><code>key.outcome</code>、<code>key.mayRemain</code></td><td>鍵の結果と、鍵が残っている可能性</td></tr>
+<tr><td><code>key.stage</code>、<code>key.check</code>、<code>key.status</code></td><td>最初に失敗した段階、拒否された項目、その状態値。状態値 0 は、呼び出しは成功したが値を拒否したか、例外だったことを示す。項目が一覧になければ <code>Other</code></td></tr>
+<tr><td><code>key.createAttempted</code></td><td>鍵の作成を呼び出したか</td></tr>
+<tr><td><code>key.finalize</code></td><td><code>NotReached</code>、<code>Failed</code>、<code>Succeeded</code>。<code>Failed</code> でも、鍵が保存された可能性はある</td></tr>
+<tr><td><code>key.reopen</code>、<code>key.reopenStatus</code></td><td>別のハンドルで開き直した結果と状態値</td></tr>
+<tr><td><code>key.useStarted</code>、<code>key.service</code></td><td>サービスに使わせたか、その結果</td></tr>
+<tr><td><code>key.deleteStatus</code></td><td>削除の状態値。0 は成功、<code>NotRecorded</code> は削除を呼び出していない場合</td></tr>
+<tr><td><code>key.absenceStatus</code></td><td>削除後の不在照会の状態値。<code>0x80090016</code> だけが不在を示す</td></tr>
+<tr><td><code>key.releaseFailed</code></td><td>ハンドルの解放に失敗したか</td></tr>
+<tr><td><code>key.initialProtection</code></td><td>常に <code>unconfirmed</code>。初回の保存と保護が同時だったことは確認できない</td></tr>
+</tbody>
+</table>
+<p>鍵を使わなかった場合と、鍵部品の報告を得られなかった場合は、<code>key.stage</code> 以降がすべて <code>NotReported</code> である。</p>
+</article>
+<article id="receipt-reader" data-kind="contract" data-status="draft">
+<h2>受領ファイルの読み取り</h2>
+<p>適用範囲：内部試作。</p>
+<p><code>ReceiptReader.exe</code> の引数は、起動側が返した<a href="#launch-exit-code">終了コード</a>だけである。<code>0x</code> と大文字の 16 進 8 桁で渡す。昇格は不要で、何も変更しない。出力の転送も拒否しない。親とファイルの保護、リンクの有無、内容の全項目、項目どうしの矛盾、起動側の終了コードとの一致を確かめる。結果は自分の終了コードと <code>receipt.state</code> の行で示す。</p>
+<table>
+<thead><tr><th>終了コード</th><th><code>receipt.state</code></th><th>意味</th></tr></thead>
+<tbody>
+<tr><td>0</td><td><code>Recovered</code></td><td>起動側の終了コードと一致する受領ファイルを読めた。<strong>回収の成功だけを示し、試験の合格は示さない</strong></td></tr>
+<tr><td>10</td><td><code>Unbound</code></td><td>内容は正しいが、起動側の終了コードが 40 なので今回の試験のものとは言えない</td></tr>
+<tr><td>20</td><td><code>NotRun</code></td><td>起動側の終了コードから、試験が始まっていないと分かる。受領ファイルは読まない</td></tr>
+<tr><td>30</td><td><code>Absent</code></td><td>受領ファイルがない</td></tr>
+<tr><td>31</td><td><code>Incomplete</code></td><td>作成されたが空のまま。管理 EXE が途中で終わったか、書けなかった</td></tr>
+<tr><td>32</td><td><code>Busy</code></td><td>ほかのプロセスが保持している。管理 EXE がまだ動いている可能性がある</td></tr>
+<tr><td>33</td><td><code>Invalid</code></td><td>保護、形式、値、起動側の終了コードのどれかが合わないか、読めない</td></tr>
+<tr><td>40</td><td><code>Argument</code></td><td>引数の形式が違うか、起動側が返さない値</td></tr>
+</tbody>
+</table>
+<p>受領ファイルの項目を出すのは 0 と 10 の場合だけである。最後の行は常に <code>receipt.end=Complete</code> である。呼び出し側は、<code>ReceiptReader.exe</code> の終了コードが 0 で、この行もある場合だけ回収できたとみなす。30 以上でも、鍵が残っていないとは判断しない。</p>
+</article>
+<article id="receipt-limits" data-kind="contract" data-status="draft">
+<h2>受領ファイルの限界</h2>
+<p>適用範囲：内部試作。</p>
+<ul>
+<li>強制終了や電源断では、空のファイルしか残らない。鍵の途中経過は分からない。</li>
+<li>管理者と、すでに昇格しているプログラムによる書き換えは防げない。</li>
+<li>起動側の 300 秒の超過では終了コードが 40 になるので、後から書かれた内容も <code>Unbound</code> である。</li>
+<li>受領ファイルは自動では消えない。前回の試験の受領ファイルが残っていると、今回の試験は始まらない。清掃の手順は<a href="../../operations/hyperv-peer/index.html#service-trial-launch">Windows 担当への依頼</a>が定める。</li>
+</ul>
+<p>Program Files への作成と一般権限での読み取りが実機で成り立つかは、<a href="../../verification/hyperv-peer/service-trial.html#receipt-check">受領ファイルの合成検査</a>の未確認事項である。</p>
 </article>
 <article id="launch-exit-code" data-kind="contract" data-status="draft">
 <h2>起動スクリプトの終了コード</h2>
@@ -318,7 +479,7 @@
 <tr><td>0x53xxxxxx</td><td>管理 EXE の結果をそのまま返した</td><td>削除済み</td></tr>
 <tr><td>0x54xxxxxx</td><td>下位24 bit は管理 EXE の結果と同じ。起動用ディレクトリの清掃に失敗した</td><td>残っている</td></tr>
 <tr><td>0x55xxxxxx</td><td>管理 EXE を起動する前に拒否した</td><td>値の中で示す</td></tr>
-<tr><td>40</td><td>不明。起動の成否が不明、240秒の超過、終了コードの取得失敗、管理 EXE の不正な値</td><td>残っている</td></tr>
+<tr><td>40</td><td>不明。起動の成否が不明、300秒の超過、終了コードの取得失敗、管理 EXE の不正な値</td><td>残っている</td></tr>
 </tbody>
 </table>
 <p>0x53 と 0x54 は試験の合格を意味しない。合否は <code>ServicePassed</code> と対象ごとの値で判断する。</p>
@@ -326,14 +487,14 @@
 <table>
 <thead><tr><th>bit</th><th>内容</th></tr></thead>
 <tbody>
-<tr><td>23〜20</td><td>段階。<a href="../../../scripts/hyperv-peer/service-trial/TrialReport.cs">TrialStage</a> の順に Artifact=0 から Completed=12。13 は NotRun（試験を呼び出していない）。14 と 15 は予約</td></tr>
+<tr><td>23〜20</td><td>段階。番号は<a href="#manager-exit-code">管理 EXE の終了コード</a>の表に従う。13 は NotRun（試験を呼び出していない）、14 は Connect、15 は Key</td></tr>
 <tr><td>19</td><td>ChangeAttempted</td></tr>
 <tr><td>18</td><td>ServicePassed</td></tr>
-<tr><td>17〜15</td><td>NotRun のときの拒否理由 1〜7。それ以外の段階では 0</td></tr>
+<tr><td>17〜15</td><td>NotRun のときは拒否理由 1〜7。それ以外は<a href="#manager-exit-code">鍵の結果</a> 0〜5</td></tr>
 <tr><td>14〜0</td><td>下位から3 bit ずつ Service、Directory、Process、Profile、LogonRight</td></tr>
 </tbody>
 </table>
-<p>対象ごとの値は、0 が Unknown と Investigate、1 が None と None、2 が Present と Investigate、3 が Present と Cleanup である。4〜7 は予約である。NotRun では bit 19、18、14〜0 をすべて 0 にする。予約の値やこの規則に反する値は、管理 EXE の結果として受け取らず 40 にする。</p>
+<p>対象ごとの値は、0 が Unknown と Investigate、1 が None と None、2 が Present と Investigate、3 が Present と Cleanup である。4〜7 は予約である。NotRun では bit 19、18、14〜0 をすべて 0 にする。鍵の結果は、Key では 2〜5、Stop では 1〜5、Recheck から Completed までは 1、ほかの段階では 0 に限る。予約の値やこの規則に反する値は、管理 EXE の結果として受け取らず 40 にする。</p>
 <h3>起動前の拒否（0x55 の下位24 bit）</h3>
 <table>
 <thead><tr><th>bit</th><th>内容</th></tr></thead>
@@ -354,7 +515,7 @@
 <li><strong>照合</strong>：元のファイルは一回だけ読み、照合した内容をそのまま書き込む。起動の直前に、親と配置先の ACL、ファイルの一覧、両方の SHA-256 を読み直す。余分な DLL や設定ファイルがあれば起動しない。</li>
 <li><strong>保持</strong>：二つの EXE を読取専用で開き続け、書込みと置換を防ぐ。</li>
 <li><strong>環境</strong>：作業先、TEMP、TMP は配置先である。渡す環境変数は、この二つと SystemRoot、windir、SystemDrive、PATH だけである。PATH は System32 と Windows ディレクトリに限る。引数は TrialPayload.exe の SHA-256 一つである。</li>
-<li><strong>監視</strong>：240秒で時間超過と判定する。コンソールを維持するため、その後も管理 EXE の終了を待つ。遅れて終了しても結果は 40 のままで、配置先は残す。</li>
+<li><strong>監視</strong>：300秒で時間超過と判定する。コンソールを維持するため、その後も管理 EXE の終了を待つ。遅れて終了しても結果は 40 のままで、配置先は残す。</li>
 <li><strong>清掃</strong>：管理 EXE が正しい形式の結果で終了した場合と、起動前に止まった場合に限る。同じ照合にもう一度合格すれば、二つの EXE と空になった配置先だけを消す。それ以外はすべて残す。残っている間は次の実行も拒否する。</li>
 </ul>
 <p>昇格、再試行、プロセスの強制終了、サービスの操作をする処理はない。</p>
@@ -367,8 +528,8 @@
 <li>スクリプト自身の置き場所、-NoProfile、環境変数の確認は、手順の誤りを見つけるためのものである。改変されたスクリプトや、昇格時に読み込まれた不正なコードは防げない。信頼の起点は、Windows 担当が行う照合と、昇格前の利用者環境である。</li>
 <li>ACL の判定は <a href="../../../scripts/hyperv-peer/service-trial/TrialPolicy.cs">TrialPolicy</a> と同じ規則を写したものである。C# を読み込むには、利用者の TEMP でコンパイラーを動かす必要があるためである。規則を変えるときは両方を直す。</li>
 <li>Ctrl+C などで中断すると、結果を表示せず、配置先も残ることがある。その場合は不明として扱う。</li>
-<li>240秒を超えても、試験が続いて正常に終わる可能性がある。超過はサービスの状態を示さない。</li>
-<li>管理 EXE の中で起きたことは、その終了コードでしか分からない。段階と対象の値が互いに矛盾しないかは検査しない。</li>
+<li>300秒を超えても、試験が続いて正常に終わる可能性がある。超過はサービスの状態を示さない。</li>
+<li>管理 EXE の中で起きたことは、起動スクリプトには終了コードでしか分からない。鍵の詳細は、呼び出し側が<a href="#receipt-reader">受領ファイル</a>から読む。段階と対象の値が互いに矛盾しないかは検査しない。</li>
 <li>管理 EXE が戻らない場合は、起動した PowerShell も戻らない。外側での待機に別の上限を設け、超えたら不明と報告し、どちらのプロセスも終了させない。</li>
 </ul>
 </article>

@@ -36,7 +36,13 @@
 <article id="manager-build" data-kind="development" data-status="draft">
 <h2>管理 EXE のビルド</h2>
 <p>適用範囲：内部試作。</p>
-<p>C# 5、x64 の実行ファイルとして、既存の 15 ファイルと<code>scripts/hyperv-peer/service-trial/entry/</code> 直下の 4 ファイルを一緒にコンパイルする。15 ファイルの内訳は <a href="../../../scripts/hyperv-peer/service-trial/entry/tests/check.sh"><code>scripts/hyperv-peer/service-trial/entry/tests/check.sh</code></a> にある。ビルドは作業先とは別の保護された場所で行う。</p>
+<p>C# 5、x64 の実行ファイルとして、試験の 22 ファイル、<code>scripts/hyperv-peer/service-trial/entry/</code> 直下の 5 ファイル、<code>HyperVHostKeyInspection.cs</code> と<a href="../../../scripts/hyperv-peer/machine-key-trial/README.md">試験鍵の管理部品</a>直下の 4 ファイルを一緒にコンパイルする。22 ファイルの内訳は <a href="../../../scripts/hyperv-peer/service-trial/entry/tests/check.sh"><code>scripts/hyperv-peer/service-trial/entry/tests/check.sh</code></a> にある。検査では、鍵部品の代わりに代役を 1 ファイル加える。</p>
+<p>サービス名は<a href="../../../scripts/hyperv-peer/service-trial/identity/TrialIdentity.cs">試験専用の定義</a>で固定し、本配備の <code>HyperVHostSetupPolicy.cs</code> は含めない。サービス本体も同じ定義でビルドする。検査では、両方の EXE が試験のサービス名を持ち、本配備のサービス名を持たないことを確かめる。代役を使わないビルドと鍵名は、<a href="../../verification/hyperv-peer/service-trial.html#signing-check">署名の検査</a>で確かめる。ビルドは作業先とは別の保護された場所で行う。</p>
+</article>
+<article id="receipt-reader-build" data-kind="development" data-status="draft">
+<h2>受領ファイルの読み取り EXE のビルド</h2>
+<p>適用範囲：内部試作。</p>
+<p>C# 5、x64 で、<a href="../../../scripts/hyperv-peer/service-trial/receipt-reader/ReceiptReader.cs"><code>ReceiptReader.cs</code></a> と共有の 6 ファイルをコンパイルする。一覧は <a href="../../../scripts/hyperv-peer/service-trial/entry/tests/check.sh"><code>scripts/hyperv-peer/service-trial/entry/tests/check.sh</code></a> にある。サービス、鍵、配置の操作を行う部品は含めない。入出力は<a href="../../contracts/hyperv-peer/service-trial.html#receipt-reader">受領ファイルの読み取り</a>が定める。</p>
 </article>
   </main>
 </body>

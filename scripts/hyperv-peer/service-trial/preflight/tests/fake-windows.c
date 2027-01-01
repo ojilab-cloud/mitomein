@@ -68,7 +68,7 @@ void *OpenSCManagerW(const uint16_t *machine, const uint16_t *database, uint32_t
 void *OpenServiceW(void *manager, const uint16_t *name, uint32_t access) {
     char text[64];
     narrow(text, sizeof text, name);
-    if (manager != (void *)SCM || access != 4 || strcmp(text, "MitomeinHyperVHostEvidence")) bad("OpenServiceW");
+    if (manager != (void *)SCM || access != 4 || strcmp(text, "MitomeinHyperVTrial418dc0f1")) bad("OpenServiceW");
     if (service_error) { errno = service_error; return 0; }
     open_handles++; return (void *)SERVICE;
 }
@@ -122,7 +122,7 @@ static int make_sid(uint8_t *out, const char *text) {
     return 8 + 4 * count;
 }
 int32_t RtlCreateServiceSid(const counted_t *name, uint8_t *sid, uint32_t *length) {
-    if (!is_counted(name, "MitomeinHyperVHostEvidence") || *length < 32) bad("RtlCreateServiceSid");
+    if (!is_counted(name, "MitomeinHyperVTrial418dc0f1") || *length < 32) bad("RtlCreateServiceSid");
     if (sid_status) return sid_status;
     *length = make_sid(sid, sid_text);
     return 0;
@@ -166,7 +166,7 @@ int32_t GetProfilesDirectoryW(uint16_t *path, uint32_t *size) {
 }
 void *FindFirstFileW(const uint16_t *pattern, void *data) {
     char text[256], expected[256];
-    const char *name = "MitomeinHyperVHostEvidence";
+    const char *name = "MitomeinHyperVTrial418dc0f1";
     narrow(text, sizeof text, pattern);
     snprintf(expected, sizeof expected, "%s\\%s*", directory, name);
     if (strcmp(text, expected)) bad("FindFirstFileW");

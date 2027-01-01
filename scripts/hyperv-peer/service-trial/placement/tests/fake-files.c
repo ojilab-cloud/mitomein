@@ -15,7 +15,7 @@ typedef struct {
     int used, parent, directory, foreign, altered, pending, running, links;
     uint32_t attributes, size, security_size;
     char name[64];
-    uint8_t data[64], security[512];
+    uint8_t data[1024], security[512];
 } object_t;
 typedef struct { int used, object, listed; uint32_t access, share; } handle_t;
 typedef struct { uint16_t length, capacity; const uint16_t *text; } string_t;
@@ -50,7 +50,7 @@ static int find(int parent, const char *name) {
         if (objects[i].used && objects[i].parent == parent && !strcasecmp(objects[i].name, name)) return i;
     return -1;
 }
-static int folder(void) { return find(0, "MitomeinHyperVServiceTrial"); }
+static int folder(void) { return find(0, "MitomeinHyperVTrial418dc0f1"); }
 static int file(void) { int f = folder(); return f < 0 ? -1 : find(f, "ServiceHost.exe"); }
 
 /* IoCheckShareAccess: only data and delete access count, on either side. */
@@ -101,11 +101,12 @@ int fake_calls(void) { return calls; }
 int fake_violations(void) { return violations; }
 int fake_open_handles(void) { int n = 0; for (int i = 0; i < HANDLES; i++) n += handles[i].used; return n; }
 /* 1: our folder, 2: our file, 4: any foreign entry besides the neighbour. */
-int fake_left(void) {
+static int left_except(int excluded) {
     int left = 0;
-    for (int i = 1; i < OBJECTS; i++) if (objects[i].used) left |= objects[i].foreign ? (i == 1 ? 0 : 4) : objects[i].directory ? 1 : 2;
+    for (int i = 1; i < OBJECTS; i++) if (objects[i].used && i != excluded) left |= objects[i].foreign ? (i == 1 ? 0 : 4) : objects[i].directory ? 1 : 2;
     return objects[1].used ? left : -1;
 }
+int fake_left(void) { return left_except(-1); }
 /* An outsider with every right. Returns the handle, or 0 if the share check refuses it. */
 intptr_t fake_outsider(int which, uint32_t access, uint32_t share) {
     intptr_t opened = open_object(which ? file() : folder(), access, share);
@@ -145,7 +146,7 @@ int fake_act(int which) {
     case 8: objects[d].attributes |= 0x400; break;
     case 9: if ((h = fake_outsider(0, DELETE, 7))) {
         strcpy(objects[d].name, "Moved");
-        add(0, "MitomeinHyperVServiceTrial", 1, 1);
+        add(0, "MitomeinHyperVTrial418dc0f1", 1, 1);
     } break;
     case 10: if ((h = fake_outsider(1, DELETE, 7))) strcpy(objects[f].name, "old.exe"); break;
     case 11: /* Users may now change the parent: 0x1200a9 becomes 0x1301bf. */
@@ -168,7 +169,7 @@ int fake_act(int which) {
     return h || (which != 2 && which != 3 && which != 9 && which != 10);
 }
 void fake_add_existing(int kind) {
-    int n = add(0, "mitomeinhypervservicetrial", kind != 1, 1);
+    int n = add(0, "mitomeinhypervtrial418dc0f1", kind != 1, 1);
     if (kind == 2) objects[n].attributes |= 0x400;
 }
 
@@ -281,7 +282,12 @@ uint32_t GetFinalPathNameByHandleW(intptr_t value, uint16_t *out, uint32_t capac
     widen(full, out);
     return length;
 }
+/* Only in the joined trial, where the same two functions also serve the pipe of the key. */
+int pipe_owns(intptr_t value) __attribute__((weak));
+int pipe_ReadFile(intptr_t value, uint8_t *out, int length, int *read, const void *overlapped) __attribute__((weak));
+int pipe_WriteFile(intptr_t value, const uint8_t *data, int length, int *written, const void *overlapped) __attribute__((weak));
 int ReadFile(intptr_t value, uint8_t *out, int length, int *read, const uint64_t *start) {
+    if (pipe_owns && pipe_owns(value)) return pipe_ReadFile(value, out, length, read, start);
     if (broken()) return fail(ACCESS_DENIED);
     handle_t *h = get(value, READ);
     if (!h || start[2]) return 0;
@@ -290,11 +296,12 @@ int ReadFile(intptr_t value, uint8_t *out, int length, int *read, const uint64_t
     return 1;
 }
 int WriteFile(intptr_t value, const uint8_t *data, int length, int *written, const uint64_t *start) {
+    if (pipe_owns && pipe_owns(value)) return pipe_WriteFile(value, data, length, written, start);
     if (broken()) return fail(ACCESS_DENIED);
     handle_t *h = get(value, WRITE);
-    if (!h || start[2] || length > 64) return 0;
-    intptr_t reader = fake_outsider(1, READ, 7);
-    if (reader) { reader_seen = 1; CloseHandle(reader); }
+    if (!h || start[2] || length > (int)sizeof objects[0].data) return 0;
+    intptr_t reader = open_object(h->object, READ, 7);
+    if (reader > 0) { reader_seen = 1; CloseHandle(reader); }
     *written = short_io ? length - 1 : length;
     memcpy(objects[h->object].data, data, *written); objects[h->object].size = *written;
     return 1;

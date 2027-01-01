@@ -12,7 +12,7 @@ internal static class HostPreflight
     // SHA-1 of the upper-case service name. Windows has to derive the same value: looking for the
     // wrong SID would find no profile and be mistaken for a clean host. The account name itself
     // cannot be relied on to resolve before the service exists.
-    public const string ServiceSid = "S-1-5-80-2212889291-1644782125-3518091545-1092996091-2566468191";
+    public const string ServiceSid = "S-1-5-80-2544159242-1199228935-1245548016-2476506506-1423743820";
 
     private const string Services = @"SYSTEM\CurrentControlSet\Services";
     private const string ProfileList = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";

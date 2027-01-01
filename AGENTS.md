@@ -6,6 +6,8 @@
 2. [設計思想](docs/philosophy/README.md)のうち、[人と AI の分担](docs/philosophy/approach/human-steers-ai-implements.md)と[不変条件](docs/philosophy/system-design/requirements-and-invariants.md)を起点に、作業に関係する原則を読む。
 3. [文書の索引](docs/README.md)で分野を選び、分野の `index.html` から作業に関係する話題の詳細へ進む。影響する[契約](docs/contracts/index.html)と[検証](docs/verification/index.html)の参照先もたどる。着手前に [MVP の完了条件](docs/verification/mvp/index.html)のどの振る舞いを検証するか決める。
 
+設計の相談では、仕様の説明や未決事項の整理も含めて [design-discussion](.agents/skills/design-discussion/SKILL.md) を使う。人間が選択肢を選んだことを、その選択肢に共通する前提への合意と取り違えない。
+
 ## 文書を読み書きする前に
 
 - 項目の `data-status` は採用状況、最初の段落の適用範囲は製品のどの段階に当てはまるかを示す。どちらも実装の有無や検査の結果を示さない。読み方は[項目の状態](docs/README.md#項目の状態)と[項目の適用範囲](docs/README.md#項目の適用範囲)に従う。

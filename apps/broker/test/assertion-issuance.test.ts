@@ -277,7 +277,7 @@ it('settles concurrent calls on one response, before or after a withdrawal, in D
     await applyMigrationsInWorkerd(mf);
     const d1 = await mf.getD1Database('DB');
     for (const sql of seed) await d1.prepare(sql).run();
-    const { policies, issuer } = build(d1 as unknown as StoreDatabase);
+    const { policies, issuer, basis } = build(d1 as unknown as StoreDatabase);
     const row = (sql: string, ...values: string[]) => d1.prepare(sql).bind(...values).first<Record<string, unknown>>();
     for (let round = 0; round < 4; round++) {
       const policy = await policies.create([contents, metadata], 'Permit');
@@ -302,6 +302,25 @@ it('settles concurrent calls on one response, before or after a withdrawal, in D
           expect(order).toEqual({ before: 1 });
         }
       }
+    }
+    const policy = await policies.create([contents, metadata], 'ApprovalRequest');
+    for (const phase of ['issue', 'retrieve'] as const) {
+      const submitted = application({ id: phase });
+      const pending = await issuer.issue(submitted, null);
+      if (pending.status !== 'pending') throw new Error('Expected a fresh review');
+      const { id } = pending;
+      await basis.decide(id, 'approved', actor, now);
+      const original = phase === 'retrieve' ? await issuer.issue(submitted, null) : null;
+      if (original) expect(original.status).toBe('issued');
+      const [result] = await Promise.all([issuer.issue(submitted, null), basis.withdrawApproval(id, actor, now)]);
+      const events = await row(`SELECT count(*) AS n, coalesce(max(e.id), 0) <
+        (SELECT id FROM audit_events WHERE entity_id = ?1 AND event = 'assertion_approval_withdrawn') AS before
+        FROM assertion_delegations d JOIN audit_events e ON e.entity_id = d.id AND e.event = 'assertion_delegation_established'
+        WHERE d.application_id = ?1 AND d.approval_id = ?1 AND d.policy_id = ?2`, id, policy);
+      expect(events?.before).toBe(1);
+      expect(events?.n).toBe(original || result.status === 'issued' || result.status === 'ended' ? 2 : 0);
+      if (original && result.status === 'issued') expect(result).toEqual(original);
+      expect((await issuer.issue(submitted, null)).status).toBe(events?.n ? 'ended' : 'refused');
     }
   } finally { await mf.dispose(); }
 }, 30_000);

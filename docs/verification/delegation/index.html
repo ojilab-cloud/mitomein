@@ -19,7 +19,7 @@
     <article id="da-model-verification" data-kind="verification" data-status="accepted">
       <h2>DA のモデルで確認する条件</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>現在実行できるのは、<a href="../../contracts/delegation/authority.html#trial-presentation">提示の試験プロファイル</a>に対する<a href="../../../apps/broker/test/delegation-trial.test.ts">隔離した検査</a>である。<a href="../../../fixtures/da-conformance/README.md">固定入力と実行手順</a>に従い、同じ Assertion を異なる所持証明で二度提示すると、合成した発行先で二度とも成功する。同じ提示要求を繰り返しても発行は増えない。この検査は一件の Permission に限る。複数の証明をまとめた提示、実際の認証と委譲判断、永続化、複数台での再送防止、実サービスへの接続は対象外である。</p>
+      <p><a href="#product-transition">製品経路の検査</a>と、<a href="../../contracts/delegation/authority.html#trial-presentation">提示の試験プロファイル</a>に対する<a href="../../../apps/broker/test/delegation-trial.test.ts">隔離した検査</a>を区別する。<a href="../../../fixtures/da-conformance/README.md">固定入力と実行手順</a>に従い、同じ Assertion を異なる所持証明で二度提示すると、合成した発行先で二度とも成功する。同じ提示要求を繰り返しても発行は増えない。この検査は一件の Permission に限る。複数の証明をまとめた提示、実際の認証と委譲判断、永続化、複数台での再送防止、実サービスへの接続は対象外である。</p>
       <p><a href="../../contracts/delegation/authority.html#delegation-issuance">発行契約</a>の検査では申請への応答と確定した委譲を、提示の検査では検証者の応答と外部発行・代理実行の有無を調べる。正しい要求を受理できることを先に確認し、条件を一つずつ変える。宛先や期限を変えるときは再署名し、署名エラーで本来の欠陥が隠れないようにする。</p>
       <table>
         <thead>

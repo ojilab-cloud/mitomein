@@ -137,7 +137,7 @@ it('hands over only what was authorized, and answers for everything else without
       return fault === 'after' ? lost() : result;
     });
     const calls = { issue: 0, revoke: 0 };
-    const handle = await handlerFor(new Map([['urn:rprv', { condition, maxLifetime, resolve: async (_, requested) => ({
+    const providers = new Map<string, ProviderAdapter>([['urn:rprv', { condition, maxLifetime, resolve: async (_, requested) => ({
       ...(w.basis === 'lost' ? lost() : { approvals: [], integration: link }),
       authority: w.basis === 'unavailable' ? { status: 'unavailable', reason: secret } : { status: 'verified', value: rules(requested) },
       issue: async exercise => {
@@ -151,9 +151,9 @@ it('hands over only what was authorized, and answers for everything else without
           observed: () => ({ status: 'verified', value: w.scope.map(i => permission(i)) }),
           revoke: async () => { calls.revoke++; return w.revocation === 'lost' ? lost() : w.revocation; } };
       },
-    }) }]]), db);
+    }) }]]);
     const message = await present();
-    const response = await handle(post(message));
+    const response = await handlerFor(providers, db)(post(message));
     const text = await response.text();
     const body = JSON.parse(text) as Record<string, unknown>;
 
@@ -226,10 +226,11 @@ it('hands over only what was authorized, and answers for everything else without
     if (steps.revocation_result === 'confirmed') expect([calls.revoke, w.revocation]).toEqual([1, 'confirmed']);
     expect(JSON.stringify([rows, events, refusals])).not.toContain(secret);
 
-    // The same request never issues again, whatever became of it.
+    // Restart the Broker with a fresh connection, not the fault-injecting one.
+    // The persisted decision must survive even when the first reply was lost.
     const before = { ...calls };
     clock = start;
-    expect((await handle(post(message))).status).toBe(409);
+    expect((await handlerFor(providers, d1())(post(message))).status).toBe(409);
     expect(calls).toEqual(before);
     expect(await refusalOf(message)).toEqual(refusals);
   }), { numRuns: 60, examples });

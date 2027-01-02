@@ -111,6 +111,19 @@ it('stops before the replay record and the Provider when the presentation itself
   expect(await send(signed, good)).toEqual({ outcome: 'paid', steps: ['gather', 'pay'] });
 });
 
+it('limits a signed ten-minute assertion by its age even with a fresh proof of possession', async () => {
+  const sign = await createAssertionSigner('urn:da', da.keys);
+  const token = await sign({ issuer: 'urn:da', audience: 'urn:verifier', presenterKey: presenter.keyId,
+    issuedAt: start, expiresAt: start + 600, delegation: { id: 'd0', delegator, delegatee, permission: permission(0), conditions: [] } });
+  const request = { recipient: delegatee, permissions: [permission(0)], assertions: [token] };
+  for (const [age, lifetime, accepted] of [[0, 60, true], [299, 60, true], [300, 60, false], [0, 61, false]] as const) {
+    clock = start + age;
+    const message = await signPresentation(url, request, presenter.keys, { createdAt: clock, expiresAt: clock + lifetime });
+    expect(await send(message, () => evidence([false], 1))).toEqual(accepted
+      ? { outcome: 'paid', steps: ['gather', 'pay'] } : { outcome: 403, steps: [] });
+  }
+});
+
 it('decides again after the evidence arrives, and never frees a used presentation', async () => {
   const fail = (): never => { throw new Error('lost'); };
   const good = evidence([true], 1);

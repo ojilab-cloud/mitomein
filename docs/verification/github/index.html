@@ -23,7 +23,7 @@
       <h2>Broker の GitHub モジュールのオフライン検査</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>発行範囲の準備と照合、対象の解決、App 認証と発行クライアント、定期同期、本人連携、組織連携について、試験ファイルと検査する事項は <a href="../../../apps/broker/src/github/README.md">GitHub モジュールの説明</a>が定める。いずれも共通検査に含まれ、生成した鍵、ローカルの workerd と D1、差し替えた外部通信だけを使う。</p>
-      <p>これらの検査の合格は、GitHub による強制、コマンドに必要な最小の権限、実応答の項目の完全性、暗黙の権限、Workflow 編集の安全な経路を立証しない。実 Installation、App の認証情報、実発行、実際の権限の有効化を含まない。Broker が JWT に付ける固定の key ID を実 GitHub が受理するかは未確認である。</p>
+      <p>これらの検査の合格は、GitHub による強制、コマンドに必要な最小の権限、実応答の項目の完全性、暗黙の権限、Workflow 編集の安全な経路を立証しない。実 Installation、App の認証情報、実発行、実際の権限の有効化を含まない。実 GitHub が Broker の App JWT を受理し、発行まで進んだ条件は<a href="../../evidence/github/2027-01-03-delegation.md">製品での観測記録</a>に示す。</p>
     </article>
 
     <article id="webhook-local" data-kind="verification" data-status="accepted">

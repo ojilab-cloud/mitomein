@@ -15,10 +15,19 @@ export interface ExercisePresentation {
   };
 }
 
-/** The Provider's own rules applied to this request, confirmed now and for this delegator.
+/** The parties and proofs of a presentation that is consistent in itself. Not an authorization. */
+export interface ConsistentPresentation {
+  readonly delegator: Principal;
+  readonly delegatee: Principal;
+  readonly assertions: readonly AuthenticatedAssertion[];
+}
+
+/** The Provider's own rules applied to one request, confirmed now and for this delegator.
  * Every permission the Credential would really carry is listed, including implied ones. */
 export interface EffectiveAuthority {
   readonly delegator: Principal;
+  /** What the Provider's rules were asked about, recorded by the resolver. */
+  readonly requested: readonly Permission[];
   readonly permissions: readonly {
     readonly permission: Permission;
     /** The delegator holds it now. */
@@ -47,40 +56,55 @@ export interface AuthorizedExercise {
 const samePrincipal = (a: Principal, b: Principal): boolean => a.issuer === b.issuer && a.subject === b.subject;
 const samePermission = (a: Permission, b: Permission): boolean =>
   a.rprv === b.rprv && a.resource === b.resource && a.operation === b.operation;
+const includesAll = (all: readonly Permission[], some: readonly Permission[]): boolean =>
+  some.every(p => all.some(q => samePermission(p, q)));
 
-/** All or nothing: null unless every requirement of this request is met. Call at presentation
- * and again, with a fresh `now` and fresh evidence, immediately before the payout. The
- * presentation must be recorded against replay between the two calls.
- * The issued Credential must still be compared with `grounds` before it is handed over.
+/** Everything that needs neither the Provider nor the replay record. Call it first, then record
+ * the presentation against replay, and only then ask the Provider. It covers
+ * times, parties, recipient, conditions, and a proof for each requested permission.
  * `assertions` are the verification results of `request.assertions`, in the same order.
- * Only handing the Credential directly to the delegatee is supported.
- * docs/contracts/delegation/authority.html#assertion-verification */
-export function authorizeExercise(now: number, presentation: ExercisePresentation,
-  assertions: readonly (AuthenticatedAssertion | null)[], authority: Evidence<EffectiveAuthority>,
-  approvals: readonly ConfirmedApproval[], holds: (condition: Condition) => boolean | undefined): AuthorizedExercise | null {
+ * Only handing the Credential directly to the delegatee is supported. */
+export function checkPresentation(now: number, presentation: ExercisePresentation,
+  assertions: readonly (AuthenticatedAssertion | null)[],
+  holds: (condition: Condition) => boolean | undefined): ConsistentPresentation | null {
   const { request } = presentation;
   const first = assertions[0];
-  if (!first || authority.status !== 'verified' || assertions.length !== request.assertions.length) return null;
+  if (!first || assertions.length !== request.assertions.length) return null;
   const { delegator, delegatee } = first.delegation;
-  const effective = authority.value.permissions;
-  if (!samePrincipal(authority.value.delegator, delegator) || !samePrincipal(request.recipient, delegatee)
-    || request.permissions.length === 0
-    || !request.permissions.every(p => effective.some(e => samePermission(e.permission, p)))) return null;
-
   const verified: AuthenticatedAssertion[] = [];
   for (const a of assertions) {
-    // One that serves no effective permission, or whose own conditions fail, refuses the
-    // request even when another assertion covers the same permission.
+    // One whose own conditions fail refuses the request even when another covers its permission.
     if (!a || a.audience !== first.audience || a.presenterKey !== presentation.presenterKeyThumbprint
       || !samePrincipal(a.delegation.delegator, delegator) || !samePrincipal(a.delegation.delegatee, delegatee)
       || !proofTimesAccepted(now, a, presentation)
-      || !effective.some(e => delegationAllows(a, e.permission, holds))) return null;
+      || !delegationAllows(a, a.delegation.permission, holds)) return null;
     verified.push(a);
   }
+  return samePrincipal(request.recipient, delegatee) && request.permissions.length > 0
+    && includesAll(verified.map(a => a.delegation.permission), request.permissions)
+    ? { delegator, delegatee, assertions: verified } : null;
+}
+
+/** All or nothing: null unless every requirement of this request is met. Call it immediately
+ * before the payout, with a fresh `now` and the evidence obtained after recording against
+ * replay. It repeats `checkPresentation`, so the times are always checked again.
+ * The issued Credential must still be compared with `grounds` before it is handed over.
+ * docs/contracts/delegation/authority.html#assertion-verification */
+export function authorizeExercise(now: number, presentation: ExercisePresentation,
+  assertions: readonly (AuthenticatedAssertion | null)[], holds: (condition: Condition) => boolean | undefined,
+  authority: Evidence<EffectiveAuthority>, approvals: readonly ConfirmedApproval[]): AuthorizedExercise | null {
+  const checked = checkPresentation(now, presentation, assertions, holds);
+  if (!checked || authority.status !== 'verified') return null;
+  const { delegator, delegatee } = checked;
+  const { requested, permissions: effective } = authority.value;
+  const asked = presentation.request.permissions;
+  // Every proof, and so every requested permission, must be part of the effective set.
+  if (!samePrincipal(authority.value.delegator, delegator) || !includesAll(requested, asked) || !includesAll(asked, requested)
+    || !includesAll(effective.map(e => e.permission), checked.assertions.map(a => a.delegation.permission))) return null;
 
   const grounds: AuthorizedExercise['grounds'][number][] = [];
   for (const { permission, held, approvalRequired } of effective) {
-    const ground = verified.find(({ issuer, delegation: d }) => samePermission(d.permission, permission)
+    const ground = checked.assertions.find(({ issuer, delegation: d }) => samePermission(d.permission, permission)
       && (approvalRequired === false || approvals.some(approval => approval.issuer === issuer && approval.delegationId === d.id
         && samePrincipal(approval.delegator, delegator) && samePrincipal(approval.delegatee, delegatee)
         && samePermission(approval.permission, permission))));

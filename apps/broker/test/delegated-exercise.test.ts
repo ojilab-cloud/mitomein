@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { authorizeExercise } from '../src/domain/delegated-exercise.js';
+import { authorizeExercise, checkPresentation } from '../src/domain/delegated-exercise.js';
 import type { AuthenticatedAssertion } from '../src/domain/delegation-assertion.js';
 
 const now = 1_000_000;
@@ -13,53 +13,59 @@ function complete(flags: readonly boolean[], requested: number) {
   return {
     now,
     presentation: { createdAt: now, expiresAt: now + 60, presenterKeyThumbprint: 'key', request: {
-      recipient: principal('workload'), permissions: permissions.slice(0, requested).map(p => ({ ...p })), assertions: flags.map((_, i) => `jws-${i}`) } },
+      recipient: principal('workload'), permissions: structuredClone(permissions.slice(0, requested)), assertions: flags.map((_, i) => `jws-${i}`) } },
     assertions: permissions.map((permission, i) => ({ issuer: 'da', audience: 'verifier', presenterKey: 'key',
       issuedAt: now, expiresAt: now + 300, delegation: { id: `delegation-${i}`, delegator: principal('human'), delegatee: principal('workload'),
         permission: { ...permission }, conditions: [{ type: 'known', value: 'yes' }] } })),
-    authority: { delegator: principal('human'), permissions: permissions.map((permission, i) => ({ permission: { ...permission }, held: true, approvalRequired: flags[i]! })) },
+    authority: { delegator: principal('human'), requested: structuredClone(permissions.slice(0, requested)),
+      permissions: permissions.map((permission, i) => ({ permission: { ...permission }, held: true, approvalRequired: flags[i]! })) },
     approvals: flags.flatMap((required, i) => required ? [{ issuer: 'da', delegationId: `delegation-${i}`,
       delegator: principal('human'), delegatee: principal('workload'), permission: { ...permissions[i]! } }] : []),
   };
 }
 type Case = ReturnType<typeof complete>;
-const decide = (c: Case) => authorizeExercise(c.now, c.presentation, c.assertions as unknown as AuthenticatedAssertion[],
-  { status: 'verified', value: c.authority }, c.approvals, ({ type, value }) => type === 'known' ? value === 'yes' : undefined);
+const holds = ({ type, value }: { type: string; value: string }) => type === 'known' ? value === 'yes' : undefined;
+const proofs = (c: Case) => c.assertions as unknown as AuthenticatedAssertion[];
+const check = (c: Case) => checkPresentation(c.now, c.presentation, proofs(c), holds);
+const decide = (c: Case) => authorizeExercise(c.now, c.presentation, proofs(c), holds, { status: 'verified', value: c.authority }, c.approvals);
 
 const flags = fc.array(fc.boolean(), { minLength: 1, maxLength: 4 });
 const cases = fc.tuple(flags, fc.nat()).map(([f, n]) => ({ flags: f, requested: 1 + n % f.length }));
 
-/** Each breaks one requirement at position `i` and leaves the others satisfied. */
-const defects: Record<string, (c: Case, i: number) => void> = {
-  'missing assertion': (c, i) => { c.assertions.splice(i, 1); c.presentation.request.assertions.splice(i, 1); },
+type Defects = Record<string, (c: Case, i: number) => void>;
+function addProof(c: Case, i: number, change: (a: Case['assertions'][number]) => void) {
+  const extra = structuredClone(c.assertions[i]!);
+  change(extra);
+  c.assertions.push(extra);
+  c.presentation.request.assertions.push('jws-extra');
+}
+/** Each breaks one requirement, at position `i` where it applies, and leaves the others satisfied. */
+const presentationDefects: Defects = {
+  'nothing presented': c => { c.assertions = []; c.presentation.request.assertions = []; },
+  'nothing requested': c => { c.presentation.request.permissions = []; c.authority.requested = []; },
+  'requested permission without a proof': c => { c.assertions.shift(); c.presentation.request.assertions.shift(); c.authority.permissions.shift(); },
   'assertion that failed verification': (c, i) => { c.assertions[i] = null as never; },
   'failed assertion beside a complete set': c => { c.assertions.push(null as never); c.presentation.request.assertions.push('jws-failed'); },
   'failed assertion dropped by the caller': c => { c.presentation.request.assertions.push('jws-failed'); },
-  'assertion for a permission outside the effective set': (c, i) => {
-    const extra = structuredClone(c.assertions[i]!);
-    extra.delegation.permission.operation = 'write';
-    c.assertions.push(extra); c.presentation.request.assertions.push('jws-extra');
-  },
-  'unmet condition beside an unconditional duplicate': (c, i) => {
-    const extra = structuredClone(c.assertions[i]!);
-    extra.delegation.conditions[0]!.value = 'no';
-    c.assertions.push(extra); c.presentation.request.assertions.push('jws-extra');
-  },
+  'unmet condition beside a duplicate that holds': (c, i) => addProof(c, i, a => { a.delegation.conditions[0]!.value = 'no'; }),
   'unknown condition': (c, i) => { c.assertions[i]!.delegation.conditions[0]!.type = 'unknown'; },
   'another presenter key': (c, i) => { c.assertions[i]!.presenterKey = 'other'; },
   'expired assertion': (c, i) => { c.assertions[i]!.expiresAt = now; },
   'expired proof of possession': c => { c.presentation.expiresAt = now; },
-  'request outside the effective set': c => { c.presentation.request.permissions[0]!.resource = 'other'; },
-  'nothing requested': c => { c.presentation.request.permissions = []; },
   'another recipient': c => { c.presentation.request.recipient.subject = 'other'; },
+};
+const authorityDefects: Defects = {
   'authority of another delegator': c => { c.authority.delegator.subject = 'other'; },
+  'authority resolved for a narrower request': c => { c.authority.requested.pop(); },
+  'authority resolved for a wider request': c => { c.authority.requested.push({ rprv: 'rprv', resource: 'other', operation: 'read' }); },
+  'proof outside the effective set': (c, i) => addProof(c, i, a => { a.delegation.permission.operation = 'write'; }),
   'permission no longer held': (c, i) => { c.authority.permissions[i]!.held = false; },
   'undelegated implied permission': c => {
     c.authority.permissions.push({ permission: { rprv: 'rprv', resource: 'implied', operation: 'read' }, held: true, approvalRequired: false });
   },
 };
 /** Identities that must agree across assertions; position 1 or later differs from the first. */
-const mixtures: Record<string, (c: Case, i: number) => void> = {
+const mixtures: Defects = {
   audience: (c, i) => { c.assertions[i]!.audience = 'other'; },
   'delegator subject': (c, i) => { c.assertions[i]!.delegation.delegator.subject = 'other'; },
   'delegator issuer': (c, i) => { c.assertions[i]!.delegation.delegator.issuer = 'other'; },
@@ -85,10 +91,20 @@ describe('exercise of several delegations in one request', () => {
     }));
   });
 
-  it.each(Object.entries(defects))('refuses everything for: %s', async (_, damage) => {
+  it.each(Object.entries(presentationDefects))('refuses before asking the Provider: %s', async (_, damage) => {
     await fc.assert(fc.property(cases, fc.nat(), ({ flags: f, requested }, n) => {
       const c = complete(f, requested);
       damage(c, n % f.length);
+      expect(check(c)).toBeNull();
+      expect(decide(c)).toBeNull();
+    }));
+  });
+
+  it.each(Object.entries(authorityDefects))('refuses a consistent presentation for: %s', async (_, damage) => {
+    await fc.assert(fc.property(cases, fc.nat(), ({ flags: f, requested }, n) => {
+      const c = complete(f, requested);
+      damage(c, n % f.length);
+      expect(check(c)).not.toBeNull();
       expect(decide(c)).toBeNull();
     }));
   });
@@ -98,6 +114,7 @@ describe('exercise of several delegations in one request', () => {
       // Approval is not required, so that it cannot be what refuses the mixture.
       const c = complete(f.map(() => false), requested);
       damage(c, 1 + n % (f.length - 1));
+      expect(check(c)).toBeNull();
       expect(decide(c)).toBeNull();
     }));
   });
@@ -110,11 +127,8 @@ describe('exercise of several delegations in one request', () => {
     }));
   });
 
-  it('refuses when the Provider rules could not be confirmed or nothing was presented', () => {
+  it('refuses when the Provider rules could not be confirmed', () => {
     const c = complete([false], 1);
-    const assertions = c.assertions as unknown as AuthenticatedAssertion[];
-    expect(authorizeExercise(now, c.presentation, assertions, { status: 'unavailable', reason: 'timeout' }, [], () => true)).toBeNull();
-    c.assertions = []; c.presentation.request.assertions = []; c.authority.permissions = [];
-    expect(decide(c)).toBeNull();
+    expect(authorizeExercise(now, c.presentation, proofs(c), holds, { status: 'unavailable', reason: 'timeout' }, [])).toBeNull();
   });
 });

@@ -19,7 +19,7 @@ export interface VerifiedCaller {
  * Other authentication methods supply their own mapping. */
 export function cliSubject(caller: VerifiedCaller): AuthenticatedSubject {
   return { principal: caller.workloadSessionId, delegator: caller.humanId, binding: {
-    id: caller.workloadSessionId, keyThumbprint: caller.keyThumbprint, validUntil: caller.sessionExpiresAt,
+    method: "cli", id: caller.workloadSessionId, keyThumbprint: caller.keyThumbprint, validUntil: caller.sessionExpiresAt,
   } };
 }
 export type Verification = { ok: true; caller: VerifiedCaller } | { ok: false; status: 401 | 409 | 503 };

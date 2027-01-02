@@ -60,7 +60,7 @@ it('derives the applicant and decision from authentication for any declared inte
 it('binds a subject without a CLI session, whose registration differs from its principal', async () => {
   await fc.assert(fc.property(declaration, declaration, (intent, environment) => {
     const submission: RequestSubmission = { idempotencyKey: 'key', intent, environment, github, grantDurationSeconds: 40 };
-    const subject = { principal: 'principal', delegator: 'owner', binding: { id: 'registration', keyThumbprint: 'key', validUntil: 100 } };
+    const subject = { principal: 'principal', delegator: 'owner', binding: { method: 'synthetic', id: 'registration', keyThumbprint: 'key', validUntil: 100 } };
     expect(bindRequestContent(subject, submission, { requestId: 'id', github, capabilities: [], approvalExpiresAt: 20, grantExpiresAt: 50, maxIssuances: 1 }))
       .toMatchObject({ workload: 'principal', recipient: 'principal', delegator: 'owner', intent, environment, submission });
   }));

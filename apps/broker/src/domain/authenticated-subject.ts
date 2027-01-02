@@ -6,6 +6,8 @@ export interface AuthenticatedSubject {
   readonly principal: string;
   readonly delegator: string;
   readonly binding: {
+    /** Adapter that verified the registration. Registration IDs are only unique within it. */
+    readonly method: string;
     /** Opaque reference to the registration. Knowing it proves nothing. */
     readonly id: string;
     /** Key whose possession was proven for this request. */
@@ -13,4 +15,10 @@ export interface AuthenticatedSubject {
     /** Deadline observed at authentication; expiry and revocation must be rechecked when used. */
     readonly validUntil: number;
   };
+}
+
+/** The same registration as currently recorded, read independently of the authentication
+ * result so that revocation and re-registration are noticed before a decision. */
+export interface CurrentRegistration extends AuthenticatedSubject {
+  readonly active: boolean;
 }

@@ -1,3 +1,4 @@
+import type { AuthenticatedSubject, CurrentRegistration } from './authenticated-subject.js';
 import { parsePolicyCondition } from './policy-content.js';
 
 /** Exact, provider-resolved resource/operation pairs; no wildcard or implied permissions. */
@@ -15,31 +16,21 @@ export interface VerifiedRequest {
   readonly id: string;
   readonly delegator: string;
   readonly workload: string;
-  readonly session: string;
+  readonly binding: AuthenticatedSubject['binding'];
   readonly recipient: string;
   readonly expiresAt: number;
   readonly grantExpiresAt: number;
   readonly effectiveCapabilities: Evidence<readonly Capability[]>;
 }
 
-export interface Session {
-  readonly id: string;
-  readonly delegator: string;
-  readonly workload: string;
-  readonly recipient: string;
-  readonly active: boolean;
-  readonly loginActive: boolean;
-  readonly expiresAt: number;
-}
-
 export type PolicyCondition = { readonly kind: 'cli' } | { readonly kind: 'cli-session'; readonly sessionId: string };
 
 /** Immutable policies from the owner's current, active snapshot. */
-export interface DelegationPolicy {
+export interface DelegationPolicy<Condition = PolicyCondition> {
   readonly id: string;
   readonly delegator: string;
   readonly permissionSetId: string;
-  readonly condition: PolicyCondition;
+  readonly condition: Condition;
   readonly rule: 'Permit' | 'ApprovalRequest';
   readonly validFrom: number;
   readonly validUntil: number | null;
@@ -47,12 +38,12 @@ export interface DelegationPolicy {
   readonly permissions: readonly Capability[];
 }
 
-export interface EvaluationInput {
+export interface EvaluationInput<Condition = PolicyCondition> {
   readonly now: number;
   readonly request: Evidence<VerifiedRequest>;
-  readonly session: Evidence<Session>;
+  readonly registration: Evidence<CurrentRegistration>;
   /** Owner and provider upper bounds are verified outside this evaluator. */
-  readonly policies: Evidence<readonly DelegationPolicy[]>;
+  readonly policies: Evidence<readonly DelegationPolicy<Condition>[]>;
   /** Provider classification is an additional restriction, never a permission source. */
   readonly mandatoryApproval: Evidence<readonly Capability[]>;
 }
@@ -62,6 +53,18 @@ export interface PolicyReference {
   readonly capabilities: readonly Capability[];
 }
 
+/** Decides whether a condition holds for verified registration facts.
+ * null means the condition is not understood, which fails the whole evaluation. */
+export type ConditionRule<Condition> = (condition: Condition, registration: CurrentRegistration) => boolean | null;
+
+/** CLI conditions hold only for registrations verified by the CLI adapter, even if IDs coincide. */
+export const cliCondition: ConditionRule<PolicyCondition> = (condition, { binding }) => {
+  const parsed = parsePolicyCondition(condition);
+  if (!parsed) return null;
+  return binding.method === 'cli' && (parsed.kind === 'cli' || parsed.sessionId === binding.id);
+};
+
+/** The 'session' names below are the published reason codes; they apply to any registration. */
 export type EvaluationResult =
   | { readonly status: 'failed'; readonly stage: 'request' | 'session' | 'policies' | 'effectiveCapabilities' | 'mandatoryApproval' | 'input'; readonly reason: string }
   | { readonly status: 'evaluated'; readonly decision: 'Deny'; readonly reason: 'session-inactive' | 'session-mismatch' | 'request-expired' | 'authority-out-of-scope'; readonly policies: readonly PolicyReference[] }
@@ -103,38 +106,46 @@ export function evaluateDelegatedCapabilities(capabilities: readonly Capability[
   return { decision: preferred.some(s => s.candidates[0]!.rule === 'ApprovalRequest') ? 'ApprovalRequest' : 'Permit', policies: [...references].sort(([a], [b]) => compare(a, b)).map(([policyId, supported]) => ({ policyId, capabilities: supported })) };
 }
 
-/** Pure evaluation of a current verified snapshot. Never creates or approves a Grant. */
-export function evaluatePolicy(input: EvaluationInput): EvaluationResult {
-  const { request, session, policies, mandatoryApproval, now } = input;
+/** Evaluation of the product's CLI conditions with the common rules. */
+export const evaluatePolicy = (input: EvaluationInput): EvaluationResult => evaluateDelegation(input, cliCondition);
+
+/** Pure evaluation of a current verified snapshot, independent of how the subject authenticated.
+ * Never creates or approves a Grant. */
+export function evaluateDelegation<Condition>(input: EvaluationInput<Condition>, conditionHolds: ConditionRule<Condition>): EvaluationResult {
+  const { request, registration, policies, mandatoryApproval, now } = input;
   if (request.status === 'unavailable') return { status: 'failed', stage: 'request', reason: request.reason };
-  if (session.status === 'unavailable') return { status: 'failed', stage: 'session', reason: session.reason };
+  if (registration.status === 'unavailable') return { status: 'failed', stage: 'session', reason: registration.reason };
   if (policies.status === 'unavailable') return { status: 'failed', stage: 'policies', reason: policies.reason };
   if (mandatoryApproval.status === 'unavailable') return { status: 'failed', stage: 'mandatoryApproval', reason: mandatoryApproval.reason };
   const req = request.value;
   if (req.effectiveCapabilities.status === 'unavailable') return { status: 'failed', stage: 'effectiveCapabilities', reason: req.effectiveCapabilities.reason };
   const capabilities = req.effectiveCapabilities.value;
-  if (![now, req.expiresAt, req.grantExpiresAt, session.value.expiresAt].every(Number.isSafeInteger)
+  const current = registration.value;
+  if (![now, req.expiresAt, req.grantExpiresAt, req.binding.validUntil, current.binding.validUntil].every(Number.isSafeInteger)
     || capabilities.length === 0 || req.grantExpiresAt <= now
     || policies.value.some(p => !Number.isSafeInteger(p.validFrom)
       || (p.validUntil !== null && (!Number.isSafeInteger(p.validUntil) || p.validFrom >= p.validUntil))
       || !Number.isSafeInteger(p.maxGrantDuration) || p.maxGrantDuration < 1 || p.maxGrantDuration > 3600)) {
     return { status: 'failed', stage: 'input', reason: 'Invalid evaluation bounds or empty effective permissions' };
   }
+  const conditions = policies.value.map(p => conditionHolds(p.condition, current));
   if (new Set(policies.value.map(p => p.id)).size !== policies.value.length
-    || policies.value.some(p => parsePolicyCondition(p.condition) === null
-      || (p.rule !== 'Permit' && p.rule !== 'ApprovalRequest'))) {
+    || conditions.includes(null)
+    || policies.value.some(p => p.rule !== 'Permit' && p.rule !== 'ApprovalRequest')) {
     return { status: 'failed', stage: 'policies', reason: 'Ambiguous or unsupported delegation policy' };
   }
   const deny = (reason: Extract<EvaluationResult, { decision: 'Deny' }>['reason']): EvaluationResult => ({ status: 'evaluated', decision: 'Deny', reason, policies: [] });
-  const current = session.value;
-  if (!current.active || !current.loginActive || current.expiresAt <= now) return deny('session-inactive');
-  if (req.session !== current.id || req.delegator !== current.delegator || req.workload !== current.workload || req.recipient !== current.recipient) return deny('session-mismatch');
+  // Neither the deadline seen at authentication nor the recorded one may extend the other.
+  const validUntil = Math.min(req.binding.validUntil, current.binding.validUntil);
+  if (!current.active || validUntil <= now) return deny('session-inactive');
+  if (req.binding.method !== current.binding.method || req.binding.id !== current.binding.id
+    || req.binding.keyThumbprint !== current.binding.keyThumbprint || req.delegator !== current.delegator
+    || req.workload !== current.principal || req.recipient !== current.principal) return deny('session-mismatch');
   if (req.expiresAt <= now) return deny('request-expired');
-  if (req.grantExpiresAt > current.expiresAt) return deny('authority-out-of-scope');
-  const eligible = policies.value.filter(p => p.delegator === req.delegator && p.validFrom <= now
+  if (req.grantExpiresAt > validUntil) return deny('authority-out-of-scope');
+  const eligible = policies.value.filter((p, index) => conditions[index] === true && p.delegator === req.delegator && p.validFrom <= now
     && (p.validUntil === null || (now < p.validUntil && req.grantExpiresAt <= p.validUntil))
-    && req.grantExpiresAt - now <= p.maxGrantDuration
-    && (p.condition.kind === 'cli' || p.condition.sessionId === current.id));
+    && req.grantExpiresAt - now <= p.maxGrantDuration);
   const delegated = evaluateDelegatedCapabilities(capabilities, eligible);
   if (delegated.decision === 'NotDelegated') return deny('authority-out-of-scope');
   const approval = delegated.decision === 'ApprovalRequest' || capabilities.some(c => mandatoryApproval.value.some(a => same(a, c)));

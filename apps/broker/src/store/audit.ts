@@ -76,14 +76,14 @@ const issuance = `json_object('id', i.id, 'grantId', i.grant_id, 'acquisitionId'
 
 interface Ground {
   issuer: string; delegationId: string; requestId: string; policyId: string;
-  approvalRequired: boolean; permission: Permission;
+  approvalBasis: 'approved' | 'permit'; approvalRequired: boolean; permission: Permission;
 }
 
 // Local IDs alone do not identify either an issuer or a principal. Every ground must
 // resolve to the same owner's immutable records, not just one of a mixed presentation.
 const matchingGrounds = `FROM json_each(i.grounds) g
-  JOIN (SELECT id, issuer, application_id, policy_id, delegator, delegatee FROM assertion_delegations
-    UNION ALL SELECT id, issuer, application_id, policy_id, delegator, delegatee FROM archived_assertion_delegations) d
+  JOIN (SELECT id, issuer, application_id, policy_id, approval_id, delegator, delegatee FROM assertion_delegations
+    UNION ALL SELECT id, issuer, application_id, policy_id, approval_id, delegator, delegatee FROM archived_assertion_delegations) d
     ON d.id = g.value ->> '$.delegationId' AND d.issuer = g.value ->> '$.issuer'
   JOIN assertion_applications a ON a.id = d.application_id AND a.human_id = i.delegator_subject
     AND a.audience = i.audience AND a.key_thumbprint = i.presenter_key_thumbprint
@@ -91,6 +91,7 @@ const matchingGrounds = `FROM json_each(i.grounds) g
     AND d.delegatee ->> '$.issuer' = i.delegatee_issuer AND d.delegatee ->> '$.subject' = i.delegatee_subject`;
 const ownedClaims = `SELECT i.id, i.claimed_at, (SELECT json_group_array(json_object(
     'issuer', d.issuer, 'delegationId', d.id, 'requestId', a.id, 'policyId', d.policy_id,
+    'approvalBasis', CASE WHEN d.approval_id IS NULL THEN 'permit' ELSE 'approved' END,
     'approvalRequired', json(g.value -> '$.approvalRequired'), 'permission', json_object(
       'rprv', i.rprv, 'resource', g.value ->> '$.permission.resource', 'operation', g.value ->> '$.permission.operation')))
     ${matchingGrounds}) AS grounds

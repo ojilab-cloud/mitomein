@@ -48,6 +48,7 @@ it("separates possible issuance from confirmed delivery and keeps scope in colla
   expect(root.textContent).toContain("要確認");
   expect(root.textContent).toContain("github:repository:900");
   expect(root.textContent).toContain("policy-1");
+  expect(root.textContent).toContain("委譲時の本人の個別承認記録なし（未確認）");
 });
 it("does not render a truncated or invalid summary as an empty account", async () => {
   mount("home", async () => Response.json({ ...home, requests: Array(6).fill(home.requests[0]) }));

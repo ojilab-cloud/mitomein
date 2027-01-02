@@ -82,7 +82,7 @@ describe('Console historical audit', () => {
     await basis.decide(requestId, 'approved', actor, 11);
     db.prepare(`INSERT INTO assertion_delegations VALUES (?, ?, 0, ?, ?, 'da', ?, ?, 12, 60)`)
       .run(delegationId, requestId, policyId, requestId, canonicalJson(delegator), canonicalJson(delegatee));
-    const ground = { issuer: 'da', delegationId, permission, approvalRequired: true };
+    const ground = { issuer: 'da', delegationId, permission, approvalRequired: false };
     const records = new VerifiedIssuanceStore(sqliteAdapter(db), new Map());
     const id = 'v'.repeat(43), withheld = 'w'.repeat(43), foreign = 'f'.repeat(43);
     for (const key of [id, withheld, foreign]) {
@@ -96,7 +96,7 @@ describe('Console historical audit', () => {
     await records.recordRevocation(withheld, 'requested', 'broker', 18);
     await records.recordRevocation(withheld, 'confirmed', 'broker', 19);
     await basis.withdrawApproval(requestId, actor, 20);
-    const grounds = [{ ...ground, requestId, policyId }];
+    const grounds = [{ ...ground, requestId, policyId, approvalBasis: 'approved' }];
     expect(await (await broker.fetch(http('tokens'))).json()).toEqual({ now: 30, tokens: [
       { kind: 'issuance', id, grounds, issuedAt: 16, expiresAt: 90, status: 'active' }] });
     expect(await records.reportRevocation(id, { keyThumbprint: 'thumb', principal: delegatee }, 'confirmed', 31)).toBe(true);

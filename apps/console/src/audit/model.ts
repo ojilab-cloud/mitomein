@@ -38,10 +38,11 @@ function parseIssuance(value: unknown) {
   return row;
 }
 const ground = shape({ issuer: text, delegationId: text, requestId: text, policyId: text,
+  approvalBasis: nullable(oneOf("approved", "permit")),
   approvalRequired(value: unknown) { if (typeof value !== "boolean") throw Error("Invalid approval requirement"); return value; },
   permission: shape({ rprv: text, resource: text, operation: text }) });
 export function parseGrounds(value: unknown) {
-  const grounds = list(ground)(value);
+  const grounds = list(item => ground({ approvalBasis: null, ...object(item) }))(value);
   if (!grounds.length) throw Error("Missing issuance grounds");
   return grounds;
 }

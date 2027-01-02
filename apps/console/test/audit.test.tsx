@@ -38,14 +38,19 @@ it("rejects extra secret fields, wrong targets and unconfirmed success", () => {
 it("does not show a failed fetch as an empty or successful history and retries explicitly", async () => {
   const issuance = { id, state: "delivered", claimedAt: 10, providerResultAt: 11, expiresAt: 120, deliveredAt: 12,
     withheldReason: null, withheldAt: null, revocationState: "confirmed", revocationActor: "recipient", revocationUpdatedAt: 15 };
-  const grounds = [{ issuer: "authority", delegationId: "delegation-1", requestId: "request-1", policyId: "policy-1", approvalRequired: true,
-    permission: { rprv: "github", resource: "github:repository:30", operation: "github:metadata:read" } }];
+  const ground = { issuer: "authority", delegationId: "delegation-1", requestId: "request-1", policyId: "policy-1", approvalRequired: false, approvalBasis: "approved",
+    permission: { rprv: "github", resource: "github:repository:30", operation: "github:metadata:read" } };
+  const grounds = [ground, { ...ground, delegationId: "delegation-2", policyId: "policy-2", approvalBasis: "permit",
+    permission: { ...ground.permission, operation: "github:contents:read" } }];
   const transport = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ kind: "issuance", issuance, grounds, authorityEvidence: "not_recorded" }));
   mount(transport, "issuance"); open();
   await vi.waitFor(() => expect(root.textContent).toContain("履歴を確認できませんでした"));
   root.querySelector("button")!.click();
   await vi.waitFor(() => expect(root.textContent).toContain("policy-1"));
+  expect(root.textContent).toContain("委譲時の本人の個別承認承認済み（ApprovalRequest）");
+  expect(root.textContent).toContain("利用先（RPrv）による個別承認の要求不要");
+  expect(root.textContent).toContain("委譲時の本人の個別承認Permit のため個別承認なし");
   expect(root.textContent).toContain("受領者の自己申告");
   expect(root.textContent).not.toContain("Grant");
   expect(transport).toHaveBeenCalledTimes(2);

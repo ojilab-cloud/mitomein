@@ -4,7 +4,7 @@ import { GitHubInstallationStore } from '../../src/store/github-installations.js
 import { GithubBindingStore } from '../../src/store/github-bindings.js';
 import { GithubIdentityStore } from '../../src/store/github-identity.js';
 import { createGithubScopeResolver } from '../../src/github/resolver.js';
-import { createGithubProviderAdapter, GITHUB_RPRV } from '../../src/github/provider-adapter.js';
+import { createGithubProviderAdapter, GITHUB_RPRV, githubReadApplication } from '../../src/github/provider-adapter.js';
 import type { StoreDatabase } from '../../src/store/index.js';
 import { consoleConfig } from './worker.js';
 import { githubUserConfig, identityTime } from '../support/github-identity-config.js';
@@ -18,11 +18,12 @@ export default {
       DELEGATION_ISSUER_PRIVATE_KEY_STORE: { get: async () => env.SIGNING_KEY }, DELEGATION_TRUSTED_ISSUER_A: env.TRUST,
       DELEGATION_AUDIENCE: `${origin}/v1/credentials`, DELEGATION_GITHUB_READ_REPOSITORY_ID: '3', DELEGATION_ACCEPTANCE_SECONDS: '300' });
     const app = await deps.githubApp;
-    if (!app || !deps.verifier) throw new Error('Invalid synthetic configuration');
+    if (!app || !deps.verifier || !deps.authority) throw new Error('Invalid synthetic configuration');
     // Both the resolver and the token request must use the same clock as the synthetic GitHub.
     const resolve = createGithubScopeResolver({ app, store: new GitHubInstallationStore(env.DB), identityStore: new GithubIdentityStore(env.DB), fetch, now });
     const provider = createGithubProviderAdapter({ repositoryId: 3, delegators: `${origin}/humans`, app, resolve, bindings: new GithubBindingStore(env.DB), fetch, now });
     return createBroker({ ...deps, consoleLogin: consoleConfig, githubUser: githubUserConfig, githubAppSlug: 'offline-app', now,
+      authority: { ...deps.authority, ...githubReadApplication(3, new GithubBindingStore(env.DB), resolve) },
       verifier: { ...deps.verifier, providers: new Map([[GITHUB_RPRV, provider]]) } }).fetch(request);
   },
 };

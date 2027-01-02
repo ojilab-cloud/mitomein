@@ -1,6 +1,6 @@
 import { base64urlEncode } from '@mitomein/base64url';
 import type { AuthenticatedSubject } from '../domain/authenticated-subject.js';
-import { parseCondition, parsePermissions } from '../domain/authority.js';
+import { parseCondition, parsePermissions, type Permission } from '../domain/authority.js';
 import { entryFor, type AdoptedPolicy, type Application } from '../domain/delegation-candidate.js';
 import { adoptPolicies, type ApprovalRequired } from '../domain/policy-adoption.js';
 import { cliCondition, type PolicyCondition } from '../domain/policy.js';
@@ -14,13 +14,15 @@ export interface ApplicationChecks {
   readonly audience: string;
   readonly accepts: (applicant: AuthenticatedSubject, request: Application['requests'][number]) => Promise<boolean>;
   readonly approvalRequired: ApprovalRequired;
+  readonly resolvePolicies?: <T extends { permissions: readonly Permission[] }>(application: Application, policies: readonly T[]) => Promise<readonly T[]>;
 }
 
 export type Receipt =
   /** `id` is internal; the application itself keeps the identifier the applicant chose. */
   | { readonly status: 'received'; readonly id: string; readonly application: Application;
     /** Adopted at first receipt for each request in order; null where nothing supported it. */
-    readonly policyIds: readonly (string | null)[] }
+    readonly policyIds: readonly (string | null)[];
+    readonly currentPolicies: readonly AdoptedPolicy<PolicyCondition>[] }
   /** The identifier is already bound to another key, deadline, content or intent. */
   | { readonly status: 'conflict' }
   /** Nothing was recorded, or the registration is no longer current. */
@@ -38,7 +40,7 @@ export interface PolicyRecord {
 export interface Position { readonly at: number; readonly id: string }
 
 /** One application as recorded. Its state follows from these facts and the current time. */
-export interface ApplicationReview extends Omit<Extract<Receipt, { status: 'received' }>, 'status'> {
+export interface ApplicationReview extends Omit<Extract<Receipt, { status: 'received' }>, 'status' | 'currentPolicies'> {
   /** Self-reported and unverified. */
   readonly intent: string | null;
   readonly receivedAt: number;
@@ -68,14 +70,19 @@ export class AssertionBasisStore {
   constructor(private readonly db: StoreDatabase) {}
 
   /** Only project the exact Permissions requested, each with its own checked binding. */
-  async activePolicies({ applicant: { delegator }, requests, audience }: Application, now: number): Promise<readonly AdoptedPolicy<PolicyCondition>[]> {
+  async activePolicies(application: Application, now: number, resolve?: ApplicationChecks['resolvePolicies']): Promise<readonly AdoptedPolicy<PolicyCondition>[]> {
+    const { applicant: { delegator }, requests, audience } = application;
     const { results } = await this.db.prepare(`SELECT id, condition, permissions, rule, created_at, expires_at
       FROM active_delegation_policies WHERE human_id = ? AND created_at <= ? AND (expires_at IS NULL OR expires_at > ?)`)
       .bind(delegator, now, now).all<PolicyRow>();
-    return results.flatMap(row => {
+    const policies = results.map(row => {
       const condition = parseCondition(JSON.parse(row.condition));
       const permissions = parsePermissions(JSON.parse(row.permissions));
       if (!condition || !permissions) throw new Error('Invalid delegation policy');
+      return { ...row, condition, permissions };
+    });
+    const concrete = resolve ? await resolve(application, policies) : policies;
+    return concrete.flatMap(({ condition, permissions, ...row }) => {
       return permissions.flatMap(({ provider: rprv, resource, operation }) => {
         const permission = { rprv, resource, operation };
         const request = entryFor(requests, permission);
@@ -107,8 +114,9 @@ export class AssertionBasisStore {
       if (!await checks.accepts(submitted.applicant, request)) return { status: 'refused' };
     }
     // The insert refuses a subject that is not the current registration, and a policy withdrawn since.
+    const currentPolicies = await this.activePolicies(submitted, now, checks.resolvePolicies);
     const adopted = adoptPolicies({ now, application: submitted, registration: { ...submitted.applicant, active: true },
-      policies: await this.activePolicies(submitted, now), conditionHolds: cliCondition, approvalRequired: checks.approvalRequired });
+      policies: currentPolicies, conditionHolds: cliCondition, approvalRequired: checks.approvalRequired });
     await this.db.prepare(`INSERT INTO assertion_applications
       (id, method, principal, application_key, human_id, binding_id, key_thumbprint, audience, requests, policies, intent, received_at, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -122,7 +130,7 @@ export class AssertionBasisStore {
     if (!row) return { status: 'refused' };
     return row.human_id === delegator && row.binding_id === binding.id && row.key_thumbprint === binding.keyThumbprint
       && row.audience === audience && row.requests === requests && row.expires_at === expiresAt && row.intent === intent
-      ? { status: 'received', id: row.id, application: readApplication(row, binding.validUntil),
+      ? { status: 'received', id: row.id, currentPolicies, application: readApplication(row, binding.validUntil),
         policyIds: JSON.parse(row.policies) as (string | null)[] } : { status: 'conflict' };
   }
 

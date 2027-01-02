@@ -42,8 +42,7 @@ export class AssertionIssuer {
   /** `submitted.applicant` must be authenticated for this call, with possession of its key
    * proven, also when the application is sent again. */
   async issue(submitted: Application, intent: string | null): Promise<Issuance> {
-    const now = this.da.clock();
-    const receipt = await this.basis.receive(submitted, intent, now, this.da);
+    const receipt = await this.basis.receive(submitted, intent, this.da.clock(), this.da);
     if (receipt.status !== 'received') return receipt;
     const earlier = await this.established(receipt.id, submitted);
     if (earlier) return earlier;
@@ -52,7 +51,9 @@ export class AssertionIssuer {
     const review = await this.basis.review(receipt.id, delegator);
     if (!review) return { status: 'refused' };
     const { application, decision } = review;
-    const recorded = await this.basis.activePolicies(application, now);
+    // Use the same resolved targets as admission. D1 checks withdrawal at commit.
+    const recorded = receipt.currentPolicies;
+    const now = this.da.clock();
     const entries = application.requests.flatMap((request, index) => {
       const policy = recorded.find(p => p.id === review.policyIds[index] && p.permissions.some(value => samePermission(value, request.permission)));
       return policy ? [{ ...request, index, policy }] : [];

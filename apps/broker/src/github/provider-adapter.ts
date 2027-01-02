@@ -1,4 +1,5 @@
 import type { GithubAppConfig } from '../config/github.js';
+import type { Permission as ManagedPermission } from '../domain/authority.js';
 import type { AuthenticatedSubject } from '../domain/authenticated-subject.js';
 import type { Application } from '../domain/delegation-candidate.js';
 import type { ConsistentPresentation } from '../domain/delegated-exercise.js';
@@ -8,6 +9,7 @@ import type { GithubBindingStore } from '../store/github-bindings.js';
 import { integrationCondition } from '../store/verified-issuance.js';
 import { githubAppJwt } from './app-auth.js';
 import { createInstallationToken, revokeInstallationToken } from './installation-token.js';
+import { resolveRepositoryRules } from './repository-policy.js';
 import type { GithubScopeResolver } from './resolver.js';
 import { classifyPermission, prepareInstallationTokenRequest, verifyInstallationTokenScope, type ResolvedScope } from './scope.js';
 
@@ -19,9 +21,10 @@ export const GITHUB_BINDING_CONDITION = 'github:installation-binding';
 const scopePermissions = { metadata: 'read', contents: 'read' } as const;
 const operations: readonly string[] = ['github:metadata:read', 'github:contents:read'];
 
-/** Admission uses the configured resource and a local binding, never a GitHub access token.
- * Current ownership and effective scope are established independently at exercise time. */
-export function githubReadApplication(repositoryId: number, bindings?: Pick<GithubBindingStore, 'boundTo'>) {
+/** The Broker resolves repository groups before matching exact permissions. The verifier
+ * independently checks current ownership and effective scope at exercise time. */
+export function githubReadApplication(repositoryId: number, bindings: Pick<GithubBindingStore, 'boundTo' | 'installations'> | undefined,
+  resolve: GithubScopeResolver) {
   const supports = (p: Permission) => Number.isSafeInteger(repositoryId) && repositoryId > 0
     && p.rprv === GITHUB_RPRV && p.resource === `github:repository:${repositoryId}` && operations.includes(p.operation);
   return {
@@ -30,6 +33,20 @@ export function githubReadApplication(repositoryId: number, bindings?: Pick<Gith
       const [condition] = conditions;
       if (!bindings || !supports(permission) || conditions.length !== 1 || !condition || !githubConditionHolds(condition)) return false;
       return bindings.boundTo(condition.value, delegator);
+    },
+    async resolvePolicies<T extends { permissions: readonly ManagedPermission[] }>({ applicant, requests }: Application, policies: readonly T[]) {
+      if (!policies.some(p => p.permissions.some(m => m.resource.startsWith('github:repositories:')
+        && requests.some(r => r.permission.operation === m.operation)))) return policies;
+      const id = requests[0]?.conditions[0]?.value;
+      if (!bindings || !id || !requests.every(r => supports(r.permission) && r.conditions[0]?.value === id)) return [];
+      const binding = (await bindings.installations()).find(row => row.binding?.id === id);
+      if (!binding) return [];
+      const scope = await resolve({ installationId: binding.installationId, organizationId: binding.accountId,
+        repositoryIds: [repositoryId], permissions: scopePermissions }, applicant.delegator);
+      if (scope.status !== 'verified' || !await bindings.boundTo(id, applicant.delegator)) throw new Error('GitHub target unavailable');
+      const resolved = resolveRepositoryRules({ policies: { status: 'verified', value: policies } }, scope.value).policies;
+      if (resolved.status !== 'verified') throw new Error('GitHub policy unavailable');
+      return resolved.value;
     },
   };
 }

@@ -27,6 +27,7 @@ async function issuerKeys(binding: unknown): Promise<CryptoKeyPair> {
  * a usable one signing throws while the delegator can still withdraw policies and approvals. */
 export function delegationAuthority(input: { readonly issuer: unknown; readonly delegators: unknown; readonly cli: unknown;
   readonly audience: unknown; readonly accepts: Authority['accepts']; readonly approvalRequired: Authority['approvalRequired'];
+  readonly resolvePolicies: NonNullable<Authority['resolvePolicies']>;
   /** The binding itself, never the key. */
   readonly privateKey: unknown }): Authority | undefined {
   const { issuer, delegators, cli, privateKey, audience, accepts, approvalRequired } = input;
@@ -37,7 +38,7 @@ export function delegationAuthority(input: { readonly issuer: unknown; readonly 
     // One read per instance, so that an application is never signed with two keys.
     sign: async assertion => (await (signer ??= issuerKeys(privateKey).then(keys => createAssertionSigner(issuer, keys))))(assertion),
     identify: principalNames({ delegators, delegatees: new Map([['cli', cli]]) }),
-    audience, accepts, approvalRequired,
+    audience, accepts, approvalRequired, resolvePolicies: input.resolvePolicies,
   };
 }
 

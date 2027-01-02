@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { Console } from "../src/Console.js";
 import { ApiError, type ConsoleApi } from "../src/requests/api.js";
+import { createAssertionsApi } from "../src/assertions/api.js";
 import type { AuthorityApi, AuthorityState } from "../src/authority/index.js";
 import { fixture } from "./fixtures.js";
 
@@ -16,15 +17,17 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => { dispose(); root.remove(); sessionStorage.clear(); vi.restoreAllMocks(); });
-async function start(url: string, authenticated = true, read: AuthorityApi["read"] = vi.fn().mockResolvedValue({})) {
+async function start(url: string, authenticated = true, read: AuthorityApi["read"] = vi.fn().mockResolvedValue({}),
+  assertions: (path: string, method: string) => Response = () => new Response(null, { status: 404 })) {
   dispose();
   history.replaceState(null, "", url);
   const api: ConsoleApi = { session: vi.fn().mockResolvedValue(authenticated), logout: vi.fn().mockResolvedValue(undefined),
     list: vi.fn().mockResolvedValue({ requests: [], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()),
     cliLogin: vi.fn().mockResolvedValue(cli), decide: vi.fn(), decideCliLogin: vi.fn() };
   const activity = { probe: async () => { await read(); }, home: vi.fn().mockResolvedValue({ now: 1, requests: [], tokens: { count: 0, uncertain: 0, nextExpiry: null } }), tokens: vi.fn().mockResolvedValue({ now: 1, tokens: [] }) };
-  dispose = render(() => <Console api={api} activity={activity} authority={{ read, mutate: vi.fn(), permissions: vi.fn().mockResolvedValue([]) }} />, root);
-  await vi.waitFor(() => expect(root.textContent).toMatch(/ssh-host|申請の確認|判断の履歴|承認待ちの申請|未ログイン|ポリシー|Permission Sets/));
+  const assertionsApi = createAssertionsApi(async (input, init) => assertions(String(input).replace("/v1/console/assertions/", ""), init?.method ?? "GET"));
+  dispose = render(() => <Console api={api} activity={activity} assertions={assertionsApi} authority={{ read, mutate: vi.fn(), permissions: vi.fn().mockResolvedValue([]) }} />, root);
+  await vi.waitFor(() => expect(root.textContent).toMatch(/ssh-host|申請の確認|判断の履歴|承認待ちの申請|未ログイン|ポリシー|Permission Sets|Assertion/));
   return { ...api, activity };
 }
 
@@ -75,6 +78,45 @@ it.each([401, 403, 404, 503])("handles policy discovery failure %i without revea
   await start("/", true, vi.fn().mockRejectedValue(new ApiError(status)));
   expect(root.querySelector<HTMLAnchorElement>('a[href="/policies"]')?.hidden).toBe(true);
   await vi.waitFor(() => expect(root.querySelector("main")?.textContent).toContain(status === 401 ? "未ログイン" : "概要"));
+});
+const assertionNav = () => [...root.querySelectorAll<HTMLElement>('a[href^="/assertion-"]')].map(link => link.closest<HTMLElement>(".authority-navigation")!.hidden);
+const offered = (path: string, method: string) => method === "HEAD" ? new Response(null) : path === "policies" ? Response.json({ now: 1, policies: [] })
+  : Response.json({ now: 1, applications: [], ...(path.startsWith("applications/history") ? { next: null } : {}) });
+it("offers the management of Assertions only where the Broker does", async () => {
+  await start("/", true, undefined, offered);
+  await vi.waitFor(() => expect(assertionNav()).toEqual([false, false, false]));
+  root.querySelector<HTMLButtonElement>('[aria-label="ログアウト"]')!.click();
+  await vi.waitFor(() => expect(assertionNav()).toEqual([true, true, true]));
+  for (const status of [403, 404, 503]) {
+    const probe = vi.fn(() => new Response(null, { status }));
+    await start("/", true, undefined, probe);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce()); await Promise.resolve();
+    expect(assertionNav()).toEqual([true, true, true]); expect(root.querySelector("h1")?.textContent).toBe("概要");
+  }
+  await start("/", true, undefined, () => new Response(null, { status: 401 }));
+  await vi.waitFor(() => expect(root.textContent).toContain("未ログイン"));
+});
+it.each([["/assertion-policies", "Assertion の委譲規則"], ["/assertion-requests", "Assertion の承認待ち"], ["/assertion-requests/history", "Assertion の申請と判断の履歴"]])("opens %s directly, and shows no operation where the Broker offers none", async (path, heading) => {
+  await start(path, false); expect(sessionStorage.getItem(key)).toBe(path);
+  await start("/", true, undefined, offered);
+  await vi.waitFor(() => expect(root.querySelector("h1")?.textContent).toBe(heading));
+  expect(location.pathname).toBe(path); expect(root.querySelector(`a[href="${path}"]`)?.getAttribute("aria-current")).toBe("page");
+  await start(path);
+  await vi.waitFor(() => expect(root.querySelector("main")?.textContent).toContain("最新の状態を確認できません"));
+  expect([...root.querySelectorAll("main button")].map(node => node.textContent)).toEqual(["再取得"]); expect(assertionNav()).toEqual([true, true, true]);
+});
+it("reviews the linked Assertion application once, after authentication, and never as a GitHub request", async () => {
+  const fragment = `#assertion-request=${id}`, asked = vi.fn((_path: string, _method: string) => new Response(null, { status: 404 }));
+  await start(`/${fragment}`, false, undefined, asked);
+  expect(asked).not.toHaveBeenCalled(); expect(location.hash).toBe(""); expect(sessionStorage.getItem(key)).toBe(fragment);
+  const api = await start("/", true, undefined, asked);
+  await vi.waitFor(() => expect(asked).toHaveBeenCalledWith(`applications/${id}`, "GET"));
+  expect(location.pathname).toBe("/assertion-requests"); expect(sessionStorage.length).toBe(0); expect(api.detail).not.toHaveBeenCalled();
+  for (const bad of [`${fragment}&session-ttl=24h`, `${fragment}A`, "#assertion-request=bad", `${fragment}\n`]) {
+    sessionStorage.setItem(key, bad); asked.mockClear();
+    expect((await start("/", true, undefined, asked)).activity.home).toHaveBeenCalledOnce();
+    expect(asked.mock.calls.map(([, method]) => method)).toEqual(["HEAD"]);
+  }
 });
 it("opens a request from the home page without Navigation API", async () => {
   const api = await start("/");

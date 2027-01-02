@@ -2,6 +2,7 @@ import { consumeGithubEvents } from './github/installation-events.js';
 import { createBroker } from './app.js';
 import { productionDependencies, type ProductionEnvironment } from './config/env.js';
 import { withSecretValues } from './config/secrets.js';
+import { pruneAssertionResponses } from './store/assertion-issuance.js';
 import type { StoreDatabase } from './store/index.js';
 import { maintainStore } from './store/maintenance.js';
 import { PresentationReplayStore } from './store/presentation-replay.js';
@@ -30,9 +31,12 @@ export default {
     const now = Math.floor(controller.scheduledTime / 1000);
     await maintainStore(database, now);
     // Cleanup must complete even when Store secrets or GitHub are unavailable.
-    // A failed prune is safe to defer: it must not stop the sync, but still fails the run.
+    // A failed prune is safe to defer: it must not stop the rest, but still fails the run.
     try { await new PresentationReplayStore(database).prune(now); }
-    finally { await syncInstallations(env, database); }
+    finally {
+      try { await pruneAssertionResponses(database, now); }
+      finally { await syncInstallations(env, database); }
+    }
   },
   async fetch(request: Request, env: ProductionEnvironment = {}) {
     return createBroker(productionDependencies(await withSecretValues(env))).fetch(request);

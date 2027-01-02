@@ -76,12 +76,11 @@ async function present(review: ApplicationReview, policies: ReadonlyMap<string, 
     policyWithdrawals: adopted.map(record => record?.withdrawn ?? null) };
 }
 
-/** Management of the basis for Delegation Assertions, for the delegator's Console session only.
- * Not registered as routes: the product does not accept or issue Assertions yet. */
+/** Management of the basis for Delegation Assertions, for the delegator's Console session only. */
 export function createConsoleAssertionBasisHandlers(deps: Dependencies) {
   const store = new AssertionBasisStore(deps.database);
   const context = createConsoleHypervContext(deps);
-  async function handle(request: Request, method: 'GET' | 'POST', run: (actor: ConsoleActor, now: number) => Promise<Response>): Promise<Response> {
+  async function handle(request: Request, method: 'HEAD' | 'GET' | 'POST', run: (actor: ConsoleActor, now: number) => Promise<Response>): Promise<Response> {
     try {
       const ctx = await context(request, method);
       return reply(ctx instanceof Response ? ctx : await run({ humanId: ctx.session.humanId, sessionId: ctx.session.id }, ctx.now));
@@ -100,6 +99,8 @@ export function createConsoleAssertionBasisHandlers(deps: Dependencies) {
       return Response.json({ id, withdrawnAt: now });
     });
   return {
+    /** Whether this session may manage the basis here. Reads none of it. */
+    probe: (request: Request) => handle(request, 'HEAD', async () => new Response(null)),
     /** Withdrawn and expired policies included, with who confirmed and withdrew them. */
     policies: (request: Request) => handle(request, 'GET', async ({ humanId }, now) => Response.json({ now,
       policies: (await store.policies(humanId)).map(({ policy: { id, condition, audiences, permissions, conditions, rule, validUntil }, confirmed, withdrawn }) =>
@@ -146,4 +147,24 @@ export function createConsoleAssertionBasisHandlers(deps: Dependencies) {
      * issued stay valid until they expire. */
     withdrawApproval: (request: Request, id: string) => withdrawal(request, id, (actor, now) => store.withdrawApproval(id, actor, now)),
   };
+}
+
+/** Register these only where trusted configuration supplies `approvalRequired`. Without them the
+ * Console finds no management here and offers none. */
+export function consoleAssertionRoutes(deps: Dependencies) {
+  const h = createConsoleAssertionBasisHandlers(deps);
+  type Handle = (request: Request, params: Readonly<Record<string, string>>) => Promise<Response>;
+  const route = (method: 'HEAD' | 'GET' | 'POST', path: string, handle: Handle) =>
+    ({ method, pattern: `/v1/console/assertions/${path}`, auth: 'cookie' as const, handle });
+  return [
+    route('HEAD', 'policies', request => h.probe(request)),
+    route('GET', 'policies', request => h.policies(request)),
+    route('POST', 'policies', request => h.confirmPolicy(request)),
+    route('POST', 'policies/:id/withdrawal', (request, { id }) => h.withdrawPolicy(request, id!)),
+    route('GET', 'applications', request => h.pending(request)),
+    route('GET', 'applications/history', request => h.history(request)),
+    route('GET', 'applications/:id', (request, { id }) => h.review(request, id!)),
+    route('POST', 'applications/:id/decision', (request, { id }) => h.decide(request, id!)),
+    route('POST', 'applications/:id/withdrawal', (request, { id }) => h.withdrawApproval(request, id!)),
+  ];
 }

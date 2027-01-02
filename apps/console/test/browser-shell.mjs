@@ -19,7 +19,7 @@ for (const [path, type] of [[jsPath, 'text/javascript'], [cssPath, 'text/css'], 
 }
 const csp = /Content-Security-Policy: (.+)/i.exec(await readFile(resolve(dist, '_headers'), 'utf8'))[1];
 const origin = 'https://console.test/';
-for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations', '/cli-sessions']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
+for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations', '/cli-sessions', '/assertion-policies', '/assertion-requests', '/assertion-requests/history']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
 // WebKit's route interception cannot fulfill a 302; a same-origin external script models the return.
 files.set('/test-login.js', ['text/javascript', Buffer.from(`location.replace(${JSON.stringify(origin)})`)]);
 const browserType = { chromium, firefox, webkit }[engine];
@@ -400,6 +400,7 @@ try {
       window.calls.push([String(path), init.method ?? 'GET']);
       if (init.method === 'POST') sessionStorage.setItem('posts', String(Number(sessionStorage.getItem('posts') ?? 0) + 1));
       if (window.expired) return new Response(null, { status: 401 });
+      if (path.includes('/assertions/')) return new Response(null, { status: 404 });
       if (path.endsWith('/delegation')) {
         if (init.method === 'HEAD') return new Response(null, { status: window.delegationStatus });
         if (init.method !== 'POST') return window.delegationStatus === 200 ? Response.json(window.delegationState) : new Response(null, { status: window.delegationStatus });
@@ -535,7 +536,7 @@ try {
     }
     await evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('blur')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
     assert.equal(await evaluate("document.querySelector('article') === window.approval && document.querySelector('input').value === 'ABCD-1234'"), true);
-    assert.equal(await evaluate("window.calls.length"), 3);
+    assert.equal(await evaluate("window.calls.length"), 4);
     await navigate('ポリシー', mobile);
     await wait("document.querySelector('main h1')?.textContent === 'ポリシー'");
     assert.equal(await postCount(), 0);

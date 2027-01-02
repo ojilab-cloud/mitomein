@@ -2,6 +2,7 @@ import type { Refusal } from "./api.js";
 import type { ApplicationState, Rule } from "./model.js";
 
 export const messages = {
+  group: "Assertion",
   policies: "Assertion の委譲規則", pending: "Assertion の承認待ち", history: "Assertion の申請と判断の履歴", review: "Assertion の申請の確認",
   loading: "取得中…", failed: "最新の状態を確認できません。", refresh: "再取得", next: "次のページ", details: "詳細",
   saved: "記録しました。", uncertain: "結果を確認できません。再取得して状態を確認してください。自動再送はしません。",

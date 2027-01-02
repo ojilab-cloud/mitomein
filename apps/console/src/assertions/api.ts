@@ -6,6 +6,8 @@ const refusals = ["already_decided", "not_awaiting_decision", "basis_changed", "
 export type Refusal = typeof refusals[number];
 /** A mutation resolves to null once recorded. Any rejection leaves the outcome unknown, except for a 400. */
 export interface AssertionsApi {
+  /** Rejects unless the Broker offers this management to the current session. */
+  probe(): Promise<void>;
   policies(): Promise<PolicyList>;
   confirmPolicy(draft: PolicyDraft): Promise<Refusal | null>;
   withdrawPolicy(id: string): Promise<Refusal | null>;
@@ -41,6 +43,10 @@ export function createAssertionsApi(transport: typeof fetch = fetch): Assertions
   const withdraw = (path: string, id: string) =>
     post(`${path}/${token(id)}/withdrawal`, {}, value => value.id === id && Number.isSafeInteger(value.withdrawnAt));
   return {
+    async probe() {
+      const response = await transport("/v1/console/assertions/policies", { method: "HEAD", credentials: "same-origin", cache: "no-store", redirect: "error" });
+      if (response.status !== 200) throw new ApiError(response.status);
+    },
     policies: async () => parsePolicies(await get("policies")),
     confirmPolicy: draft => post("policies", draft, value => !!token(value.id), 201),
     withdrawPolicy: id => withdraw("policies", id),

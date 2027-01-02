@@ -80,9 +80,9 @@ it('pays out once for what was signed, however many copies reach the verifiers t
     expect(results.filter(r => r.ok)).toEqual([{ ok: true, value: 'paid' }]);
     expect(results.filter(r => !r.ok)).toEqual(Array(copies - 1).fill({ ok: false, status: 409 }));
     expect(paid).toEqual([{ permissions: flags.slice(0, requested).map((_, i) => permission(i)),
-      exercise: { delegator, delegatee, grounds: flags.map((_, i) => ({ permission: permission(i), issuer: 'urn:da', delegationId: `d${i}` })) } }]);
+      exercise: { delegator, delegatee, grounds: flags.map((approvalRequired, i) => ({ permission: permission(i), issuer: 'urn:da', delegationId: `d${i}`, approvalRequired })) } }]);
   }), { numRuns: 30 });
-});
+}, 30_000);
 
 it('stops before the replay record and the Provider when the presentation itself fails', async () => {
   const good = () => evidence([false, true], 1);

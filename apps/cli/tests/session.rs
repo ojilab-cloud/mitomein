@@ -35,11 +35,11 @@ impl Sleep for NoSleep {
 fn config() -> RunConfig {
     RunConfig::parse(&serde_json::to_vec(&json!({"brokerOrigin":ORIGIN,"trustAnchorsFile":"/synthetic/ca.pem","label":"test device",
         "signatureLifetimeSeconds":30,"connectTimeoutSeconds":1,"requestTimeoutSeconds":1,"loginWaitSeconds":10,
-        "approvalWaitSeconds":0,"approvalPollIntervalSeconds":1,"providerRevocation":"not-requested"})).unwrap()).unwrap()
+        "approvalWaitSeconds":0,"approvalPollIntervalSeconds":1,"providerRevocation":"recipient"})).unwrap()).unwrap()
 }
 fn submission() -> Submission {
     request_body(&serde_json::to_vec(&json!({"intent":"test","environment":"offline","github":{"installationId":1,"organizationId":2,
-        "repositoryIds":[3],"permissions":{"contents":"read"}},"grantDurationSeconds":10})).unwrap(), &mut Random(0)).unwrap()
+        "repositoryIds":[3],"permissions":{"contents":"read","metadata":"read"}},"grantDurationSeconds":10})).unwrap(), &mut Random(0)).unwrap()
 }
 fn response(status: u16, v: Value) -> Result<HttpResponse, TransportError> {
     Ok(HttpResponse {
@@ -64,7 +64,6 @@ struct Fake {
     unusable_expiry: bool,
     logout_failed: bool,
     approval: bool,
-    acquisition_id: String,
     request_failed: bool,
     session_failed: bool,
     start_error: Option<TransportError>,
@@ -135,25 +134,33 @@ impl Transport for Fake {
                     json!({"workloadSessionId":ID,"humanSessionId":ID,"humanId":ID,"keyThumbprint":if self.mismatch { ID } else { key_id },"expiresAt":1100}),
                 )
             }
+            "/v1/github/installation-binding" => response(200, json!({"bindingId":ID})),
             "/v1/requests" => {
                 if self.request_failed {
                     return response(400, json!({}));
                 }
-                response(201, self.request("pending"))
+                if self.deny {
+                    return response(403, json!({"status":"refused"}));
+                }
+                if self.failed {
+                    return response(403, json!({"status":"rejected"}));
+                }
+                if self.approval {
+                    return response(202, json!({"status":"pending", "id":ID}));
+                }
+                response(
+                    200,
+                    json!({"status":"issued", "assertions":["a.b.c","x.y.z"]}),
+                )
             }
-            p if p == format!("/v1/requests/{ID}/cancel") => {
-                response(200, self.request("cancelled"))
-            }
-            p if p == format!("/v1/grants/{ID}/credentials") => {
+            "/v1/credentials" => {
                 if self.acquisition_failed {
                     return response(400, json!({"untrusted":TOKEN}));
                 }
-                let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
-                self.acquisition_id = body["acquisitionId"].as_str().unwrap().into();
                 let expires_at = if self.unusable_expiry { 100 } else { 200 };
                 response(
                     201,
-                    json!({"issuanceId":ID,"token":TOKEN,"expiresAt":expires_at,"revocation":{"target":"github-installation-access-token"}}),
+                    json!({"issuanceId":ID,"credential":TOKEN,"expiresAt":expires_at}),
                 )
             }
             p if p == format!("/v1/issuances/{ID}/revocation") => {
@@ -166,8 +173,7 @@ impl Transport for Fake {
                 }
                 response(
                     200,
-                    json!({"issuanceId":ID,"acquisitionId":self.acquisition_id,"state":"delivered","claimedAt":100,"providerResultAt":100,
-                    "expiresAt":200,"possiblyValidUntil":200,"withheldReason":null,"revocation":{"state":result,"actor":"recipient","updatedAt":101}}),
+                    json!({"issuanceId":ID,"expiresAt":200,"revocation":{"state":result,"actor":"recipient","updatedAt":101}}),
                 )
             }
             "/v1/session/logout" => {
@@ -181,19 +187,10 @@ impl Transport for Fake {
         }
     }
 }
-impl Fake {
-    fn request(&self, state: &str) -> Value {
-        let decision = if self.deny {
-            "deny"
-        } else if self.failed {
-            "failed"
-        } else if self.approval {
-            "require_approval"
-        } else {
-            "permit"
-        };
-        json!({"requestId":ID,"contentHash":ID,"decision":decision,"reason":null,"grantId":if self.deny || self.failed || self.approval {Value::Null} else {json!(ID)},
-            "approvalPath":if self.approval {json!(format!("/#request={ID}"))} else {Value::Null},"state":state})
+struct UnknownRevoker;
+impl mitomein::flow::ProviderRevoker for UnknownRevoker {
+    fn revoke(&mut self, _: &mitomein::exec::Credential) -> mitomein::exec::Revocation {
+        mitomein::exec::Revocation::Unknown
     }
 }
 fn run(fake: &mut Fake, program: &str, args: Vec<OsString>) -> (ExitCode, String) {
@@ -208,7 +205,7 @@ fn run(fake: &mut Fake, program: &str, args: Vec<OsString>) -> (ExitCode, String
         program,
         args,
         &mut out,
-        &mut session::NotRequested,
+        &mut UnknownRevoker,
     );
     let output = String::from_utf8(out).unwrap();
     assert!(!output.contains(TOKEN));
@@ -217,7 +214,7 @@ fn run(fake: &mut Fake, program: &str, args: Vec<OsString>) -> (ExitCode, String
 }
 #[test]
 fn recipient_revocation_follows_child_and_precedes_report_for_both_session_modes() {
-    use mitomein::{config::ProviderRevocation, github::GithubRevoker};
+    use mitomein::github::GithubRevoker;
     use std::{cell::RefCell, rc::Rc};
     struct Provider {
         events: Rc<RefCell<Vec<String>>>,
@@ -261,8 +258,7 @@ fn recipient_revocation_follows_child_and_precedes_report_for_both_session_modes
                 .unwrap()
                 .replace(&record(9, 300, &config()).encode())
                 .unwrap();
-            let mut cfg = config();
-            cfg.provider_revocation = ProviderRevocation::Recipient;
+            let cfg = config();
             let mut revoker = GithubRevoker::new(Provider {
                 events: events.clone(),
                 marker: marker.clone(),
@@ -423,7 +419,7 @@ fn named_run(store: &mitomein::runtime_store::RuntimeStore, fake: &mut Fake) -> 
         "/bin/true",
         Vec::<OsString>::new(),
         &mut out,
-        &mut session::NotRequested,
+        &mut UnknownRevoker,
     );
     (code, String::from_utf8(out).unwrap())
 }
@@ -870,8 +866,9 @@ fn executes_reports_unknown_and_logs_out_in_order() {
             "/v1/cli-logins".into(),
             format!("/v1/cli-logins/{ID}/session"),
             "/v1/session".into(),
+            "/v1/github/installation-binding".into(),
             "/v1/requests".into(),
-            format!("/v1/grants/{ID}/credentials"),
+            "/v1/credentials".into(),
             format!("/v1/issuances/{ID}/revocation"),
             "/v1/session/logout".into()
         ]
@@ -898,8 +895,7 @@ fn unusable_expiry_exits_as_an_acquisition_failure_in_both_session_modes() {
         };
         assert_eq!(code, ExitCode::from(4));
         assert!(!output.contains(TOKEN));
-        // The configured choice not to ask the Provider still holds and is still shown.
-        assert!(output.contains("Provider での失効は要求していない"));
+        assert!(output.contains("失効結果は不明"));
         assert_eq!(
             fake.calls
                 .iter()
@@ -1088,7 +1084,7 @@ fn transport_and_entropy_failures_are_pairing_failures() {
         "/not/a/program",
         Vec::<OsString>::new(),
         &mut vec![],
-        &mut session::NotRequested,
+        &mut UnknownRevoker,
     );
     assert_eq!(code, ExitCode::from(3));
     assert!(fake.calls.is_empty());
@@ -1120,7 +1116,7 @@ fn failed_summary_output_does_not_skip_logout() {
         "/bin/true",
         Vec::<OsString>::new(),
         &mut BreakAfterPairing(false),
-        &mut session::NotRequested,
+        &mut UnknownRevoker,
     );
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(logout_count(&fake), 1);

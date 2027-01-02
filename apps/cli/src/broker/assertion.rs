@@ -1,5 +1,4 @@
-//! Delegation Assertion operations. They share nothing with the request and Grant operations
-//! except authentication, so that neither path can continue the other.
+//! Signed applications, proof of possession, credential delivery and revocation reports.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -13,8 +12,7 @@ const MAX_PROOF_SECONDS: u64 = 60;
 const MAX_ASSERTION_LENGTH: usize = 8192;
 
 /// The only supported scope: reading the contents and metadata of one repository.
-#[derive(Debug)]
-pub struct AssertionRequest {
+pub struct Submission {
     application_id: String,
     intent: String,
     installation_id: u64,
@@ -22,13 +20,50 @@ pub struct AssertionRequest {
     repository_id: u64,
     accept_within_seconds: u64,
 }
-impl AssertionRequest {
+impl Submission {
     /// Refuses any other scope instead of narrowing or extending what was written.
-    pub fn from_submission(submission: &Submission) -> Result<Self, Error> {
-        let v = &submission.0;
+    pub fn parse(v: Value) -> Result<Self, Error> {
+        let exact = |v: &Value, keys: &[&str]| {
+            super::wire::exact(v, keys)
+                .map(|_| ())
+                .map_err(|_| Error::Invalid)
+        };
+        exact(
+            &v,
+            &[
+                "applicationId",
+                "intent",
+                "environment",
+                "github",
+                "grantDurationSeconds",
+            ],
+        )?;
         let github = &v["github"];
-        let number = |v: &Value| v.as_u64().ok_or(Error::Invalid);
-        let text = |v: &Value| v.as_str().map(str::to_owned).ok_or(Error::Invalid);
+        exact(
+            github,
+            &[
+                "installationId",
+                "organizationId",
+                "repositoryIds",
+                "permissions",
+            ],
+        )?;
+        let number = |v: &Value| {
+            v.as_u64()
+                .filter(|n| (1..=SAFE_INTEGER).contains(n))
+                .ok_or(Error::Invalid)
+        };
+        let text = |v: &Value| {
+            v.as_str()
+                .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 2000)
+                .map(str::to_owned)
+                .ok_or(Error::Invalid)
+        };
+        text(&v["environment"])?;
+        let application_id = text(&v["applicationId"])?;
+        if application_id.len() > 128 || !base64url(&application_id) {
+            return Err(Error::Invalid);
+        }
         let repositories = github["repositoryIds"].as_array().ok_or(Error::Invalid)?;
         let [repository] = repositories.as_slice() else {
             return Err(Error::Invalid);
@@ -37,7 +72,7 @@ impl AssertionRequest {
             return Err(Error::Invalid);
         }
         Ok(Self {
-            application_id: text(&v["idempotencyKey"])?,
+            application_id,
             intent: text(&v["intent"])?,
             installation_id: number(&github["installationId"])?,
             organization_id: number(&github["organizationId"])?,
@@ -129,7 +164,7 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
     /// Looks up the integration that is current now, so that the approval names it.
     pub fn installation_binding(
         &mut self,
-        request: &AssertionRequest,
+        request: &Submission,
     ) -> Result<InstallationBindingId, Error> {
         let body = json!({"installationId": request.installation_id, "organizationId": request.organization_id});
         let response = self.send(
@@ -142,7 +177,7 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
 
     pub fn assertion_application(
         &self,
-        request: &AssertionRequest,
+        request: &Submission,
         binding: &InstallationBindingId,
         session_expires_at: u64,
     ) -> Result<AssertionApplication, Error> {
@@ -179,11 +214,7 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
         &mut self,
         application: &AssertionApplication,
     ) -> Result<ApplicationOutcome, Error> {
-        let response = self.send(
-            Method::Post,
-            "/v1/assertion-applications",
-            Some(application.body.clone()),
-        )?;
+        let response = self.send(Method::Post, "/v1/requests", Some(application.body.clone()))?;
         wire::application(&response)
     }
 
@@ -191,7 +222,7 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
     /// another presentation could issue another Credential.
     pub fn present(
         &mut self,
-        request: &AssertionRequest,
+        request: &Submission,
         workload_session_id: &str,
         assertions: &[Assertion],
     ) -> Result<Delivery, NotDelivered> {
@@ -231,17 +262,17 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
         id: &Id,
         result: &Revocation,
     ) -> Result<(), Error> {
-        let (result, expected) = match result {
-            Revocation::Confirmed => ("confirmed", RevocationState::Confirmed),
-            Revocation::Failed => ("failed", RevocationState::Failed),
-            Revocation::Unknown => ("unknown", RevocationState::Unknown),
+        let result = match result {
+            Revocation::Confirmed => "confirmed",
+            Revocation::Failed => "failed",
+            Revocation::Unknown => "unknown",
         };
         let response = self.send(
             Method::Post,
             &format!("/v1/issuances/{}/revocation", id.as_str()),
             Some(json!({"result": result}).to_string().into_bytes()),
         )?;
-        wire::delegated_revocation(&wire::success(&response, 200)?, id, expected)
+        wire::delegated_revocation(&wire::success(&response, 200)?, id, result)
     }
 }
 
@@ -380,15 +411,13 @@ mod wire {
     pub(super) fn delegated_revocation(
         v: &Value,
         reported: &Id,
-        expected: RevocationState,
+        expected: &str,
     ) -> Result<(), Error> {
         let o = exact(v, &["issuanceId", "expiresAt", "revocation"])?;
         let r = exact(&o["revocation"], &["state", "actor", "updatedAt"])?;
         number(&o["expiresAt"])?;
         number(&r["updatedAt"])?;
-        if id(&o["issuanceId"])? != *reported
-            || RevocationState::parse(&r["state"])? != expected
-            || RevocationActor::parse(&r["actor"])? != RevocationActor::Recipient
+        if id(&o["issuanceId"])? != *reported || r["state"] != expected || r["actor"] != "recipient"
         {
             return Err(Error::InvalidResponse);
         }

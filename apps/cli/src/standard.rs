@@ -24,17 +24,13 @@ gh() { command mitomein github gh "$@"; }"#;
 
 struct Plan {
     repository: String,
-    permissions: Value,
     command: Command,
     intent: String,
 }
 
-fn origin(push: bool) -> Option<String> {
+fn origin() -> Option<String> {
     let mut cmd = isolated("git");
     cmd.args(["remote", "get-url", "--all"]);
-    if push {
-        cmd.arg("--push");
-    }
     let result = cmd.arg("origin").output().ok()?;
     let url = String::from_utf8(result.stdout).ok()?;
     (result.status.success() && url.lines().count() == 1).then(|| url.trim_end().to_owned())
@@ -69,15 +65,15 @@ fn git(args: &[&str]) -> Option<Plan> {
         {
             url.to_string()
         }
-        ("fetch" | "pull" | "push", []) | ("fetch" | "pull" | "push", ["origin", ..])
+        ("fetch" | "pull", []) | ("fetch" | "pull", ["origin", ..])
             if rest.iter().all(|arg| !arg.starts_with('-')) =>
         {
-            origin(op == "push")?
+            origin()?
         }
-        ("pull", ["--ff-only", "origin", ..]) | ("push", ["--dry-run", "origin", ..])
+        ("pull", ["--ff-only", "origin", ..])
             if rest[2..].iter().all(|arg| !arg.starts_with('-')) =>
         {
-            origin(op == "push")?
+            origin()?
         }
         _ => return None,
     };
@@ -98,113 +94,31 @@ fn git(args: &[&str]) -> Option<Plan> {
     if rest.is_empty() {
         cmd.arg("origin");
     }
-    let level = if op == "push" { "write" } else { "read" };
     Some(Plan {
         repository,
         command: cmd,
-        permissions: json!({"metadata":"read","contents":level}),
         intent: format!("git {op}"),
     })
 }
 
 fn gh(args: &[&str]) -> Option<Plan> {
-    let mut cmd = isolated("gh");
-    let (repo, permissions, intent) = match args {
-        ["api", path, opts @ ..] => {
-            let path = path.trim_start_matches('/').strip_prefix("repos/")?;
-            let mut parts = path.split('/');
-            let repo = format!("{}/{}", parts.next()?, parts.next()?);
-            let permissions = match parts.collect::<Vec<_>>().as_slice() {
-                [] => json!({"metadata":"read"}),
-                ["issues"] | ["issues", _] => json!({"metadata":"read","issues":"read"}),
-                ["pulls"] | ["pulls", _] => json!({"metadata":"read","pull_requests":"read"}),
-                ["branches"] | ["commits"] => json!({"metadata":"read","contents":"read"}),
-                ["check-runs", id, "annotations"] if id.parse::<u64>().is_ok_and(|n| n > 0) => {
-                    json!({"metadata":"read","checks":"read"})
-                }
-                ["commits", sha, "check-runs"]
-                    if sha.len() == 40 && sha.bytes().all(|c| c.is_ascii_hexdigit()) =>
-                {
-                    json!({"metadata":"read","checks":"read"})
-                }
-                _ => return None,
-            };
-            if !path.split('/').all(component) || !matches!(opts, [] | ["--jq", _]) {
-                return None;
-            }
-            cmd.args(["api", "--method", "GET", "--hostname", "github.com"])
-                .args(opts)
-                .arg(format!("repos/{path}"));
-            (repo, permissions, "gh api GET")
-        }
-        [group, action, rest @ ..] => {
-            cmd.args([group, action]);
-            let mut opts = rest.iter().copied();
-            let mut repo = None;
-            let mut head = false;
-            let mut number = false;
-            let (permissions, intent) = match (*group, *action) {
-                ("issue", "list") => (json!({"metadata":"read","issues":"read"}), "gh issue list"),
-                ("pr", "create") => (
-                    // gh resolves defaultBranchRef even with an explicit base on private repos.
-                    json!({"metadata":"read","pull_requests":"write","contents":"read"}),
-                    "gh pr create",
-                ),
-                ("pr", "merge") => (
-                    json!({"metadata":"read","pull_requests":"read","contents":"write"}),
-                    "gh pr merge",
-                ),
-                _ => return None,
-            };
-            while let Some(opt) = opts.next() {
-                match (*action, opt) {
-                    (_, "-R" | "--repo") if repo.is_none() => repo = Some(opts.next()?.to_owned()),
-                    ("list", "--limit" | "-L" | "--json" | "--state" | "--jq")
-                    | ("create", "--title" | "--body" | "--base" | "-t" | "-b" | "-B") => {
-                        cmd.args([opt, opts.next()?]);
-                    }
-                    ("create", "--head" | "-H") => {
-                        let branch = opts.next()?;
-                        if branch.is_empty() || branch.contains(':') {
-                            return None;
-                        }
-                        head = true;
-                        cmd.args([opt, branch]);
-                    }
-                    ("create", "--draft") | ("merge", "--squash" | "--merge" | "--rebase") => {
-                        cmd.arg(opt);
-                    }
-                    ("merge", "--match-head-commit") => {
-                        let sha = opts.next()?;
-                        if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-                            return None;
-                        }
-                        cmd.args([opt, sha]);
-                    }
-                    ("merge", n) if !number && n.parse::<u64>().ok()? > 0 => {
-                        number = true;
-                        cmd.arg(n);
-                    }
-                    _ => return None,
-                }
-            }
-            if (*action == "create" && !head) || (*action == "merge" && !number) {
-                return None;
-            }
-            let repo = match repo {
-                Some(repo) => repo,
-                None => github(&origin(false)?)?.to_owned(),
-            };
-            cmd.args(["-R", &repo]);
-            (repo, permissions, intent)
-        }
-        _ => return None,
+    let ["api", path, opts @ ..] = args else {
+        return None;
     };
+    let path = path.trim_start_matches('/').strip_prefix("repos/")?;
+    let (repository, operation) = path.rsplit_once('/')?;
+    if !matches!(operation, "branches" | "commits") || !matches!(opts, [] | ["--jq", _]) {
+        return None;
+    }
+    let mut command = isolated("gh");
+    command
+        .args(["api", "--method", "GET", "--hostname", "github.com"])
+        .args(opts)
+        .arg(format!("repos/{path}"));
     Some(Plan {
-        repository: repo,
-        command: cmd,
-        permissions,
-        intent: intent.into(),
+        repository: repository.to_owned(),
+        command,
+        intent: "gh api GET".into(),
     })
 }
 
@@ -243,15 +157,9 @@ pub fn run() -> Option<ExitCode> {
         "intent": plan.intent, "environment": "development", "grantDurationSeconds": 120,
         "github": {
             "organizationId": registry["organizationId"], "installationId": registry["installationId"],
-            "repositoryIds": [id], "permissions": plan.permissions,
+            "repositoryIds": [id], "permissions": {"metadata":"read","contents":"read"},
         }
     });
     let submission = request_body(&serde_json::to_vec(&request).ok()?, &mut SystemEntropy).ok()?;
-    Some(super::named(
-        &config,
-        &session,
-        &submission,
-        plan.command,
-        false,
-    ))
+    Some(super::named(&config, &session, &submission, plan.command))
 }

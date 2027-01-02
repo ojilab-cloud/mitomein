@@ -1,5 +1,6 @@
 import type { IssuanceRecords, IssueResult, RevocationResult, WithheldReason } from '../domain/credential-delivery.js';
 import type { AuthorizedExercise } from '../domain/delegated-exercise.js';
+import type { Principal } from '../domain/delegation-assertion.js';
 import type { StoreDatabase } from './index.js';
 import type { VerifiedPresentation } from './presentation-replay.js';
 
@@ -25,6 +26,15 @@ export interface IssuanceClaim {
   /** The latest Provider expiry to accept. */
   readonly notAfter: number;
 }
+
+/** Both parts are authenticated for the current request, and both must match the record. */
+export interface VerifiedRecipient {
+  readonly keyThumbprint: string;
+  readonly principal: Principal;
+}
+const RECIPIENT = 'i.id = ? AND i.presenter_key_thumbprint = ? AND i.delegatee_issuer = ? AND i.delegatee_subject = ?';
+const recipientValues = (id: string, { keyThumbprint, principal }: VerifiedRecipient) =>
+  [id, keyThumbprint, principal.issuer, principal.subject];
 
 type Step = 'result' | 'handover' | 'revocation_request' | 'revocation_result';
 
@@ -71,6 +81,29 @@ export class VerifiedIssuanceStore implements IssuanceRecords {
 
   recordRevocation(id: string, result: 'requested' | RevocationResult, _actor: 'broker', now: number): Promise<boolean> {
     return this.append(id, result === 'requested' ? 'revocation_request' : 'revocation_result', result, now);
+  }
+
+  /** null unless issued for this recipient. `expiresAt` is null while no Provider expiry is recorded. */
+  async issuedTo(id: string, recipient: VerifiedRecipient): Promise<{ readonly expiresAt: number | null } | null> {
+    const { results } = await this.db.prepare(`SELECT e.provider_expires_at AS expiresAt FROM verified_issuances i
+      LEFT JOIN verified_issuance_events e ON e.issuance_id = i.id AND e.step = 'result' WHERE ${RECIPIENT}`)
+      .bind(...recipientValues(id, recipient)).all<{ expiresAt: number | null }>();
+    return results[0] ?? null;
+  }
+
+  /** Records what the recipient says about a delivered Credential, at most once. The request and
+   * its result are one statement, so neither stays alone nor mixes with a revocation by the
+   * Broker. Needs no integration: one that has ended must not prevent the report. */
+  async reportRevocation(id: string, recipient: VerifiedRecipient, result: RevocationResult, now: number): Promise<boolean> {
+    const { results } = await this.db.prepare(`INSERT INTO verified_issuance_events (issuance_id, step, outcome, occurred_at, actor)
+      SELECT i.id, s.step, s.outcome, ?, 'recipient' FROM verified_issuances i
+      JOIN (SELECT 1 AS position, 'revocation_request' AS step, 'requested' AS outcome
+        UNION ALL SELECT 2, 'revocation_result', ?) s
+      WHERE ${RECIPIENT}
+        AND EXISTS (SELECT 1 FROM verified_issuance_events WHERE issuance_id = i.id AND step = 'handover' AND outcome = 'delivered')
+        AND NOT EXISTS (SELECT 1 FROM verified_issuance_events WHERE issuance_id = i.id AND step = 'revocation_request')
+      ORDER BY s.position RETURNING step`).bind(now, result, ...recipientValues(id, recipient)).all();
+    return results.length === 2;
   }
 
   /** The triggers in 0018 refuse a repeated or premature step. */

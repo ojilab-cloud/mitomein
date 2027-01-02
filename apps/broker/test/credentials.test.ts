@@ -9,6 +9,8 @@ import { githubAppConfig } from '../src/config/github.js';
 import { createCredentialHandlers } from '../src/http/credentials.js';
 import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
 import { BrokerStore } from '../src/store/index.js';
+import { PresentationReplayStore } from '../src/store/presentation-replay.js';
+import { integrationCondition, VerifiedIssuanceStore } from '../src/store/verified-issuance.js';
 import { fakeGithub } from './support/fake-github.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
@@ -262,6 +264,46 @@ describe('offline credential issuance, delivery and revocation', () => {
       expect(response.status).toBe(404);
       expect(await response.text()).not.toContain(f.fake.token);
     }
+    expect((await f.status())?.issuances[0]?.revocation.state).toBe('not_requested');
+  });
+  it('keeps a report on a verified issuance to its own recipient and key, apart from the other path', async () => {
+    const f = await fixture();
+    const { issuanceId } = await (await f.acquire()).json() as { issuanceId: string };
+    const cliIssuer = 'https://broker.test/cli';
+    const database = sqliteAdapter(f.db);
+    const verified = new VerifiedIssuanceStore(database, new Map([['github', integrationCondition`1`]]));
+    const verifiedIssuance = async (id: string, subject = 'ws') => {
+      const presentation = { audience: 'verifier', presenterKeyThumbprint: 'thumb', nonce: id };
+      await new PresentationReplayStore(database).consume({ ...presentation, expiresAt: now + 5 });
+      expect(await verified.claim({ id, presentation, integration: 'binding', notAfter: now + 3600, exercise: {
+        delegator: { issuer: 'humans', subject: 'human' }, delegatee: { issuer: cliIssuer, subject },
+        grounds: [{ permission: { rprv: 'github', resource: 'github:repository:3', operation: 'github:contents:read' }, issuer: 'da', delegationId: id, approvalRequired: false }],
+      } }, now)).toBe(true);
+      expect(await verified.recordProviderResult(id, 'issued', now + 3600, now)).toBe(true);
+      expect(await verified.deliver(id, 'thumb', now)).toBe(true);
+    };
+    const handlers = createCredentialHandlers({ database, now: () => now, cliIssuer });
+    const report = (id: string, who = caller, body: unknown = { result: 'confirmed' }) => handlers.report(post(body), id, who);
+    const reports = () => f.db.prepare("SELECT count(*) AS n FROM verified_issuance_events WHERE step LIKE 'revocation%'").get()!['n'];
+
+    await verifiedIssuance('verified');
+    for (const who of [other, { ...caller, keyThumbprint: 'thumb2' }, { ...other, keyThumbprint: 'thumb' }]) {
+      expect((await report('verified', who)).status).toBe(404);
+    }
+    expect((await f.handlers.report(post({ result: 'confirmed' }), 'verified', caller)).status).toBe(404);
+    expect((await report('verified', caller, { result: 'confirmed', extra: true })).status).toBe(400);
+    expect(reports()).toBe(0);
+    const accepted = await report('verified');
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ issuanceId: 'verified', expiresAt: now + 3600,
+      revocation: { state: 'confirmed', actor: 'recipient', updatedAt: now } });
+    expect((await report('verified')).status).toBe(409);
+    expect(reports()).toBe(2);
+
+    // The same ID in both paths: ambiguous for its owner of both, so neither record changes.
+    await verifiedIssuance(issuanceId);
+    expect((await report(issuanceId)).status).toBe(409);
+    expect(reports()).toBe(2);
     expect((await f.status())?.issuances[0]?.revocation.state).toBe('not_requested');
   });
   it('rejects recipient reports for withheld/claimed tokens and malformed reports', async () => {

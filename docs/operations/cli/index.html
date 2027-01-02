@@ -25,6 +25,17 @@
       <p>非対話の Bash でも、同じプロセスで <code>mitomein shell</code> の出力を読み込んでから、対応する Git・gh を直接呼べる。呼び出す側のスクリプトで明示的に有効化する。関数を使わない場合は <code>mitomein github git</code>・<code>mitomein github gh</code> を使う。スクリプトには <code>MITOMEIN_CONFIG</code> と、セッションを保存した <code>XDG_RUNTIME_DIR</code> を渡す。トークンを渡す必要も、失敗時に素の Git・gh で再試行する必要もない。無人処理を待たせない場合は <code>approvalWaitSeconds</code> に 0 を指定する。</p>
     </article>
 
+    <article id="github-development" data-kind="operation" data-status="draft">
+      <h2>作業ブランチを送信し、PR を作成する</h2>
+      <p>Git・gh の連携を有効にした Bash で、<code>origin</code> が対象リポジトリの GitHub HTTPS URL であることを確認する。送信先が複数ある場合や取得先と異なる場合、CLI は Push を拒否する。</p>
+      <ol>
+        <li>通常の変更は <code>git push origin ブランチ名</code> で送信する。Workflow ファイルの編集が必要な場合だけ、<code>git push --workflows origin ブランチ名</code> で個別承認を求める。本人は対象、申請者、権限を確認する。承認するのはその申請であり、コミットの内容やマージではない。</li>
+        <li><code>gh pr create</code> に送信済みのブランチを <code>--head</code> で指定し、<code>--base</code>、<code>--title</code>、<code>--body</code> を渡す。PR 作成時には追加の Push を行わない。</li>
+        <li><code>gh pr checks PR番号</code> で検査結果を確認する。マージする場合はレビューしたコミット ID を <code>gh pr merge PR番号 --squash --match-head-commit コミットID</code> に渡す。</li>
+      </ol>
+      <p>CLI の失効結果は、コマンド自体の成否とは別に確認する。送信やマージの応答を取得できなかった場合は、同じ操作を繰り返す前にリモートの状態を確認する。</p>
+    </article>
+
     <article id="session-recovery" data-kind="operation" data-status="accepted">
       <h2>名前付きセッションの失敗と復旧</h2>
       <p>適用範囲：現行 MVP。</p>

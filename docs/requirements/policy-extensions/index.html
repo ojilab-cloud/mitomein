@@ -90,7 +90,7 @@
         <tbody>
           <tr><td>委譲の単位</td><td>申請全体に対する Grant を Broker が保存して参照する</td><td>Permission ごとに不変な Delegation と短命な Assertion を発行する（<a href="../delegation/index.html#delegate-and-delegation">委譲の要件</a>）</td></tr>
           <tr><td>個別承認の効力</td><td>一件の申請に対する一回限りの発行である</td><td><a href="../delegation/policy.html#request-approval-reuse">承認した一件の申請</a>に限る。発行済みの Assertion は繰り返し提示できる</td></tr>
-          <tr><td>撤回後の効力</td><td>発行・取得のたびに根拠を再確認して止める</td><td>新規発行を止め、発行済みの Assertion は満了まで有効で、Credential も独立の期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
+          <tr><td>撤回後の効力</td><td>発行・取得のたびに根拠を再確認して止める</td><td>新規発行と再取得を止める。手元の Assertion は受理期間内に提示でき、Credential は独立の期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
           <tr><td>発行と検証の境界</td><td>Broker が根拠の確認と直接発行を一か所で行う</td><td>DA が委譲を証明し、RPrv または検証者が保有権限と実効範囲を強制する（<a href="../delegation/index.html#da-proof-scope">DA が証明する範囲</a>）</td></tr>
         </tbody>
       </table>
@@ -101,7 +101,7 @@
     <article id="usage-limits" data-kind="requirement" data-status="draft">
       <h2>利用回数の制限と発行の停止</h2>
       <p>適用範囲：将来構想。</p>
-      <p>現行 MVP では個別承認の Grant からの発行を一回に限る。製品未導入のモデルでは、<a href="../delegation/policy.html#request-approval-reuse">個別承認</a>に基づく <a href="../credentials/index.html#da-expiry-and-count">Assertion</a> も有効期間内に繰り返し提示できる。</p>
+      <p>現行 MVP では個別承認の Grant からの発行を一回に限る。製品未導入のモデルでは、<a href="../delegation/policy.html#request-approval-reuse">個別承認</a>に基づく <a href="../credentials/index.html#da-expiry-and-count">Assertion</a> も受理期間内に繰り返し提示できる。</p>
       <p>将来、Proxy や外部連携側で任意の利用回数上限を設ける場合は、数える段階、消費が確定する時点、同時要求と再試行の扱いを別に定める。取得回数を制限しても、発行済みトークンが外部サービスで何度使えるかは変わらない。証明の再利用と再送の区別は<a href="../../architecture/policy-extensions/index.html#usage-count-units">構成</a>が定める。</p>
     </article>
 

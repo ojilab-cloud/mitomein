@@ -18,7 +18,7 @@ export function AuditEvidence(props: { data: Audit; issuanceId?: string }) {
       <dl><dt>{m.requestId}</dt><dd>{a.request.id}</dd><dt>{m.contentHash}</dt><dd>{a.request.contentHash}</dd>
         <dt>{m.requestTime}</dt><dd>{time(a.request.createdAt)}</dd><dt>{m.workload}</dt><dd>{a.request.workload}</dd>
         <dt>{m.delegator}</dt><dd>{a.request.delegator}</dd><dt>{m.receiver}</dt><dd>{a.request.recipient}</dd></dl>
-      <h3>{m.self}</h3><p><bdi>{a.request.intent}</bdi></p><p><bdi>{a.request.environment}</bdi></p>
+      <h3>{m.self}</h3><dl><dt>{m.intent}</dt><dd><bdi>{a.request.intent}</bdi></dd><dt>{m.environment}</dt><dd><bdi>{a.request.environment}</bdi></dd></dl>
       <h3>{m.verified}</h3><Show when={a.request.github} fallback={<p>{m.unavailable}</p>}>{scope => <dl>
         <dt>{m.installation}</dt><dd>{scope().installationId} / {scope().organizationId}</dd>
         <dt>{m.repositories}</dt><dd>{scope().repositoryIds.join(", ")}</dd>

@@ -639,13 +639,13 @@ try {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   for (const action of ['approve', 'reject']) {
     await goto(`${origin}#request=${request.content.requestId}`);
-    await page.getByRole('button', { name: 'この内容を承認', exact: true }).waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: 'この申請を承認', exact: true }).waitFor({ state: 'visible' });
     const before = await postCount();
-    await click(action === 'approve' ? 'この内容を承認' : '拒否');
+    await click(action === 'approve' ? 'この申請を承認' : '拒否');
     await page.getByText('状態を更新しました。', { exact: true }).waitFor({ state: 'visible' });
     assert.deepEqual(await evaluate('window.lastDecision'), { action, contentHash: request.contentHash });
     assert.equal(await postCount(), before + 1);
-    assert.equal(await page.getByRole('button', { name: 'この内容を承認', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'この申請を承認', exact: true }).count(), 0);
     await navigate('判断の履歴', true);
     await wait("document.querySelector('main h1')?.textContent === '判断の履歴'");
     await evaluate('history.back()');

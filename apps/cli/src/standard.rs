@@ -1,5 +1,5 @@
 //! Opt-in shell integration. The CLI selects a request, never a grant.
-use crate::git::{isolated, settings};
+use crate::git::{Push, isolated, push_origin, settings};
 use mitomein::{
     broker::transport::SystemEntropy,
     command::SessionName,
@@ -48,9 +48,25 @@ fn component(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
 }
 fn git(args: &[&str]) -> Option<Plan> {
+    git_plan(args, |push| {
+        if push {
+            push_origin(&env::current_dir().ok()?)
+        } else {
+            origin()
+        }
+    })
+}
+
+fn git_plan(args: &[&str], origin: impl FnOnce(bool) -> Option<String>) -> Option<Plan> {
     let (&op, rest) = args.split_first()?;
     let mut cmd = isolated("git");
+    let push = if op == "push" {
+        Some(Push::parse(rest)?)
+    } else {
+        None
+    };
     let url = match (op, rest) {
+        ("push", _) => origin(true)?,
         ("ls-remote", ["--heads" | "--tags" | "--refs" | "--symref", url, ..])
             if rest.len() <= 3 && !rest[1..].iter().any(|s| s.starts_with('-')) =>
         {
@@ -71,12 +87,12 @@ fn git(args: &[&str]) -> Option<Plan> {
         ("fetch" | "pull", []) | ("fetch" | "pull", ["origin", ..])
             if rest.iter().all(|arg| !arg.starts_with('-')) =>
         {
-            origin()?
+            origin(false)?
         }
         ("pull", ["--ff-only", "origin", ..])
             if rest[2..].iter().all(|arg| !arg.starts_with('-')) =>
         {
-            origin()?
+            origin(false)?
         }
         _ => return None,
     };
@@ -93,15 +109,33 @@ fn git(args: &[&str]) -> Option<Plan> {
     for setting in settings(&helper) {
         cmd.args(["-c", setting]);
     }
-    cmd.args(args);
-    if rest.is_empty() {
-        cmd.arg("origin");
+    let mut permissions = json!({"metadata": "read", "contents": "read"});
+    if let Some(push) = push {
+        permissions["contents"] = json!("write");
+        if push.workflows {
+            permissions["workflows"] = json!("write");
+        }
+        // A literal, verified URL and explicit branch refspec avoid origin's
+        // pushurl, configured refspecs, mirror mode and remote receive-pack.
+        cmd.args([
+            "-c",
+            "push.followTags=false",
+            "push",
+            "--",
+            &url,
+            &push.refspec,
+        ]);
+    } else {
+        cmd.args(args);
+        if rest.is_empty() {
+            cmd.arg("origin");
+        }
     }
     Some(Plan {
         repository,
         command: cmd,
         intent: format!("git {op}"),
-        permissions: json!({"metadata":"read", "contents":"read"}),
+        permissions,
     })
 }
 
@@ -145,4 +179,85 @@ pub fn run() -> Option<ExitCode> {
     });
     let submission = request_body(&serde_json::to_vec(&request).ok()?, &mut SystemEntropy).ok()?;
     Some(super::named(&config, &session, &submission, plan.command))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_requests_minimum_permissions_and_only_an_explicit_workflow_push_adds_workflows() {
+        let url = "https://github.com/owner/repo.git";
+        for args in [
+            vec!["clone", url],
+            vec!["ls-remote", "--heads", url],
+            vec!["fetch"],
+            vec!["pull", "--ff-only", "origin", "main"],
+        ] {
+            let plan = git_plan(&args, |push| {
+                assert!(!push);
+                Some(url.into())
+            })
+            .unwrap();
+            assert_eq!(plan.repository, "owner/repo");
+            assert_eq!(
+                plan.permissions,
+                json!({"metadata":"read", "contents":"read"})
+            );
+        }
+        for workflows in [false, true] {
+            let mut args = vec!["push"];
+            if workflows {
+                args.push("--workflows");
+            }
+            args.extend(["origin", "HEAD:refs/heads/topic"]);
+            let plan = git_plan(&args, |push| {
+                assert!(push);
+                Some(url.into())
+            })
+            .unwrap();
+            let expected = if workflows {
+                json!({"metadata":"read", "contents":"write", "workflows":"write"})
+            } else {
+                json!({"metadata":"read", "contents":"write"})
+            };
+            assert_eq!(plan.repository, "owner/repo");
+            assert_eq!(plan.permissions, expected);
+            let words = plan
+                .command
+                .get_args()
+                .map(|word| word.to_str().unwrap())
+                .collect::<Vec<_>>();
+            assert!(words.ends_with(&[
+                "-c",
+                "push.followTags=false",
+                "push",
+                "--",
+                url,
+                "HEAD:refs/heads/topic"
+            ]));
+            assert!(!words.contains(&"--workflows"));
+            assert!(!words.contains(&"origin"));
+        }
+        for args in [
+            vec!["push", "--all"],
+            vec!["push", "origin", "--force"],
+            vec!["push", "origin", "topic", "other"],
+            vec!["fetch", "--workflows", "origin"],
+        ] {
+            assert!(
+                git_plan(&args, |_| panic!(
+                    "unsupported input must not resolve origin"
+                ))
+                .is_none()
+            );
+        }
+        assert!(git_plan(&["push", "origin", "topic"], |_| None).is_none());
+        assert!(
+            git_plan(&["push", "origin", "topic"], |_| Some(
+                "https://elsewhere.test/owner/repo.git".into()
+            ))
+            .is_none()
+        );
+    }
 }

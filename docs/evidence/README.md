@@ -35,6 +35,7 @@
 | cli | [名前付きセッションのローカル HTTPS E2E](cli/2026-12-14-named-session-e2e.md) | 名前付きセッションの E2E（2026-12-14） |
 | console | [Console のブラウザ検証記録](console/browser-verification.md) | ブラウザでの画面操作の検証 |
 | console | [配信方式とルーティング方式の比較](console/routing.md) | ローカルの Worker とブラウザでの比較 |
+| deploy | [Phase 3 の段階配布と既存 CLI の確認](deploy/2027-01-02-phase3.md) | 本番環境での読み取りと失効（2027-01-02） |
 | deploy | [デプロイ手順のオフライン確認](deploy/2026-12-13-runbook-offline.md) | 手順のオフライン確認（2026-12-13） |
 | deploy | [Secrets Store 移行のオフライン確認](deploy/2026-12-19-secrets-store.md) | 移行のオフライン確認（2026-12-19） |
 | deploy | [github-org モードのローカル検査](deploy/2026-12-20-github-org-mode.md) | 配布モードのローカル検査（2026-12-20） |

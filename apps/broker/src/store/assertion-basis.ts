@@ -28,6 +28,9 @@ export interface Act { readonly sessionId: string; readonly at: number }
 /** History included: `policy.active` is false once withdrawn, while expiry is left to the reader. */
 export interface PolicyRecord { readonly policy: AdoptedPolicy<PolicyCondition>; readonly confirmed: Act; readonly withdrawn: Act | null }
 
+/** Where a page of the history ended. */
+export interface Position { readonly at: number; readonly id: string }
+
 /** One application as recorded. Its state follows from these facts and the current time. */
 export interface ApplicationReview extends Omit<Extract<Receipt, { status: 'received' }>, 'status'> {
   /** Self-reported and unverified. */
@@ -35,6 +38,10 @@ export interface ApplicationReview extends Omit<Extract<Receipt, { status: 'rece
   readonly receivedAt: number;
   readonly decision: (Act & { readonly outcome: 'approved' | 'rejected'; readonly withdrawn: Act | null }) | null;
 }
+
+const HISTORY_PAGE = 100;
+const OLDEST_FIRST = 'ORDER BY a.received_at, a.id';
+const NEWEST_FIRST = `ORDER BY a.received_at DESC, a.id DESC LIMIT ${HISTORY_PAGE + 1}`;
 
 interface ApplicationRow {
   id: string; method: string; principal: string; application_key: string; human_id: string; binding_id: string;
@@ -126,13 +133,21 @@ export class AssertionBasisStore {
 
   /** One application of this delegator by its internal id; null if there is none. */
   async review(id: string, delegator: string): Promise<ApplicationReview | null> {
-    return (await this.reviews('a.id = ? AND a.human_id = ?', id, delegator))[0] ?? null;
+    return (await this.reviews('a.id = ? AND a.human_id = ?', OLDEST_FIRST, id, delegator))[0] ?? null;
   }
 
   /** Undecided, unexpired applications that need a decision, oldest first. */
   async pending(delegator: string, now: number): Promise<readonly ApplicationReview[]> {
     return this.reviews(`a.human_id = ? AND a.expires_at > ? AND d.application_id IS NULL AND EXISTS (
-      SELECT 1 FROM json_each(a.policies) e JOIN assertion_policies p ON p.id = e.value WHERE p.rule = 'ApprovalRequest')`, delegator, now);
+      SELECT 1 FROM json_each(a.policies) e JOIN assertion_policies p ON p.id = e.value WHERE p.rule = 'ApprovalRequest')`, OLDEST_FIRST, delegator, now);
+  }
+
+  /** Every application of this delegator in any state, newest first. */
+  async history(delegator: string, before: Position | null): Promise<{ readonly page: readonly ApplicationReview[]; readonly next: Position | null }> {
+    const found = await (before ? this.reviews('a.human_id = ? AND (a.received_at, a.id) < (?, ?)', NEWEST_FIRST, delegator, before.at, before.id)
+      : this.reviews('a.human_id = ?', NEWEST_FIRST, delegator));
+    const page = found.slice(0, HISTORY_PAGE), last = page.at(-1);
+    return { page, next: last && found.length > HISTORY_PAGE ? { at: last.receivedAt, id: last.id } : null };
   }
 
   /** Records the delegator's one decision on the application with this internal id. Issues
@@ -148,13 +163,13 @@ export class AssertionBasisStore {
       .bind(id, actor.sessionId, now).all();
   }
 
-  private async reviews(where: string, ...values: (string | number)[]): Promise<ApplicationReview[]> {
+  private async reviews(where: string, order: string, ...values: (string | number)[]): Promise<ApplicationReview[]> {
     const { results } = await this.db.prepare(`SELECT a.*, r.valid_until, d.outcome, d.human_session_id AS decided_by, d.decided_at,
         w.human_session_id AS withdrawn_by, w.withdrawn_at
       FROM assertion_applications a LEFT JOIN current_registrations r ON r.method = a.method AND r.binding_id = a.binding_id
       LEFT JOIN assertion_decisions d ON d.application_id = a.id
       LEFT JOIN assertion_approval_withdrawals w ON w.application_id = a.id
-      WHERE ${where} ORDER BY a.received_at, a.id`).bind(...values).all<ReviewRow>();
+      WHERE ${where} ${order}`).bind(...values).all<ReviewRow>();
     return results.map(row => ({ id: row.id, application: readApplication(row, row.valid_until ?? 0),
       policyIds: JSON.parse(row.policies) as (string | null)[], intent: row.intent, receivedAt: row.received_at,
       decision: row.outcome && { outcome: row.outcome, sessionId: row.decided_by, at: row.decided_at, withdrawn: act(row.withdrawn_by, row.withdrawn_at) } }));

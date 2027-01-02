@@ -20,9 +20,11 @@ it('runs login, signed requests, Console decisions and rejection races offline i
   const runtime = await startWorkerd(new URL('./worker.ts', import.meta.url), {
     env: {
       DB: { type: 'd1', id: 'e2e' },
+      GITHUB: { type: 'fetcher', async handler(request) {
+        return RuntimeResponse.json({ status: 'verified', value: await request.json() });
+      } },
       CLOCK: { type: 'fetcher', handler() { clockCalls++; return RuntimeResponse.json(now); } },
       DELEGATION_ISSUER_PRIVATE_KEY: { type: 'text', value: JSON.stringify(await crypto.subtle.exportKey('jwk', da.keys.privateKey)) },
-      DELEGATION_GITHUB_READ_REPOSITORY_ID: { type: 'text', value: '3' },
     },
     outboundService: { type: 'fetcher', async handler(request) {
       if (new URL(request.url).origin !== consoleConfig.issuer) {

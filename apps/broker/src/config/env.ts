@@ -1,8 +1,9 @@
 import { githubUserConfig } from './github-user.js';
 import type { BrokerDependencies } from '../app.js';
 import { GithubIdentityStore } from '../store/github-identity.js';
+import { confirmedApprovals } from '../store/confirmed-approvals.js';
 import { GithubBindingStore } from '../store/github-bindings.js';
-import { createGithubProviderAdapter, GITHUB_RPRV, githubConditionHolds, githubReadApplication } from '../github/provider-adapter.js';
+import { createGithubProviderAdapter, GITHUB_RPRV, githubApplication, githubConditionHolds } from '../github/provider-adapter.js';
 import { GitHubInstallationStore } from '../store/github-installations.js';
 import { createGithubScopeResolver, unavailableGithubScopeResolver } from '../github/resolver.js';
 import type { StoreDatabase } from '../store/index.js';
@@ -43,19 +44,18 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
   const app = githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY });
   const githubUser = githubUserConfig({ clientId: env.GITHUB_APP_CLIENT_ID, clientSecret: env.GITHUB_APP_CLIENT_SECRET });
   // Each side gets only its own settings: signing never implies trust, and verifying never sees the key.
-  const repositoryId = integer(env.DELEGATION_GITHUB_READ_REPOSITORY_ID);
   const verifier = delegationVerifier({ publicOrigin: env.PUBLIC_ORIGIN, audience: env.DELEGATION_AUDIENCE,
     trusted: [env.DELEGATION_TRUSTED_ISSUER_A, env.DELEGATION_TRUSTED_ISSUER_B] });
   const now = () => Math.floor(Date.now() / 1000);
   const resolveGithubScope = db ? createGithubScopeResolver({ app, store: new GitHubInstallationStore(db),
     identityStore: new GithubIdentityStore(db), fetch: globalThis.fetch, now }) : unavailableGithubScopeResolver;
   const authority = delegationAuthority({ issuer: env.DELEGATION_ISSUER, delegators: env.DELEGATION_DELEGATOR_ISSUER,
-    audience: env.DELEGATION_AUDIENCE, ...githubReadApplication(repositoryId, db && new GithubBindingStore(db), resolveGithubScope),
+    audience: env.DELEGATION_AUDIENCE, ...githubApplication(db && new GithubBindingStore(db), resolveGithubScope),
     cli: env.DELEGATION_CLI_ISSUER, privateKey: env.DELEGATION_ISSUER_PRIVATE_KEY_STORE });
   // This verifier accepts only local Human identities for GitHub. No issuer-side settings or DA records.
-  const github = db && verifier && Number.isSafeInteger(repositoryId) && repositoryId > 0
-    ? createGithubProviderAdapter({ repositoryId, delegators: `${new URL(verifier.url).origin}/humans`,
-      app, resolve: resolveGithubScope, bindings: new GithubBindingStore(db), fetch: globalThis.fetch, now }) : undefined;
+  const github = db && verifier
+    ? createGithubProviderAdapter({ delegators: `${new URL(verifier.url).origin}/humans`,
+      app, resolve: resolveGithubScope, confirm: confirmedApprovals(db), bindings: new GithubBindingStore(db), fetch: globalThis.fetch, now }) : undefined;
   return {
     ...(db ? { database: db } : {}),
     ...(signature ? { signature, cliIssuer: `${signature.publicOrigin}/cli` } : {}),

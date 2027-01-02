@@ -37,7 +37,7 @@ Named sessions use only $XDG_RUNTIME_DIR/mitomein and require explicit names.
 login --session-ttl accepts integer hours (1h..24h) once, as a Console initial selection only.
 The owner can change it and must approve; deployment limits still apply. Omission keeps the existing default.
 Broker connection and timing settings must be explicit.
-run requires providerRevocation \"recipient\" and one repository with contents:read and metadata:read.
+run requires providerRevocation \"recipient\" and one repository with explicit metadata:read and the permissions needed for the operation.
 grantDurationSeconds only limits how long the application is accepted, not the GitHub token lifetime.
 Its environment is not sent. An application left at the wait limit stays in Console until that deadline.
 Guest keys are Linux user identities, separate from CLI login. No network or registration occurs.

@@ -101,6 +101,12 @@
       <p>拒否の記録には、署名、Assertion の本体、Credential、例外や RPrv の応答の本文を含めない。署名を確認できない要求、提示の内容が条件を満たさない要求、再送は、新しい提示として受理していないため記録しない。</p>
       <p>DA の申請、規則、承認は照会しない。監査では DA と Delegation の識別子の組から DA の記録をたどる。</p>
     </article>
+    <article id="confirmed-approvals" data-kind="contract" data-status="draft">
+      <h2>本人が承認した範囲を検証者に渡す</h2>
+      <p>委譲が成立するとき、<a href="../../../apps/broker/src/store/migrations/0023_confirmed_approvals.sql">0023</a> は本人が承認した申請のうち、その承認に基づく委譲だけを検証者に渡す。検証者は署名を検証した後、発行者、委譲 ID、双方の主体、提示先、提示鍵、権限と条件、発行時刻と満了時刻を照合する。Permit による委譲や別の申請に承認を流用しない。</p>
+      <p>この記録は成立時の事実であり、現在の Policy や DA の再取得可否を問い合わせるためのものではない。撤回後の既発行証明は<a href="../delegation/authority.html#revocation-and-exposure">受理期間の規則</a>に従う。</p>
+    </article>
+
     <article id="assertion-response-records" data-kind="contract" data-status="draft">
       <h2>DA の委譲の記録と、再取得用の Assertion</h2>
       <p>適用範囲：現行 MVP。</p>

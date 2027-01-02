@@ -45,7 +45,6 @@ function delegationBindings() {
         storeId: required("MITOMEIN_SECRETS_STORE_ID"), secretName: "MITOMEIN_DELEGATION_ISSUER_PRIVATE_KEY",
       }),
     } : {}),
-    ...(supplied("DELEGATION_GITHUB_READ_REPOSITORY_ID") ? texts(["DELEGATION_GITHUB_READ_REPOSITORY_ID"]) : {}),
     ...(issuer.some(supplied) || supplied("DELEGATION_AUDIENCE") || slots.some(supplied)
       ? texts(["DELEGATION_AUDIENCE", ...slots.filter(supplied)]) : {}),
   };

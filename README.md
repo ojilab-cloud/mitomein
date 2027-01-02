@@ -40,7 +40,7 @@ Broker は条件に一致する Policy の権限を具体的な対象と操作�
 
 ## 最初の目標
 
-MVP の対象は GitHub CLI を使う開発作業です。現在の発行対象は、設定したリポジトリ一件の Contents と Metadata の読み取りです。以下の書き込みや管理操作は将来の目標で、現在は利用できません。
+MVP の対象は GitHub CLI を使う開発作業です。一回の申請で一つのリポジトリを指定し、操作に必要な権限だけを申請します。通常の Push と Workflow 編集は別の権限で、Workflow 編集には本人の個別承認が必要です。管理権限は払い出しません。
 
 開発者は Google Workspace で Mitomein CLI にログインします。本人が事前に承認した範囲では、コードの参照や通常の Push、Pull Request の作成・マージ、既存の GitHub Actions Workflow の実行を、個別承認を待たずに進められます。
 

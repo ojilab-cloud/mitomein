@@ -161,8 +161,8 @@ process.exit(args.includes('exit-17') ? 17 : 0);
   await run('mitomein github git clone https://github.com/example/repo.git exit-17', { code: 17, stdout: 'git stdout\n' });
   await run('mitomein github gh api repos/example/repo/commits --jq exit-17', { code: 17, stdout: 'gh stdout\n' });
   await run(enable + `git fetch; ${branches}`, { stdout: 'git stdout\ngh stdout\n', applications: 2 });
-  for (const command of ['git push origin feature', 'git clone https://github.com/example/other.git',
-    'gh api repos/example/repo', 'gh issue list -R example/repo', 'gh api graphql']) {
+  for (const command of ['git push --mirror origin', 'git clone https://github.com/example/other.git',
+    'gh issue list -R example/other', 'gh api graphql']) {
     await run(enable + command, { code: 2, applications: 0 });
   }
   await revoke(permit.id);

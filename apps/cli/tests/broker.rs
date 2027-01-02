@@ -256,14 +256,46 @@ fn input_validation() {
         ("/github/repositoryIds", json!([])),
         ("/github/repositoryIds", json!([1, 2])),
         ("/github/permissions", json!({"contents":"read"})),
+        ("/github/permissions", json!({"contents":"write"})),
+        ("/github/permissions", json!({"metadata":"write"})),
         (
             "/github/permissions",
-            json!({"contents":"write","metadata":"read"}),
+            json!({"metadata":"read","checks":"write"}),
         ),
         (
             "/github/permissions",
-            json!({"contents":"read","metadata":"read","issues":"read"}),
+            json!({"metadata":"read","statuses":"write"}),
         ),
+        (
+            "/github/permissions",
+            json!({"metadata":"read","workflows":"read"}),
+        ),
+        (
+            "/github/permissions",
+            json!({"metadata":"read","administration":"write"}),
+        ),
+        (
+            "/github/permissions",
+            json!({"metadata":"read","members":"read"}),
+        ),
+        (
+            "/github/permissions",
+            json!({"metadata":"read","secrets":"write"}),
+        ),
+        (
+            "/github/permissions",
+            json!({"metadata":"read","unknown":"read"}),
+        ),
+        (
+            "/github/permissions",
+            json!({"metadata":"read","issues":"admin"}),
+        ),
+        (
+            "/github/permissions",
+            json!({"metadata":"read","actions":true}),
+        ),
+        ("/github/permissions", json!(null)),
+        ("/github/permissions", json!([])),
         ("/github/repositoryIds", json!([0])),
         ("/github/repositoryIds", json!([1.1])),
         ("/github/permissions", json!({})),
@@ -284,6 +316,47 @@ fn input_validation() {
     v["github"]["permissions"] = json!({"x".repeat(101):"read"});
     assert!(Submission::parse(v).is_err());
 }
+#[test]
+fn explicit_development_subsets_require_metadata_and_respect_the_application_ceiling() {
+    let mut subsets = vec![json!({"metadata":"read"})];
+    for (name, levels) in [
+        ("actions", &["read", "write"][..]),
+        ("checks", &["read"][..]),
+        ("contents", &["read", "write"][..]),
+        ("issues", &["read", "write"][..]),
+        ("pull_requests", &["read", "write"][..]),
+        ("statuses", &["read"][..]),
+        ("workflows", &["write"][..]),
+    ] {
+        let previous = subsets.clone();
+        for permissions in previous {
+            for level in levels {
+                let mut expanded = permissions.clone();
+                expanded[name] = json!(level);
+                subsets.push(expanded);
+            }
+        }
+    }
+    for permissions in subsets {
+        let mut request = submission();
+        request["github"]["permissions"] = permissions.clone();
+        assert_eq!(
+            Submission::parse(request.clone()).is_ok(),
+            permissions.as_object().unwrap().len() <= 7
+        );
+        // No subset may rely on implicitly added metadata or narrow a multi-repo request.
+        request["github"]["permissions"]
+            .as_object_mut()
+            .unwrap()
+            .remove("metadata");
+        assert!(Submission::parse(request).is_err());
+        let mut request = submission();
+        request["github"]["permissions"] = permissions;
+        request["github"]["repositoryIds"] = json!([3, 4]);
+        assert!(Submission::parse(request).is_err());
+    }
+}
+
 fn login_started() -> Value {
     json!({"loginId":ID,"verificationUrl":format!("{ORIGIN}/#cli-login={ID}"),"confirmationCode":CODE,"expiresAt":200,"pollIntervalSeconds":5})
 }

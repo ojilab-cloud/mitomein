@@ -72,7 +72,7 @@
           <tr><td>申告した権限名</td><td>空でない正しい形式の名前。100 コード単位以下。対応する権限名や識別子の構文とは限らない</td><td>同じ制約。検証済みの権限とは意図して区別する。解決器が異なる検証済みの scope を返すことがある</td></tr>
           <tr><td>申告した権限のレベル</td><td>read か write</td><td>同じ制約</td></tr>
           <tr><td>申告した Grant の期間</td><td>正の安全な整数。生成側が設定済みの上限と照合する</td><td>正の安全な整数。Console は別の期間の上限を作らない</td></tr>
-          <tr><td><code>contentHash</code></td><td>元の正規化した内容の SHA-256。43 文字の base64url</td><td>ちょうどその字句形式。変更せずに送る。生成側と利用側の回帰検査は、解析した元の内容から再計算する</td></tr>
+          <tr><td><code>contentHash</code></td><td>元の正規化した内容の SHA-256。43 文字の base64url</td><td>ちょうどその字句形式。変更せずに送る。生成側と利用側で、解析した元の内容から再計算した値と照合する検査を行う</td></tr>
           <tr><td><code>decision</code></td><td>評価済みの Require Approval だけを Console に公開する</td><td>ちょうど <code>require_approval</code></td></tr>
           <tr><td><code>state</code></td><td>pending、approved、rejected、cancelled、expired。期限の時点で実効的な期限切れを投影する</td><td>同じ五つの文字列リテラル。配列や型の強制変換は拒否する</td></tr>
           <tr><td><code>resolvedAt</code></td><td>保留中は null。それ以外は非負の安全な Unix 秒で、ゼロを含む</td><td>null と状態の同じ整合性と、非負の安全な整数の制約。正の値だけを認めていた従来の不一致は修正済み</td></tr>

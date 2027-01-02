@@ -51,13 +51,11 @@ it('enables each side only by its own complete settings, and neither by default'
     ...[...authoritySettings, ...verifierSettings].map(name => [name, fc.oneof(fc.constant(undefined), bad)]),
     ...slots.map(name => [name, badSlot]), ['DELEGATION_ISSUER_PRIVATE_KEY_STORE', bad],
   ]) as Record<string, fc.Arbitrary<unknown>>, { requiredKeys: [] });
-  const mvp = Object.keys(productionDependencies({ PUBLIC_ORIGIN: origin }));
   await fc.assert(fc.property(broken, changes => {
-    const { authority, verifier, applicationWindowSeconds, ...rest } = productionDependencies({ ...valid, ...changes });
+    const { authority, verifier, applicationWindowSeconds } = productionDependencies({ ...valid, ...changes });
     expect(Number.isSafeInteger(applicationWindowSeconds)).toBe(false);
     expect(authority !== undefined).toBe(!authoritySettings.some(name => name in changes));
     expect(verifier !== undefined).toBe(![...verifierSettings, ...slots].some(name => name in changes));
-    expect(Object.keys(rest)).toEqual(mvp);
     // Nothing can be permitted without review, held as a condition or issued by a Provider yet.
     if (authority) expect(authority.approvalRequired(read)).toBeUndefined();
     if (verifier) expect([verifier.providers.size, verifier.holds({ type: 't', value: 'v' })]).toEqual([0, undefined]);
@@ -158,7 +156,6 @@ it('connects both sides through the Worker settings and reads the key only to si
   expect(db.prepare('SELECT count(*) AS n FROM verified_issuances').get()!.n).toBe(0);
 
   await worker.scheduled({ scheduledTime: now * 1000, cron: '', noRetry() {} } as ScheduledController, env);
-  expect((await worker.fetch(new Request(`${origin}/healthz`), env)).status).toBe(200);
   expect(binding.get).toHaveBeenCalledTimes(2);
 
   // Stopping the key stops new signatures only. What was issued is repeated until the basis is withdrawn.

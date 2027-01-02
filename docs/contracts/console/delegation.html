@@ -82,7 +82,7 @@
       <p>Permission Set は 1〜256 件の相異なる Permission を持つ。各 Permission は Provider 固有の Resource と Operation の組であり、条件も効果も持たない。現在受け付ける Provider は <code>github</code> だけである。Resource の形式は <code>github:repository:&lt;id&gt;</code>、<code>github:repositories:&lt;organization-id&gt;</code>、<code>github:organization:&lt;id&gt;</code> で、ID は正の安全な整数である。Operation は <code>github:</code> の接頭辞を持ち、対応するリソース種別について GitHub の scope adapter が対応している必要がある。リポジトリと組織の権限は一つの集合に共存できる。</p>
       <p>Policy は Condition、Permission Set、Rule をちょうど一つずつ持つ。Condition は、追加フィールドのない <code>cli</code> か、<code>sessionId</code> だけを持つ <code>cli-session</code> である。セッションを指定する Policy は、この Human が所有する現在有効な Workload Session を指定する必要がある。<code>cli</code> は、この所有者の認証済みの全 CLI Workload Session を意味する。他の Human や匿名の Workload は含まない。</p>
       <p>Rule は <code>Permit</code> か <code>ApprovalRequest</code> である。明示的な Deny の Rule は受け付けない。Provider が個別承認を必須とする Permission が一つでもあれば、<code>Permit</code> の作成全体を拒否する。<code>ApprovalRequest</code> 自体は、具体的な Credential の申請を承認しない。</p>
-      <p><code>expiresAt</code> は null か、未来の安全な整数のタイムスタンプである。<code>maxGrantDuration</code> は 1〜3600 秒の安全な整数で、省略時は 600 である。Policy の期限が null であることも、この期間も、セッションや既存の Grant を延長しない。</p>
+      <p>有効期限（<code>expiresAt</code>）は null か、未来の安全な整数のタイムスタンプである。期限なしでもセッションの期限は延びない。</p>
       <p>Policy は、本人が所有する未廃止の集合を参照する必要がある。未取り消しで、期限がないか期限が未来にある Policy が集合を参照している間、Broker はその集合の廃止を拒否する。一つの Policy の取り消しは、同じ集合を共有する独立した Policy に影響しない。廃止と取り消しは不可逆である。</p>
     </article>
 

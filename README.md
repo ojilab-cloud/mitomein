@@ -18,9 +18,9 @@ Mitomein は、委譲を証明する主体として Delegation Authority（DA）
 
 DA は、誰が誰に何をどの条件で委譲したかを、署名付きの Delegation Assertion で証明します。委譲元がその権限を実際に持つか、いま行使できるかは証明しません。保有権限や行使の可否は、サービスを提供する Resource Provider（RPrv）などの検証側が確かめます。理想は、RPrv が Assertion を検証して短命な認証情報を直接払い出す形です。Assertion に対応していない RPrv は、Broker や Proxy で補います。
 
-この構成は製品に未導入です。現行 MVP は Broker が Assertion を介さずに GitHub のトークンを取得して渡す方式であり、これを最終形とはしません。詳しくは[目指すモデル](docs/requirements/system/index.html#delegation-authority-model)と[責務の分担](docs/architecture/system/index.html#delegation-responsibilities)を参照してください。
+通常の CLI は、申請で得た Assertion と鍵の所持証明を Broker の検証側に提示します。検証側は DA の申請記録に問い合わせずに証明を検証し、GitHub での権限を確認します。詳しくは[目指すモデル](docs/requirements/system/index.html#delegation-authority-model)と[責務の分担](docs/architecture/system/index.html#delegation-responsibilities)を参照してください。
 
-[DA の仕様](docs/contracts/delegation/authority.html#delegation-issuance)では、一つの権限について成立した委譲を、一つの提示先に向けた署名付きの証明にします。委譲先は同じ証明を期限内に何度でも使えますが、提示のたびに鍵の所持を証明します。[検証の範囲](docs/verification/delegation/index.html#da-model-verification)と、[現行 MVP から変更する承認・撤回の扱い](docs/requirements/policy-extensions/index.html#migration-open-decisions)を分けて記載しています。この方式はまだ製品には導入していません。
+[DA の仕様](docs/contracts/delegation/authority.html#delegation-issuance)では、一つの権限について成立した委譲を、一つの提示先に向けた署名付きの証明にします。委譲先は同じ証明を期限内に何度でも使えますが、提示のたびに鍵の所持を証明します。[検証の範囲](docs/verification/delegation/index.html#da-model-verification)と、[切り替え時の承認・撤回の扱い](docs/requirements/policy-extensions/index.html#migration-open-decisions)を分けて記載しています。
 
 ## なぜ権限委譲を管理するのか
 
@@ -34,13 +34,13 @@ DA は、誰が誰に何をどの条件で委譲したかを、署名付きの D
 
 本人は、自分が委譲できる範囲内で、一つの条件、一つの Permission Set、一つの Rule を組み合わせた委譲ポリシー（Delegation Policy）を作成します。Console での作成を最終承認とし、CLI からは本人が受理するまで提案にとどめます。Policy と Permission Set は不変で、版や独立した Policy Approval オブジェクトはありません。
 
-Broker は条件に一致する Policy の権限を具体的な対象と操作ごとに合算します。Rule は Permit と ApprovalRequest だけで、同じ権限には Permit が優先します。一致しない権限は委譲されていません。現在の GitHub アダプターは、Provider 必須承認を維持し、申請全体に Permit、RequireApproval、Deny のいずれかを返します。承認者が一件の申請に対して行う **個別承認（Request Approval）** は、その申請にだけ効力を持ちます。
+Broker は条件に一致する Policy の権限を具体的な対象と操作ごとに合算します。Rule は Permit と ApprovalRequest だけで、同じ権限には Permit が優先します。一致しない権限は委譲されていません。利用先が個別承認を必須とする権限は、Permit で承認を省略できません。承認者が一件の申請に対して行う **個別承認（Request Approval）** は、その申請にだけ効力を持ちます。
 
 委譲の判断が妥当だったかを検討し、必要に応じて見直すのは人です。Mitomein は現在有効な決定に従い、発行した認証情報から当時の判断とその根拠をたどれるようにします。外部サービス上の個々の操作と認証情報を結び付けられるかは、利用先が提供する監査情報に依存します。
 
 ## 最初の目標
 
-MVP の対象は GitHub CLI を使う開発作業です。現在は[開発の土台](docs/development/workspace/index.html)があり、Console から Broker の疎通を確認できます。以下の認証・委譲・発行の流れは MVP の完成時に目指す動作です。
+MVP の対象は GitHub CLI を使う開発作業です。現在の発行対象は、設定したリポジトリ一件の Contents と Metadata の読み取りです。以下の書き込みや管理操作は将来の目標で、現在は利用できません。
 
 開発者は Google Workspace で Mitomein CLI にログインします。本人が事前に承認した範囲では、コードの参照や通常の Push、Pull Request の作成・マージ、既存の GitHub Actions Workflow の実行を、個別承認を待たずに進められます。
 

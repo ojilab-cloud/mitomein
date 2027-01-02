@@ -74,7 +74,7 @@
           <tr><td>期待 ID の登録後の本人連携</td><td>Console の連携済みの ID、<code>github_identity_linked</code> の監査、試行の <code>token_revocation = revoked</code>、ID の不一致が拒否されること</td></tr>
           <tr><td>組織連携</td><td>Broker が本人 ID の一致と対象組織の active な admin membership を確認すること、連携済みの表示、<code>github_installation_bound</code> の監査、試行の失効の結果</td></tr>
           <tr><td>組織連携の解除</td><td>GitHub の再認可や画面遷移なしで解除され、通常の一覧から外れること。再読込後も表示されないこと。「組織を連携」を開くと、有効な Installation から再連携できること。他人の連携や古い binding ID では解除できないこと。<code>github_installation_unbound</code> と操作者・時刻が残り、以後の申請と発行が止まること</td></tr>
-          <tr><td>本人連携の解除</td><td>GitHub の認可へ遷移せずに未連携になること。<code>github_identity_unlinked</code> と操作者・時刻が記録されること。本人欄が見出し、未連携、連携ボタンだけになり、再読込後も期待 ID を表示しないこと。既存の組織連携、委譲、Grant が変わらないこと</td></tr>
+          <tr><td>本人連携の解除</td><td>GitHub の認可へ遷移せずに未連携になること。<code>github_identity_unlinked</code> と操作者・時刻が記録されること。本人欄が見出し、未連携、連携ボタンだけになり、再読込後も期待 ID を表示しないこと。既存の組織連携、委譲の記録が変わらないこと</td></tr>
         </tbody>
       </table>
       <p>失効の結果が <code>unknown</code> なら、失効済みと扱わない。表示や設定の一致だけで、連携の成功とは扱わない。検出と、本人の admin の確認は別に確かめる。</p>

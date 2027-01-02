@@ -37,12 +37,17 @@ it("removes an expired decision from the open overview without a user refresh", 
   expect(root.querySelector(`a[href='/#request=${id}']`)).toBeNull();
 });
 it("separates possible issuance from confirmed delivery and keeps scope in collapsed details", async () => {
-  mount("tokens", async () => Response.json({ now: 100, tokens: [token, { ...token, id: "b", status: "uncertain", expiresAt: null }] }));
+  const grounds = [{ issuer: "delegation-authority", delegationId: "delegation-1", requestId: id, policyId: "policy-1", approvalRequired: true,
+    permission: { rprv: "github", resource: "github:repository:900", operation: "github:contents:read" } }];
+  const issued = { kind: "issuance", id: "b", issuedAt: 90, status: "uncertain", expiresAt: null, grounds };
+  mount("tokens", async () => Response.json({ now: 100, tokens: [token, issued] }));
   await vi.waitFor(() => expect(root.querySelectorAll(".summary-list > li > details")).toHaveLength(2));
   expect(root.querySelector("details[open]")).toBeNull();
   expect(root.querySelector("summary")?.textContent).not.toContain("12345");
   expect(root.textContent).toContain("12345");
   expect(root.textContent).toContain("要確認");
+  expect(root.textContent).toContain("github:repository:900");
+  expect(root.textContent).toContain("policy-1");
 });
 it("does not render a truncated or invalid summary as an empty account", async () => {
   mount("home", async () => Response.json({ ...home, requests: Array(6).fill(home.requests[0]) }));

@@ -11,15 +11,15 @@
   <main>
     <h1>主体と権限委譲の要件</h1>
     <p>権限委譲では、申請する主体、承認の根拠、権限を使う主体を区別する。この区別により、申請を受け付けた理由と、最終的に権限を渡した理由を後からたどれる。</p>
-    <p>委譲の証明は Delegation Authority（DA）が担う。DA のモデルは採用済みだが、製品には未導入である。現行 MVP は委譲の証明を発行せず、Broker が Grant を記録して Credential を直接発行する。どちらに当てはまる内容かは、各項目の適用範囲で区別する。</p>
+      <p>委譲の証明は Delegation Authority（DA）が担い、GitHub のトークンを渡す Broker が検証者となる。</p>
     <ul>
       <li>Policy の作成、評価、取り消しを判断するときは <a href="policy.html">Delegation Policy の要件</a>を読む。</li>
-      <li>不変条件を保護する部分と DA の責務は<a href="../../architecture/delegation/index.html">委譲の責務境界</a>、現行 MVP の申請・承認・Grant の記録は<a href="../../contracts/delegation/index.html">委譲の契約</a>が定める。</li>
+      <li>不変条件を保護する部分と DA の責務は<a href="../../architecture/delegation/index.html">委譲の責務境界</a>、現行 MVP の申請と承認の記録は<a href="../../contracts/delegation/index.html">委譲の契約</a>が定める。</li>
       <li>DA と Assertion の契約、未決事項、旧 DA 設計との違いは <a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明の契約</a>が定める。</li>
     </ul>
     <article id="principals-and-roles" data-kind="requirement" data-status="accepted">
       <h2>主体と役割</h2>
-      <p>適用範囲：全形態。DA での扱いは確定済み・製品未導入、表の「MVP で担う主体」は現行 MVP を記す。</p>
+      <p>適用範囲：全形態。表の「MVP で担う主体」は現行 MVP を記す。</p>
       <p>認証・認可の対象となる主体を Principal と呼ぶ。Human と Workload はそれぞれ独立した Principal である。AI エージェント、CI ジョブ、自動化されたプロセスはいずれも Workload に含む。</p>
       <p>次の表の役割は、一つの委譲における関係であり、主体の種類や別の利用者を表さない。DA は委譲元（Delegator）と委譲先（Delegatee）を Principal として扱い、特定の主体の種別、CLI、認証方式に依存しない。Identity の意味は認証側が定める（<a href="../workload/index.html#principal-granularity">Workload の粒度と同一性</a>）。Mitomein では、<a href="../system/index.html#single-human-instance">1 インスタンスにつき 1 人の Human</a> が最終責任を負い、すべての委譲の根源になる。</p>
       <table>
@@ -35,7 +35,7 @@
         </tbody>
       </table>
       <p>Mitomein が扱うのは、現行 MVP でも採用済みの DA のモデルでも、本人から Workload への一段の委譲に限る。委譲を受けた Workload が別の主体へ委譲する再委譲は、仕様自体が<a href="../../contracts/delegation/authority.html#da-open-decisions">未決</a>である。</p>
-      <p>MVP では、同じ Human が Delegator と Approver を兼ねる。Broker が <a href="../../architecture/workload/index.html#identity-session-key-grant">Workload Session</a> ごとに一時的な Workload Principal を作成する。同じ Human が複数のセッションを開始しても、それぞれの申請者と Grant は独立している。</p>
+      <p>MVP では、同じ Human が Delegator と Approver を兼ねる。Broker が <a href="../../architecture/workload/index.html#identity-session-key-grant">Workload Session</a> ごとに一時的な Workload Principal を作成する。同じ Human が複数のセッションを開始しても、それぞれの申請者と委譲は独立している。</p>
       <p>将来構想の <a href="../proxy/index.html#recipient-binding">Proxy 連携</a>では、Delegatee と Credential Recipient が別の主体になり得る。</p>
     </article>
     <article id="identity-assurance-vs-delegation" data-kind="requirement" data-status="accepted">
@@ -46,7 +46,7 @@
     </article>
     <article id="delegate-and-delegation" data-kind="requirement" data-status="accepted">
       <h2>Delegate、Delegation、Delegation Assertion</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>委譲元が委譲先に権限の行使を任せる行為を Delegate、それによって成立した事実を Delegation と呼ぶ。Delegation は、誰が、誰に、どの対象と操作を、どの条件で任せたかを表す成立時点の不変な事実であり、有効期間を持たない。短命な有効期間を持つのは、その Delegation を検証者に証明する Delegation Assertion である。</p>
       <p>Delegation は次の順に成立する。</p>
       <ol>
@@ -56,11 +56,10 @@
       </ol>
       <p>一つの Permission（不透明な RPrv、Resource、Operation の組）の委譲を一つの Delegation とし、一つの Assertion で一つの論理的な提示先（Audience、すなわち検証者）に証明する。提示先は RPrv とは独立である。DA と検証者が同じ基盤に同居しても、署名付き Assertion の発行と独立した検証を省略しない。</p>
       <p>Assertion は提示鍵（Presenter Key）に束縛し、検証者への提示時に所持証明（PoP）を求める。PoP は DPoP の考え方を参考にしつつ DA の仕様に沿わせ、OAuth 固有の仕組みには依存しない。Assertion の繰り返し利用と撤回後の期間は<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>、本人が審査する範囲は <a href="policy.html#request-approval-reuse">個別承認の効力</a>が定める。</p>
-      <p>このモデルに Grant という概念と呼称はない。現行 MVP の <a href="#approval-and-grant">Grant</a> は、Broker が Credential を発行するたびに参照する記録であり、実装名、公開契約、証拠ではこの名前を使い続ける。Grant は検証者に提示する証明を伴わず、撤回後の効力も異なるため、Delegation の別名として読み替えない。</p>
     </article>
     <article id="da-proof-scope" data-kind="requirement" data-status="accepted">
       <h2>DA が証明する範囲</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>DA は、Delegation を成立させ、検証者が確かめられる形で証明する主体である。Web PKI の認証局（CA）に着想を得た独自の概念であり、既存の一般規格ではない。検証者は事前に直接信頼した DA の署名を DA へ照会せずに検証する。委譲元ごとの事前登録は共通仕様に求めない。</p>
       <p>DA が証明するのは、委譲元が委譲を認めた意思と、その条件だけである。次の事項は証明しない。</p>
       <ul>
@@ -72,7 +71,7 @@
     </article>
     <article id="delegation-semantics" data-kind="requirement" data-status="accepted">
       <h2>Delegation の意味論</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>DA が扱うのは Delegation の意味（誰が誰に何をどの条件で任せたか）である。Permission の意味（ある権限が何を含み、何を伴うか）は扱わない。</p>
       <ul>
         <li>Permission は不透明な RPrv、Resource、Operation の組として完全一致で扱い、その構造や意味を解釈しない。</li>
@@ -83,14 +82,14 @@
     </article>
     <article id="delegable-upper-bound" data-kind="requirement" data-status="accepted">
       <h2>委譲可能な権限の上限</h2>
-      <p>適用範囲：全形態。上限を確認する主体は、現行 MVP と製品未導入の DA のモデルに分けて記す。</p>
+      <p>適用範囲：全形態。</p>
       <p>本人が現に持つすべての権限の和集合が、委譲を通じて行使できる権限の上限である（<a href="../system/index.html#delegation-upper-bound">総和の定義</a>）。Mitomein が本人に権限を付与し直すことはない。本人の権限を超える操作は、Policy や個別承認があっても行使できない。</p>
       <p>本人が持つ権限を H、Workload が申請した権限を R、本人が承認した権限を A、委譲先が実際に行使できる権限を D とすると、D ⊆ H ∩ R ∩ A を満たす必要がある。各権限には対象と操作に加え、利用できるアカウントや条件も含む。</p>
       <p>現行 MVP では、Broker が発行・再発行時に、申請対象について本人が現在持つ権限を確認する。すべてのサービスの権限を事前に列挙する必要はない。本人の権限を確認できない場合や、発行する認証情報の実効権限を上限内に制限できない場合は発行を拒否する。</p>
       <p>DA のモデルでは、DA は R と A から Delegation を成立させ、H を確認しない（<a href="#da-proof-scope">DA が証明する範囲</a>）。H による制限と実効範囲の強制は、RPrv または検証者が行使の時点で行い、確認できない場合は拒否する。</p>
     </article>
     <article id="approval-and-grant" data-kind="requirement" data-status="accepted">
-      <h2>承認の対象と Grant の成立</h2>
+      <h2>承認の対象と委譲の成立</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>承認（Approval）は、承認権限を持つ主体が、特定の対象について委譲を認めた記録である。Broker は、承認者がその判断を行う権限と、Delegator が対象の権限を委譲できる根拠を確認する。</p>
       <table>
@@ -98,31 +97,31 @@
           <tr><th>承認</th><th>対象</th><th>MVP での承認者</th></tr>
         </thead>
         <tbody>
-          <tr><td>Policy の作成・確定</td><td>一つの Condition、一つの Permission Set、一つの Rule からなる不変の <a href="policy.html#policy-definition">Delegation Policy</a>。Console の作成を最終承認とする。同じ Policy を複数の申請に適用できるが、作成だけで個々の Grant は成立しない。CLI からは提案だけを作れる</td><td>Delegator 本人</td></tr>
+          <tr><td>Policy の作成・確定</td><td>一つの Condition、一つの Permission Set、一つの Rule からなる不変の <a href="policy.html#policy-definition">Delegation Policy</a>。Console の作成を最終承認とする。同じ Policy を複数の申請に適用できるが、作成だけで個々の委譲は成立しない。CLI からは提案だけを作れる</td><td>Delegator 本人</td></tr>
           <tr><td>個別承認（Request Approval）</td><td>対象と実効権限を確定した一件の権限申請（Permission Request）。Broker が個別承認を求めたときに、本人が申請全体を審査する</td><td>CLI にログインした Delegator 本人</td></tr>
         </tbody>
       </table>
       <p>Policy に版、置き換え関係、独立した Policy Approval オブジェクトはない。</p>
-      <p>Broker は条件に一致する Policy を <a href="policy.html#policy-evaluation">Policy Evaluation</a> の規則で合算し、GitHub アダプターが申請全体の評価結果である <a href="policy.html#request-decision">Decision</a> を返す。Permit なら確定済み Policy と評価結果が委譲の根拠となり、RequireApproval ならその申請に対する個別承認も必要である。Provider 必須承認は省略できない。委譲が成立したときに、その内容を Grant として記録する。</p>
+      <p>Broker は条件に一致する Policy を <a href="policy.html#policy-evaluation">Policy Evaluation</a> の規則で合算し、申請全体の評価結果である <a href="policy.html#request-decision">Decision</a> を決める。Permit なら確定済み Policy と評価結果が委譲の根拠となり、RequireApproval ならその申請に対する個別承認も必要である。Provider 必須承認は省略できない。</p>
       <pre class="mermaid">
 flowchart TB
     H["本人が Console で作成・確定"] --&gt; P["有効な Delegation Policy の集合"]
     P --&gt; E["申請全体の評価（Policy Evaluation）"]
     R["署名を検証した申請"] --&gt; E
-    E --&gt;|"Permit"| G["申請ごとに Grant を作成"]
+    E --&gt;|"Permit"| G["Permission ごとに委譲証明を発行"]
     E --&gt;|"Require Approval"| A["本人が Console で審査"]
     E --&gt;|"Deny"| X["発行せずに終了"]
     A --&gt;|"Request Approval"| G
     A --&gt;|"拒否・期限切れ"| X
-    G --&gt; C["Credential 発行時の再確認"]
+    G --&gt; C["提示された証明と実効権限を検証"]
 </pre>
-      <p>同じ Workload でも申請ごとに独立した Grant を使う。追加の権限を申請したときも同じ規則で評価する。委譲の根拠を確認できない場合は発行を止める。製品未導入の DA のモデルの個別承認は <a href="policy.html#request-approval-reuse">個別承認の効力</a>が定める。</p>
+      <p>追加の権限を申請したときも同じ規則で評価する。本人が審査した申請の範囲を超えて<a href="policy.html#request-approval-reuse">個別承認</a>を流用しない。</p>
     </article>
     <article id="accountability-and-trace" data-kind="requirement" data-status="accepted">
       <h2>意思決定の責任と追跡の範囲</h2>
-      <p>適用範囲：全形態。現行 MVP の Grant 経路と製品未導入の DA のモデルを分けて記す。</p>
+      <p>適用範囲：全形態。</p>
       <p>委譲を認めた Human は、自分の判断について説明責任（Accountability）を負う。本人が Policy を事前承認し、個別承認が必要な申請も自分で審査する。</p>
-      <p>現行 MVP では Grant から、DA のモデルでは Delegation と Assertion から、適用した Policy と必要な個別承認をたどり、次の二点を確認できれば追跡は完了する。DA のモデルで行使時の保有権限と実効範囲を確認するには、RPrv または検証者の記録と合わせる。追跡では自己申告と検証済みの事実を区別する（<a href="policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</p>
+      <p>Delegation と Assertion から、適用した Policy と必要な個別承認をたどり、次の二点を確認できれば追跡は完了する。DA のモデルで行使時の保有権限と実効範囲を確認するには、RPrv または検証者の記録と合わせる。追跡では自己申告と検証済みの事実を区別する（<a href="policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。</p>
       <ul>
         <li>どの Human が、いつ、どの対象と操作に何を認めたか。</li>
         <li>承認と委譲の根拠が当時有効であり、行使時の保有権限と必須条件が満たされていたか。</li>
@@ -131,7 +130,7 @@ flowchart TB
     </article>
     <article id="escalation-checkpoints" data-kind="requirement" data-status="accepted">
       <h2>権限昇格を防ぐ時点ごとの上限</h2>
-      <p>適用範囲：全形態。表は現行 MVP の時点を示し、製品未導入の DA のモデルの分担を併記する。</p>
+      <p>適用範囲：全形態。</p>
       <p>現行 MVP では、Broker が対象リソースと操作の組ごとに次の上限を確認する。あるリソースに対して許可された操作を別のリソースにも適用するには、その組に対する委譲の根拠が必要である。</p>
       <table>
         <thead>
@@ -139,17 +138,17 @@ flowchart TB
         </thead>
         <tbody>
           <tr><td>承認</td><td>本人が委譲できる範囲と本人が承認した範囲の両方</td></tr>
-          <tr><td>Grant の作成</td><td>申請の実効権限と Policy が認める範囲の両方。個別承認が必要な場合は、その承認範囲にも限る</td></tr>
-          <tr><td>Credential の発行・再発行</td><td>現在も有効な委譲の根拠と Grant が認める範囲。Provider 側の権限が増えても既存の Grant は広がらない</td></tr>
+          <tr><td>委譲の成立</td><td>申請の実効権限と Policy が認める範囲の両方。個別承認が必要な場合は、その承認範囲にも限る</td></tr>
+          <tr><td>Credential の発行・再発行</td><td>有効な証明と本人の現在の権限が認める範囲。Provider 側の権限が増えても成立した委譲は広がらない</td></tr>
         </tbody>
       </table>
-      <p>製品未導入の DA のモデルでは、DA が有効な Policy と必要な個別承認を確認して Delegation を成立させ、RPrv または検証者が行使時に保有権限・実効範囲・Provider 必須承認を強制する。</p>
+      <p>DA が有効な Policy と必要な個別承認を確認して Delegation を成立させ、RPrv または検証者が行使時に保有権限・実効範囲・Provider 必須承認を強制する。</p>
       <p>権限を行使できることと、その権限を他の主体に委譲できることは別々に確認する。既存の承認範囲を超える権限が必要になった場合は、新しい申請について改めて委譲の根拠を確認する。</p>
       <p>現行 MVP でも採用済みの DA のモデルでも、委譲を受けた Workload が別の主体へ委譲する経路はない。<a href="../../contracts/delegation/authority.html#parent-child-delegation">旧 DA 設計の再委譲規則</a>は検討資料であり、この上限には含めない。</p>
     </article>
     <article id="blast-radius-units" data-kind="requirement" data-status="accepted">
       <h2>影響範囲を確認する単位</h2>
-      <p>適用範囲：全形態。Grant は現行 MVP、Request Approval と Delegation Assertion は確定済み・製品未導入を記す。</p>
+      <p>適用範囲：全形態。</p>
       <p>すべての申請に有効な根拠があり、権限昇格が起きなくても、委譲した範囲で機微情報の流出や成果物の改変は起こり得る。そこで、委譲を認める範囲を次の単位で確認する。</p>
       <table>
         <thead>
@@ -157,14 +156,13 @@ flowchart TB
         </thead>
         <tbody>
           <tr><td>Credential</td><td>利用先で操作できる対象と操作の種類、有効期間</td></tr>
-          <tr><td>Grant（現行 MVP）</td><td>同じ申請に基づいて Credential を発行できる回数、期間、受領者</td></tr>
-          <tr><td>Request Approval（製品未導入）</td><td>本人が審査した一件の申請、検証済み Identity・Permission・適用条件、元 Policy の有効性（<a href="policy.html#request-approval-reuse">個別承認の効力</a>）</td></tr>
-          <tr><td>Delegation Assertion（製品未導入）</td><td>提示先と提示鍵への束縛（PoP 必須）、証明の寿命と検証者の受理期間。根拠の撤回後も手元の証明は受理期間内に提示でき、Credential は独立した有効期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
+          <tr><td>Request Approval</td><td>本人が審査した一件の申請、検証済み Identity・Permission・適用条件、元 Policy の有効性（<a href="policy.html#request-approval-reuse">個別承認の効力</a>）</td></tr>
+          <tr><td>Delegation Assertion</td><td>提示先と提示鍵への束縛（PoP 必須）、証明の寿命と検証者の受理期間。根拠の撤回後も手元の証明は受理期間内に提示でき、Credential は独立した有効期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
           <tr><td>Workload Session</td><td>別々に申請すれば個別承認なしで取得できる権限の全体と、既に取得した権限</td></tr>
           <tr><td>実行環境と利用先</td><td>別のセッションや認証経路、共有データ、後続の自動処理、<a href="../threat-model/scenarios.html#t14-privilege-persistence">利用先で新たに付与できるアクセス権</a>を通じて影響が及ぶ範囲</td></tr>
         </tbody>
       </table>
-      <p>現行 MVP では Broker が申請ごとに Grant の上限を確かめ、DA のモデルでは DA と RPrv・検証者がそれぞれの境界で確認する。本人は <a href="policy.html#multi-request-impact">Policy の承認</a>時と個別承認時に複数の申請を通じた影響を確認する。実行環境と外部サービスの管理者は、<a href="../../verification/threat-model/index.html#evaluation-scope">Mitomein を経由しない経路</a>も含めて分離や保護の範囲を決める。</p>
+      <p>DA と RPrv・検証者がそれぞれの境界で確認する。本人は <a href="policy.html#multi-request-impact">Policy の承認</a>時と個別承認時に複数の申請を通じた影響を確認する。実行環境と外部サービスの管理者は、<a href="../../verification/threat-model/index.html#evaluation-scope">Mitomein を経由しない経路</a>も含めて分離や保護の範囲を決める。</p>
     </article>
   </main>
 </body>

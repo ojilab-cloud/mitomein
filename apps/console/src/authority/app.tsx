@@ -18,7 +18,7 @@ function Permissions(props: { permissions: Permission[] }): JSX.Element {
 function Session(props: { id: string; state: AuthorityState }): JSX.Element { const session = () => props.state.sessions.find(row => row.id === props.id); return <Meta rows={[[m.sessionId, props.id], [m.sessionLabel, session()?.label ?? m.sessionMissing], [m.expires, session() ? time(session()!.expiresAt) : m.sessionMissing]]}/>; }
 function PolicyDetails(props: { policy: Omit<Policy, "id" | "createdAt" | "revokedAt">; state: AuthorityState }): JSX.Element {
   const set = () => props.state.sets.find(row => row.id === props.policy.permissionSetId);
-  return <><Meta rows={[[m.name, props.policy.name], [m.description, props.policy.description], [m.set, set()?.name ?? m.unknownSet], [m.id, props.policy.permissionSetId], [m.condition, props.policy.condition.kind === "cli" ? m.cli : m.cliSession], [m.rule, props.policy.rule], [m.expires, time(props.policy.expiresAt)], [m.duration, `${number(props.policy.maxGrantDuration)} ${m.seconds}`]]}/><Show when={props.policy.condition.kind === "cli-session"}><Session id={(props.policy.condition as { sessionId: string }).sessionId} state={props.state}/></Show><Show when={set()}>{value => <Permissions permissions={value().permissions}/>}</Show></>;
+  return <><Meta rows={[[m.name, props.policy.name], [m.description, props.policy.description], [m.set, set()?.name ?? m.unknownSet], [m.id, props.policy.permissionSetId], [m.condition, props.policy.condition.kind === "cli" ? m.cli : m.cliSession], [m.rule, props.policy.rule === "Permit" ? m.providerLimit : props.policy.rule], [m.expires, time(props.policy.expiresAt)]]}/><Show when={props.policy.condition.kind === "cli-session"}><Session id={(props.policy.condition as { sessionId: string }).sessionId} state={props.state}/></Show><Show when={set()}>{value => <Permissions permissions={value().permissions}/>}</Show></>;
 }
 function ChangeDetails(props: { change: Change; state: AuthorityState }): JSX.Element {
   return <Show when={props.change.kind === "policy_create"} fallback={<Show when={props.change.kind === "set_create"} fallback={<TargetDetails change={props.change as Extract<Change, { id: string }>} state={props.state}/>}>
@@ -29,7 +29,7 @@ function TargetDetails(props: { change: Extract<Change, { id: string }>; state: 
   const policy = () => props.change.kind === "policy_revoke" ? props.state.policies.find(row => row.id === props.change.id) : undefined;
   const set = () => props.change.kind === "set_retire" ? props.state.sets.find(row => row.id === props.change.id) : undefined;
   return <><Meta rows={[[m.target, policy()?.name ?? set()?.name ?? props.change.id], [m.id, props.change.id]]}/>
-    <Show when={policy()}>{value => <PolicyDetails policy={value()} state={props.state}/>}</Show>
+    <Show when={policy()}>{value => <><PolicyDetails policy={value()} state={props.state}/><p>{m.revokeEffect}</p></>}</Show>
     <Show when={set()}>{value => <><p>{value().description}</p><Permissions permissions={value().permissions}/></>}</Show>
   </>;
 }
@@ -125,7 +125,7 @@ function PolicyEditor(props: { state: () => AuthorityState; catalog: DiscoveredP
   function submit(event: SubmitEvent): void { event.preventDefault(); if (!active || !props.valid() || !(event.currentTarget as HTMLFormElement).isConnected) return; const data = new FormData(event.currentTarget as HTMLFormElement); try {
     const expires = String(data.get("expiresAt") ?? ""); const expiresAt = expires ? Date.parse(expires) / 1000 : null;
     const sessionId = String(data.get("sessionId") ?? ""); if (!set() || expiresAt !== null && (!Number.isSafeInteger(expiresAt) || expiresAt <= props.state().now) || condition() === "cli-session" && !sessions().some(row => row.id === sessionId)) throw Error();
-    const change = parseChange({ kind: "policy_create", name: String(data.get("name")).trim(), description: String(data.get("description")), condition: condition() === "cli" ? { kind: "cli" } : { kind: "cli-session", sessionId }, permissionSetId: selected(), rule: data.get("rule"), expiresAt, maxGrantDuration: Number(data.get("maxGrantDuration")) });
+    const change = parseChange({ kind: "policy_create", name: String(data.get("name")).trim(), description: String(data.get("description")), condition: condition() === "cli" ? { kind: "cli" } : { kind: "cli-session", sessionId }, permissionSetId: selected(), rule: data.get("rule"), expiresAt });
     if (change.kind === "policy_create" && change.rule === "Permit" && !permit()) { props.status(m.mandatory); return; } props.save(change);
   } catch { props.status(m.invalid); } }
   const localDate = (seconds: number | null | undefined): string => { if (seconds == null) return ""; const date = new Date(seconds * 1000); return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19); };
@@ -134,7 +134,8 @@ function PolicyEditor(props: { state: () => AuthorityState; catalog: DiscoveredP
     <label>{m.condition}<select name="condition" value={condition()} on:change={event => setCondition(event.currentTarget.value as "cli" | "cli-session")}><option value="cli">{m.allCli}</option><option value="cli-session">{m.cliSession}</option></select></label>
     <Show when={condition() === "cli-session"}><label>{m.session}<select name="sessionId" required value={initial?.condition.kind === "cli-session" ? initial.condition.sessionId : ""}><option value="" disabled>{m.session}</option><For each={sessions()}>{session => <option value={session.id}>{session.label} · {session.id} · {time(session.expiresAt)}</option>}</For></select></label></Show>
     <label>{m.rule}<select name="rule" value={initial?.rule ?? "ApprovalRequest"}><option value="ApprovalRequest">ApprovalRequest</option><option value="Permit" disabled={!permit()}>Permit</option></select></label>
-    <label>{m.expiry}<input name="expiresAt" type="datetime-local" step="1" value={localDate(initial?.expiresAt)}/></label><label>{m.duration}<input name="maxGrantDuration" type="number" min="1" max="3600" step="1" required value={initial?.maxGrantDuration ?? 600}/></label><button type="submit" disabled={!set()}>{m.approvePolicy}</button>
+    <p>{m.providerLimit}</p>
+    <label>{m.expiry}<input name="expiresAt" type="datetime-local" step="1" value={localDate(initial?.expiresAt)}/></label><button type="submit" disabled={!set()}>{m.approvePolicy}</button>
   </form>;
 }
 

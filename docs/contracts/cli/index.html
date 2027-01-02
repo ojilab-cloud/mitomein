@@ -13,7 +13,7 @@
     <p>CLI（<code>mitomein</code>）が利用者と子プロセスに提供するコマンド、設定、出力、終了コードを定める。この文書は全コマンドの入口と、一回の起動で完結する <code>mitomein run</code> を扱う。次の操作には各詳細が必要である。</p>
     <ul>
       <li>セッションを保存して複数回使う：<a href="session.html">名前付きセッション</a></li>
-      <li>Delegation Assertion を提示してトークンを受け取る（<code>run --assertion</code>）：<a href="assertion.html">Assertion の提示による実行</a></li>
+      <li>Delegation Assertion を提示してトークンを受け取る（<code>run</code>）：<a href="assertion.html">Assertion の提示による実行</a></li>
       <li>Permission Set と Policy を参照し、変更を提案する：<a href="delegation.html">委譲設定の参照と提案</a></li>
       <li>Git HTTPS と gh をリポジトリ単位の権限で使う、またはゲスト鍵を扱う：<a href="github.html">Git HTTPS と gh の adapter</a></li>
       <li>CLI が Broker へ送る要求、ペアリング、再試行を調べる：<a href="broker-client.html">Broker プロトコルクライアント</a></li>
@@ -47,7 +47,7 @@
           <tr><td><code>loginWaitSeconds</code></td><td>ペアリング完了までの待機上限</td></tr>
           <tr><td><code>approvalWaitSeconds</code></td><td>個別承認の待機上限。0 を指定すると承認を待たない</td></tr>
           <tr><td><code>approvalPollIntervalSeconds</code></td><td>個別承認の照会間隔</td></tr>
-          <tr><td><code>providerRevocation</code></td><td><code>"not-requested"</code> は失効を要求しない従来の動作、<code>"recipient"</code> は <a href="#github-token-revocation">CLI による GitHub トークンの失効</a>を選ぶ</td></tr>
+          <tr><td><code>providerRevocation</code></td><td>実行には <code>"recipient"</code> を指定し、<a href="#github-token-revocation">CLI が GitHub トークンの失効を要求する</a></td></tr>
         </tbody>
       </table>
     </article>
@@ -56,7 +56,7 @@
       <h2>申請ファイル</h2>
       <p>適用範囲：現行 MVP。</p>
       <p><a href="../../../apps/cli/src/config.rs">config.rs</a> の <code>request_body</code> は、<code>intent</code>、<code>environment</code>、<code>github</code>、<code>grantDurationSeconds</code> の 4 キーだけを含む申請 JSON を受理する。内容の検証は <a href="broker-client.html#submission">申請の構築</a>に従う。</p>
-      <p>呼び出し側からの <code>idempotencyKey</code> の指定は拒否する。CLI は内容の検証後に、OS 乱数 16 バイトから 22 文字の base64url を生成して付与する。一回の起動で一つの申請だけを扱うため、利用者が冪等キーを管理する必要はない。</p>
+      <p>CLI は内容の検証後に、OS 乱数 16 バイトから 22 文字の base64url の <code>applicationId</code> を生成する。利用者は指定しない。同じ申請の再送では ID を変えない。対象と受付期限は<a href="assertion.html#run-scope">実行の条件</a>に従う。</p>
     </article>
 
     <article id="one-shot-run" data-kind="contract" data-status="accepted">
@@ -64,7 +64,7 @@
       <p>適用範囲：現行 MVP。</p>
       <p><code>--session</code> を指定しない <code>mitomein run</code>（<a href="../../../apps/cli/src/session.rs">session.rs</a> の <code>session::run</code>）は、鍵をファイルにも環境変数にも保存しない。このため、コマンドを実行するたびに、別端末の Console での承認と確認コードの入力が必要である。保存して再利用する場合は<a href="session.html">名前付きセッション</a>を使う。</p>
       <p><code>SessionKey::generate()</code> が生成した 32 バイトの seed は、一回の <code>session::run</code> のメモリー内に限定する。<code>begin_login</code> で 409 を受けた場合だけ、新しい鍵で一回やり直す。</p>
-      <p><code>LoginSession::Recovered</code> も確立済みとして扱う。確立後は、<code>flow::run</code> や要約出力の成否にかかわらず <code>BrokerClient::logout()</code> を一回呼び、鍵を破棄する。ログアウトの失敗は終了コードを上書きしない。</p>
+      <p><code>LoginSession::Recovered</code> も確立済みとして扱う。確立後は、申請・実行や要約出力の成否にかかわらず <code>BrokerClient::logout()</code> を一回呼び、鍵を破棄する。ログアウトの失敗は終了コードを上書きしない。</p>
       <p>プロセスの panic や、<code>SIGINT</code>・<code>SIGKILL</code> などによる強制終了時の残存は<a href="../../requirements/cli/index.html#forced-termination-residue">強制終了時に残るもの</a>が定める。</p>
     </article>
 
@@ -72,8 +72,8 @@
       <h2>出力</h2>
       <p>適用範囲：現行 MVP。</p>
       <p><code>session::run</code> は、ペアリング開始時に <code>Open: &lt;verificationUrl&gt;</code>、<code>Code: &lt;XXXX-XXXX&gt;</code>、<code>Expires: &lt;Unix 秒&gt;</code> をこの順で出力先へ一回書き出す。本番の合成では出力先は標準エラーである。標準出力は子プロセスに譲る。</p>
-      <p>実行完了後に、<a href="../../../apps/cli/src/report.rs">report.rs</a> の <code>summarize_flow</code> の要約とログアウト結果（<code>"ログアウトした"</code> または <code>"ログアウトを確認できなかった"</code>）を出力する。<code>"not-requested"</code> の場合だけ <code>"Provider での失効は要求していない"</code> を加える。</p>
-      <p>要約は、解析済みの分類、検証済みの承認 URL、期限だけを使う。トークン、引数、環境、応答本文を含めない。承認画面の URL は Require Approval の場合だけ表示する。未受領でも有効な可能性がある発行状態では <code>possiblyValidUntil</code> を表示する。子自身の標準出力と標準エラーは、この要約の管理対象外である。</p>
+      <p>実行結果と失効の報告、一回完結の場合はログアウト結果も標準エラーへ出力する。</p>
+      <p>承認待ちのときは審査画面の URL を表示する。<a href="assertion.html#assertion-presentation">発行結果が不明な場合</a>と未発行を区別する。トークン、引数、環境、応答本文は要約に含めない。子自身の出力は管理対象外である。</p>
     </article>
 
     <article id="run-exit-codes" data-kind="contract" data-status="accepted">
@@ -87,7 +87,7 @@
           <tr><td>子の終了コード</td><td>子プロセスが起動して終了した場合。Unix のシグナル終了は 128 + シグナル番号</td></tr>
           <tr><td>2</td><td>使用法・設定・申請の誤り（申請の乱数取得失敗を含む）、トラストアンカーの読み込み失敗、HTTPS 初期化の失敗。通信前に汎用メッセージを出して終了する</td></tr>
           <tr><td>3</td><td>ペアリング失敗（拒否、期限切れ、ロック、待機上限、乱数取得・出力・通信・TLS の失敗）</td></tr>
-          <tr><td>4</td><td>申請・照会の結果として子を起動しなかった場合（セッション照会失敗、Deny、評価失敗、拒否・期限切れ・取り消し、承認待ち上限、取得失敗、受領した Credential の期限が不正または経過済み）</td></tr>
+          <tr><td>4</td><td>申請・照会の結果として子を起動しなかった場合（セッション照会失敗、Deny、評価失敗、拒否・期限切れ、承認待ち上限、取得失敗、受領した Credential の期限が不正または経過済み）</td></tr>
           <tr><td>5</td><td>子の起動または待機に失敗した場合</td></tr>
         </tbody>
       </table>
@@ -126,7 +126,6 @@
       <h2>失効結果の報告と表示</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>CLI は GitHub の結果を、トークンを含めずに、受領者として Broker に報告する。一回完結の実行ではその後にログアウトする。Provider の結果と Broker 報告の成否は別々に表示する。</p>
-      <p><code>"not-requested"</code> は従来の設定と出力を維持する。GitHub には送信せず、<code>NotRequested</code>（常に <code>Revocation::Unknown</code>）により <code>unknown</code> を報告する。この場合も、監査上は失効要求が記録される既存の制限がある。</p>
     </article>
 
     <article id="management-boundary" data-kind="contract" data-status="accepted">

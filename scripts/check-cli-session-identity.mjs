@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createCliHttpsHarness } from './lib/cli-https-harness.mjs';
-import { cliPermitPolicyId } from './lib/cli-delegation-fixture.mjs';
+import { createCliHttpsHarness, isolatedCli } from './lib/cli-https-harness.mjs';
 
 // Exercise the real CLI and Broker/workerd/D1, with only synthetic OP/GitHub/TLS.
-const h = await createCliHttpsHarness();
+const h = await createCliHttpsHarness({ executable: isolatedCli() });
 try {
   const scope = h.scope('identity');
   const staleScope = h.scope('old-session-copy');
@@ -14,11 +13,6 @@ try {
   const stalePath = join(staleScope.home, 'mitomein', name);
   const recordPaths = new Set([recordPath, stalePath]);
   const seeds = [];
-  const consoleChange = async change => {
-    const response = await h.browser('/v1/console/delegation', change);
-    assert.equal(response.status, 201);
-    return response.json();
-  };
   const login = async () => {
     const result = await h.command(scope, { command: 'login', session: name, decision: 'approve' });
     assert.equal(result.code, 0, result.stderr);
@@ -31,27 +25,20 @@ try {
   };
   const run = async (target, markerName, expectedCode) => {
     const calls = h.providerCalls;
-    const issuances = await h.count('issuances');
-    const grants = await h.count('grants');
+    const issuances = await h.count('verified_issuances');
     const result = await h.command(target, { session: name, markerName });
     assert.equal(result.code, expectedCode, result.stderr);
     assert.equal(existsSync(result.marker), expectedCode === 0);
     assert.equal(h.providerCalls, calls + (expectedCode === 0 ? 1 : 0));
-    assert.equal(await h.count('issuances'), issuances + (expectedCode === 0 ? 1 : 0));
-    assert.equal(await h.count('grants'), grants + (expectedCode === 0 ? 1 : 0));
+    assert.equal(await h.count('verified_issuances'), issuances + (expectedCode === 0 ? 1 : 0));
   };
 
   // Remove the harness's all-CLI permission so it cannot mask session binding.
-  await consoleChange({ kind: 'policy_revoke', id: cliPermitPolicyId });
+  const delegation = await h.delegate();
+  await delegation.revoke(delegation.permit.id);
   const first = await login();
   assert.equal(h.providerCalls, 0, 'pairing alone must not issue a credential');
-  const set = await consoleChange({ kind: 'set_create', name: 'Identity proof', description: '',
-    permissions: ['metadata:read', 'contents:write'].map(operation => ({
-      provider: 'github', resource: 'github:repository:3', operation: `github:${operation}`,
-    })) });
-  const sessionPolicy = await consoleChange({ kind: 'policy_create', name: 'Only first session', description: '',
-    condition: { kind: 'cli-session', sessionId: first.session.id }, permissionSetId: set.id,
-    rule: 'Permit', expiresAt: null, maxGrantDuration: 240 });
+  const sessionPolicy = await delegation.policy('Permit', { kind: 'cli-session', sessionId: first.session.id });
   await run(scope, 'first-session-permitted', 0);
 
   // Preserve a synthetic old key to test Broker rejection, not just local deletion.
@@ -69,13 +56,10 @@ try {
   assert.deepEqual(JSON.parse(policy.condition), { kind: 'cli-session', sessionId: first.session.id });
   assert.equal(policy.revoked_at, null, 'non-inheritance must not rely on revoking the policy');
   await run(scope, 'same-name-does-not-inherit', 4);
-  const denied = await h.db.prepare(`SELECT d.outcome FROM decisions d JOIN permission_requests r
-    ON d.request_id = r.id WHERE r.session_id = ?`).bind(second.session.id).first();
-  assert.equal(denied.outcome, 'deny', 'new authenticated session must fail policy evaluation');
+  assert.equal(h.requests.at(-1).path, '/v1/requests', 'new session reached policy evaluation');
 
   // A deliberate all-CLI policy allows the new session, but never a revoked one.
-  await consoleChange({ kind: 'policy_create', name: 'All authenticated CLI sessions', description: '',
-    condition: { kind: 'cli' }, permissionSetId: set.id, rule: 'Permit', expiresAt: null, maxGrantDuration: 240 });
+  await delegation.policy('Permit');
   await run(scope, 'explicit-all-cli-permitted', 0);
   const beforeOld = h.requests.length;
   await run(staleScope, 'old-key-must-not-issue', 4);

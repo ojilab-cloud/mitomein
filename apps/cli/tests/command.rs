@@ -306,11 +306,15 @@ fn capture_submission(submission: Submission) -> Value {
             .broker_config(),
     )
     .unwrap();
-    assert!(client.create_request(&submission).is_err());
+    let binding = mitomein::broker::assertion::InstallationBindingId::parse("binding").unwrap();
+    let application = client
+        .assertion_application(&submission, &binding, 200)
+        .unwrap();
+    assert!(client.submit_application(&application).is_err());
     capture.0.remove(0)
 }
 fn request() -> Value {
-    json!({"intent":"test", "environment":"offline", "github":{"installationId":1,"organizationId":2,"repositoryIds":[3],"permissions":{"contents":"read"}}, "grantDurationSeconds":10})
+    json!({"intent":"test", "environment":"offline", "github":{"installationId":1,"organizationId":2,"repositoryIds":[3],"permissions":{"contents":"read","metadata":"read"}}, "grantDurationSeconds":10})
 }
 #[test]
 fn requests_reject_user_idempotency_and_generate_distinct_base64url() {
@@ -320,8 +324,8 @@ fn requests_reject_user_idempotency_and_generate_distinct_base64url() {
     let a = capture_submission(request_body(&bytes, &mut entropy).unwrap());
     let b = capture_submission(request_body(&bytes, &mut entropy).unwrap());
     for key in [
-        a["idempotencyKey"].as_str().unwrap(),
-        b["idempotencyKey"].as_str().unwrap(),
+        a["applicationId"].as_str().unwrap(),
+        b["applicationId"].as_str().unwrap(),
     ] {
         assert_eq!(key.len(), 22);
         assert!(
@@ -329,11 +333,11 @@ fn requests_reject_user_idempotency_and_generate_distinct_base64url() {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         );
     }
-    assert_eq!(a["idempotencyKey"], "AQEBAQEBAQEBAQEBAQEBAQ");
-    assert_eq!(b["idempotencyKey"], "AgICAgICAgICAgICAgICAg");
-    assert_ne!(a["idempotencyKey"], b["idempotencyKey"]);
+    assert_eq!(a["applicationId"], "AQEBAQEBAQEBAQEBAQEBAQ");
+    assert_eq!(b["applicationId"], "AgICAgICAgICAgICAgICAg");
+    assert_ne!(a["applicationId"], b["applicationId"]);
     let mut bad = good.clone();
-    bad["idempotencyKey"] = json!("user-chosen");
+    bad["applicationId"] = json!("user-chosen");
     assert!(request_body(&serde_json::to_vec(&bad).unwrap(), &mut entropy).is_err());
     for key in good.as_object().unwrap().keys() {
         let mut bad = good.clone();

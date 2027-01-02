@@ -16,13 +16,9 @@ import type { GithubAppConfig } from './config/github.js';
 import { createConsoleAuditHandlers } from './http/console-audit.js';
 import { installationBinding } from './http/github-installation-binding.js';
 import { createCredentialHandlers } from './http/credentials.js';
-import type { RequestLimits } from './config/limits.js';
 import type { ConsoleLoginConfig } from './config/oidc.js';
-import type { GithubScopeResolver } from './github/resolver.js';
 import { createConsoleLoginHandlers } from './http/console-login.js';
-import { createConsoleRequestHandlers } from './http/console-requests.js';
 import { normalizeProblem, problem } from './http/problem.js';
-import { createRequestHandlers } from './http/requests.js';
 import { createSessionHandlers } from './http/session.js';
 import { cliSubject, verifySignedRequest, type VerifiedCaller } from './http/signature.js';
 import { createAssertionApplicationHandlers } from './http/assertion-applications.js';
@@ -48,12 +44,10 @@ export interface SignedRoute {
 export interface BrokerDependencies {
   database?: StoreDatabase;
   signature?: unknown;
-  limits?: RequestLimits;
   consoleLogin?: ConsoleLoginConfig;
   cliLogin?: CliLoginLifetimes;
   githubUser?: GithubUserConfig;
   githubAppSlug?: string;
-  resolveGithubScope?: GithubScopeResolver;
   githubWebhookSecret?: unknown;
   githubEvents?: unknown;
   githubApp?: GithubAppConfig | Promise<GithubAppConfig | undefined>;
@@ -82,11 +76,8 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
   const session = dependencies.database ? createSessionHandlers({ database: dependencies.database, now }) : undefined;
   const consoleAudit = dependencies.database && dependencies.consoleLogin ? createConsoleAuditHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
   const credentials = dependencies.database ? createCredentialHandlers({ ...dependencies, database: dependencies.database, now }) : undefined;
-  const requests = dependencies.database ? createRequestHandlers({ ...dependencies, database: dependencies.database, now }) : undefined;
   const console = dependencies.database ? createConsoleLoginHandlers({ ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}),
     store: new ConsoleLoginStore(dependencies.database), fetch: dependencies.fetch ?? globalThis.fetch, now }) : undefined;
-  const consoleRequests = dependencies.database && dependencies.consoleLogin
-    ? createConsoleRequestHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
   const consoleOverview = dependencies.database && dependencies.consoleLogin
     ? createConsoleOverviewHandlers({ database: dependencies.database, consoleOrigin: dependencies.consoleLogin.consoleOrigin, now }) : undefined;
   const cliDependencies = dependencies.database ? { store: new CliLoginStore(dependencies.database), now,
@@ -121,10 +112,10 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
       maxAcceptanceSeconds: dependencies.applicationWindowSeconds });
     authorityRoutes.push({ method: 'POST', pattern: '/v1/github/installation-binding', auth: 'signed',
       handle: (request, caller) => installationBinding(database, caller, request) });
-    authorityRoutes.push({ method: 'POST', pattern: '/v1/assertion-applications', auth: 'signed',
+    authorityRoutes.push({ method: 'POST', pattern: '/v1/requests', auth: 'signed',
       handle: (request, caller) => applications.submit(request, cliSubject(caller)) });
     if (dependencies.consoleLogin) authorityRoutes.push(...consoleAssertionRoutes({ database, now,
-      config: dependencies.consoleLogin, approvalRequired: authority.approvalRequired }));
+      config: dependencies.consoleLogin }));
   }
   // The verifier authenticates the presentation, not the CLI Session. Do not import keys on unrelated requests.
   const verifierRoutes: Route[] = [];
@@ -180,19 +171,11 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
       humanId: caller.humanId, keyThumbprint: caller.keyThumbprint, expiresAt: caller.sessionExpiresAt,
     }, { headers: { 'Cache-Control': 'no-store' } }) },
     { method: 'POST', pattern: '/v1/session/logout', auth: 'signed', handle: (request, caller) => session?.logout(request, caller) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/requests', auth: 'signed', handle: (request, caller) => requests?.create(request, caller) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/requests/:id', auth: 'signed', handle: (_request, caller, params) => requests?.get(params.id!, caller) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/requests/:id/cancel', auth: 'signed', handle: (_request, caller, params) => requests?.cancel(params.id!, caller) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/grants/:id', auth: 'signed', handle: (_request, caller, params) => credentials?.get(params.id!, caller) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/grants/:id/credentials', auth: 'signed', handle: (request, caller, params) => credentials?.acquire(request, params.id!, caller) ?? problem(503) },
     { method: 'POST', pattern: '/v1/issuances/:id/revocation', auth: 'signed', handle: (request, caller, params) => credentials?.report(request, params.id!, caller) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/login', auth: 'public', handle: request => console?.login(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/callback', auth: 'public', handle: request => console?.callback(request) ?? problem(503) },
     { method: 'GET', pattern: '/v1/console/session', auth: 'cookie', handle: request => console?.session(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/logout', auth: 'cookie', handle: request => console?.logout(request) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/console/requests', auth: 'cookie', handle: request => consoleRequests?.list(request) ?? problem(503) },
-    { method: 'GET', pattern: '/v1/console/requests/:id', auth: 'cookie', handle: (request, params) => consoleRequests?.detail(request, params.id!) ?? problem(503) },
-    { method: 'POST', pattern: '/v1/console/requests/:id/decision', auth: 'cookie', handle: (request, params) => consoleRequests?.decide(request, params.id!) ?? problem(503) },
   ];
   return {
     async fetch(request: Request): Promise<Response> {

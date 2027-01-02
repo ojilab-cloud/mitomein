@@ -45,6 +45,11 @@ export function createConsoleAuditHandlers(deps: Dependencies) {
         const session = await readConsoleSession(request, login, now);
         if (!session) return problem(401);
         if (new URL(request.url).search) return problem(400);
+        if (kind === 'issuance') {
+          const verified = await store.traceVerifiedIssuance(id, session.humanId);
+          if (verified) return Response.json({ kind, ...verified, authorityEvidence: 'not_recorded' },
+            { headers: { 'Cache-Control': 'no-store' } });
+        }
         const trace = kind === 'request' ? await store.traceRequest(id, session.humanId)
           : (await store.traceIssuance(id, session.humanId))?.request;
         if (!trace) return problem(404);

@@ -51,6 +51,12 @@ export class GithubBindingStore {
     return results.length === 1;
   }
 
+  async boundTo(id: string, humanId: string): Promise<boolean> {
+    const { results } = await this.db.prepare(`SELECT 1 FROM github_installation_bindings
+      WHERE id = ? AND bound_by = ? AND unbound_at IS NULL`).bind(id, humanId).all();
+    return results.length === 1;
+  }
+
   async conflict(installationId: number, organizationId: number): Promise<boolean> {
     const { results } = await this.db.prepare(`SELECT id FROM github_installation_bindings
       WHERE unbound_at IS NULL AND (installation_id = ? OR organization_id = ?)`)

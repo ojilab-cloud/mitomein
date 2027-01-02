@@ -12,13 +12,13 @@ import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { AssertionIssuer } from '../src/store/assertion-issuance.js';
 import type { StoreDatabase } from '../src/store/index.js';
 import { createSigner } from './support/signer.js';
+import { contents, metadata as read, managedPolicies } from './support/delegation.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
 const now = 1000, sessionEnd = 9000, maxAcceptanceSeconds = 600;
-const url = 'https://broker.example/v1/assertion-applications';
+const url = 'https://broker.example/v1/requests';
 const signature = { publicOrigin: 'https://broker.example', clockSkewSeconds: 0, maxValiditySeconds: 60 };
 const actor = { humanId: 'owner', sessionId: 'console' };
-const read = { rprv: 'rprv', resource: 'repository', operation: 'read' }, write = { ...read, operation: 'write' };
 const entry = (permission: typeof read) => ({ permission, conditions: [] as { type: string; value: string }[] });
 const body = { applicationId: 'application', audience: 'verifier', expiresAt: now + 500, requests: [entry(read)], intent: null as string | null };
 
@@ -50,9 +50,10 @@ async function fixture() {
     try { for (const s of statements) await s.all(); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
   } };
   const clock = { time: now }, basis = new AssertionBasisStore(database);
-  const policy = (rule: 'Permit' | 'ApprovalRequest', permissions: typeof read[], audience = 'verifier') => basis.confirmPolicy({
-    condition: { kind: 'cli-session', sessionId: 'ws-a' }, audiences: [audience], permissions, conditions: [], rule, validUntil: null }, actor, now, () => false);
-  const authority = { issuer: long('da'), sign: signAssertion, approvalRequired: () => false,
+  const management = managedPolicies(database, now);
+  const policy = (rule: 'Permit' | 'ApprovalRequest', permissions: typeof read[]) =>
+    management.create(permissions, rule, null, { kind: 'cli-session', sessionId: 'ws-a' });
+  const authority = { issuer: long('da'), sign: signAssertion, approvalRequired: () => false, audience: body.audience, accepts: async () => true,
     identify: principalNames({ delegators: long('humans'), delegatees: new Map([['cli', long('sessions')]]) }) };
   const handlers = createAssertionApplicationHandlers({ maxAcceptanceSeconds, now: () => clock.time,
     issuer: new AssertionIssuer(database, { ...authority, clock: () => clock.time }) });
@@ -65,7 +66,7 @@ async function fixture() {
     return { status: response.status, text, json: JSON.parse(text) as { status: unknown; id?: string; assertions?: (string | null)[] } };
   };
   const count = (table: string) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!['n'];
-  return { db, basis, clock, handlers, broker, policy, sign, submit, count };
+  return { db, basis, clock, handlers, broker, policy, revoke: management.revoke, sign, submit, count };
 }
 
 const identities = ['ws-a', 'ws-b', 'cli-a', 'owner', 'cli'];
@@ -126,7 +127,7 @@ it('checks the issued response on a separate verifier with no DA records and no 
 
 it('traces both granted permissions back to one review after delivery, even on a new presentation after withdrawal', async () => {
   const { db: records, basis, policy, submit } = await fixture();
-  const permissions = [write, read];
+  const permissions = [contents, read];
   const policyId = await policy('ApprovalRequest', permissions);
   const application = { ...body, requests: permissions.map(entry) };
   const pending = await submit(a, application);
@@ -144,14 +145,14 @@ it('traces both granted permissions back to one review after delivery, even on a
     providers: new Map([[read.rprv, {
       condition: integrationCondition`i.integration = 'link' AND i.delegator_subject = 'owner'`, maxLifetime: 600,
       resolve: async () => ({ integration: 'link', approvals: [], authority: { status: 'verified', value: {
-        delegator, requested: [write], permissions: permissions.map(permission => ({ permission, held: true, approvalRequired: false })),
+        delegator, requested: [contents], permissions: permissions.map(permission => ({ permission, held: true, approvalRequired: false })),
       } }, issue: async () => ({ status: 'issued', expiresAt: now + 500, credential: { reveal: () => 'example' },
         observed: () => ({ status: 'verified', value: permissions }), revoke: async () => 'confirmed' }) }),
     }]]),
   } });
   const present = async (tokens: string[]) => {
     const signed = await signPresentation(endpoint, { recipient: { issuer: long('sessions'), subject: 'ws-a' },
-      permissions: [write], assertions: tokens }, a.keys, { createdAt: now, expiresAt: now + 60 });
+      permissions: [contents], assertions: tokens }, a.keys, { createdAt: now, expiresAt: now + 60 });
     return verifier.fetch(new Request(endpoint, signed));
   };
   expect((await present(assertions.slice(0, 1))).status).toBe(403);
@@ -190,14 +191,13 @@ it('takes the applicant only from the signature, whatever is declared, and repea
       .toEqual([['ws-a', a], ['ws-b', b]].map(([id, signer]) => ({ principal: id, binding_id: id, key_thumbprint: (signer as Signer).keyId, human_id: 'owner', intent })));
   }), { numRuns: 25 });
   expect(count('assertion_delegations')).toBe(run);
-  for (const table of ['permission_requests', 'decisions', 'grants', 'issuances']) expect(count(table)).toBe(0);
 });
 
 it('accepts no body other than the one signed', async () => {
   const { policy, sign, broker, count } = await fixture();
-  await policy('Permit', [read, write]);
-  const changes = fc.constantFrom({ applicationId: 'other' }, { audience: 'other' }, { expiresAt: body.expiresAt + 1 }, { requests: [entry(write)] },
-    { requests: [entry(read), entry(write)] }, { requests: [{ ...entry(read), conditions: [{ type: 't', value: 'v' }] }] }, { intent: 'other' }, { applicant: 'ws-b' });
+  await policy('Permit', [read, contents]);
+  const changes = fc.constantFrom({ applicationId: 'other' }, { audience: 'other' }, { expiresAt: body.expiresAt + 1 }, { requests: [entry(contents)] },
+    { requests: [entry(read), entry(contents)] }, { requests: [{ ...entry(read), conditions: [{ type: 't', value: 'v' }] }] }, { intent: 'other' }, { applicant: 'ws-b' });
   await fc.assert(fc.asyncProperty(changes, async change => {
     const signed = await sign(a, body);
     expect((await broker.fetch(new Request(signed.url, { method: 'POST', headers: signed.headers, body: JSON.stringify({ ...body, ...change }) }))).status).toBe(401);
@@ -207,14 +207,15 @@ it('accepts no body other than the one signed', async () => {
 
 it('asks for one approval, and conflicts with any other content under the same identifier', async () => {
   const { basis, policy, submit, count } = await fixture();
-  await policy('ApprovalRequest', [read, write]);
+  await policy('ApprovalRequest', [read, contents]);
   const pending = await submit(a, body);
   expect(pending).toMatchObject({ status: 202, json: { status: 'pending' } });
   expect(await submit(a, body)).toEqual(pending);
   expect((await basis.pending('owner', now)).map(({ id }) => id)).toEqual([pending.json.id]);
   await basis.decide(pending.json.id!, 'approved', actor, now);
   expect((await submit(a, body)).status).toBe(200);
-  for (const change of [{ audience: 'other' }, { expiresAt: body.expiresAt - 1 }, { requests: [entry(write)] }, { intent: 'other' }]) {
+  expect((await submit(a, { ...body, audience: 'other' })).status).toBe(403);
+  for (const change of [{ expiresAt: body.expiresAt - 1 }, { requests: [entry(contents)] }, { intent: 'other' }]) {
     expect(await submit(a, { ...body, ...change })).toMatchObject({ status: 409, json: { status: 'conflict' } });
   }
   // The approval is for that application only.
@@ -224,11 +225,11 @@ it('asks for one approval, and conflicts with any other content under the same i
 
 it('returns every assertion of an application or none, once any basis has ended', async () => {
   for (const ended of [0, 1]) {
-    const { basis, policy, submit, count } = await fixture();
-    const policies = [await policy('Permit', [read]), await policy('Permit', [write])];
-    const both = { ...body, requests: [entry(read), entry(write)] };
+    const { revoke, policy, submit, count } = await fixture();
+    const policies = [await policy('Permit', [read]), await policy('Permit', [contents])];
+    const both = { ...body, requests: [entry(read), entry(contents)] };
     expect((await submit(a, both)).json.assertions).toEqual([expect.any(String), expect.any(String)]);
-    await basis.withdrawPolicy(policies[ended]!, actor, now);
+    await revoke(policies[ended]!);
     expect(await submit(a, both)).toMatchObject({ status: 403, json: { status: 'ended' } });
     expect((await submit(a, both)).text).not.toContain('.');
     expect(count('assertion_delegations')).toBe(2);
@@ -248,25 +249,25 @@ it('accepts a deadline only ahead of now, within the limit and the registration'
     }), { numRuns: 40 });
 });
 
-it('signs and returns the largest application in full, and refuses anything larger', async () => {
+it('signs full-sized entries without truncation, and refuses oversized applications', async () => {
   const { basis, policy, submit, count } = await fixture();
-  const audience = '検証者';
-  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
-  const filled = (operation: string, size = 1536) => {
-    const permission = { ...read, operation, resource: '' }, rest = size - bytes({ audience, permission, conditions: [] });
-    return entry({ ...permission, resource: '権'.repeat(Math.floor(rest / 3)) + 'x'.repeat(rest % 3) });
+  const filled = (permission: typeof read, size = 1536) => {
+    const condition = { type: 't', value: '' };
+    const rest = size - Buffer.byteLength(JSON.stringify({ audience: body.audience, permission, conditions: [condition] }));
+    condition.value = '権'.repeat(Math.floor(rest / 3)) + 'x'.repeat(rest % 3);
+    return { permission, conditions: [condition] };
   };
-  const requests = Array.from({ length: 7 }, (_, i) => filled(`${i}`));
-  await policy('Permit', requests.map(r => r.permission), audience);
-  const largest = { ...body, audience, requests, applicationId: '識'.repeat(256), intent: '意'.repeat(2000) };
+  const requests = [filled(contents), filled(read)];
+  await policy('Permit', [contents, read]);
+  const largest = { ...body, requests, applicationId: '識'.repeat(256), intent: '意'.repeat(2000) };
   const { status, text, json } = await submit(a, largest);
   expect(status).toBe(200);
-  expect(json.assertions).toHaveLength(7);
+  expect(json.assertions).toHaveLength(2);
   for (const assertion of json.assertions!) expect(assertion!.length).toBeLessThanOrEqual(8192);
   expect(Buffer.byteLength(text)).toBeLessThanOrEqual(64 * 1024);
 
   const recorded = count('assertion_applications');
-  for (const change of [{ requests: [...requests, filled('7')] }, { requests: [filled('0', 1537)] }, { applicationId: 'x'.repeat(257) }, { intent: 'x'.repeat(2001) },
+  for (const change of [{ requests: Array.from({ length: 8 }, (_, i) => entry({ ...read, operation: `${i}` })) }, { requests: [filled(read, 1537)] }, { applicationId: 'x'.repeat(257) }, { intent: 'x'.repeat(2001) },
     { requests: [{ ...entry(read), conditions: [{ type: 't', value: 'x'.repeat(1536) }] }] }]) {
     expect((await submit(a, { ...largest, applicationId: 'over', ...change })).status).toBe(400);
   }

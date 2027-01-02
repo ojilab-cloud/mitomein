@@ -1,4 +1,6 @@
 import type { GithubAppConfig } from '../config/github.js';
+import type { AuthenticatedSubject } from '../domain/authenticated-subject.js';
+import type { Application } from '../domain/delegation-candidate.js';
 import type { ConsistentPresentation } from '../domain/delegated-exercise.js';
 import type { Condition, Permission } from '../domain/delegation-assertion.js';
 import type { ProviderAdapter } from '../http/delegated-credentials.js';
@@ -7,7 +9,7 @@ import { integrationCondition } from '../store/verified-issuance.js';
 import { githubAppJwt } from './app-auth.js';
 import { createInstallationToken, revokeInstallationToken } from './installation-token.js';
 import type { GithubScopeResolver } from './resolver.js';
-import { prepareInstallationTokenRequest, verifyInstallationTokenScope, type ResolvedScope } from './scope.js';
+import { classifyPermission, prepareInstallationTokenRequest, verifyInstallationTokenScope, type ResolvedScope } from './scope.js';
 
 export const GITHUB_RPRV = 'github';
 /** Its value is the ID of the organization binding that the delegator reviewed. Permissions name
@@ -16,6 +18,21 @@ export const GITHUB_BINDING_CONDITION = 'github:installation-binding';
 
 const scopePermissions = { metadata: 'read', contents: 'read' } as const;
 const operations: readonly string[] = ['github:metadata:read', 'github:contents:read'];
+
+/** Admission uses the configured resource and a local binding, never a GitHub access token.
+ * Current ownership and effective scope are established independently at exercise time. */
+export function githubReadApplication(repositoryId: number, bindings?: Pick<GithubBindingStore, 'boundTo'>) {
+  const supports = (p: Permission) => Number.isSafeInteger(repositoryId) && repositoryId > 0
+    && p.rprv === GITHUB_RPRV && p.resource === `github:repository:${repositoryId}` && operations.includes(p.operation);
+  return {
+    approvalRequired: (p: Permission) => supports(p) ? classifyPermission(p.operation.split(':')[1]!) !== 'preapproved' : undefined,
+    async accepts({ delegator }: AuthenticatedSubject, { permission, conditions }: Application['requests'][number]) {
+      const [condition] = conditions;
+      if (!bindings || !supports(permission) || conditions.length !== 1 || !condition || !githubConditionHolds(condition)) return false;
+      return bindings.boundTo(condition.value, delegator);
+    },
+  };
+}
 
 /** Accepts only the form. The adapter compares the value with the binding that issues, so never
  * use this for a proof of another RPrv. */

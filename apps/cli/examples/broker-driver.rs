@@ -1,17 +1,11 @@
 //! Test-only JSON-lines adapter. Never use this example with real credentials.
-use mitomein::{
-    broker::{transport::*, *},
-    exec::{Credential, ProcessResult, Revocation},
-    flow::{self, FlowConfig, ProviderRevoker},
-    report::summarize_flow,
-};
+use mitomein::broker::{transport::*, *};
 use mitomein_httpsig::{Request, SessionKey, SigningMode};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::{cell::Cell, rc::Rc};
 use zeroize::Zeroizing;
 
-const TOKEN: &str = "synthetic-cli-workerd-private-token";
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 fn encode(bytes: &[u8]) -> String {
     let mut out = String::new();
@@ -84,19 +78,6 @@ impl Transport for Stdio {
         })
     }
 }
-struct NoSleep;
-impl Sleep for NoSleep {
-    fn sleep(&mut self, _: u64) {}
-}
-struct SyntheticRevoker(usize);
-impl ProviderRevoker for SyntheticRevoker {
-    fn revoke(&mut self, credential: &Credential) -> Revocation {
-        assert_eq!(credential.expose(), TOKEN);
-        self.0 += 1;
-        // Synthetic confirmation only. No claim of a real GitHub revocation.
-        Revocation::Confirmed
-    }
-}
 // Test-only malformed exchanges still use real Rust signatures and transport.
 fn exchange(key: &SessionKey, config: &Value, body: &Value) {
     let body = body.to_string().into_bytes();
@@ -134,12 +115,6 @@ fn exchange(key: &SessionKey, config: &Value, body: &Value) {
     assert_eq!(response.status, config["expected"].as_u64().unwrap() as u16);
 }
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("--child") {
-        assert_eq!(std::env::var("GH_TOKEN").unwrap(), TOKEN);
-        std::fs::write(&args[2], b"executed").unwrap();
-        return;
-    }
     // Fresh OS entropy; the duplicate key is confined to this negative-test driver.
     let mut seed = Zeroizing::new([0; 32]);
     getrandom::fill(seed.as_mut()).unwrap();
@@ -204,7 +179,6 @@ fn main() {
     .unwrap();
     loop {
         let command = receive();
-        let id = || Id::parse(command["id"].as_str().unwrap()).unwrap();
         let result = match command["op"].as_str().unwrap() {
             "exit" => break,
             "clock" => {
@@ -220,47 +194,6 @@ fn main() {
                 exchange_config["now"] = json!(clock.get());
                 exchange(&key, &exchange_config, &command["body"]);
                 "Ok(Rejected)".to_owned()
-            }
-            "create" => format!(
-                "{:?}",
-                client.create_request(&Submission::parse(command["submission"].clone()).unwrap())
-            ),
-            "get" => format!("{:?}", client.get_request(&id())),
-            "cancel" => format!("{:?}", client.cancel_request(&id())),
-            "grant" => format!("{:?}", client.grant_status(&id())),
-            "acquire" => format!(
-                "{:?}",
-                client.acquire(
-                    &id(),
-                    &AcquisitionId::parse(command["acquisitionId"].as_str().unwrap()).unwrap()
-                )
-            ),
-            "flow" => {
-                let mut revoker = SyntheticRevoker(0);
-                let parent_token = std::env::var_os("GH_TOKEN");
-                let outcome = flow::run(
-                    &mut client,
-                    &Submission::parse(command["submission"].clone()).unwrap(),
-                    std::env::current_exe().unwrap(),
-                    ["--child", command["marker"].as_str().unwrap()],
-                    &mut revoker,
-                    &mut NoSleep,
-                    FlowConfig {
-                        approval_wait_seconds: 30,
-                        poll_interval_seconds: 1,
-                    },
-                );
-                assert_eq!(std::env::var_os("GH_TOKEN"), parent_token);
-                if let Some(execution) = &outcome.execution {
-                    assert!(
-                        matches!(&execution.process, ProcessResult::Exited(status) if status.success())
-                    );
-                }
-                emit(
-                    json!({"type":"result", "started":outcome.execution.is_some(), "revokes":revoker.0,
-                    "summary":summarize_flow(&outcome), "debug":format!("{outcome:?}")}),
-                );
-                continue;
             }
             _ => panic!("unknown harness operation"),
         };

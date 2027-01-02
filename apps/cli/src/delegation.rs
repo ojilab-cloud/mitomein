@@ -155,7 +155,8 @@ impl Catalog {
                             && item.get("retiredAt").is_some_and(nullable_time)
                     }
                     Target::Policy => {
-                        valid_id(text(item, "permissionSetId")?)
+                        item.as_object().is_some_and(|o| o.len() == 9)
+                            && valid_id(text(item, "permissionSetId")?)
                             && valid_policy_fields(item)
                             && item.get("revokedAt").is_some_and(nullable_time)
                     }
@@ -247,9 +248,6 @@ fn valid_policy_fields(value: &Value) -> bool {
     valid_condition
         && matches!(value["rule"].as_str(), Some("Permit" | "ApprovalRequest"))
         && value.get("expiresAt").is_some_and(nullable_time)
-        && value["maxGrantDuration"]
-            .as_u64()
-            .is_some_and(|n| (1..=3600).contains(&n))
 }
 pub fn validate_change(value: &Value) -> Result<(), Error> {
     let valid_common = text(value, "name").is_ok_and(valid_name)
@@ -262,7 +260,7 @@ pub fn validate_change(value: &Value) -> Result<(), Error> {
                     && valid_permissions(&value["permissions"])
             }
             Some("policy_create") => {
-                value.as_object().is_some_and(|o| o.len() == 8)
+                value.as_object().is_some_and(|o| o.len() == 7)
                     && text(value, "permissionSetId").is_ok_and(valid_id)
                     && valid_policy_fields(value)
             }

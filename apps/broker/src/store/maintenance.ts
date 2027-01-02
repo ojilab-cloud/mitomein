@@ -23,9 +23,9 @@ export async function maintainStore(db: StoreDatabase, now: number): Promise<voi
     ORDER BY expires_at, id LIMIT ?
   )`).bind(now, MAINTENANCE_BATCH_SIZE).all();
 
-  // Match BrokerStore.expire: Deny, Permit, failed and undecided rows are not expiry.
+  // Only unresolved individual approvals have a deadline in the archived model.
   // The conditional update and its audit triggers commit together, even on overlapping runs.
-  await db.prepare(`UPDATE permission_requests SET state = 'expired', resolved_at = ?
+  await db.prepare(`UPDATE archived_requests SET state = 'expired', resolved_at = ?
     WHERE id IN (
       SELECT r.id FROM permission_requests r
       WHERE r.state = 'pending' AND r.approval_expires_at <= ?

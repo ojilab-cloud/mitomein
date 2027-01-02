@@ -3,7 +3,7 @@ import { createGithubApi } from '../../console/src/github/api.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { seedDelegation } from './support/delegation.js';
 import { createBroker } from '../src/app.js';
-import { BrokerStore } from '../src/store/index.js';
+import { HistoricalActivity } from './support/historical-activity.js';
 import { GithubIdentityStore } from '../src/store/github-identity.js';
 import { GithubUserOAuth } from '../src/github/user-oauth.js';
 import { ConsoleLoginStore, hashCredential } from '../src/store/login.js';
@@ -260,13 +260,13 @@ it('does not alter existing organization bindings, delegation or Grants when unl
       VALUES ('binding', 10, 20, 'human', 'operator-decision', ${now});
     INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', ${now + 600});
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', ${now + 600}, NULL);
-    INSERT INTO permission_requests VALUES ('request', 'ws', 'hash', 'canonical', ${now}, ${now + 60}, ${now + 300}, 4, 'pending', NULL, NULL);
+    INSERT INTO archived_requests VALUES ('request', 'ws', 'hash', 'canonical', ${now}, ${now + 60}, ${now + 300}, 4, 'pending', NULL, NULL);
   `);
   const permissions = [{ resource: 'github:repository:3', operation: 'github:metadata:read' }];
   seedDelegation(f.db, { permissions, expiresAt: now + 600, maxGrantDuration: 600 });
   f.db.prepare("INSERT INTO decisions VALUES ('decision', 'request', ?, 'policy-evaluated', 'evaluated', 'permit', ?)")
     .run(JSON.stringify([{ policyId: 'policy', capabilities: permissions }]), now);
-  await new BrokerStore(f.database).grantPermit('request', 'hash', now);
+  await new HistoricalActivity(f.database).grantPermit('request', 'hash', now);
   const snapshot = () => ['github_installation_bindings', 'permission_sets', 'grants', 'delegation_policies', 'revocations']
     .map(table => f.db.prepare(`SELECT * FROM ${table}`).all());
   const before = snapshot(); expect(before[2]).toHaveLength(1);

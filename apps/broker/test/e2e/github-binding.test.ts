@@ -5,21 +5,26 @@ import { createFakeOp, createOpKey } from '../support/fake-op.js';
 import { githubOwnerResponse } from '../support/github-owner.js';
 import { fakeGithub } from '../support/fake-github.js';
 import { createSigner } from '../support/signer.js';
+import { signPresentation } from '../../src/http/delegation-presentation.js';
 import { startWorkerd } from '../support/workerd.js';
 import { consoleConfig } from './worker.js';
 import { githubUserConfig, identityTime as now } from '../support/github-identity-config.js';
 
-it.each(['read', 'write'] as const)('runs login, binding, CLI proposal, Console approval, contents:%s issuance and unbind in workerd/D1', async level => {
-  const origin = consoleConfig.consoleOrigin;
+it('binds GitHub, issues read assertions under managed policies and independently verifies them before delivery in workerd/D1', async () => {
+  const origin = consoleConfig.consoleOrigin, audience = `${origin}/v1/credentials`;
+  const da = await createSigner();
+  const privateKey = await crypto.subtle.exportKey('jwk', da.keys.privateKey);
   const op = createFakeOp(consoleConfig, now, await createOpKey('binding-e2e'), [`${origin}/v1/console/callback`]);
   op.controls.metadata = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
-  const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read' as const, contents: level } };
+  const github = { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'read' } as const };
   const fake = fakeGithub({ installationId: 1, body: { repository_ids: [3], permissions: github.permissions } }, now, githubUserConfig.clientId);
   const userToken = 'ghu_offlinebinding';
   const calls: string[] = [], blocked: string[] = [];
   let owner = true;
   const runtime = await startWorkerd(new URL('./github-binding-worker.ts', import.meta.url), {
-    env: { DB: { type: 'd1', id: 'binding-e2e' }, PEM: { type: 'text', value: fake.pem } },
+    env: { DB: { type: 'd1', id: 'binding-e2e' }, PEM: { type: 'text', value: fake.pem },
+      SIGNING_KEY: { type: 'text', value: JSON.stringify(privateKey) },
+      TRUST: { type: 'text', value: JSON.stringify({ issuer: `${origin}/da`, publicKey: (da.publicJwk as { pub: string }).pub }) } },
     outboundService: { type: 'fetcher', async handler(request) {
       const url = new URL(request.url);
       if (url.origin === consoleConfig.issuer) {
@@ -93,10 +98,10 @@ it.each(['read', 'write'] as const)('runs login, binding, CLI proposal, Console 
     const catalog = () => dispatch('/v1/console/delegation', { headers: { Cookie: session } }).then(r => r.json());
     const discovered = await dispatch('/v1/console/permissions', { headers: { Cookie: session } });
     expect(await discovered.json()).toMatchObject({ permissions: expect.arrayContaining([
-      expect.objectContaining({ name: 'contents', levels: level === 'read' ? ['read'] : ['read', 'write'] }),
+      expect.objectContaining({ name: 'contents', levels: ['read'] }),
     ]) });
-    const permission = (operation: string) => ({ provider: 'github', resource: 'github:repositories:2', operation });
-    const proposal = { kind: 'set_create', name: 'code-review', description: '', permissions: [permission(`github:contents:${level}`)] };
+    const permission = (operation: string) => ({ provider: 'github', resource: 'github:repository:3', operation });
+    const proposal = { kind: 'set_create', name: 'code-review', description: '', permissions: [permission('github:contents:read')] };
     const proposed = await signer.sign(now, { url: `${origin}/v1/delegation`, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(proposal) });
     proposed.headers.set('Content-Type', 'application/json');
     const pending = await runtime.dispatchFetch(proposed.url, { method: 'POST', headers: Object.fromEntries(proposed.headers), body: await proposed.text() });
@@ -112,7 +117,7 @@ it.each(['read', 'write'] as const)('runs login, binding, CLI proposal, Console 
     const code = await change({ kind: 'proposal_accept', proposalId });
     expect(await catalog()).toMatchObject({ proposals: [], sets: [{ id: code, permissions: proposal.permissions }] });
     const metadata = await change({ ...proposal, name: 'metadata', permissions: [permission('github:metadata:read')] });
-    const policy = { kind: 'policy_create', description: '', condition: { kind: 'cli' }, expiresAt: null, maxGrantDuration: 300 };
+    const policy = { kind: 'policy_create', description: '', condition: { kind: 'cli' }, expiresAt: null };
     await change({ ...policy, name: 'ask', permissionSetId: code, rule: 'ApprovalRequest' });
     await change({ ...policy, name: 'metadata', permissionSetId: metadata, rule: 'Permit' });
     const codePolicy = await change({ ...policy, name: 'development', permissionSetId: code, rule: 'Permit',
@@ -121,34 +126,43 @@ it.each(['read', 'write'] as const)('runs login, binding, CLI proposal, Console 
       const request = await signer.sign(now, { url: origin + path, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(body) });
       return runtime.dispatchFetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body: await request.text(), redirect: 'manual' });
     };
-    const created = await signed('/v1/requests', { idempotencyKey: 'binding-e2e', intent: 'offline read', environment: 'offline', github, grantDurationSeconds: 240 });
-    expect(created.status).toBe(201);
-    const result = await created.json() as { grantId: string; decision: string };
-    expect(result.decision).toBe('permit');
-    const credential = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'binding-e2e' });
+    const permissions = ['github:contents:read', 'github:metadata:read'].map(operation => ({ rprv: 'github', resource: 'github:repository:3', operation }));
+    const conditions = [{ type: 'github:installation-binding', value: binding!.id }];
+    const application = { applicationId: 'binding-e2e', intent: 'offline read', audience, expiresAt: now + 240,
+      requests: permissions.map(permission => ({ permission, conditions })) };
+    const created = await signed('/v1/requests', application);
+    expect(created.status).toBe(200);
+    const { assertions } = await created.json() as { assertions: string[] };
+    expect(assertions).toHaveLength(2);
+    const present = async () => {
+      const request = await signPresentation(audience, { recipient: { issuer: `${origin}/cli`, subject: 'W'.repeat(43) },
+        permissions, assertions }, signer.keys, { createdAt: now, expiresAt: now + 60 });
+      return runtime.dispatchFetch(audience, { method: 'POST', headers: Object.fromEntries(request.headers), body: new TextDecoder().decode(request.body) });
+    };
+    const credential = await present();
     expect(credential.status).toBe(201);
-    expect(await credential.text()).toContain(fake.token);
+    const issued = await credential.json() as { credential: string; issuanceId: string };
+    expect(issued.credential).toBe(fake.token);
+    const report = await signed(`/v1/issuances/${issued.issuanceId}/revocation`, { result: 'confirmed' });
+    expect(await report.json()).toMatchObject({ issuanceId: issued.issuanceId, revocation: { state: 'confirmed', actor: 'recipient' } });
     owner = false;
-    const afterLoss = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'lost-membership' });
-    expect(afterLoss.status).toBe(409);
-    expect(await db.prepare('SELECT COUNT(*) AS n FROM issuances').first()).toEqual({ n: 1 });
+    expect((await present()).status).toBe(503);
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM verified_issuances').first()).toEqual({ n: 1 });
     owner = true;
     await change({ kind: 'policy_revoke', id: codePolicy });
-    const revoked = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'after-revocation' });
-    expect(revoked.status).toBe(409);
-    const fresh = await signed('/v1/requests', { idempotencyKey: 'fresh', intent: 'fresh review', environment: 'offline', github, grantDurationSeconds: 240 });
-    expect(await fresh.json()).toMatchObject({ decision: 'require_approval' });
+    expect((await signed('/v1/requests', application)).status).toBe(403);
+    const fresh = await signed('/v1/requests', { ...application, applicationId: 'fresh' });
+    expect(await fresh.json()).toMatchObject({ status: 'pending' });
     const callsBeforeUnbind = calls.length;
     expect((await post('bindings/unbind', { bindingId: binding!.id })).status).toBe(204);
     expect(calls).toHaveLength(callsBeforeUnbind);
     expect(await db.prepare('SELECT unbound_by FROM github_installation_bindings').first()).toMatchObject({ unbound_by: 'human' });
     const callsBeforeRetry = calls.length;
-    const issuanceCount = await db.prepare('SELECT count(*) AS n FROM issuances').first();
-    const deniedCredential = await signed(`/v1/grants/${result.grantId}/credentials`, { acquisitionId: 'after-unbind' });
-    expect(deniedCredential.status).toBe(409);
+    const deniedCredential = await present();
+    expect(deniedCredential.status).toBe(403);
     expect(await deniedCredential.text()).not.toContain(fake.token);
     expect(calls).toHaveLength(callsBeforeRetry);
-    expect(await db.prepare('SELECT count(*) AS n FROM issuances').first()).toEqual(issuanceCount);
+    expect(await db.prepare('SELECT count(*) AS n FROM verified_issuances').first()).toEqual({ n: 1 });
     expect(calls.filter(call => call.startsWith('DELETE https://api.github.com/applications/'))).toEqual(Array(2).fill(`DELETE https://api.github.com/applications/${githubUserConfig.clientId}/token`));
     const tables = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB '_cf_*'").all<{ name: string }>();
     const snapshot = JSON.stringify(await Promise.all(tables.results.map(row => db.prepare(`SELECT * FROM "${row.name}"`).all())));

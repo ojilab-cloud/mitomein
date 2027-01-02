@@ -44,6 +44,7 @@ it('signs in workerd only with the key that the Store holds now', async () => {
   const assertion = { issuer: 'urn:da', audience: 'urn:verifier', presenterKey: 'key', issuedAt: 1, expiresAt: 2, delegation: {
     id: 'id', delegator: principal, delegatee: principal, permission: { rprv: 'rprv', resource: 'resource', operation: 'read' }, conditions: [] } };
   const runtime = await startWorkerd(new URL('./secrets-worker.ts', import.meta.url), { env: {
+    DELEGATION_AUDIENCE: { type: 'text', value: 'urn:verifier' },
     DELEGATION_ISSUER: { type: 'text', value: 'urn:da' },
     DELEGATION_DELEGATOR_ISSUER: { type: 'text', value: 'urn:humans' },
     DELEGATION_CLI_ISSUER: { type: 'text', value: 'urn:sessions' },

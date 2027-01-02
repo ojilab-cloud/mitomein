@@ -1,14 +1,12 @@
 //! One-shot and explicitly named session lifecycles.
 use crate::{
-    assertion_flow,
     broker::{
-        BrokerClient, Error, LoginClient, LoginSession, LogoutView, Submission,
-        assertion::AssertionRequest, transport::*,
+        BrokerClient, Error, LoginClient, LoginSession, LogoutView, Submission, transport::*,
     },
     command::{SessionName, SessionTtl},
     config::{ProviderRevocation, RunConfig},
-    exec::{Credential, Execution, ProcessResult, Revocation},
-    flow::{self, FlowConfig, ProviderRevoker},
+    exec::{Execution, ProcessResult},
+    flow::{self, ProviderRevoker},
     report,
     runtime_store::{RuntimeStore, Snapshot},
     stored_session::{Binding, SessionRecord, StoredSession},
@@ -167,13 +165,6 @@ pub fn finish<T: Transport, C: Clock, E: Entropy>(
     client.logout()
 }
 
-pub struct NotRequested;
-impl ProviderRevoker for NotRequested {
-    fn revoke(&mut self, _credential: &Credential) -> Revocation {
-        Revocation::Unknown
-    }
-}
-
 /// Runs one validated submission and child. A successful establishment always
 /// reaches finish, even if reporting fails. Panics and forced termination are
 /// not contained. The key is dropped before this function returns.
@@ -192,6 +183,9 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     out: &mut impl Write,
     revoker: &mut impl ProviderRevoker,
 ) -> ExitCode {
+    if config.provider_revocation != ProviderRevocation::Recipient {
+        return ExitCode::from(2);
+    }
     let (key, _session) = match establish(transport, clock, entropy, sleep, config, out) {
         Ok(session) => session,
         Err(error) => {
@@ -218,17 +212,11 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         command,
         revoker,
         sleep,
-        FlowConfig {
-            approval_wait_seconds: config.approval_wait_seconds,
-            poll_interval_seconds: config.approval_poll_interval_seconds,
-        },
+        config,
         out,
     );
     let code = execution_code(outcome.execution.as_ref());
     let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
-    if config.provider_revocation == ProviderRevocation::NotRequested {
-        let _ = writeln!(out, "Provider での失効は要求していない");
-    }
     let logout = finish(&mut client);
     let _ = writeln!(
         out,
@@ -514,68 +502,6 @@ pub fn run_stored<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn run_stored_command<T: Transport, C: Clock, E: Entropy, S: Sleep>(
-    loaded: LoadedSession,
-    store: &RuntimeStore,
-    name: &SessionName,
-    transport: &mut T,
-    clock: &C,
-    entropy: &mut E,
-    sleep: &mut S,
-    config: &RunConfig,
-    submission: &Submission,
-    command: std::process::Command,
-    out: &mut impl Write,
-    revoker: &mut impl ProviderRevoker,
-) -> ExitCode {
-    if let Err(code) = recheck(&loaded, store, name, config, clock.now()) {
-        return ExitCode::from(code);
-    }
-    let mut client = match BrokerClient::new(
-        &loaded.session.key,
-        BorrowTransport(transport),
-        BorrowClock(clock),
-        BorrowEntropy(entropy),
-        config.broker_config(),
-    ) {
-        Ok(client) => client,
-        Err(_) => return ExitCode::from(2),
-    };
-    let outcome = flow::run_command(
-        &mut client,
-        submission,
-        command,
-        revoker,
-        sleep,
-        FlowConfig {
-            approval_wait_seconds: config.approval_wait_seconds,
-            poll_interval_seconds: config.approval_poll_interval_seconds,
-        },
-        out,
-    );
-    let rejected = |error: &Error| matches!(error, Error::SessionRejected | Error::SessionMismatch);
-    if outcome.error.as_ref().is_some_and(rejected)
-        || matches!(&outcome.wait, Some(flow::WaitResult::Failed(e)) if rejected(e))
-        || matches!(&outcome.acquisition, Some(flow::AcquisitionResult::Failed(e)) if rejected(e))
-        || matches!(&outcome.report, Some(flow::ReportResult::Failed(e)) if rejected(e))
-    {
-        discard_rejected(&loaded, store, name, out);
-    }
-    let code = execution_code(outcome.execution.as_ref());
-    let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
-    if config.provider_revocation == ProviderRevocation::NotRequested {
-        let _ = writeln!(out, "Provider での失効は要求していない");
-    }
-    let _ = writeln!(
-        out,
-        "Session {} remains until {}",
-        name.as_str(),
-        loaded.session.expires_at
-    );
-    ExitCode::from(code)
-}
-
 /// The loaded value may have outlived preparation or be passed with a different
 /// configuration by a library caller. Recheck before using its signing key.
 fn recheck(
@@ -610,10 +536,8 @@ fn discard_rejected(
     );
 }
 
-/// `run --assertion` with an existing named session. Refuses an unsupported request or
-/// revocation setting before any communication.
 #[allow(clippy::too_many_arguments)]
-pub fn run_stored_assertion<T: Transport, C: Clock, E: Entropy, S: Sleep>(
+pub fn run_stored_command<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     loaded: LoadedSession,
     store: &RuntimeStore,
     name: &SessionName,
@@ -627,18 +551,7 @@ pub fn run_stored_assertion<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     out: &mut impl Write,
     revoker: &mut impl ProviderRevoker,
 ) -> ExitCode {
-    let Ok(request) = AssertionRequest::from_submission(submission) else {
-        let _ = writeln!(
-            out,
-            "--assertion supports exactly one repository with contents:read and metadata:read."
-        );
-        return ExitCode::from(2);
-    };
     if config.provider_revocation != ProviderRevocation::Recipient {
-        let _ = writeln!(
-            out,
-            "--assertion requires providerRevocation \"recipient\"."
-        );
         return ExitCode::from(2);
     }
     if let Err(code) = recheck(&loaded, store, name, config, clock.now()) {
@@ -653,22 +566,26 @@ pub fn run_stored_assertion<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     ) else {
         return ExitCode::from(2);
     };
-    let outcome = assertion_flow::run_command(
+    let outcome = flow::run_command(
         &mut client,
-        &request,
+        submission,
         command,
         revoker,
         sleep,
-        FlowConfig {
-            approval_wait_seconds: config.approval_wait_seconds,
-            poll_interval_seconds: config.approval_poll_interval_seconds,
-        },
+        config,
         out,
     );
+    let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
     if outcome.session_rejected() {
         discard_rejected(&loaded, store, name, out);
+    } else {
+        let _ = writeln!(
+            out,
+            "Session {} remains until {}",
+            name.as_str(),
+            loaded.session.expires_at
+        );
     }
-    let _ = writeln!(out, "{}", report::summarize_assertion(&outcome));
     ExitCode::from(execution_code(outcome.execution.as_ref()))
 }
 

@@ -55,7 +55,7 @@
         <li><code>--cli-session &lt;id&gt;</code> は、本人の現在有効な Workload Session ID 一つを対象にする。ラベルやローカルの保存名では指定しない。</li>
         <li><code>--cli-session self</code> は、このコマンドが使う保存記録の実際の Workload Session ID に解決する。同じ保存名で再ログインしても、新しいセッションには適用されず、以前の Policy を引き継がない。</li>
       </ul>
-      <p><code>--expires-at &lt;Unix 秒&gt;</code> を省略すると、Policy 自体の期限は <code>null</code> である。これは Workload セッションと Grant の期限を延長しない。<code>--max-grant-duration &lt;秒&gt;</code> は 1〜3600、既定値は 600 である。複製でも条件と期限を保持する。期限切れの設定と無効な対象セッションは、再検証で拒否する。</p>
+      <p><code>--expires-at &lt;Unix 秒&gt;</code> を省略すると、Policy 自体の期限は <code>null</code> である。これは Workload セッションの期限を延長しない。複製でも条件と期限を保持する。期限切れの設定と無効な対象セッションは、再検証で拒否する。</p>
       <p><code>Permit</code> は、一致する具体的な権限を個別承認なしで委譲する。<code>ApprovalRequest</code> は、一致する具体的な申請に本人の判断を求める。複数の Policy は加算的に適用し、同じ権限では Permit を優先する。明示的な Deny Rule はなく、一致がなければ未委譲である。Provider が個別承認を必須とする操作を含む Permit Policy は、Broker が全体を拒否する。本人の権限、installation、セッションによる上限は変わらない。評価の定義は <a href="../../requirements/delegation/policy.html#policy-evaluation">Policy の評価</a>が定める。</p>
     </article>
 
@@ -65,7 +65,7 @@
       <p>一覧、詳細、提案の前提取得は、署名付き <code>GET /v1/delegation</code> を使う。権限カタログだけは独立した <code>GET /v1/permissions</code> を使う。カタログ取得の失敗だけで委譲一覧の取得を止めない。</p>
       <p>作成、複製、廃止、取り消しは、署名付き <code>POST /v1/delegation</code> に Change を一回だけ送る。Broker の 202 応答には提案 ID が含まれる。CLI は標準出力に pending と ID の JSON を出力し、標準エラーに Console での受け入れ待ちである旨を表示する。終了コード 0 は提案の受け付けであり、権限の変更を意味しない。</p>
       <p>提案は 15 分で失効する。本人が Console で提案 ID を指定して受け入れると、Broker は元の Workload セッションの有効性と入力を再検証し、一回だけ適用する。CLI による直接適用と、提案の自動承認はない。受理の契約は<a href="../console/delegation.html#proposal-acceptance">提案の受理</a>が定める。</p>
-      <p>管理コマンドは、Grant も外部サービスの認証情報も取得しない。</p>
+      <p>管理コマンドは、委譲証明も外部サービスの認証情報も取得しない。</p>
     </article>
 
     <article id="failures" data-kind="contract" data-status="accepted">

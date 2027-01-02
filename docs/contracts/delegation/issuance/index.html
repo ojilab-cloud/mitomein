@@ -167,7 +167,7 @@
         </thead>
         <tbody>
           <tr><td>#86 の複数不変 Policy の加算、権限原子ごとの採用根拠、<code>Permit &gt; ApprovalRequest</code>、Provider 必須承認</td><td>単一 Policy の発行に限定する。合成評価器の正しさと、不要な根拠を除く処理は証明しない</td></tr>
-          <tr><td>Policy の全 CLI セッション条件、無期限 <code>expiresAt = null</code>、Policy ごとの <code>maxGrantDuration</code></td><td>具体的な主体・委譲先・受領者・方式と有限期限を持つ Policy だけを扱う。一般の条件式は A-04 とする。DA の <code>maxTtl</code> は別に強制する</td></tr>
+          <tr><td>Policy の全 CLI セッション条件、無期限 <code>expiresAt = null</code></td><td>具体的な主体・委譲先・受領者・方式と有限期限を持つ Policy だけを扱う。一般の条件式は A-04 とする。DA の <code>maxTtl</code> は別に強制する</td></tr>
           <tr><td>CLI 提案の受理、申請回答期限、Pending・拒否・競合承認</td><td>本人が確定した具体的内容を入力とする。申請の状態機械と UI の一致は証明しない</td></tr>
           <tr><td>MVP の Policy 評価の履歴独立性（完了条件から #80 への参照）</td><td>このモデルの INV-01〜05 と区別する。監査ログを許可の入力にしないが、#86 評価器の<a href="../../../requirements/delegation/policy.html#history-independence">履歴独立性</a>の定理は今回の証明に含めない</td></tr>
           <tr><td>再委譲での Proxy から直接利用への変更</td><td>利用方式に大小関係を定義しない。各発行自身の Policy と承認への束縛を検査する。親の方式を継承する契約は<a href="#open-use-mode-inheritance">未決</a>である</td></tr>

@@ -32,7 +32,7 @@
       <h2>本人連携の解除は GitHub の再認可を要しない</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>本人は Console の本人欄の「解除」から、GitHub で再認可せずに本人連携を解除できる。Broker は <code>github_identity_unlinked</code> として操作者と時刻を監査に残す。定義は <a href="../../../apps/broker/src/store/migrations/0010_github_identity_unlink.sql">本人連携解除の SQL</a> にある。</p>
-      <p>解除は既存の組織連携、委譲、Grant を変更しない。組織の新規連携と再連携には本人連携を要する。自分が作成した組織連携の解除は、本人連携を外した後もできる。組織連携の解除との順序は問わない。</p>
+      <p>解除は既存の組織連携、委譲の記録を変更しない。組織の新規連携と再連携には本人連携を要する。自分が作成した組織連携の解除は、本人連携を外した後もできる。組織連携の解除との順序は問わない。</p>
       <p>再び連携するには、本人欄の「連携」から新しい GitHub OAuth 認可で期待 ID の一致を示す。</p>
       <p>Console の本人欄は期待 ID を表示しない。未連携のときは、見出し、未連携の表示、連携ボタンだけを表示し、再読込後も期待 ID を表示しない。この表示は、登録済みの期待 ID と Broker の照合条件を変えない。</p>
     </article>
@@ -87,7 +87,7 @@
       <p>集合だけでは委譲は成立しない。その集合を参照する Policy の Condition と Rule を、本人が Console で確認して作成する。作成が最終承認であり、版も追加の承認段階もない。CLI からの要求は、本人が受理するまで提案である。Policy の作成と評価は <a href="../../requirements/delegation/policy.html">Delegation Policy</a> が定める。</p>
       <p>Broker は申請した全リポジトリの所有組織を GitHub で確かめ、集合の対象を申請の具体的なリポジトリへ解決する。解決に使うのは申請内の確認済みの ID だけであり、Installation 全体の一覧は使わない。組織の権限と、明示したリポジトリの指定は、解釈し直さない。</p>
       <p>複数の Policy を具体的な権限ごとに合算する。同じ権限では Permit が ApprovalRequest より優先する。Provider 必須承認は省略できず、集合の指定で Workflow の編集や管理操作を事前承認にはできない。未委譲または上限外の権限が一つでもあれば、申請全体を拒否する。</p>
-      <p>Grant とトークンは申請したリポジトリに限定する。組織単位の指定を GitHub に送ることはない。組織自体の管理操作は別の Resource として扱う。展開の定義は <a href="../../../apps/broker/src/github/repository-policy.ts">リポジトリ規則の解決</a>にある。</p>
+      <p>委譲とトークンは申請したリポジトリに限定する。組織単位の指定を GitHub に送ることはない。組織自体の管理操作は別の Resource として扱う。展開の定義は <a href="../../../apps/broker/src/github/repository-policy.ts">リポジトリ規則の解決</a>にある。</p>
     </article>
 
     <article id="request-scope" data-kind="contract" data-status="accepted">
@@ -124,18 +124,18 @@
       <p>適用範囲：現行 MVP。</p>
       <p>Broker は、連携した GitHub user ID と組織 ID から現在の名前を解決し、GitHub API で両方の ID と、active な admin membership を照合する。App の権限だけでは、個人の権限を確立しない。</p>
       <p>この照合には、申請したリポジトリだけをすべて指定し、Metadata と Members の読み取りに絞った確認用 Installation Access Token を使う。応答の範囲は要求と完全に一致しなければならない。Broker はこのトークンを保存せず、Workload に渡さず、確認の成否にかかわらず失効を要求する。</p>
-      <p>確認用トークンは、申請時と発行時の両方で作る。申請時は承認の前である。用途は owner 資格の照合に限り、Workload へ渡すトークンとは別である。Workload へ渡すトークンは、Grant が成立した後の本発行でだけ発行し、<a href="#issuance-verification">Grant と照合</a>してから引き渡す。</p>
+      <p>確認用トークンは、申請時と発行時の両方で作る。申請時は承認の前である。用途は owner 資格の照合に限り、Workload へ渡すトークンとは別である。Workload へ渡すトークンは、証明を検証した後の本発行でだけ発行し、<a href="#issuance-verification">委譲範囲と照合</a>してから引き渡す。</p>
       <p>申請時と発行時に本人連携と owner 資格を確かめることは <a href="https://github.com/ojilab-cloud/mitomein/pull/81">#81</a>（<code>a190752</code>）、申請した全リポジトリを確認用トークンの対象にすることは <a href="https://github.com/ojilab-cloud/mitomein/pull/82">#82</a>（<code>8732332</code>）で定めた。承認の前に確認用トークンを作らないとしていた以前の条件は、これらに置き換えた。</p>
       <p>確認用トークンの応答は、<a href="#repository-group">組織の全リポジトリを指す規則</a>に使う、リポジトリの所属の証拠にもなる。手順は <a href="../../../apps/broker/src/github/owner.ts">owner 確認の実装</a>が定める。</p>
     </article>
 
     <article id="issuance-verification" data-kind="contract" data-status="accepted">
-      <h2>発行応答が Grant と一致しないトークンは引き渡さない</h2>
+      <h2>発行応答が委譲範囲と一致しないトークンは引き渡さない</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>承認後の本発行で、Broker は応答のリポジトリ ID 集合と権限を Grant と厳密に照合する。全リポジトリの所有者 ID が申請の組織 ID と等しいことを必須にする。名前は照合しない。</p>
+      <p>承認後の本発行で、Broker は応答のリポジトリ ID 集合と権限を委譲範囲と厳密に照合する。全リポジトリの所有者 ID が申請の組織 ID と等しいことを必須にする。名前は照合しない。</p>
       <p>所有者 ID の欠落または不一致、リポジトリや権限の不一致、不完全な応答のいずれでも、Broker はトークンを引き渡さず、失効を要求する。申請にない権限が応答に加わった場合も拒否する。Metadata を含め、暗黙の権限を例外にしない。省略された項目を申請から推定しない。</p>
       <p>リポジトリの移管や App の再インストールで ID が変わった場合は、新しい申請を要する。</p>
-      <p>発行に成功した応答は、引き渡しの許可ではない。Grant の有効性、発行回数、受領者、期限、失効の確認は、この照合とは別に行う。照合の定義は<a href="../../../apps/broker/src/github/scope.ts">発行範囲の実装</a>、発行と失効の応答の分類は <a href="../../../apps/broker/src/github/installation-token.ts">発行クライアントの実装</a>にある。Credential の発行と引き渡しの共通条件は <a href="../../contracts/credentials/index.html#issuance-and-delivery">Credential の管理</a>が定める。</p>
+      <p>発行に成功した応答は、引き渡しの許可ではない。証明の有効性、受領者、期限、失効の確認は、この照合とは別に行う。照合の定義は<a href="../../../apps/broker/src/github/scope.ts">発行範囲の実装</a>、発行と失効の応答の分類は <a href="../../../apps/broker/src/github/installation-token.ts">発行クライアントの実装</a>にある。Credential の発行と引き渡しの共通条件は <a href="../../contracts/credentials/index.html#issuance-and-delivery">Credential の管理</a>が定める。</p>
     </article>
 
     <article id="cli-handoff" data-kind="contract" data-status="accepted">

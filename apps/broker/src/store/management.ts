@@ -21,11 +21,13 @@ export class ManagementStore {
     const sets = (await this.db.prepare(`SELECT id, name, description, permissions, created_at AS createdAt,
       retired_at AS retiredAt FROM permission_sets WHERE human_id = ? ORDER BY created_at, id`).bind(humanId).all<SetRow>()).results;
     const policies = (await this.db.prepare(`SELECT id, name, description, condition, permission_set_id AS permissionSetId,
-      rule, expires_at AS expiresAt, max_grant_duration AS maxGrantDuration, created_at AS createdAt,
-      revoked_at AS revokedAt FROM delegation_policies WHERE human_id = ? ORDER BY created_at, id`).bind(humanId).all<PolicyRow>()).results;
+      rule, expires_at AS expiresAt, created_at AS createdAt,
+      revoked_at AS revokedAt FROM delegation_policies p WHERE human_id = ?
+        AND NOT EXISTS (SELECT 1 FROM archived_basis WHERE kind = 'policy' AND id = p.id) ORDER BY created_at, id`).bind(humanId).all<PolicyRow>()).results;
     const proposals = (await this.db.prepare(`SELECT p.id, p.session_id AS sessionId, p.expires_at AS expiresAt, p.change
       FROM delegation_proposals p JOIN workload_sessions w ON w.id = p.session_id
       JOIN human_sessions h ON h.id = w.human_session_id WHERE p.human_id = ? AND p.accepted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM archived_basis WHERE kind = 'proposal' AND id = p.id)
         AND p.expires_at > ? AND w.revoked_at IS NULL AND h.revoked_at IS NULL AND h.human_id = p.human_id
         AND h.kind = 'cli' AND w.expires_at > ? AND h.expires_at > ? ORDER BY p.created_at, p.id`)
       .bind(humanId, now, now, now).all<ProposalRow>()).results;
@@ -53,7 +55,8 @@ export class ManagementStore {
       VALUES(?,?,?,?,?,?,NULL)`).bind(id, human, session, JSON.stringify(change), now, now + 900).all();
   }
   async accept(proposalId: string, human: string, session: string, actionId: string, now: number): Promise<string> {
-    const { results } = await this.db.prepare(`SELECT change FROM delegation_proposals WHERE id = ? AND human_id = ?
+    const { results } = await this.db.prepare(`SELECT change FROM delegation_proposals p WHERE id = ? AND human_id = ?
+      AND NOT EXISTS (SELECT 1 FROM archived_basis WHERE kind = 'proposal' AND id = p.id)
       AND accepted_at IS NULL AND expires_at > ?`).bind(proposalId, human, now).all<{ change: string }>();
     if (!results[0]) throw new ManagementError(409, 'Proposal unavailable');
     const change = parseChange(JSON.parse(results[0].change));

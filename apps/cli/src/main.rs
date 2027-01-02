@@ -7,8 +7,6 @@ use mitomein::{
     },
     command::{self, Command},
     config::{ProviderRevocation, RunConfig, request_body},
-    exec::{Credential, Revocation},
-    flow::ProviderRevoker,
     github::GithubRevoker,
     runtime_store::RuntimeStore,
     session,
@@ -22,17 +20,16 @@ Usage: mitomein --help | --version
        mitomein guest-key init|show|registration-pop --store-dir <absolute-private-directory>
        mitomein login --config <path> --session <name> [--session-ttl <1h..24h>]
        mitomein run --config <path> --request <path> [--session <name>] -- <program> [args...]
-       mitomein run --assertion --config <path> --request <path> --session <name> -- <program> [args...]
        mitomein logout --config <path> --session <name>
        mitomein permission-set list|show <id>|delete <id>|clone <id> <new-name> --config <path> --session <name>
        mitomein permission-set create <name> --permission <resource=operation>... [--description <text>] --config <path> --session <name>
        mitomein policy list|show <id>|revoke <id>|clone <id> <new-name> --config <path> --session <name>
-       mitomein policy create <name> --permission-set <id> (--cli | --cli-session <id|self>) --rule <Permit|ApprovalRequest> [--expires-at <unix-seconds>] [--max-grant-duration <1..3600>] [--description <text>] --config <path> --session <name>
+       mitomein policy create <name> --permission-set <id> (--cli | --cli-session <id|self>) --rule <Permit|ApprovalRequest> [--expires-at <unix-seconds>] [--description <text>] --config <path> --session <name>
        mitomein permissions list --config <path> --session <name>
 
 Resource and operation use provider-specific strings, such as github:repository:42=github:contents:read.
 Policy and Permission Set writes only propose changes; explicitly accept them in Console within 15 minutes.
-No update or replacement exists. Clone creates a new immutable object. Policies default to no expiry and a 600-second maximum Grant.
+No update or replacement exists. Clone creates a new immutable object. Policies default to no expiry.
 --cli matches this owner's CLI sessions; --cli-session self binds to this exact workload session, not its local name.
 
 Without --session, run pairs a memory-only session and attempts logout.
@@ -40,9 +37,8 @@ Named sessions use only $XDG_RUNTIME_DIR/mitomein and require explicit names.
 login --session-ttl accepts integer hours (1h..24h) once, as a Console initial selection only.
 The owner can change it and must approve; deployment limits still apply. Omission keeps the existing default.
 Broker connection and timing settings must be explicit.
-run --assertion obtains the GitHub token by presenting Delegation Assertions and never falls back to plain run.
-It requires a named session, providerRevocation \"recipient\", and one repository with contents:read and metadata:read.
-There grantDurationSeconds only limits how long the application is accepted, not the GitHub token lifetime.
+run requires providerRevocation \"recipient\" and one repository with contents:read and metadata:read.
+grantDurationSeconds only limits how long the application is accepted, not the GitHub token lifetime.
 Its environment is not sent. An application left at the wait limit stays in Console until that deadline.
 Guest keys are Linux user identities, separate from CLI login. No network or registration occurs.
 The explicit store directory must already exist, be owned by the effective UID, and have mode 0700.
@@ -60,26 +56,6 @@ fn transport(config: &RunConfig) -> Result<HttpsTransport, ()> {
         request_timeout_seconds: config.request_timeout_seconds,
     })
     .map_err(|_| ())
-}
-enum Revoker {
-    NotRequested(session::NotRequested),
-    Recipient(GithubRevoker<HttpsTransport>),
-}
-impl ProviderRevoker for Revoker {
-    fn revoke(&mut self, credential: &Credential) -> Revocation {
-        match self {
-            Self::NotRequested(revoker) => revoker.revoke(credential),
-            Self::Recipient(revoker) => revoker.revoke(credential),
-        }
-    }
-}
-fn revoker(config: &RunConfig) -> Result<Revoker, ()> {
-    match config.provider_revocation {
-        ProviderRevocation::NotRequested => Ok(Revoker::NotRequested(session::NotRequested)),
-        ProviderRevocation::Recipient => GithubRevoker::production(config)
-            .map(Revoker::Recipient)
-            .map_err(|_| ()),
-    }
 }
 fn store() -> Result<RuntimeStore, ()> {
     let path = env::var_os("XDG_RUNTIME_DIR").ok_or(())?;
@@ -117,7 +93,6 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Command::Run { config, .. }
-        | Command::RunAssertion { config, .. }
         | Command::Login { config, .. }
         | Command::Logout { config, .. }
         | Command::Delegation { config, .. } => config,
@@ -128,9 +103,10 @@ fn main() -> ExitCode {
         let mut config =
             RunConfig::parse(&fs::read(config_path).map_err(|_| ())?).map_err(|_| ())?;
         let mut entropy = SystemEntropy;
-        let submission = if let Command::Run { request, .. }
-        | Command::RunAssertion { request, .. } = &command
-        {
+        let submission = if let Command::Run { request, .. } = &command {
+            if config.provider_revocation != ProviderRevocation::Recipient {
+                return Err(());
+            }
             Some(request_body(&fs::read(request).map_err(|_| ())?, &mut entropy).map_err(|_| ())?)
         } else {
             None
@@ -155,7 +131,7 @@ fn main() -> ExitCode {
         let Ok(mut transport) = transport(&config) else {
             return ExitCode::from(2);
         };
-        let Ok(mut revoker) = revoker(&config) else {
+        let Ok(mut revoker) = GithubRevoker::production(&config) else {
             return ExitCode::from(2);
         };
         return session::run(
@@ -171,15 +147,8 @@ fn main() -> ExitCode {
             &mut revoker,
         );
     }
-    let assertion = matches!(command, Command::RunAssertion { .. });
     if let Command::Run {
         session: Some(name),
-        program,
-        args,
-        ..
-    }
-    | Command::RunAssertion {
-        session: name,
         program,
         args,
         ..
@@ -192,7 +161,6 @@ fn main() -> ExitCode {
             &name,
             submission.as_ref().expect("run request validated"),
             child,
-            assertion,
         );
     }
     let Ok(store) = store() else {
@@ -328,7 +296,6 @@ fn named(
     name: &command::SessionName,
     submission: &mitomein::broker::Submission,
     child: std::process::Command,
-    assertion: bool,
 ) -> ExitCode {
     let Ok(store) = store() else {
         eprintln!("Invalid or unavailable runtime store.");
@@ -341,15 +308,12 @@ fn named(
             return ExitCode::from(error.exit_code());
         }
     };
-    let (Ok(mut transport), Ok(mut revoker)) = (transport(config), revoker(config)) else {
+    let (Ok(mut transport), Ok(mut revoker)) =
+        (transport(config), GithubRevoker::production(config))
+    else {
         return ExitCode::from(2);
     };
-    let run = if assertion {
-        session::run_stored_assertion
-    } else {
-        session::run_stored_command
-    };
-    run(
+    session::run_stored_command(
         loaded,
         &store,
         name,

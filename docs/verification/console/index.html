@@ -91,18 +91,8 @@
     <article id="request-wire" data-kind="verification" data-status="accepted">
       <h2>申請の通信形式の検査</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>Broker のテストは、<a href="../../../fixtures/console-api/pending.json">fixture</a> を実際の handler の出力と、Console の厳格な解析器の両方で照合する。Console の API クライアントを handler に対して実行し、承認、古い再試行、解決済みの履歴も検査する。</p>
-      <p><a href="../../../apps/broker/test/console-wire.test.ts">console-wire.test.ts</a> は、実際の申請の生成、scope の展開、Policy の評価、永続化、Console の handler、公開した解析器と API を呼び出す。<a href="../../contracts/console/requests.html#field-constraints">フィールドの制約</a>について次を対象とする。</p>
-      <ul>
-        <li>334 件と 1,001 件のリポジトリに三つのリポジトリ権限を組み合わせた場合（capability は 1,002 件と 3,003 件）。</li>
-        <li>対応するすべての権限とレベル。組織とリポジトリの展開の違い。</li>
-        <li>自己申告の最大長、任意の有効な申告権限名、大きな識別子、安全な整数の最大の ID。</li>
-        <li>最小の期間と、Unix 時刻ゼロでの解決。</li>
-      </ul>
-      <p>解析した内容のハッシュは、生成側の元のハッシュと等しい。</p>
-      <p>Console の否定テストは、形、文字列、数値、状態の厳格な検証を維持する。加えて、capability の欠落・重複・範囲外、未対応の検証済み権限、submission の不正な長さと名前、不正な再試行キー、不正な解決時刻を検査する。</p>
-      <p>ページングのテストは、実際の Console API を通じて 1,000 件と 1,001 件の全ページを走査する。承認期限の前と期限の時点の両方で、一意性、順序、上限、元の内容のハッシュを確認する。</p>
-      <p>fixture は合成した識別子だけを含み、資格情報を含まない。HTTP の経路、ログインとセッションの設定、実 GitHub の scope 解決、デプロイ、実機での確認は、この検査の対象外である。</p>
+      <p><a href="../../contracts/console/requests.html">審査 API</a> の承認待ち、履歴、詳細を照合する。申請者の申告と検証済みの主体を区別し、審査リンクの受付 ID が同じ申請を指すことを確認する。</p>
+      <p>審査内容が異なるハッシュでは判断できず、同じ申請への承認と拒否が競合しても一件だけ確定することを確認する。個別承認を撤回しても元の Delegation Policy は取り消されない。</p>
     </article>
 
     <article id="hyperv-host-screen" data-kind="verification" data-status="accepted">

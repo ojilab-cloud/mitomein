@@ -1,11 +1,7 @@
-import type { DatabaseSync } from 'node:sqlite';
 import * as fc from 'fast-check';
-import { afterEach, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import type { CurrentRegistration } from '../src/domain/authenticated-subject.js';
 import { cliCondition, evaluateDelegation, evaluatePolicy, type ConditionRule, type DelegationPolicy, type EvaluationInput, type PolicyCondition } from '../src/domain/policy.js';
-import { createRequestHandlers, type VerifiedCaller } from '../src/http/requests.js';
-import { seedDelegation } from './support/delegation.js';
-import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 const now = 100;
@@ -86,38 +82,4 @@ it('applies CLI conditions only to CLI registrations, even when identifiers coin
   const r = { principal: 'a', delegator: 'a', active: true, binding: { method: 'synthetic', id: 'a', keyThumbprint: 'a', validUntil: 300 } };
   expect(evaluateDelegation(input(r, [policy('a', { kind: 'unknown' } as unknown as PolicyCondition)]), cliCondition))
     .toMatchObject({ status: 'failed', stage: 'policies' });
-});
-
-const databases: DatabaseSync[] = [];
-afterEach(() => { for (const db of databases.splice(0)) db.close(); });
-
-it('keeps a CLI session delegation from a re-registered session and from another key', async () => {
-  const db = migratedSqlite();
-  databases.push(db);
-  const caller = (suffix: string): VerifiedCaller => ({ workloadSessionId: `ws-${suffix}`, humanSessionId: `cli-${suffix}`,
-    humanId: 'human', keyThumbprint: `thumb-${suffix}`, sessionExpiresAt: 1000, nonce: 'nonce' });
-  const first = caller('first'), second = caller('second');
-  db.exec("INSERT INTO humans VALUES ('human', 'issuer', 'subject')");
-  const register = (c: VerifiedCaller) => {
-    db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES (?, 'human', 'cli', 1000)").run(c.humanSessionId);
-    db.prepare("INSERT INTO workload_sessions VALUES (?, ?, ?, ?, 'ml-dsa-65', 1000, NULL)")
-      .run(c.workloadSessionId, c.humanSessionId, `public-${c.keyThumbprint}`, c.keyThumbprint);
-  };
-  register(first);
-  seedDelegation(db, { permissions: [{ resource: 'github:repository:3', operation: 'github:metadata:read' }],
-    condition: { kind: 'cli-session', sessionId: first.workloadSessionId } });
-  const handlers = createRequestHandlers({ database: sqliteAdapter(db), now: () => 10,
-    limits: { approvalDurationSeconds: 30, maxGrantDurationSeconds: 50, permitMaxIssuances: 3 },
-    resolveGithubScope: async value => ({ status: 'verified', value }) });
-  const create = async (c: VerifiedCaller, idempotencyKey: string) => (await handlers.create(new Request('https://broker.test/v1/requests', {
-    method: 'POST', body: JSON.stringify({ idempotencyKey, intent: 'same', environment: 'same-name', grantDurationSeconds: 40,
-      github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read' } } }),
-  }), c)).json();
-  expect(await create(first, 'original')).toMatchObject({ decision: 'permit' });
-  expect(await create({ ...first, keyThumbprint: second.keyThumbprint }, 'other-key'))
-    .toMatchObject({ decision: 'deny', reason: 'session-mismatch', grantId: null });
-  db.prepare('UPDATE workload_sessions SET revoked_at = 10 WHERE id = ?').run(first.workloadSessionId);
-  register(second);
-  expect(await create(second, 'registered-again')).toMatchObject({ decision: 'deny', reason: 'authority-out-of-scope', grantId: null });
-  expect(db.prepare('SELECT count(*) AS n FROM grants').get()!['n']).toBe(1);
 });

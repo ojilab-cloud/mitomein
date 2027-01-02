@@ -26,18 +26,18 @@ async function issuerKeys(binding: unknown): Promise<CryptoKeyPair> {
 /** The DA's settings. The key is read only to sign, so no other request touches it, and without
  * a usable one signing throws while the delegator can still withdraw policies and approvals. */
 export function delegationAuthority(input: { readonly issuer: unknown; readonly delegators: unknown; readonly cli: unknown;
+  readonly audience: unknown; readonly accepts: Authority['accepts']; readonly approvalRequired: Authority['approvalRequired'];
   /** The binding itself, never the key. */
   readonly privateKey: unknown }): Authority | undefined {
-  const { issuer, delegators, cli, privateKey } = input;
-  if (!text(issuer) || !text(delegators) || !text(cli) || delegators === cli) return undefined;
+  const { issuer, delegators, cli, privateKey, audience, accepts, approvalRequired } = input;
+  if (!text(audience) || !text(issuer) || !text(delegators) || !text(cli) || delegators === cli) return undefined;
   let signer: ReturnType<typeof createAssertionSigner> | undefined;
   return {
     issuer,
     // One read per instance, so that an application is never signed with two keys.
     sign: async assertion => (await (signer ??= issuerKeys(privateKey).then(keys => createAssertionSigner(issuer, keys))))(assertion),
     identify: principalNames({ delegators, delegatees: new Map([['cli', cli]]) }),
-    // No Provider is registered to answer, so no Permit is accepted.
-    approvalRequired: () => undefined,
+    audience, accepts, approvalRequired,
   };
 }
 
@@ -60,7 +60,7 @@ export function delegationVerifier(input: { readonly publicOrigin: unknown; read
     || !publicOrigin.startsWith('https:') || !text(audience) || trusted.includes(undefined)) return undefined;
   return {
     url: `${publicOrigin}/v1/credentials`, audience, trusted: trusted.filter(entry => entry !== undefined),
-    // Neither a Provider nor a condition is supported yet, so every exercise is refused.
+    // Trust in a signer does not enable any Provider.
     providers: new Map(), holds: () => undefined,
   };
 }

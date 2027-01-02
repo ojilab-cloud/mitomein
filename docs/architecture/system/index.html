@@ -13,7 +13,7 @@
     <p><a href="../../requirements/system/index.html">全体仕様の要件</a>を、どの構成要素がどの根拠で保証するかを定める。境界ごとの確認と失敗時の動作は<a href="../../contracts/system/index.html">境界の契約</a>が定める。</p>
     <article id="delegation-responsibilities" data-kind="architecture" data-status="accepted">
       <h2>DA を中心とする責務の分担</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p><a href="../../requirements/system/index.html#delegation-authority-model">Mitomein が目指す構成</a>では、委譲の管理、委譲の証明、権限の強制を<a href="../delegation/index.html#da-roles">別々の責務</a>とする。たとえば、AI エージェントに GitHub のリポジトリを一つだけ読ませる場合、次のように分担する。</p>
       <ol>
         <li>本人は管理機能（Mitomein Management）でリポジトリと操作を選ぶ。GitHub 連携（Integration）が名前と識別子の対応を確認し、本人は Permission Set と Delegation Policy を確定する。</li>
@@ -46,7 +46,7 @@ flowchart TB
           <tr><th>コンポーネント</th><th>誰のために何をするか</th></tr>
         </thead>
         <tbody>
-          <tr><td>Broker</td><td>申請者と承認者を認証し、Policy を評価する。Grant とその根拠を記録し、Credential の発行・失効を管理する</td></tr>
+          <tr><td>Broker</td><td>申請者と承認者を認証し、Policy を評価する。委譲とその根拠を記録し、Credential の発行・失効を管理する</td></tr>
           <tr><td>CLI</td><td>Workload のセッションを確立し、申請、結果の取得、対象プロセスへの Credential の引き渡しを担う</td></tr>
           <tr><td>Console</td><td>個別承認が必要な申請を本人に提示し、承認・拒否を受け付ける。判断の履歴を表示する</td></tr>
           <tr><td>Proxy</td><td>隔離環境からの外向き通信を仲介し、外部サービスに Credential を提示する。導入は任意</td></tr>
@@ -74,7 +74,7 @@ flowchart TB
     <article id="mvp-excluded-paths" data-kind="architecture" data-status="accepted">
       <h2>MVP の経路に導入しない連携</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><a href="../workload-identity/index.html#trusted-key-models">実行基盤との連携と鍵の所持証明</a>（WIF と WIMSE）、<a href="../wag/index.html#adoption-stance">外部の OAuth 認可サーバーとの連携</a>（WAG）、製品未導入の <a href="../delegation/index.html#da-roles">DA と Delegation Assertion</a> は、いずれも MVP の経路に導入しない。DA の内部試作は旧 DA 設計に基づく検討資料であり、<a href="#delegation-responsibilities">採用済みの DA のモデル</a>を満たす証拠とは扱わない。</p>
+      <p><a href="../workload-identity/index.html#trusted-key-models">実行基盤との連携と鍵の所持証明</a>（WIF と WIMSE）、<a href="../wag/index.html#adoption-stance">外部の OAuth 認可サーバーとの連携</a>（WAG）は、いずれも MVP の経路に導入しない。DA の内部試作は旧 DA 設計に基づく検討資料であり、<a href="#delegation-responsibilities">採用済みの DA のモデル</a>を満たす証拠とは扱わない。</p>
       <p>現在の GitHub トークンは Provider 固有の資格情報であり、汎用の委譲証明ではない。</p>
     </article>
     <article id="future-workload-identity-provider" data-kind="architecture" data-status="draft">
@@ -107,7 +107,9 @@ sequenceDiagram
         B-&gt;&gt;B: 拒否理由を記録
     end
     alt 委譲の根拠が有効で許可が成立
-        B-&gt;&gt;B: 申請に対する Grant を作成
+        B--&gt;&gt;W: Permission ごとの署名付き委譲証明
+        W-&gt;&gt;B: 証明を提示し、セッション鍵の所持を証明
+        B-&gt;&gt;B: 証明、本人の現在の権限、実効範囲を確認
         B-&gt;&gt;G: 対象と権限を絞って発行を依頼
         G--&gt;&gt;B: トークン
         B--&gt;&gt;W: 発行結果を確認して引き渡し

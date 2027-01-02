@@ -14,7 +14,7 @@
 
     <article id="authority-cutover" data-kind="operation" data-status="accepted">
       <h2>委譲証明を使う経路への切り替えと鍵の停止</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>以下は<a href="../../requirements/policy-extensions/index.html#migration-open-decisions">旧データを引き継がない切り替え</a>の条件である。現行 MVP のデプロイやリリース成果物の作成に伴ってデータを消す手順ではない。</p>
       <ol>
         <li>運用者は対象の環境、データベース、発行者、連携先を照合し、旧経路で新規受付と配送を止める。処理中の外部発行、未配送分、結果不明の要求について、先に失効の確認状況と残存し得る期間を記録する。データを消しても、外部に払い出した権限は消えない。</li>
@@ -45,7 +45,7 @@
         </thead>
         <tbody>
           <tr><td>唯一の Human の登録、本人による Policy の設定と承認手段</td><td><a href="../../requirements/mvp/index.html#decision-ownership">セッションの確立、委譲権限と Policy</a></td></tr>
-          <tr><td>許可する Workspace と OAuth クライアント、各期限（CLI ペアリング・CLI セッションを含む）と発行上限、署名の時刻条件</td><td><a href="../../requirements/human/index.html">Human の本人確認</a>、<a href="../../requirements/mvp/index.html#decision-ownership">有効期間と署名</a></td></tr>
+          <tr><td>許可する Workspace と OAuth クライアント、各期限（CLI ペアリング・CLI セッションを含む）と申請の受付期限、署名の時刻条件</td><td><a href="../../requirements/human/index.html">Human の本人確認</a>、<a href="../../requirements/mvp/index.html#decision-ownership">有効期間と署名</a></td></tr>
           <tr><td>D1 の対象アカウント、配置条件と作成・適用の時期</td><td><a href="../../architecture/storage/index.html#storage-responsibilities">保存の責務</a>、<a href="../../requirements/mvp/index.html#decision-ownership">運用</a></td></tr>
           <tr><td>PUBLIC_ORIGIN のドメイン、HTTP 経路と HSTS、OAuth のリダイレクト URI、CLI の TLS 信頼の起点</td><td><a href="../../requirements/human/index.html">Console と本人確認</a>、<a href="../../contracts/cli/transport.html">CLI の HTTPS Transport</a>、<a href="../../requirements/mvp/index.html#decision-ownership">運用</a></td></tr>
           <tr><td>GitHub App と秘密鍵、対象解決で信頼する根拠、失効の担当</td><td><a href="../../requirements/github/index.html">GitHub での委譲</a>、<a href="../../requirements/credentials/index.html">Credential の管理</a></td></tr>
@@ -71,7 +71,8 @@
     <article id="delegation-model-redeploy" data-kind="operation" data-status="accepted">
       <h2>委譲モデル改訂後の配置条件</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>登録済み Human が本人 1 人だけであることを確認する。新しい委譲モデルは旧 Policy、版、Policy Approval、Delegation Permission と互換性を持たず、旧設定から自動承認しない。この改訂は新規配置を前提とし、本人が不変の Permission Set と独立した Policy を新たに作成する。Console での作成が最終承認である。既存環境への移行と旧環境の停止・復旧は別途合意した手順で実施し、Worker の差し戻しだけで委譲の状態が戻ると扱わない。</p>
+      <p>登録済み Human が本人 1 人だけであることを確認する。初回配置では、本人が不変の Permission Set と独立した Policy を作成する。Console での作成または提案の受理が本人の確定操作である。</p>
+      <p>既存環境に <a href="../../../apps/broker/src/store/migrations/0022_managed_assertion_basis.sql">0022</a> を適用すると、Permission Set は残るが、切り替え前の Policy、提案、申請、承認は新しい許可に使えない。本人が内容を確認して新しい Policy を確定するまで発行できない。旧 Worker に差し戻しても Grant からの発行・配送は再開できない。外部で発行済みの認証情報は<a href="#authority-cutover">切り替え時の確認対象</a>に含める。</p>
     </article>
 
     <article id="d1-migrate" data-kind="operation" data-status="accepted">
@@ -124,7 +125,7 @@
       <ol>
         <li><code>pnpm run check</code> を成功させ、Console 用と追加の環境変数を渡して <code>pnpm --filter @mitomein/broker exec cf build --mode cli-pairing</code> を実行する。</li>
         <li><code>pnpm run check:deploy --mode cli-pairing</code> と <code>pnpm --filter @mitomein/broker exec cf deploy --prebuilt --dry-run --no-provision --mode cli-pairing</code> を実行する。ローカル検査は合成値だけを使い、実秘密や Secrets ファイルは渡さない。</li>
-        <li><code>console-login</code> と同じ成果物のファイルを確認する。text vars は計 12 個で、<code>DB</code>、<code>OIDC_CLIENT_SECRET_STORE</code> の宣言、cron があり、申請・発行用の <code>APPROVAL_*</code>、<code>MAX_GRANT_*</code>、<code>PERMIT_*</code>、<code>GITHUB_*</code> と公開 HTTP 経路がないことを確かめる。</li>
+        <li><code>console-login</code> と同じ成果物のファイルを確認する。text vars は計 12 個で、<code>DB</code>、<code>OIDC_CLIENT_SECRET_STORE</code> の宣言、cron があり、申請・発行用の <code>DELEGATION_*</code>、<code>GITHUB_*</code> と公開 HTTP 経路がないことを確かめる。</li>
       </ol>
       <p>反映担当は<a href="index.html#prebuilt-deploy">prebuilt deploy</a> に <code>--mode cli-pairing</code> を加える。通常モードの再ビルドで成果物が置き換わる注意は <code>console-login</code> と同じである。</p>
       <h3>github-link</h3>
@@ -184,7 +185,7 @@
       <ul>
         <li>同じ HTTPS オリジンの <code>/</code>、<code>/manifest.webmanifest</code>、<code>/healthz</code> に到達できること。healthz の 200 だけでは設定、DB、認証の正常性は分からない。</li>
         <li>Console の静的応答に CSP と残り 3 つの<a href="../../verification/testing/local-checks.html#console-delivery-headers">配信ヘッダー</a>が付き、意図しない公開経路がないこと。</li>
-        <li>設定欠落時（CLI 用の 3 有効期間を含む）の 503、未認証・署名不正の拒否、解決失敗時の Decision failed と Grant 非作成を、それぞれの前提を揃えて区別すること。</li>
+        <li>設定欠落時（CLI 用の 3 有効期間を含む）の 503、未認証・署名不正の拒否、対象を解決できない場合の発行拒否を、それぞれの前提を揃えて区別すること。</li>
         <li>D1 の適用履歴、必要なトリガー、cron の登録と実行結果を確認すること。cron は監査・発行・取り消し記録を削除せず、期限切れの確定と保持期限を過ぎた nonce の掃除後、GitHub App 秘密鍵の Store 宣言があれば Installation の全件同期も行う。本人連携だけの <code>github-link</code> は同期しない。</li>
         <li><a href="../../verification/mvp/index.html">完了条件</a>に沿い、実行環境、対象 SHA、クライアントの版、権限の前提、結果と未確認範囲を残すこと。秘密、Cookie、認証ヘッダー、トークン本体は記録しない。</li>
       </ul>

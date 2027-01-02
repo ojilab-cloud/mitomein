@@ -1,16 +1,44 @@
+import type { Refusal } from "./api.js";
+import type { ApplicationState, Rule } from "./model.js";
+
 export const messages = {
-  review: "申請の確認",
-  subjects: "Broker が確認した主体", workload: "申請者・委譲先（Workload）", delegator: "委譲者（Delegator）", recipient: "認証情報の受領者",
-  scope: "Broker が確認した対象・実効権限", installation: "GitHub Installation ID", organization: "Organization ID", repositories: "Repository IDs",
-  impacts: "操作の影響", impact: "影響",
-  limits: "期限と発行条件", approvalScope: "承認の対象", thisRequestOnly: "この申請だけ（別の申請には、同じ内容でも改めて承認が必要）",
-  approvalExpiry: "承認期限", grantExpiry: "認証情報を取得できる期間の上限（Grant 期限）",
-  tokenLifetime: "取得後のトークン自体の最長有効期間", maxIssuances: "発行回数の上限",
-  revocationLimit: "失効の限界", revocationLimitDetail: "発行済みトークンの早期失効保証なし・利用先の鍵やアクセス権は残存し得る",
-  declared: "Workload の自己申告（未検証）", intent: "作業の目的", environment: "実行環境",
-  capabilities: "対象別の権限", identifiers: "識別情報", approve: "この申請を承認", reject: "拒否",
+  pending: "承認待ちの申請", resolved: "判断の履歴", review: "申請の確認",
+  loading: "取得中…", failed: "最新の状態を確認できません。", refresh: "再取得", next: "次のページ",
+  saved: "記録しました。", uncertain: "結果を確認できません。再取得して状態を確認してください。自動再送はしません。",
+  noApplications: "該当する申請はありません。",
+  validUntil: "ポリシーの期限", never: "期限なし",
+  audience: "提示先（Audience）", rprv: "Resource Provider", resource: "対象", operation: "操作",
+  applied: "適用条件", conditionType: "適用条件の種類", conditionValue: "適用条件の値", none: "なし",
+  id: "ID", policyId: "ポリシーの ID",
+  decidedAt: "判断", withdrawnAt: "撤回",
+  withdrawApproval: "個別承認を撤回", commit: "撤回を確定", cancel: "キャンセル", effect: "撤回の効果",
+  approvalEffect: "この承認に依存する新しい Assertion の発行が止まります。元のポリシーは残ります。元に戻せません。",
+  githubToken: "GitHub トークン", githubRisk: "承認だけでは発行されません。発行された場合の有効期間は 1 時間で、早期失効は保証されません。",
+  exposure: "撤回後も残るもの",
+  exposureDetail: "引き渡し済みの Assertion は、満了か検証者の受理期限の早い方まで使えます。払い出し済みの認証情報は、Provider が定める期限か、Provider が確認した失効まで使えます。",
+  verified: "Broker が確認した主体", principal: "申請者・委譲先（Workload）", delegator: "委譲者（Delegator）", method: "認証方式", bindingId: "登録 ID", keyThumbprint: "提示鍵の指紋",
+  requested: "申請された権限と根拠", basis: "根拠のポリシー", noBasis: "受付時に、この権限を支えるポリシーはありませんでした",
+  limits: "承認の範囲と期限", scope: "承認の対象", thisApplicationOnly: "この申請だけ。同じ内容の別の申請には適用されません。",
+  receivedAt: "受付時刻", expiresAt: "申請の期限",
+  declared: "Workload の自己申告（未検証）", intent: "作業の目的", noIntent: "申告なし", applicationId: "申請者が付けた ID",
+  trail: "判断の記録", identifiers: "識別情報", reviewHash: "表示内容のハッシュ", approve: "この申請を承認", reject: "拒否",
 } as const;
-export const formatProviderLifetime = (seconds: number) => `${seconds} 秒（Provider の上限）`;
-export const formatResolvedAt = (at: string) => `判断・終了日時: ${at}`;
-export const formatRequestId = (id: string) => `申請 ID: ${id}`;
-export const formatContentHash = (hash: string) => `表示内容のハッシュ: ${hash}`;
+export const rules: Record<Rule, string> = { Permit: "Permit（事前承認）", ApprovalRequest: "ApprovalRequest（申請ごとに承認）" };
+export const states: Record<ApplicationState, string> = {
+  pending: "承認待ち", approved: "承認済み", rejected: "拒否済み", withdrawn: "承認を撤回済み", expired: "期限切れ", not_awaiting_decision: "個別承認の対象外",
+};
+export const refusals: Record<Refusal, string> = {
+  already_decided: "この申請は既に判断されています。今回の操作は記録していません。",
+  not_awaiting_decision: "この申請は承認待ちではありません。今回の操作は記録していません。",
+  basis_changed: "根拠のポリシーまたは登録が有効でないため、承認を記録していません。拒否は記録できます。",
+  not_approved: "承認済みの申請ではないため、撤回を記録していません。",
+  already_withdrawn: "既に撤回されています。今回の操作は記録していません。",
+  inactive_registration: "登録が有効でないため、今回の操作は記録していません。",
+  review_changed: "表示内容が現在の申請と一致しないため、判断を記録していません。",
+};
+const locale = document.documentElement.lang || "ja";
+const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "long" });
+/** The applicant chooses the expiry, which may lie beyond what a Date can express. */
+export const time = (seconds: number | null): string => seconds === null ? messages.never
+  : seconds > 8640000000000 ? `Unix ${seconds}` : date.format(seconds * 1000);
+export const formatAct = (sessionId: string, at: number): string => `${time(at)} / Console session: ${sessionId}`;

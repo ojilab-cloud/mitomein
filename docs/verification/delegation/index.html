@@ -18,7 +18,7 @@
     </article>
     <article id="da-model-verification" data-kind="verification" data-status="accepted">
       <h2>DA のモデルで確認する条件</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>現在実行できるのは、<a href="../../contracts/delegation/authority.html#trial-presentation">提示の試験プロファイル</a>に対する<a href="../../../apps/broker/test/delegation-trial.test.ts">隔離した検査</a>である。<a href="../../../fixtures/da-conformance/README.md">固定入力と実行手順</a>に従い、同じ Assertion を異なる所持証明で二度提示すると、合成した発行先で二度とも成功する。同じ提示要求を繰り返しても発行は増えない。この検査は一件の Permission に限る。複数の証明をまとめた提示、実際の認証と委譲判断、永続化、複数台での再送防止、実サービスへの接続は対象外である。</p>
       <p><a href="../../contracts/delegation/authority.html#delegation-issuance">発行契約</a>の検査では申請への応答と確定した委譲を、提示の検査では検証者の応答と外部発行・代理実行の有無を調べる。正しい要求を受理できることを先に確認し、条件を一つずつ変える。宛先や期限を変えるときは再署名し、署名エラーで本来の欠陥が隠れないようにする。</p>
       <table>
@@ -38,7 +38,7 @@
     </article>
     <article id="product-transition" data-kind="verification" data-status="accepted">
       <h2>申請ごとの個別承認と移行後の製品経路の合格条件</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>ApprovalRequest でのみ認める二つの Permission を一件の申請にまとめ、本人が承認する。各 Permission の証明と根拠を確認する。承認待ちと確定後のそれぞれで同一申請を再送しても、承認依頼や委譲が増えないことを確かめる。発行済みの Assertion に対する別の正当な提示には再承認を求めない。</p>
       <p>同じ主体と条件で申請識別子を変え、同じ内容、片方の Permission だけ、申告した目的だけを変えた内容の三通りを申請する。いずれも<a href="../../requirements/delegation/policy.html#request-approval-reuse">新たな個別承認</a>を待ち、承認前には証明を発行しない。承認後はその申請の権限に限って発行し、当該申請の承認までたどれることを確認する。</p>
       <p>同じ申請識別子での内容変更は競合として拒否する。別の Binding、期限ちょうど、承認撤回後、元の Policy 撤回後では、元の承認から新しい証明を得られないことを確かめる。他の独立した根拠がある場合は、新しい申請で実際に採用した根拠を照合する。</p>

@@ -20,13 +20,20 @@
           <tr><th>GET のパス</th><th>応答</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>/v1/console/audit</code></td><td>rows と next。各行は申請 ID、作成時刻、Decision の status と outcome、発行処理の件数を持つ。next は次ページの before クエリーに渡す</td></tr>
-          <tr><td><code>/v1/console/requests/:id/audit</code></td><td>指定した申請の監査詳細。発行のない拒否や評価失敗も含む</td></tr>
-          <tr><td><code>/v1/console/tokens/:id/audit</code></td><td>指定した発行の元の申請を起点とする、同じ監査詳細</td></tr>
+          <tr><td><code>/v1/console/audit</code></td><td>rows と next。旧形式の各行は申請 ID、作成時刻、Decision の status と outcome、発行処理の件数を持つ。next は次ページの before クエリーに渡す</td></tr>
+          <tr><td><code>/v1/console/requests/:id/audit</code></td><td>旧方式の申請だけの監査詳細。発行のない拒否や評価失敗も含む</td></tr>
+          <tr><td><code>/v1/console/tokens/:id/audit</code></td><td>指定した発行の詳細。旧方式では元の申請を起点とする監査詳細</td></tr>
         </tbody>
       </table>
-      <p>一覧は、申請の作成日時と ID の降順で 100 件ずつ返す。</p>
-      <p>詳細は request、decision、policies、approval、resolution、grant、issuances、authorityEvidence を返す。policies には、各 Policy が支えた具体的な権限、不変の集合、作成を確定した本人の操作、取り消しの記録を含める。作成操作の記録がない古いデータは null のまま返す。</p>
+      <p>一覧は作成日時と ID の降順で 100 件ずつ返す。</p>
+      <p>旧方式の詳細は request、decision、policies、approval、resolution、grant、issuances、authorityEvidence を返す。policies には、各 Policy が支えた具体的な権限、不変の集合、作成を確定した本人の操作、取り消しの記録を含める。作成操作の記録がない古いデータは null のまま返す。</p>
+    </article>
+
+    <article id="issuance-audit" data-kind="contract" data-status="draft">
+      <h2>委譲証明を提示した発行の監査</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>証明の提示による発行は <code>kind</code> が <code>issuance</code> の行で、発行の <code>id</code> と <code>createdAt</code> を返す。<code>status</code> と <code>outcome</code> は null、<code>issuanceCount</code> は 1 である。</p>
+      <p>発行 ID から読む新しい詳細は、同じ <code>kind</code>、旧形式の issuances の一要素と同形の <code>issuance</code>、権限ごとの <code>grounds</code>、未記録（not_recorded）を示す <code>authorityEvidence</code> を返す。各根拠は <code>issuer</code>、<code>delegationId</code>、<code>requestId</code>、<code>policyId</code>、<code>approvalRequired</code> と <code>permission</code>（rprv、resource、operation）を持つ。</p>
     </article>
 
     <article id="audit-access" data-kind="contract" data-status="accepted">

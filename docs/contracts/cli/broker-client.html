@@ -15,7 +15,7 @@
     <article id="operations" data-kind="contract" data-status="accepted">
       <h2>提供する操作と必須の設定</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><code>BrokerClient</code> は、セッション照会、ログアウト、申請の作成・照会・取り消し、Grant 照会、Credential 取得、失効結果の報告を提供する。応答の型は <a href="../../../apps/cli/src/broker/mod.rs">mod.rs</a> と <a href="../../../apps/cli/src/broker/wire.rs">wire.rs</a> が定義する。</p>
+      <p><code>BrokerClient</code> は、セッション照会、ログアウト、申請とその再送、証明の提示による Credential 取得、失効結果の報告を提供する。応答の型は <a href="../../../apps/cli/src/broker/mod.rs">mod.rs</a> と <a href="../../../apps/cli/src/broker/wire.rs">wire.rs</a> が定義する。</p>
       <p>プロトコルクライアント自体は、通信、時刻、nonce 用の乱数、待機を <a href="../../../apps/cli/src/broker/transport.rs">transport.rs</a> の trait で受け取る。Broker の HTTPS オリジンと署名の有効期間を必須とし、既定値を持たない。</p>
     </article>
 
@@ -29,13 +29,13 @@
     <article id="submission" data-kind="contract" data-status="accepted">
       <h2>申請の構築</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>申請（<code>Submission</code>）は、構築時に Broker と同じ条件で検証する。検証対象は、キー、型、安全な正整数、UTF-16 単位の文字数、リポジトリの非空と重複なし、権限値である。構築後の本文は変更できない。</p>
+      <p>CLI は <a href="../../../apps/cli/src/broker/assertion.rs">Submission の検証</a>で申請ファイルの形式と対象を確認する。ファイルをそのまま送らず、連携 ID と受付期限を確定して<a href="../workload/index.html#signed-application">署名付き申請</a>を組み立てる。</p>
     </article>
 
     <article id="request-signing" data-kind="contract" data-status="accepted">
       <h2>要求の署名</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>各送信には、16 バイトの乱数から作る nonce と、指定の有効期間を付ける。署名は <code>SessionKey</code> の hedged モードで行う。POST は本文の Content-Digest を含む。取り消しには空オブジェクトを送る。</p>
+      <p>HTTP メッセージ署名を使う各送信には、16 バイトの乱数から作る nonce と、指定の有効期間を付ける。署名は <code>SessionKey</code> の hedged モードで行う。署名付き POST は本文の Content-Digest を含む。<a href="assertion.html#assertion-presentation">証明の提示</a>には別途、提示鍵の所持証明を使う。</p>
       <p>署名の規格は<a href="../cryptography/index.html#workload-signature-standards">Workload の署名規格</a>が定める。</p>
     </article>
 
@@ -89,8 +89,7 @@
     <article id="response-validation" data-kind="contract" data-status="accepted">
       <h2>応答の検証</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>成功応答は JSON のキーと型を検証し、未知のメンバーを拒否する。申請の reason は、既知の理由を列挙値に変換する。未知の理由は本文を保持せず <code>Unrecognized</code> にする。セッション照会では公開鍵の Thumbprint を照合する。</p>
-      <p>取得の 201 応答では、target が GitHub Installation Access Token であることと、トークンが空でなく NUL を含まないことを確認し、<code>Credential</code> に移す。409 と 502 の JSON 状態本文は、<code>Credential</code> と区別した列挙値で返す。problem 応答の 409 は <code>Conflict</code> にする。</p>
+      <p>成功応答は JSON のキーと型を検証し、未知のメンバーを拒否する。セッション照会では公開鍵の Thumbprint を照合する。</p>
     </article>
 
     <article id="response-limits" data-kind="contract" data-status="accepted">
@@ -104,42 +103,26 @@
     <article id="retry" data-kind="contract" data-status="accepted">
       <h2>再送</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>一操作の送信は最大二回である。ペアリングの照会はこの規則の対象外である。<code>NotSent</code>、<code>Lost</code>、503 の場合だけ、同じ本文を新しい nonce で一度再送する。申請は同じ <code>idempotencyKey</code> を、取得は同じ <code>acquisitionId</code> を維持する。</p>
-      <table>
-        <thead>
-          <tr><th>事象</th><th>CLI の動作</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>取得の応答を二回失った</td><td>三回目の送信も、新しい <code>acquisitionId</code> による自動再取得も行わない</td></tr>
-          <tr><td>取り消しの 409</td><td>申請照会で現在の状態を返す</td></tr>
-          <tr><td>失効報告の 409</td><td><code>Conflict</code> を返す。Grant ID を持つ呼び出し側が Grant 照会で <code>revocation.actor</code> と結果を確認する。Provider の失効確認とは区別する</td></tr>
-          <tr><td>ログアウトの応答を失った</td><td><code>SessionRejected</code> を返す。再送の 401 だけでは、前回の取り消し成功を確認できない</td></tr>
-        </tbody>
-      </table>
+      <p>通信失敗時に同じ要求を再送する場合は新しい nonce で署名する。<a href="#pairing-wait">ペアリング照会</a>の間隔を守る。ログアウトの応答を失った後の 401 だけでは、前回の取り消し成功を確認できない。証明の提示は自動再送しない。</p>
     </article>
 
     <article id="flow-sequence" data-kind="contract" data-status="accepted">
       <h2>申請から実行までの順序</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><a href="../../../apps/cli/src/flow.rs">flow.rs</a> は、セッション照会、申請、必要な場合の承認待ち、取得、子の実行、Provider への失効要求、Broker への結果報告を順に行う。待機上限と照会間隔は必須の引数であり、既定値はない。照会間隔が 0 の場合は通信前に拒否する。</p>
-      <p>Deny、評価失敗、セッション照会の失敗、拒否・期限切れ・取り消し、取得失敗では、子を起動しない。Permit は一回の申請から取得へ進む。Require Approval は、同じ申請 ID と内容ハッシュの approved を確認してから進む。Grant ID がなければ取得しない。</p>
-      <p>承認画面の URL は Require Approval の場合だけ結果に保持する。<code>flow::run</code> 自体は、承認待ち中に待機表示を行わない。</p>
-      <p><code>FlowOutcome</code> は、申請、待機、取得、実行、報告の結果を分けて保持する。要約の内容は<a href="index.html#run-output">出力</a>が定める。</p>
+      <p>セッションを照会し、<a href="assertion.html">申請、必要な場合の承認待ち、証明の提示</a>を行う。Credential を受け取れなければ子を起動しない。実行後は失効を要求し、結果を報告する。</p>
     </article>
 
     <article id="flow-wait-limit" data-kind="contract" data-status="accepted">
       <h2>承認待ちの上限</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>待機上限は、単調時計の経過時間と、要求した sleep の累計の大きい方で判定する。上限到達後の承認は採用せず、取り消しを論理的に一回試みて終了する。待機上限が 0 の場合は、直ちに取り消しを試みる。</p>
-      <p>取り消しの通信再試行と 409 後の照会は<a href="#retry">再送</a>の規則に従う。競合で approved を確認しても、子は起動しない。</p>
+      <p>待機は<a href="assertion.html#assertion-application">申請の受付期限と待機上限</a>に従う。上限に達したら実行を終え、申請は取り消さない。</p>
       <p>Transport の一呼び出しの時間制限は呼び出し側の責務である。この同期 API は、停止中の通信を中断しない。</p>
     </article>
 
     <article id="flow-acquisition" data-kind="contract" data-status="accepted">
       <h2>取得と失効報告</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>取得では <code>acquisitionId</code> を一回生成し、再試行を <code>BrokerClient</code> に任せる。201 以外の発行状態と応答喪失を、別の取得結果として保持する。新しい <code>acquisitionId</code> で取り直さない。</p>
-      <p>失効要求は<a href="index.html#child-environment">実行 API</a> を介して一回行い、Broker へは Provider の結果をそのまま報告する。報告の 409 では、Grant 照会で対象の <code>issuanceId</code>、受領者の報告、同じ失効結果を照合する。Broker への報告失敗と照会結果は、Provider の結果を書き換えない。</p>
+      <p>CLI は<a href="assertion.html#assertion-presentation">提示と受領</a>の結果と、受領後の <a href="assertion.html#assertion-revocation-report">失効の報告</a>を分ける。報告の失敗や競合で Provider の結果を書き換えない。</p>
     </article>
   </main>
 </body>

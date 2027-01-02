@@ -62,14 +62,6 @@ pub enum Command {
         program: OsString,
         args: Vec<OsString>,
     },
-    /// `run --assertion`. It never falls back to `Run`, and only a named session can be used.
-    RunAssertion {
-        config: PathBuf,
-        request: PathBuf,
-        session: SessionName,
-        program: OsString,
-        args: Vec<OsString>,
-    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UsageError;
@@ -95,7 +87,6 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         return Err(UsageError);
     }
     let (mut config, mut request, mut session, mut session_ttl) = (None, None, None, None);
-    let mut assertion = false;
     loop {
         let Some(option) = args.next() else {
             if run {
@@ -108,13 +99,6 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
                 return Err(UsageError);
             }
             break;
-        }
-        if run && option == "--assertion" {
-            if assertion {
-                return Err(UsageError);
-            }
-            assertion = true;
-            continue;
         }
         if option != "--config"
             && option != "--session"
@@ -164,15 +148,6 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         });
     }
     let program = args.next().filter(|p| !p.is_empty()).ok_or(UsageError)?;
-    if assertion {
-        return Ok(Command::RunAssertion {
-            config,
-            request: request.ok_or(UsageError)?,
-            session: session.ok_or(UsageError)?,
-            program,
-            args: args.collect(),
-        });
-    }
     Ok(Command::Run {
         config,
         request: request.ok_or(UsageError)?,
@@ -236,12 +211,7 @@ fn parse_delegation(
                 permissions
                     .push(json!({"provider":"github","resource":resource,"operation":operation}));
             }
-            "--description"
-            | "--permission-set"
-            | "--cli-session"
-            | "--rule"
-            | "--expires-at"
-            | "--max-grant-duration"
+            "--description" | "--permission-set" | "--cli-session" | "--rule" | "--expires-at"
                 if verb == "create" =>
             {
                 if options
@@ -299,12 +269,7 @@ fn parse_delegation(
                     .remove("--expires-at")
                     .map(|v| v.parse::<u64>().map_err(|_| UsageError))
                     .transpose()?;
-                let duration = options
-                    .remove("--max-grant-duration")
-                    .map(|v| v.parse::<u64>().map_err(|_| UsageError))
-                    .transpose()?
-                    .unwrap_or(600);
-                json!({"kind":"policy_create","name":name.trim(),"description":description,"condition":condition,"permissionSetId":permission_set,"rule":rule,"expiresAt":expires,"maxGrantDuration":duration})
+                json!({"kind":"policy_create","name":name.trim(),"description":description,"condition":condition,"permissionSetId":permission_set,"rule":rule,"expiresAt":expires})
             };
             if !options.is_empty() {
                 return Err(UsageError);

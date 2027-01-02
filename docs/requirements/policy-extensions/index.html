@@ -16,8 +16,7 @@
       <h2>MVP に含む範囲</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>MVP では、CLI でログインした人と、そのセッションから届く申請に <a href="../delegation/policy.html#policy-definition">Delegation Policy</a> を適用する。</p>
-      <p>MVP では、本人が Console で確定した不変の Policy を、本人の全 CLI セッションまたは特定の Workload Session ID に適用する。複数 Policy の具体的な権限を合算する評価は MVP の範囲である。外部属性による条件、署名付きの委譲証明、再委譲は含まない。</p>
-      <p>MVP に Assertion や外部属性評価を先行実装しない。</p>
+      <p>MVP では、本人が Console で確定した不変の Policy を、本人の全 CLI セッションまたは特定の Workload Session ID に適用する。複数 Policy の具体的な権限を合算する評価は MVP の範囲である。外部属性による条件と再委譲は含まない。</p>
     </article>
 
     <article id="extension-direction" data-kind="requirement" data-status="draft">
@@ -53,14 +52,14 @@
     <article id="review-assistance" data-kind="requirement" data-status="draft">
       <h2>本人の判断を補助する審査</h2>
       <p>適用範囲：将来構想。</p>
-      <p>外部グループを使った審査、個別申請の代理判断、複数人の審査、高権限の申請に対する再認証は、本人の意思決定を補助する将来の候補である。外部グループを使う場合、属性の出所、更新の遅延、所属変更が保留中の申請や既存 Grant に及ぼす影響を定める。</p>
+      <p>外部グループを使った審査、個別申請の代理判断、複数人の審査、高権限の申請に対する再認証は、本人の意思決定を補助する将来の候補である。外部グループを使う場合、属性の出所、更新の遅延、所属変更が保留中の申請や成立済みの委譲に及ぼす影響を定める。</p>
       <p>1 インスタンスにつき Human は引き続き本人 1 人である。代理や外部の審査を導入する場合も、本人の Policy 作成・確定と具体的な申請への個別承認を区別し、新しい権限を誰に認めるかは Human が決める。Policy に版や独立した Policy Approval オブジェクトを追加することは前提にしない。</p>
     </article>
 
     <article id="assertion-coexistence" data-kind="requirement" data-status="accepted">
       <h2>Assertion の導入後も維持する判定</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p>製品に Assertion を導入した後も、本人が確定した Policy の条件と根拠、Permit 優先と Provider 必須承認、Workflow 編集や管理操作での Permit 禁止、本人の現在の権限と利用先の上限を維持する。個別承認は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>に従い、証明の検証成功だけで未委譲の権限や新しい受領者を追加できない。</p>
+      <p>適用範囲：現行 MVP。</p>
+      <p>本人が確定した Policy の条件と根拠、Permit 優先と Provider 必須承認、Workflow 編集や管理操作での Permit 禁止、本人の現在の権限と利用先の上限を維持する。個別承認は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>に従い、証明の検証成功だけで未委譲の権限や新しい受領者を追加できない。</p>
       <p>DA が扱うのは委譲の意思と条件だけである。保有権限、実効範囲、Provider 必須承認は <a href="../../architecture/system/index.html#delegation-responsibilities">RPrv または検証者</a>が確認して強制する。</p>
     </article>
 
@@ -68,7 +67,7 @@
       <h2>複数の申請にまたがる影響</h2>
       <p>適用範囲：将来構想。</p>
       <p><a href="../../verification/threat-model/index.html#combined-permissions">同じ実行環境で異なる権限を使える場合</a>、一件の申請に表れないデータ移動や下流への影響が生じる。MVP では本人が Policy の和集合を確認して委譲範囲を決める。将来の自動評価には、同じ作業の範囲、データを共有できる主体、その関係の保証元を定める必要がある。</p>
-      <p>取得済みデータは Grant の終了後も残り得る。発行履歴からデータの消去や移動を推定しない。制限を導入する場合も、<a href="../delegation/policy.html#history-independence">現在の認可状態に対する決定</a>と過去の監査を区別する。</p>
+      <p>取得済みデータは証明の満了後も残り得る。発行履歴からデータの消去や移動を推定しない。制限を導入する場合も、<a href="../delegation/policy.html#history-independence">現在の認可状態に対する決定</a>と過去の監査を区別する。</p>
     </article>
 
     <article id="redelegation" data-kind="requirement" data-status="draft">
@@ -80,12 +79,12 @@
     </article>
 
     <article id="migration-open-decisions" data-kind="requirement" data-status="accepted">
-      <h2>現行 MVP からの移行と旧データの扱い</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p>現行 MVP から採用済みの DA のモデルへ切り替えると、利用者と運用に影響する挙動が次のとおり変わる。</p>
+      <h2>旧方式からの移行と旧データの扱い</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>旧方式と委譲証明を使う方式では、次の点が異なる。</p>
       <table>
         <thead>
-          <tr><th>観点</th><th>現行 MVP</th><th>採用済みの DA のモデル</th></tr>
+          <tr><th>観点</th><th>旧方式</th><th>採用済みの DA のモデル</th></tr>
         </thead>
         <tbody>
           <tr><td>委譲の単位</td><td>申請全体に対する Grant を Broker が保存して参照する</td><td>Permission ごとに不変な Delegation と短命な Assertion を発行する（<a href="../delegation/index.html#delegate-and-delegation">委譲の要件</a>）</td></tr>
@@ -94,14 +93,14 @@
           <tr><td>発行と検証の境界</td><td>Broker が根拠の確認と直接発行を一か所で行う</td><td>DA が委譲を証明し、RPrv または検証者が保有権限と実効範囲を強制する（<a href="../delegation/index.html#da-proof-scope">DA が証明する範囲</a>）</td></tr>
         </tbody>
       </table>
-      <p>移行では現行 MVP との互換性と旧データの保持を求めない。既存の Grant や個別承認を無理に変換せず、新しいモデルで再利用しない。CLI の発行ごとの再照合と一回発行も引き継がない。一方で、不変な Policy 評価の原則や共通部品など有用な構成は再利用する。</p>
-      <p>製品を切り替えるまでは現行 MVP の保証と早期失効を維持する。移行時の未決事項は<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>、旧 DA 設計との違いは<a href="../../contracts/delegation/authority.html#prior-design-status">旧 DA 設計の位置づけ</a>が定める。</p>
+      <p>旧方式の許可、Grant、個別承認を新しい申請や証明の根拠にしない。委譲規則は Permission Set を参照する Delegation Policy で管理し、証明専用の規則は設けない。旧方式の記録は<a href="../../contracts/console/audit.html#audit-routes">監査</a>で参照する。</p>
+      <p>移行時の未決事項は<a href="../../contracts/delegation/authority.html#da-open-decisions">未決事項</a>、旧 DA 設計との違いは<a href="../../contracts/delegation/authority.html#prior-design-status">旧 DA 設計の位置づけ</a>が定める。</p>
     </article>
 
     <article id="usage-limits" data-kind="requirement" data-status="draft">
       <h2>利用回数の制限と発行の停止</h2>
       <p>適用範囲：将来構想。</p>
-      <p>現行 MVP では個別承認の Grant からの発行を一回に限る。製品未導入のモデルでは、<a href="../delegation/policy.html#request-approval-reuse">個別承認</a>に基づく <a href="../credentials/index.html#da-expiry-and-count">Assertion</a> も受理期間内に繰り返し提示できる。</p>
+      <p><a href="../delegation/policy.html#request-approval-reuse">個別承認</a>に基づく <a href="../credentials/index.html#da-expiry-and-count">Assertion</a> も受理期間内に繰り返し提示できる。</p>
       <p>将来、Proxy や外部連携側で任意の利用回数上限を設ける場合は、数える段階、消費が確定する時点、同時要求と再試行の扱いを別に定める。取得回数を制限しても、発行済みトークンが外部サービスで何度使えるかは変わらない。証明の再利用と再送の区別は<a href="../../architecture/policy-extensions/index.html#usage-count-units">構成</a>が定める。</p>
     </article>
 

@@ -1,6 +1,7 @@
 export const messages = {
   title: "委譲根拠と発行履歴", historyTitle: "過去の発行・判断の履歴", emptyHistory: "履歴はありません。", next: "次のページ",
   evaluationFailed: "評価失敗", failedDecision: "評価失敗（Deny ではありません）", unlimited: "期限なし", cli: "CLI",
+  delegationId: "委譲 ID", issuer: "発行者", required: "必要", notRequired: "不要", provider: "Resource Provider", resource: "対象", operation: "操作",
   requestId: "申請 ID", contentHash: "内容のハッシュ", requestTime: "申請時刻", workload: "Workload", delegator: "Delegator", receiver: "受領者",
   installation: "Installation / Organization IDs", repositories: "Repository IDs", permissions: "Provider permissions", decisionResult: "Decision", reason: "理由", evaluationTime: "評価時刻", decisionId: "Decision ID",
   approvalRevoked: "個別承認の取り消し時刻", grantExpiry: "Grant 期限（トークン自体の期限ではありません）", maxIssuances: "発行回数の上限", grantRevoked: "Grant の取り消し",

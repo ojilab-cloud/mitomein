@@ -11,9 +11,9 @@
   <main>
     <h1>Delegation Authority と委譲証明の契約</h1>
     <p>Delegation Authority（DA）が Delegation を成立させて証明する境界と、検証者が Assertion を受け付ける境界を定める。DA が証明する範囲は<a href="../../requirements/delegation/index.html#da-proof-scope">主体と権限委譲の要件</a>、責務と用語は<a href="../../architecture/delegation/index.html#da-roles">委譲の責務境界</a>、検査は<a href="../../verification/delegation/index.html">委譲の検証範囲</a>が定める。</p>
-    <p>この文書の項目はいずれも製品に未導入であり、現行 MVP の GitHub 経路と <a href="index.html#grant-effect">Grant の契約</a>を変更しない。項目は次の四つに分かれる。</p>
+      <p>Mitomein の申請は<a href="../workload/index.html#signed-application">署名付き申請</a>、提示は<a href="../cli/assertion.html#assertion-presentation">CLI による証明の提示</a>に従う。以下では共通仕様と内部試作を区別する。</p>
     <ul>
-      <li>共通仕様：適用範囲が「確定済み・製品未導入」で、状態が採用済みの項目。特定の製品、主体の種別、認証方式に依存しない。Mitomein だけの制約は、その旨を本文に記す。</li>
+      <li>共通仕様：委譲の成立、検証、撤回と申請の再送に関する採用済みの項目。特定の製品、主体の種別、認証方式に依存しない。Mitomein だけの制約は、その旨を本文に記す。</li>
       <li>Mitomein の製品設定：<a href="#mitomein-lifetimes">証明の寿命と受理期間</a>。</li>
       <li>Mitomein の実証専用の形式：<a href="#trial-presentation">提示の試験プロファイル</a>。共通仕様の一部でも、公開 API でもない。</li>
       <li>未決事項：<a href="#da-open-decisions">DA のモデルの詳細と移行</a>。</li>
@@ -21,7 +21,7 @@
     </ul>
     <article id="delegation-issuance" data-kind="contract" data-status="accepted">
       <h2>Delegation の成立と Assertion の発行</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>DA は、次の入力をすべて確かめられた申請についてだけ Delegation を成立させ、Assertion を発行する。一つでも確かめられなければ、Delegation を成立させず、Assertion も発行しない。</p>
       <table>
         <thead>
@@ -43,7 +43,7 @@
     </article>
     <article id="assertion-verification" data-kind="contract" data-status="accepted">
       <h2>Assertion の検証と行使の条件</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>検証者は、提示のたびに次のすべてを確かめる。確かめられない条件が一つでもあれば、Credential の払い出しも代理実行もしない。</p>
       <ul>
         <li>Assertion の署名が、検証者が事前に直接信頼した DA のものである。Assertion の識別子は登録済みの鍵を検索するためにだけ使い、未登録の発行者や鍵を信頼しない。委譲元ごとに DA を対応付ける登録は、共通仕様では求めない。</li>
@@ -61,7 +61,7 @@
     </article>
     <article id="revocation-and-exposure" data-kind="contract" data-status="accepted">
       <h2>委譲の根拠を撤回しても権限を行使できる期間</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>委譲元が根拠を撤回するか、その根拠が期限切れになると、DA はその根拠に依存する Delegation を新たに成立させず、Assertion も新たに発行しない。共通仕様は発行応答の再取得を必須としない。再取得に対応する DA も、根拠の失効後は未満了の Assertion を再交付してはならない。</p>
       <p>発行時に分かっていた期限は<a href="#delegation-issuance">満了時刻に反映する</a>。一方、発行後の撤回では、すでに引き渡した Assertion の満了時刻は変わらない。検証者は DA に照会せずに検証するため、撤回を知る手段を持たない。オンラインでの失効確認は将来の拡張とする。</p>
       <p>したがって、根拠の撤回だけでは次の二つは止まらない。</p>
@@ -76,11 +76,10 @@
       </table>
       <p>Assertion と Credential の有効期間は独立しており、両者にまたがる権限行使の最終期限は設けない。撤回後に行使が続き得る時間は、最長で、撤回時点で残っている Assertion の受理期間に Credential の有効期間を加えた長さが目安となる。操作の結果が残る時間は含まない。</p>
       <p>この期間を抑えるため、Assertion は短命にし、発行頻度や負荷との兼ね合いで運用時に調節する（<a href="../../requirements/credentials/index.html#da-expiry-and-count">撤回と有効期間の要件</a>）。</p>
-      <p>現行 MVP では、Broker が発行と取得のたびに根拠を再確認し、撤回後の新規発行・再発行・未引き渡し分の取得を止める（<a href="../../requirements/delegation/policy.html#policy-change-and-revocation">変更と失効</a>）。このモデルは MVP と同じ保証を与えない。製品を移行するまでは、MVP の保証と Credential の早期失効を維持する。</p>
     </article>
     <article id="issuance-retry" data-kind="contract" data-status="accepted">
       <h2>Mitomein での申請の再送と発行の確定</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>Mitomein は応答を失った場合にも同じ申請から新たな委譲を成立させない。申請は認証済みの委譲先、申請識別子、申請内容、提示鍵、受付期限の対応を改変できない形で受け付ける。再送でも認証と鍵の所持を確認する。受付期限に達した申請、または同一性を確認できない申請は拒否する。</p>
       <table>
         <thead>
@@ -98,7 +97,7 @@
     </article>
     <article id="mitomein-lifetimes" data-kind="contract" data-status="accepted">
       <h2>Mitomein の証明の寿命と受理期間</h2>
-      <p>適用範囲：確定済み・製品未導入。以下は Mitomein の初期設定であり、DA の共通仕様の数値上限ではない。</p>
+      <p>適用範囲：現行 MVP。以下は Mitomein の初期設定であり、DA の共通仕様の数値上限ではない。</p>
       <table>
         <thead>
           <tr><th>設定</th><th>初期値</th><th>適用する条件</th></tr>

@@ -6,7 +6,8 @@ import { createAssertionSigner, createAssertionVerifier, type DelegationAssertio
 import type { Application } from '../src/domain/delegation-candidate.js';
 import worker from '../src/index.js';
 import { principalNames } from '../src/domain/principal-names.js';
-import { AssertionBasisStore, type PolicyDraft } from '../src/store/assertion-basis.js';
+import { AssertionBasisStore } from '../src/store/assertion-basis.js';
+import { contents, metadata, managedPolicies } from './support/delegation.js';
 import { AssertionIssuer, pruneAssertionResponses, type Issuance } from '../src/store/assertion-issuance.js';
 import type { StoreDatabase } from '../src/store/index.js';
 import { applyMigrationsInWorkerd, migrationWorker } from './support/migrations.js';
@@ -14,11 +15,8 @@ import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
 const now = 1000;
 const actor = { humanId: 'owner', sessionId: 'console' };
-const read = { rprv: 'rprv', resource: 'repository', operation: 'read' };
-const write = { ...read, operation: 'write' };
-const draft: PolicyDraft = { condition: { kind: 'cli' }, audiences: ['verifier'], permissions: [read], conditions: [], rule: 'Permit', validUntil: null };
-const entry = (permission: typeof read) => ({ permission, conditions: [] });
-const application = (changes: Partial<Application> = {}): Application => ({ id: 'application', audience: 'verifier', expiresAt: 5000, requests: [entry(read), entry(write)],
+const entry = (permission: typeof contents) => ({ permission, conditions: [] });
+const application = (changes: Partial<Application> = {}): Application => ({ id: 'application', audience: 'verifier', expiresAt: 5000, requests: [entry(contents), entry(metadata)],
   applicant: { principal: 'a', delegator: 'owner', binding: { method: 'cli', id: 'a', keyThumbprint: 'key-a', validUntil: 9000 } }, ...changes });
 const identify = principalNames({ delegators: 'https://mitomein.test/humans', delegatees: new Map([['cli', 'https://mitomein.test/cli']]) });
 const seed = [
@@ -38,8 +36,9 @@ beforeAll(async () => {
 
 function build(db: StoreDatabase) {
   const da = { issuer: 'da', identify, time: now, clock: () => da.time, sign: (a: DelegationAssertion) => signer(a),
-    approvalRequired: (_: typeof read): boolean | undefined => false };
-  return { da, basis: new AssertionBasisStore(db), issuer: new AssertionIssuer(db, da) };
+    audience: 'verifier', accepts: async (_: Application['applicant'], request: Application['requests'][number]) => request.conditions.length === 0,
+    approvalRequired: (_: typeof contents): boolean | undefined => false };
+  return { da, policies: managedPolicies(db, now), basis: new AssertionBasisStore(db), issuer: new AssertionIssuer(db, da) };
 }
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
@@ -63,11 +62,11 @@ function open() {
   return { db, database: batched, count, ...build(batched) };
 }
 type Opened = ReturnType<typeof open>;
-/** A Permit for reading and an ApprovalRequest for writing. */
+/** Two Permissions with different rules, reviewed together. */
 async function prepared(approve = true) {
   const facts = open();
-  const permit = await facts.basis.confirmPolicy({ ...draft, validUntil: 1200 }, actor, now, () => false);
-  const asked = await facts.basis.confirmPolicy({ ...draft, permissions: [write], rule: 'ApprovalRequest' }, actor, now, () => false);
+  const permit = await facts.policies.create([contents], 'Permit', 1200);
+  const asked = await facts.policies.create([metadata], 'ApprovalRequest');
   const waiting = await facts.issuer.issue(application(), null);
   const id = (await facts.basis.pending('owner', now))[0]!.id;
   expect(waiting).toEqual({ status: 'pending', id });
@@ -82,10 +81,12 @@ it('establishes one delegation per Permission and repeats the same response', as
   const first = await issuer.issue(application(), null);
   da.time = now + 100;
   expect(await issuer.issue(application(), null)).toEqual(first);
+  da.accepts = async (_, request) => request.permission.operation !== metadata.operation;
+  expect(await issuer.issue(application(), null)).toEqual({ status: 'refused' });
   const signed = assertions(first) as string[];
   const principals = { delegator: { issuer: 'https://mitomein.test/humans', subject: 'owner' }, delegatee: { issuer: 'https://mitomein.test/cli', subject: 'a' } };
   const rows = db.prepare('SELECT * FROM assertion_delegations ORDER BY request_index').all() as Record<string, unknown>[];
-  for (const [i, [permission, expiresAt, policy, approval]] of ([[read, 1200, permit, null], [write, 1300, asked, id]] as const).entries()) {
+  for (const [i, [permission, expiresAt, policy, approval]] of ([[contents, 1200, permit, null], [metadata, 1300, asked, id]] as const).entries()) {
     // The record alone leads from (issuer, delegation ID) to the application and its basis.
     expect(rows[i]).toMatchObject({ application_id: id, request_index: i, policy_id: policy, approval_id: approval, issuer: 'da',
       delegator: JSON.stringify(principals.delegator), delegatee: JSON.stringify(principals.delegatee), issued_at: now, expires_at: expiresAt });
@@ -108,7 +109,7 @@ it('issues nothing without support, approval, a known classification or a config
   expect(await withdrawn.issuer.issue(application(), null)).toEqual(refused);
   const facts = await prepared();
   expect(await facts.issuer.issue(application({ expiresAt: 4999 }), null)).toEqual({ status: 'conflict' });
-  expect(await facts.issuer.issue(application({ id: 'unsupported', requests: [entry(read), entry({ ...read, operation: 'x' })] }), null)).toEqual(refused);
+  expect(await facts.issuer.issue(application({ id: 'unsupported', requests: [entry(contents), entry({ ...contents, operation: 'github:contents:write' })] }), null)).toEqual(refused);
   for (const answer of [true, undefined]) {
     facts.da.approvalRequired = () => answer;
     expect(await facts.issuer.issue(application(), null)).toEqual(refused);
@@ -120,7 +121,7 @@ it('issues nothing without support, approval, a known classification or a config
 });
 
 it.each<[string, (f: Awaited<ReturnType<typeof prepared>>) => unknown]>([
-  ['the withdrawal of one policy', f => f.basis.withdrawPolicy(f.permit, actor, now)],
+  ['the withdrawal of one policy', f => f.policies.revoke(f.permit)],
   ['the withdrawal of the approval', f => f.basis.withdrawApproval(f.id, actor, now)],
   ['the end of the registration', f => f.db.exec("UPDATE workload_sessions SET revoked_at = 1000 WHERE id = 'a'")],
   ['a registration that now ends earlier', f => f.db.exec("UPDATE workload_sessions SET expires_at = 1100 WHERE id = 'a'")],
@@ -128,7 +129,7 @@ it.each<[string, (f: Awaited<ReturnType<typeof prepared>>) => unknown]>([
   const facts = await prepared();
   facts.da.sign = async a => {
     const signed = await signer(a);
-    if (a.delegation.permission.operation === 'write') await change(facts);
+    if (a.delegation.permission.operation === metadata.operation) await change(facts);
     return signed;
   };
   expect(await facts.issuer.issue(application(), null)).toEqual({ status: 'refused' });
@@ -167,7 +168,7 @@ it('never issues a second assertion, and returns the first only while the whole 
         ended.add(act);
         if (act === 'registration') facts.db.exec("UPDATE workload_sessions SET revoked_at = 1000 WHERE id = 'a'");
         else if (act === 'approval') await facts.basis.withdrawApproval(facts.id, actor, time);
-        else await facts.basis.withdrawPolicy(facts[act], actor, time);
+        else await facts.policies.revoke(facts[act], time);
       }
     }
     expect(facts.count('assertion_delegations')).toBe(2);
@@ -175,11 +176,11 @@ it('never issues a second assertion, and returns the first only while the whole 
 }, 30_000);
 
 it('stops repeating at the deadline of the application, and then deletes only the response', async () => {
-  const { issuer, basis, da, count, database }: Opened = open();
+  const { issuer, policies, da, count, database }: Opened = open();
   // As in production: no issuer, key or GitHub configuration.
   const scheduled = (time: number) => worker.scheduled({ scheduledTime: time * 1000, cron: '', noRetry() {} }, { DB: database });
-  await basis.confirmPolicy(draft, actor, now, () => false);
-  const short = application({ expiresAt: 1100, requests: [entry(read)] });
+  await policies.create([contents], 'Permit');
+  const short = application({ expiresAt: 1100, requests: [entry(contents)] });
   expect(assertions(await issuer.issue(short, null))).toEqual([expect.any(String)]);
   await scheduled(1099);
   expect(count('assertion_responses')).toBe(1);
@@ -190,10 +191,15 @@ it('stops repeating at the deadline of the application, and then deletes only th
 });
 
 it('stops repeating when the assertion itself expires, even if its basis still stands and it was not deleted', async () => {
-  const { issuer, basis, da, count } = open();
-  await basis.confirmPolicy(draft, actor, now, () => false);
-  const submitted = application({ requests: [entry(read)] });
+  const { issuer, policies, da, count } = open();
+  await policies.create([contents], 'Permit');
+  const conditions = [{ type: 'binding', value: 'current' }];
+  const submitted = application({ requests: [{ permission: contents, conditions }] });
+  expect(await issuer.issue(submitted, null)).toEqual({ status: 'refused' });
+  da.accepts = async (_, request) => request.conditions[0]?.value === 'current';
   const first = await issuer.issue(submitted, null);
+  if (first.status !== 'issued') throw new Error('not issued');
+  expect((await verify(first.delegations[0]!.assertion))?.delegation.conditions).toEqual(conditions);
   da.time = now + 299;
   expect(await issuer.issue(submitted, null)).toEqual(first);
   da.time = now + 300;
@@ -258,26 +264,28 @@ it('settles concurrent calls on one response, before or after a withdrawal, in D
     await applyMigrationsInWorkerd(mf);
     const d1 = await mf.getD1Database('DB');
     for (const sql of seed) await d1.prepare(sql).run();
-    const { basis, issuer } = build(d1 as unknown as StoreDatabase);
+    const { policies, issuer } = build(d1 as unknown as StoreDatabase);
     const row = (sql: string, ...values: string[]) => d1.prepare(sql).bind(...values).first<Record<string, unknown>>();
     for (let round = 0; round < 4; round++) {
-      const audience = `verifier-${round}`;
-      const policy = await basis.confirmPolicy({ ...draft, permissions: [read, write], audiences: [audience] }, actor, now, () => false);
-      const submitted = application({ id: `round-${round}`, audience });
+      const policy = await policies.create([contents, metadata], 'Permit');
+      const submitted = application({ id: `round-${round}` });
       const calls = Array.from({ length: 4 }, () => issuer.issue(submitted, null));
-      const withdrawal = round % 2 ? new Promise(r => setTimeout(r, 20 * round)).then(() => basis.withdrawPolicy(policy, actor, now)) : null;
+      const withdrawal = round % 2 ? new Promise(r => setTimeout(r, 20 * round)).then(() => policies.revoke(policy)) : null;
       const results = (await Promise.all(calls)).map(assertions);
       await withdrawal;
       const returned = new Set(results.flat().filter(a => a !== 'ended' && a !== 'refused'));
       const established = await row('SELECT count(*) AS n, min(id) AS id FROM assertion_delegations WHERE policy_id = ?', policy);
-      if (!withdrawal) expect([returned.size, results.flat().length]).toEqual([2, 8]);
+      if (!withdrawal) {
+        expect([returned.size, results.flat().length]).toEqual([2, 8]);
+        await policies.revoke(policy);
+      }
       expect(returned.size).toBeLessThanOrEqual(2);
       expect([0, 2]).toContain(established!['n']);
       if (withdrawal) {
         expect(assertions(await issuer.issue(submitted, null))).toEqual(established!['n'] ? 'ended' : 'refused');
         if (established!['n']) {
           const order = await row(`SELECT (SELECT max(id) FROM audit_events WHERE entity_id IN (SELECT id FROM assertion_delegations WHERE policy_id = ?1))
-            < (SELECT id FROM audit_events WHERE entity_id = ?1 AND event = 'assertion_policy_withdrawn') AS before`, policy);
+            < (SELECT id FROM audit_events WHERE entity_id = ?1 AND event = 'policy_revoked') AS before`, policy);
           expect(order).toEqual({ before: 1 });
         }
       }

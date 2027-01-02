@@ -70,7 +70,7 @@ it("serves the built HTML and manifest with security headers in local workerd", 
       expect(response.status).toBe(404);
       expect(response.headers.get("content-type")).toContain("application/problem+json");
     }
-    for (const path of ["/", "/requests", "/requests/history", "/integrations", "/policies", "/permission-sets", "/tokens", "/cli-sessions", "/assertion-policies", "/assertion-requests", "/assertion-requests/history", "/manifest.webmanifest"]) {
+    for (const path of ["/", "/requests", "/requests/history", "/integrations", "/policies", "/permission-sets", "/tokens", "/cli-sessions", "/manifest.webmanifest"]) {
       const response = await runtime.dispatchFetch(`http://console.test${path}`, { redirect: "manual" });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-security-policy")).toBe(

@@ -19,9 +19,9 @@
     <article id="decision-evidence" data-kind="contract" data-status="accepted">
       <h2>Decision と具体的な根拠</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>Decision は状態、結果、理由、評価時刻、申請との対応を保存する。Policy 参照は Policy ID と、その Policy が支えた具体的な Resource と Operation の集合を持つ不変スナップショットである。Policy 全体を申請に使ったとみなす参照ではない。</p>
-      <p>Permit と RequireApproval には、申請全体を覆う有効な根拠が必要である。Deny と評価失敗は根拠を得られなくても記録でき、評価失敗と本人による拒否を区別する。どちらからも Grant を作成しない。</p>
-      <p>Policy 評価器は決定的で十分な参照を選び、不要な依存を残さない。保存層は後から根拠を追加・削除・別 Policy へ差し替えない。取り消された Policy の代わりに新しい Policy が同じ権限を覆っても、既存 Grant を復活させない。</p>
+      <p>申請には各 Permission を支えた Delegation Policy を関連付ける。本人が確定した Permission Set とそれを参照する Policy が委譲規則の正本であり、申請と個別承認から独立の規則を作らない。</p>
+      <p>委譲の成立には申請全体を覆う根拠が必要である。個別承認は審査した一件だけに適用する。</p>
+      <p>Policy 評価器は決定的で十分な参照を選び、不要な依存を残さない。保存層は後から根拠を追加・削除・別 Policy へ差し替えない。取り消された Policy の代わりに新しい Policy が同じ権限を覆っても、過去の許可を復活させない。</p>
     </article>
     <article id="confirmation-points" data-kind="contract" data-status="accepted">
       <h2>承認、発行、引き渡しの確定点</h2>
@@ -32,18 +32,17 @@
         </thead>
         <tbody>
           <tr><td>個別承認</td><td>申請と内容ハッシュの一致、審査待ち状態、期限、本人、元の根拠の有効性</td></tr>
-          <tr><td>Grant 作成</td><td>Decision と申請の対応、具体的な権限の包含、必要な Request Approval、一意な Grant</td></tr>
-          <tr><td>発行枠の確保</td><td>元の Policy と集合、セッション、受領者、Grant の期限と残り回数</td></tr>
-          <tr><td>引き渡し</td><td>発行成功、実効権限と期限の一致、保留・失効要求がないこと、元の根拠が現在も有効であること</td></tr>
+          <tr><td>委譲の成立</td><td>申請、Permission ごとの元の Policy と必要な個別承認の対応、根拠の有効性</td></tr>
+          <tr><td>発行開始</td><td>一つの提示に対応する発行は一つだけ</td></tr>
+          <tr><td>引き渡し</td><td>発行成功、実効権限と期限の一致、受領者、保留・失効要求がないこと</td></tr>
         </tbody>
       </table>
-      <p>本人と Installation の現在の権限、署名、Provider 応答の検証は呼び出し元の責務である。保存層だけで GitHub の現在の状態を証明することはできない。Grant の期間は参照した Policy の期限と maxGrantDuration、セッションなどの上限を超えない。</p>
-      <p>承認・拒否・期限切れ・取り消しが競合した場合、審査待ちから確定できる結果は一つである。承認と Grant 作成の片方だけを残さず、同じ承認から重複した Grant を作らない。RequireApproval の Grant は一回だけ発行枠を確保できる。</p>
-      <p>発行枠の確保から Provider 応答までに根拠が失効した場合も、引き渡しを止める。発行が成功したか分からない場合は unknown として記録し、二つ目のトークンを自動発行しない。</p>
+      <p>本人と Installation の現在の権限、署名、Provider 応答の検証は呼び出し元の責務である。保存層だけで GitHub の現在の状態を証明することはできない。</p>
+      <p>承認・拒否・期限切れが競合した場合、審査待ちから確定できる結果は一つである。</p>
     </article>
     <article id="issuance-and-revocation-records" data-kind="contract" data-status="accepted">
       <h2>発行と失効の記録</h2>
-      <p>適用範囲：現行 MVP。</p>
+      <p>適用範囲：現行 MVP。旧方式の発行と失効の履歴を読む場合に限る。</p>
       <p>発行状態は claimed、issued、delivered、unknown、failed を区別する。引き渡しを保留した場合は理由と時刻を不変で残し、保留した資格情報を後から渡さない。Provider の発行期限、結果時刻、引き渡し時刻は一度設定したら変更しない。</p>
       <p>失効要求と失効確認は別の状態である。not_requested から requested、そこから confirmed、failed、unknown を記録し、失敗や結果不明からの再試行には新しい requested が必要である。confirmed は終端である。報告元は Broker と受領者を区別し、受領者の報告で Broker の確認を上書きしない。</p>
       <p>引き渡しの更新は Broker 内での確定点であり、受領者が実際に応答を受け取った証明ではない。応答喪失時の再配送や再取得は行わない。既発行分が利用できなくなる時点は <a href="../../requirements/credentials/index.html">Provider の仕様</a>に依存する。</p>
@@ -52,8 +51,8 @@
     <article id="audit-readout" data-kind="contract" data-status="accepted">
       <h2>監査と読み出し</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>作成、提案受理、廃止、取り消し、Decision、個別承認・拒否、Grant、発行枠の確保、Provider 結果、引き渡し・保留、失効結果を関連付ける。本人の管理操作には操作者、Console セッション、時刻を残し、過去の時刻だけから主体を推定しない。</p>
-      <p><a href="../../../apps/broker/src/store/audit.ts">監査読み出し</a>は、申請または発行から当時の Policy と Permission Set、具体的な根拠、Decision、必要な個別承認、Grant、各発行へ遡る。期限切れ・取り消し済みの根拠も調査対象から除かない。読み出しは認可には使わず、保存状態を変更しない。</p>
+      <p>作成、提案受理、廃止、取り消し、Decision、個別承認・拒否、委譲、発行開始、Provider 結果、引き渡し・保留、失効結果を関連付ける。本人の管理操作には操作者、Console セッション、時刻を残し、過去の時刻だけから主体を推定しない。</p>
+      <p>発行ごとに適用した根拠をたどる。<a href="../console/audit.html#audit-routes">旧方式の監査記録</a>も調査対象から除かない。読み出しは認可には使わず、保存状態を変更しない。</p>
       <p>監査に秘密鍵、トークン、Cookie、認証ヘッダーやセッションの秘密情報を含めない。</p>
     </article>
     <article id="audit-retention-open" data-kind="contract" data-status="draft">
@@ -93,8 +92,8 @@
     </article>
     <article id="verified-issuance-records" data-kind="contract" data-status="draft">
       <h2>検証者の発行記録</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p><a href="../credentials/index.html#verified-delivery">検証から引き渡しまで</a>の発行要求と結果を、MVP の Grant と発行記録から分けて保存する。<a href="../../../apps/broker/src/store/migrations/0018_verified_issuances.sql">0018</a> は、受理済みの提示一つにつき発行の開始を一つだけ記録する。記録には、委譲元、委譲先、提示鍵の Thumbprint、連携先の参照、許容する期限の上限と、実効権限ごとの DA と Delegation の識別子、必須承認の要否を含める。提示の識別は値で写し、<a href="#presentation-replay-records">再送防止記録</a>の削除後も残す。</p>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../credentials/index.html#verified-delivery">検証から引き渡しまで</a>の発行要求と結果を、旧方式の Grant と発行記録から分けて保存する。<a href="../../../apps/broker/src/store/migrations/0018_verified_issuances.sql">0018</a> は、受理済みの提示一つにつき発行の開始を一つだけ記録する。記録には、委譲元、委譲先、提示鍵の Thumbprint、連携先の参照、許容する期限の上限と、実効権限ごとの DA と Delegation の識別子、必須承認の要否を含める。提示の識別は値で写し、<a href="#presentation-replay-records">再送防止記録</a>の削除後も残す。</p>
       <p>Provider の結果、引き渡しまたは保留、失効要求、失効結果は、段階ごとに高々一度だけ追記し、変更も削除もしない。引き渡しと保留は両立しない。失効を要求した後は引き渡せない。結果の記録がない発行は、結果不明の発行と同じく、発行済みの可能性があるものとして扱う。</p>
       <p>連携先の現在の有効性と、その連携を委譲元のために使えることは、RPrv ごとにコードへ固定した条件で確かめる。発行の開始と引き渡しの記録は、この確認と同じ文で確定する。条件のない RPrv と、複数の RPrv にまたがる発行は拒否する。表の定義だけではこの確認を強制できないため、書き込みは<a href="../../../apps/broker/src/store/verified-issuance.ts">発行記録の保存処理</a>に限る。</p>
       <p>受理した提示が発行の開始前に終わった場合は、<a href="../../../apps/broker/src/store/migrations/0020_presentation_refusals.sql">0020</a> の表に、提示一つにつき一件の拒否を記録する。記録には、提示の識別と所持証明の満了時刻、委譲元、委譲先、要求された Permission、検証した Assertion ごとの DA と Delegation の識別子・Permission・発行時刻と満了時刻、終わった理由、記録時刻を含める。RPrv の規則を確認できた場合は、判断に使った保有状況、必須承認の要否、確認済みの承認も含める。発行の開始を記録しようとした場合は、連携先の参照も含める。提示の識別は値で写して残し、拒否の記録は変更も削除もしない。</p>
@@ -104,8 +103,8 @@
     </article>
     <article id="assertion-response-records" data-kind="contract" data-status="draft">
       <h2>DA の委譲の記録と、再取得用の Assertion</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p><a href="../delegation/authority.html#issuance-retry">申請の再送と発行の確定</a>を満たすため、DA は成立した委譲の記録と、応答を再び返すための署名済み Assertion を別の表に保存する。表と制約は <a href="../../../apps/broker/src/store/migrations/0019_assertion_delegations.sql">0019</a> が定める。現行 MVP の Grant と発行記録には影響しない。</p>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="../delegation/authority.html#issuance-retry">申請の再送と発行の確定</a>を満たすため、DA は成立した委譲の記録と、応答を再び返すための署名済み Assertion を別の表に保存する。<a href="../../../apps/broker/src/store/migrations/0019_assertion_delegations.sql">0019</a> で導入した委譲記録の参照先を、<a href="../../../apps/broker/src/store/migrations/0022_managed_assertion_basis.sql">0022</a> で Permission Set を参照する Delegation Policy に切り替える。旧 Policy、未受理の提案、旧申請を新しい許可に使わず、旧委譲の応答は破棄する。旧 Worker が使う申請表と発行表は読み取り専用のビューに置き換える。これにより、移行後に旧 Worker が稼働しても Grant から発行・配送できない。旧発行分の失効報告は引き続き記録する。</p>
       <table>
         <thead>
           <tr><th>記録</th><th>保持する内容</th><th>期間</th></tr>

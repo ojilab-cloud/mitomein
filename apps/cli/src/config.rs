@@ -101,7 +101,7 @@ pub fn request_body(json: &[u8], entropy: &mut impl Entropy) -> Result<Submissio
         return Err(ConfigError::Invalid);
     }
     // Validate the supplied request before consuming entropy.
-    o.insert("idempotencyKey".into(), Value::String("validation".into()));
+    o.insert("applicationId".into(), Value::String("validation".into()));
     Submission::parse(value.clone()).map_err(|_| ConfigError::Invalid)?;
     let mut bytes = [0u8; 16];
     entropy.fill(&mut bytes).map_err(|_| ConfigError::Entropy)?;
@@ -115,6 +115,6 @@ pub fn request_body(json: &[u8], entropy: &mut impl Entropy) -> Result<Submissio
             key.push(ALPHABET[((n >> shift) & 63) as usize] as char);
         }
     }
-    value["idempotencyKey"] = Value::String(key);
+    value["applicationId"] = Value::String(key);
     Submission::parse(value).map_err(|_| ConfigError::Invalid)
 }

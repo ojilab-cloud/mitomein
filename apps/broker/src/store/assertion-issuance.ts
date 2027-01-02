@@ -1,11 +1,10 @@
 import { base64urlEncode } from '@mitomein/base64url';
 import type { DelegationAssertion, Permission } from '../domain/delegation-assertion.js';
-import { prepareDelegation, type Application, type RequestApproval } from '../domain/delegation-candidate.js';
-import type { ApprovalRequired } from '../domain/policy-adoption.js';
+import { prepareDelegation, samePermission, type Application, type RequestApproval } from '../domain/delegation-candidate.js';
 import { cliCondition } from '../domain/policy.js';
 import type { principalNames } from '../domain/principal-names.js';
 import { canonicalJson } from '../domain/request-content.js';
-import { AssertionBasisStore } from './assertion-basis.js';
+import { AssertionBasisStore, type ApplicationChecks } from './assertion-basis.js';
 import type { StoreDatabase } from './index.js';
 import { MAINTENANCE_BATCH_SIZE } from './maintenance.js';
 
@@ -32,11 +31,10 @@ export async function pruneAssertionResponses(db: StoreDatabase, now: number): P
  * be sent again, and is never issued twice. */
 export class AssertionIssuer {
   private readonly basis: AssertionBasisStore;
-  constructor(private readonly db: StoreDatabase, private readonly da: {
+  constructor(private readonly db: StoreDatabase, private readonly da: ApplicationChecks & {
     readonly issuer: string;
     readonly sign: (assertion: DelegationAssertion) => Promise<string>;
     readonly identify: ReturnType<typeof principalNames>;
-    readonly approvalRequired: ApprovalRequired;
     /** Trusted time in Unix seconds, read again before anything is returned. */
     readonly clock: () => number;
   }) { this.basis = new AssertionBasisStore(db); }
@@ -45,7 +43,7 @@ export class AssertionIssuer {
    * proven, also when the application is sent again. */
   async issue(submitted: Application, intent: string | null): Promise<Issuance> {
     const now = this.da.clock();
-    const receipt = await this.basis.receive(submitted, intent, now, this.da.approvalRequired);
+    const receipt = await this.basis.receive(submitted, intent, now, this.da);
     if (receipt.status !== 'received') return receipt;
     const earlier = await this.established(receipt.id, submitted);
     if (earlier) return earlier;
@@ -54,9 +52,9 @@ export class AssertionIssuer {
     const review = await this.basis.review(receipt.id, delegator);
     if (!review) return { status: 'refused' };
     const { application, decision } = review;
-    const recorded = new Map((await this.basis.policies(delegator)).map(({ policy }) => [policy.id, policy]));
+    const recorded = await this.basis.activePolicies(application, now);
     const entries = application.requests.flatMap((request, index) => {
-      const policy = recorded.get(review.policyIds[index] ?? '');
+      const policy = recorded.find(p => p.id === review.policyIds[index] && p.permissions.some(value => samePermission(value, request.permission)));
       return policy ? [{ ...request, index, policy }] : [];
     });
     // Whether a part of an application may be issued is undecided, so for now all of it must

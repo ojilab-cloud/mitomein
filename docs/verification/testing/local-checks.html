@@ -15,21 +15,9 @@
     <article id="credential-offline" data-kind="verification" data-status="accepted">
       <h2>Credential 経路のオフライン検査</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>対象は <code>GET /v1/grants/:id</code>、<code>POST /v1/grants/:id/credentials</code>、<code>POST /v1/issuances/:id/revocation</code> の三経路である。発行と失効の契約は <a href="../../contracts/credentials/index.html#issuance-and-delivery">Credential の管理</a>が定める。<code>pnpm exec vitest run apps/broker/test/credentials.test.ts apps/broker/test/app.test.ts</code> で実行する。生成した RSA 鍵で JWT を検証する偽 GitHub と node:sqlite を使う。</p>
-      <p>次を判定する。</p>
-      <ul>
-        <li>三経路を使えるのは、申請元の署名付きセッションだけである。</li>
-        <li>取得には acquisitionId を指定する。同じ acquisitionId の再送にはトークンを返さない。同じ acquisitionId の並行 8 件で発行は一回になる。</li>
-        <li>トークンを返すのは、引き渡しを確定した 201 の本文だけである。</li>
-        <li>GitHub 設定または信頼できる時刻が欠落している場合は、claim の前に 503 を返す。実効権限の再確認に失敗した場合は 409 を返す。</li>
-        <li>個別承認に基づく Grant の二回目の取得を拒否する。発行結果が不明な状態からの再発行を拒否する。</li>
-        <li>範囲または期限が一致しない場合と、根拠が取り消された場合は、引き渡しを保留し失効を要求する。</li>
-        <li>受領者の失効報告は自己申告として記録し、Broker による確認と区別する。</li>
-        <li>申請時と発行時に Installation を App JWT の GET で確認し、発行応答のリポジトリ ID 集合と全所有者 ID を照合する。</li>
-      </ul>
-      <p>本番の解決器は、有効な App 設定と D1 の明示的な組織連携で接続する。CLI は <code>providerRevocation</code> が <code>recipient</code> のとき、トークン自身で GitHub へ一回だけ失効を要求し、結果を報告する。この動作は <a href="../../contracts/cli/index.html#github-token-revocation">CLI の失効仕様</a>が定め、偽 Transport とローカル TLS で宛先、転送禁止、分類、処理順序、秘密の非出力を検査する。</p>
+      <p>署名付きの<a href="../../contracts/workload/index.html#signed-application">申請</a>と <code>POST /v1/credentials</code> を区別する。<a href="../../contracts/credentials/index.html#verified-delivery">提示の検証</a>に失敗した場合は発行せず、同じ提示の並行再送で二重に発行しない。範囲や期限の不一致では引き渡さず、失効を試みる。</p>
+      <p>トークンを返すのは引き渡しを確定した 201 の本文だけである。署名付き <code>POST /v1/issuances/:id/revocation</code> で受け取った報告を Broker による失効確認と区別する。</p>
       <p>この検査は次を判定しない。実 GitHub との互換性（応答、期限、JWT）、実 GitHub での失効と失効後の拒否、metadata を含む付随権限、実 D1、リモート Workers、CLI の通信。この検査は実発行を有効にしない。</p>
-      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-broker-composition.md">2026-12-13 の記録</a>にある。</p>
     </article>
 
     <article id="broker-entry-composition" data-kind="verification" data-status="accepted">
@@ -92,7 +80,7 @@
         <li>aud は対象クライアント一つに限る。文字列、または要素が一つの配列だけを受理する。azp がある場合は同じクライアントとの一致を要求する。</li>
         <li>返す本人情報は issuer と subject だけである。既存 Human Principal との照合は、この組の完全一致に限る。メールアドレスの変更や一致では本人の対応を変えない。未登録または重複した本人情報から Human を選ばない。</li>
       </ul>
-      <p>この検査は次を含まない。ネットワーク、Google の実認証、セッションと Grant の作成。Discovery と JWKS の取得・更新、認可コード交換、state と nonce の保存と一回限りの消費、信頼設定、Human の許可範囲は、この部品の検査に含めず、Broker への統合で扱う。統合後の認可コードフローは <a href="#broker-console-integration">Broker と Console のローカル統合検査</a>が判定する。</p>
+      <p>この検査は次を含まない。ネットワーク、Google の実認証、セッションと委譲証明の発行。Discovery と JWKS の取得・更新、認可コード交換、state と nonce の保存と一回限りの消費、信頼設定、Human の許可範囲は、この部品の検査に含めず、Broker への統合で扱う。統合後の認可コードフローは <a href="#broker-console-integration">Broker と Console のローカル統合検査</a>が判定する。</p>
       <p>部品は authlib の厳格なヘッダープロファイルを維持している。実 Google OP との互換性は未確認である。</p>
     </article>
 
@@ -104,7 +92,7 @@
       <ul>
         <li><code>createBroker</code> は、保存層、公開 HTTPS オリジン、時刻許容差、署名の最大有効期間を明示的に受け取る。</li>
         <li>署名経路は、方式と必須の署名対象、keyid から引いた有効な CLI セッション、本文の SHA-256、署名の順に確認する。最後に保存層で nonce を一回だけ消費する。無効な署名は nonce を消費しない。</li>
-        <li>受理した <code>GET /v1/session</code> は、セッションの識別情報と有効期限だけを返す。有効期限は Workload Session と CLI Human Session のうち早い方である。Grant と Credential を作らない。</li>
+        <li>受理した <code>GET /v1/session</code> は、セッションの識別情報と有効期限だけを返す。有効期限は Workload Session と CLI Human Session のうち早い方である。委譲証明と Credential を作らない。</li>
         <li>設定または保存層の欠落は 503、認証失敗は 401、使用済み nonce は 409 を返す。</li>
         <li>本番のエントリーポイントは、テスト用の設定とセッションを含まない。</li>
       </ul>
@@ -120,11 +108,7 @@
       <p>次を判定する。</p>
       <ul>
         <li>Console の認可コードフローと、Cookie によるセッション照会が成立する。</li>
-        <li>署名付きの申請が Permit になる。Console の実際の解析関数で一覧、詳細、承認を処理できる。承認後に署名付きで照会できる。</li>
-        <li>古い内容ハッシュでの判断は 409、同じ委譲権限を持つ別人の判断は 404、Origin が欠落した判断は 403 になる。いずれの場合も申請は pending のままで、Grant は増えない。</li>
         <li>同一 nonce の並行再送 8 件のうち、受理は一件だけである。</li>
-        <li>承認、拒否、取り消しが競合した場合、成功は一件だけである。勝者が承認なら Grant は一件、それ以外なら Grant はない。承認だけを並行送信した場合も、永続化される Grant は一件である。</li>
-        <li>拒否後の承認と、GitHub 解決の失敗からは Grant を作らない。</li>
         <li>本番依存が未設定の場合、登録済みの全 API は 503、<code>/healthz</code> は 200 を返す。</li>
         <li>OIDC クライアントは manual redirect で動作し、Discovery、token、JWKS の各応答のリダイレクトを拒否する。Node の擬似エンドポイントでは、各経路の全 3xx ステータスを拒否する。</li>
       </ul>
@@ -137,22 +121,21 @@
       <h2>CLI と workerd の統合検査</h2>
       <p>適用範囲：現行 MVP。</p>
       <p><code>pnpm run test:cli:workerd</code> は、Rust の driver と本物の Broker をローカルの workerd と D1 で接続する。driver は Cargo.lock を固定してオフラインでビルドする。筋書きと判定する振る舞いは <a href="../cli/index.html">CLI の検査範囲</a>が定める。</p>
-      <p>この検査で確かめる振る舞いは、Permit、Console 承認後の実行、受領者による失効報告、二回目の取得の拒否、拒否後の起動阻止、八件並行の署名再送、取得応答を失ったときの重複発行防止、stdout と D1 へのトークン非保存である。資格情報と失効確認は合成である。</p>
+      <p>確認するのは<a href="../cli/index.html#workerd-integration">ペアリングと再送の拒否</a>である。申請から失効報告までの検査は<a href="../cli/index.html#binary-e2e">実 CLI の検査</a>に分ける。</p>
       <p>この検査は次を判定しない。TLS、本番の CLI Transport、公開ログインコマンド、実 OP、実 GitHub、リモートの Workers と D1。実バイナリと試験専用 TLS を使う検査は、<code>test:cli:https</code> と <code>test:cli:session</code> が別に行う。</p>
-      <p>実行結果は <a href="../../evidence/workspace/2026-12-13-cli-workerd.md">2026-12-13 の記録</a>にある。</p>
     </article>
 
     <article id="cli-session-identity" data-kind="verification" data-status="accepted">
       <h2>CLI Session の同一性と委譲非継承の検査</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><a href="../../../scripts/check-cli-session-identity.mjs">scripts/check-cli-session-identity.mjs</a> は、実 CLI を Broker、workerd、D1 に試験専用 HTTPS で接続する。<code>pnpm run test:cli:session</code> で実行する。名前付きセッションの契約は <a href="../../contracts/cli/session.html">名前付きセッション</a>が定める。</p>
+      <p>セッションを再作成したときに、失効前の許可を引き継がないことを確認する。</p>
       <p>次を判定する。</p>
       <ul>
         <li>同じ保存名で再ログインした新しいセッションは、旧 Session に限定した Policy では Deny になる。</li>
         <li>本人が全 CLI セッション向けの Policy を作成すると、新しいセッションから発行できる。</li>
         <li>合成した旧鍵のコピーを使った要求を Broker が拒否する。</li>
         <li>Console API で失効した新しいセッションの要求を Broker が拒否する。Policy が有効なままでも、セッションの失効が優先する。</li>
-        <li>拒否した要求からは、新たな Grant、発行、子プロセスの起動が生じない。</li>
+        <li>拒否した要求からは、新たな委譲、発行、子プロセスの起動が生じない。</li>
       </ul>
       <p>この検査は次を判定しない。実 OP、実 GitHub での発行とトークン失効、リモートの Workers と D1、端末の隔離。検査は公開設定と秘密にアクセスしない。</p>
       <p>実行結果は<a href="../../evidence/workspace/cli-session-identity.md">対象コミットの記録</a>にある。</p>

@@ -24,7 +24,6 @@
           <tr><td><code>DB</code></td><td>D1 バインディング。すべての認証・申請経路に必要</td></tr>
           <tr><td><code>PUBLIC_ORIGIN</code></td><td>署名の送信先と Console の共通 HTTPS オリジン。末尾の <code>/</code>、パス、クエリー、資格情報は不可</td></tr>
           <tr><td><code>SIGNATURE_CLOCK_SKEW_SECONDS</code>、<code>SIGNATURE_MAX_VALIDITY_SECONDS</code></td><td>Human が決める時刻許容差（0 以上）と署名最大有効期間（正数）</td></tr>
-          <tr><td><code>APPROVAL_DURATION_SECONDS</code>、<code>MAX_GRANT_DURATION_SECONDS</code>、<code>PERMIT_MAX_ISSUANCES</code></td><td>承認期間、Grant 期間の上限、Permit の発行上限。すべて正数</td></tr>
           <tr><td><code>OIDC_ISSUER</code>、<code>OIDC_CLIENT_ID</code>、<code>OIDC_HOSTED_DOMAIN</code></td><td>信頼する HTTPS issuer、クライアント、許可ドメイン</td></tr>
           <tr><td><code>OIDC_CLIENT_SECRET_STORE</code></td><td>Store の <code>MITOMEIN_OIDC_CLIENT_SECRET</code>。空でないクライアント秘密</td></tr>
           <tr><td><code>OIDC_ALGORITHMS</code></td><td>許可する <code>RS256</code>、<code>Ed25519</code> のカンマ区切り。空白、重複、未知の方式は不可</td></tr>
@@ -41,12 +40,12 @@
 
     <article id="delegation-settings" data-kind="contract" data-status="draft">
       <h2>委譲証明の発行と検証を独立に設定する</h2>
-      <p>適用範囲：確定済み・製品未導入。<a href="#mode-github-issuance">github-issuance</a> の追加設定。環境に依存しない Release は鍵を含まず、本番の配布設定は別途管理する。設定しない側の経路は開かない。</p>
+      <p>適用範囲：現行 MVP。<a href="#mode-github-issuance">github-issuance</a> の追加設定。環境に依存しない Release は鍵を含まず、本番の配布設定は別途管理する。設定しない側の経路は開かない。</p>
       <table>
         <thead><tr><th>役割</th><th>設定と停止時の扱い</th></tr></thead>
         <tbody>
           <tr><td>DA</td><td><code>DELEGATION_ISSUER</code> は発行者、<code>DELEGATION_DELEGATOR_ISSUER</code> と <code>DELEGATION_CLI_ISSUER</code> は本人と CLI の主体をそれぞれ識別する別々の名前空間。署名時だけ <code>DELEGATION_ISSUER_PRIVATE_KEY_STORE</code> から専用の ML-DSA-65 秘密 JWK を読む。Store 名は <code>MITOMEIN_DELEGATION_ISSUER_PRIVATE_KEY</code>。既存の GitHub App 鍵や平文の環境変数は使わない。</td></tr>
-          <tr><td>申請受付</td><td><code>DELEGATION_ACCEPTANCE_SECONDS</code> は申請の受付期限を現在から何秒先まで指定できるかを定める正の整数。登録の期限も超えられない。既定値はなく、未設定では申請も再取得も停止する。発行者の設定と本人認証を残せば管理と撤回は続けられる。現行の承認期間や証明の寿命を流用しない。</td></tr>
+          <tr><td>申請受付</td><td><code>DELEGATION_ACCEPTANCE_SECONDS</code> は申請の受付期限を現在から何秒先まで指定できるかを定める正の整数。登録の期限も超えられない。既定値はなく、未設定では申請も再取得も停止する。発行者の設定と本人認証を残せば管理と撤回は続けられる。証明の寿命とは別に設定する。</td></tr>
           <tr><td>検証者</td><td><code>DELEGATION_AUDIENCE</code> と <code>PUBLIC_ORIGIN</code> から提示先と受付 URL を定める。<code>DELEGATION_TRUSTED_ISSUER_A</code>、<code>DELEGATION_TRUSTED_ISSUER_B</code> にはそれぞれ <code>issuer</code> と公開鍵の <code>pub</code> を値とする <code>publicKey</code> の組を JSON で指定する。両方未設定ならすべて拒否する。DA 側の設定から公開鍵を補わない。</td></tr>
         </tbody>
       </table>
@@ -54,14 +53,14 @@
     </article>
     <article id="delegated-github-read" data-kind="contract" data-status="draft">
       <h2>GitHub の単一リポジトリの読み取り</h2>
-      <p>適用範囲：製品の段階導入。検証者の <code>DELEGATION_GITHUB_READ_REPOSITORY_ID</code> に一つのリポジトリの数値 ID を指定する。未設定、不正な値、別の対象では払い出さない。この設定は許可ではなく、本人が委譲できる範囲の上限である。</p>
+      <p>適用範囲：現行 MVP。検証者の <code>DELEGATION_GITHUB_READ_REPOSITORY_ID</code> に一つのリポジトリの数値 ID を指定する。未設定、不正な値、別の対象では払い出さない。この設定は許可ではなく、本人が委譲できる範囲の上限である。</p>
       <p>CLI は署名付きの <code>POST /v1/github/installation-binding</code> で、指定した Installation と Organization に対する本人の連携 ID を取得する。本人が審査する Contents と Metadata の読み取りの両方に、同じ連携 ID を <code>github:installation-binding</code> 条件として指定する。連携を解除して再登録した場合、以前の連携 ID を新しいものに読み替えない。</p>
       <p>検証者は DA の内部記録を照会せず、GitHub で本人の現在の権限と連携先を確認する。発行したトークンの権限と対象が一致した場合だけ引き渡す。トークンの寿命は GitHub が定める 1 時間であり、CLI が終了時に失効を試みても成功は保証しない。</p>
     </article>
     <article id="settings-validation" data-kind="contract" data-status="accepted">
       <h2>設定値の検証と利用不可時の応答</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>整数は 10 進の整数文字列で指定し、安全な整数の範囲に限る。小数、指数表記、符号、前後の空白は拒否する。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返す。GitHub App 設定または D1 の未解除の連携が利用不可なら対象解決は失敗する。組織・installation ID の不一致や GitHub での確認失敗でも Decision が failed となり、Grant を作らない。これは Policy による Deny と区別する。</p>
+      <p>整数は 10 進の整数文字列で指定し、安全な整数の範囲に限る。小数、指数表記、符号、前後の空白は拒否する。不正・欠落のある設定群は利用不可となり、対応する経路が 503 を返す。GitHub App 設定または D1 の未解除の連携が利用不可なら対象解決は失敗する。組織・installation ID の不一致や GitHub での確認失敗でも トークンを引き渡さない。これは Policy による Deny と区別する。</p>
     </article>
 
     <article id="github-target-resolution" data-kind="contract" data-status="accepted">
@@ -146,7 +145,7 @@
           <tr><td>text vars</td><td>Console 用 7 個、<code>GITHUB_APP_CLIENT_ID</code>、<code>GITHUB_APP_SLUG</code> の計 9 個</td></tr>
           <tr><td>Secrets Store</td><td>OIDC、GitHub Client secret、App 秘密鍵、Webhook Secret の計 4 個。値は含まない</td></tr>
           <tr><td>D1 と同期</td><td><code>DB</code>、同名 Queue の producer・consumer、5 分ごとの cron</td></tr>
-          <tr><td>含めない設定</td><td><code>SIGNATURE_*</code>、CLI の 3 有効期間、承認期間・Grant 期間・発行上限、公開 HTTP 経路</td></tr>
+          <tr><td>含めない設定</td><td><code>SIGNATURE_*</code>、CLI の 3 有効期間、申請の受付期限、公開 HTTP 経路</td></tr>
           <tr><td>別の入口</td><td>workers.dev と preview は無効</td></tr>
         </tbody>
       </table>
@@ -161,7 +160,6 @@
           <tr><th>追加の環境変数</th><th>用途</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>APPROVAL_DURATION_SECONDS</code>、<code>MAX_GRANT_DURATION_SECONDS</code>、<code>PERMIT_MAX_ISSUANCES</code></td><td>Human が決めた承認期間、Grant 期間の上限、Permit の発行上限</td></tr>
           <tr><td><code>GITHUB_APP_CLIENT_ID</code>、<code>GITHUB_APP_SLUG</code></td><td>Human が選んだ GitHub App の Client ID と URL 上の slug</td></tr>
         </tbody>
       </table>

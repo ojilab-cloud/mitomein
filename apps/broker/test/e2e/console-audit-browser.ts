@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { canonicalJson, hash, type RequestContent } from '../../src/domain/request-content.js';
-import { BrokerStore } from '../../src/store/index.js';
+import { HistoricalActivity } from '../support/historical-activity.js';
 import { ManagementStore } from '../../src/store/management.js';
 import { hashCredential } from '../../src/store/login.js';
 import { splitSql } from '../support/migrations.js';
@@ -18,9 +18,11 @@ const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath:
 try {
   const db = await runtime.getD1Database('DB');
   const migrationDirectory = resolve('apps/broker/src/store/migrations');
-  for (const name of (await readdir(migrationDirectory)).filter(name => name.endsWith('.sql')).sort()) {
-    await db.batch(splitSql(await readFile(resolve(migrationDirectory, name), 'utf8')).map(sql => db.prepare(sql)));
-  }
+  const migrations = (await readdir(migrationDirectory)).filter(name => name.endsWith('.sql')).sort();
+  const migrate = async (names: string[]) => {
+    for (const name of names) await db.batch(splitSql(await readFile(resolve(migrationDirectory, name), 'utf8')).map(sql => db.prepare(sql)));
+  };
+  await migrate(migrations.slice(0, 21));
   const cookie = 'a'.repeat(43);
   for (const sql of ["INSERT INTO humans VALUES ('human', 'issuer', 'subject')",
     "INSERT INTO human_sessions (id,human_id,kind,expires_at) VALUES ('cli','human','cli',10000)",
@@ -34,11 +36,13 @@ try {
   ];
   for (const [index, permission] of permissions.entries()) {
     await management.save(`set-${index}`, 'human', 'console', { kind: 'set_create', name: `Historical set ${index}`, description: '', permissions: [permission] }, 1);
-    await management.save(`policy-${index}`, 'human', 'console', { kind: 'policy_create', name: `Historical policy ${index}`, description: '',
-      permissionSetId: `set-${index}`, condition: { kind: 'cli' }, rule: 'ApprovalRequest', expiresAt: null, maxGrantDuration: 300 }, 2);
+    await db.prepare(`INSERT INTO delegation_actions VALUES (?, 'human', 'console', NULL, ?, 2)`)
+      .bind(`policy-${index}`, JSON.stringify({ kind: 'policy_create', name: `Historical policy ${index}`, description: '',
+        permissionSetId: `set-${index}`, condition: { kind: 'cli' }, rule: 'ApprovalRequest', expiresAt: null, maxGrantDuration: 300 })).all();
   }
+  await migrate(migrations.slice(21));
   const pending = JSON.parse(await readFile(resolve('fixtures/console-api/pending.json'), 'utf8'));
-  const store = new BrokerStore(db);
+  const store = new HistoricalActivity(db);
   for (const [index, kind] of ['delivered', 'unknown', 'expired', 'rejected', 'denied', 'failed'].entries()) {
     const id = String.fromCharCode(97 + index).repeat(43);
     const content: RequestContent = { ...pending.content, requestId: id, intent: `audit ${kind}`,
@@ -66,7 +70,7 @@ try {
   }
   await management.save('revoke-first', 'human', 'console', { kind: 'policy_revoke', id: 'policy-0' }, 26);
   await management.save('replacement', 'human', 'console', { kind: 'policy_create', name: 'CURRENT REPLACEMENT MUST NOT APPEAR', description: '',
-    permissionSetId: 'set-0', condition: { kind: 'cli' }, rule: 'ApprovalRequest', expiresAt: null, maxGrantDuration: 300 }, 27);
+    permissionSetId: 'set-0', condition: { kind: 'cli' }, rule: 'ApprovalRequest', expiresAt: null }, 27);
   await db.prepare("UPDATE human_sessions SET revoked_at = 28 WHERE id = 'cli'").all();
   const headers = { Cookie: `__Host-mitomein-session=${cookie}` };
   const traceResponse = await runtime.dispatchFetch(`https://console.test/v1/console/tokens/${'i'.repeat(43)}/audit`, { headers });

@@ -6,7 +6,7 @@ const databases: DatabaseSync[] = [];
 const permission = { provider: 'github', resource: 'github:repository:42', operation: 'github:contents:read' };
 const createSet = { kind: 'set_create', name: 'Development', description: '', permissions: [permission] };
 const createPolicy = { kind: 'policy_create', name: 'Read', description: '', condition: { kind: 'cli' },
-  permissionSetId: 'set', rule: 'Permit', expiresAt: null, maxGrantDuration: 600 };
+  permissionSetId: 'set', rule: 'Permit', expiresAt: null };
 function fixture() {
   const db = migratedSqlite();
   databases.push(db);
@@ -107,7 +107,7 @@ it('revalidates exact session IDs, set ownership and nullable policy expiry at a
   expect(() => action('label', { ...createPolicy, condition: { kind: 'cli-session', sessionId: 'label' } })).toThrow('invalid change');
   action('bound', { ...createPolicy, condition: { kind: 'cli-session', sessionId: 'ws' } });
   expect(() => action('expired', { ...createPolicy, expiresAt: 10 })).toThrow('invalid change');
-  expect(() => action('huge', { ...createPolicy, maxGrantDuration: 3601 })).toThrow('invalid change');
+  expect(() => action('obsolete', { ...createPolicy, maxGrantDuration: 600 })).toThrow('invalid change');
   db.exec("INSERT INTO permission_sets VALUES ('other-set', 'other', 'Other', '', '[{}]', 0, NULL)");
   expect(() => action('otherpolicy', { ...createPolicy, permissionSetId: 'other-set' })).toThrow('target conflict');
 });

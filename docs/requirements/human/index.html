@@ -34,10 +34,10 @@
     <article id="session-scope" data-kind="requirement" data-status="accepted">
       <h2>セッションの有効範囲</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>CLI の Human Session は、そこから開始した Workload Session と Grant の有効期間の上限である。Console への再ログインでこの期限は延びない。CLI からログアウトすると、そのセッションを根拠にした新しい発行と再発行を止める。</p>
+      <p>CLI の Human Session は、そこから開始した Workload Session と委譲証明の有効期間の上限である。Console への再ログインでこの期限は延びない。CLI からログアウトすると、そのセッションを根拠にした新しい発行と再発行を止める。</p>
       <p>Google Workspace と Mitomein は<a href="https://pages.nist.gov/800-63-4/sp800-63b.html">それぞれセッションを管理する</a>。Google Workspace 側のログアウトだけで Mitomein のセッションや GitHub トークンが直ちに失効するとは限らない。</p>
       <p>CLI ログインを承認するときに有効な Console セッションが既にある場合は、そのセッションを再利用し、Google Workspace での再認証は求めない。未ログインまたはセッションが無効な場合だけ、既存の Console ログインを経て確認画面へ進む。</p>
-      <p>本人は確認画面で 1〜24 の整数時間を選ぶ。初期値は毎回 6 時間である。Broker は運用上限を検証し、選択を承認に固定して、確立時から CLI Human Session と Workload Session の双方に適用する。既存セッションや通常の Console ログイン、Grant、トークンの期限は変更しない。<a href="../../contracts/cli/session.html#expiries-and-cleanup">時間未指定の互換動作と移行</a>は別に定める。</p>
+      <p>本人は確認画面で 1〜24 の整数時間を選ぶ。初期値は毎回 6 時間である。Broker は運用上限を検証し、選択を承認に固定して、確立時から CLI Human Session と Workload Session の双方に適用する。既存セッションや通常の Console ログイン、委譲証明、トークンの期限は変更しない。<a href="../../contracts/cli/session.html#expiries-and-cleanup">時間未指定の互換動作と移行</a>は別に定める。</p>
     </article>
     <article id="request-approval" data-kind="requirement" data-status="accepted">
       <h2>Console での個別承認（Request Approval）</h2>
@@ -65,7 +65,7 @@ sequenceDiagram
     U-&gt;&gt;B: 対象を指定して判断を送信
     B-&gt;&gt;B: Delegator との一致、委譲権限、申請状態を再確認
 </pre>
-      <p>Broker が Require Approval と判定した申請は、Console へのログインが完了しても審査待ちのままである。本人が申請内容を確認し、明示的に承認した場合に限り、Broker はその申請に対する個別承認を記録する。製品未導入の DA のモデルの個別承認は <a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>が定める。</p>
+      <p>Broker が Require Approval と判定した申請は、Console へのログインが完了しても審査待ちのままである。本人が申請内容を確認し、明示的に承認した場合に限り、Broker はその申請に対する個別承認を記録する。撤回と適用範囲は<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>が定める。</p>
     </article>
     <article id="request-approval-screen" data-kind="requirement" data-status="accepted">
       <h2>個別承認画面に表示する情報</h2>
@@ -85,7 +85,7 @@ sequenceDiagram
           <tr><td>申請期限、取得可能な期間、取得後の有効期限</td><td>それぞれの期限と、早期失効を保証できるかどうか</td></tr>
         </tbody>
       </table>
-      <p>作業の目的（Intent）と未検証の実行環境情報は自己申告として検証済みの事実と区別し、認可や同一性の判断に使わず秘密情報や個人情報を含めない（<a href="../delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。製品未導入の DA のモデルでは、承認が今回の申請に限られること、検証済み主体・Permission・適用条件・元 Policy と撤回後の露出期間も示す（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>）。</p>
+      <p>作業の目的（Intent）と未検証の実行環境情報は自己申告として検証済みの事実と区別し、認可や同一性の判断に使わず秘密情報や個人情報を含めない（<a href="../delegation/policy.html#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。承認が今回の申請に限られること、検証済み主体・Permission・適用条件・元 Policy と撤回後の露出期間も示す（<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>）。</p>
     </article>
     <article id="cli-login-confirmation" data-kind="requirement" data-status="accepted">
       <h2>CLI ログインの確認画面</h2>

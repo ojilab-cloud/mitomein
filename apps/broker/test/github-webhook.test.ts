@@ -229,7 +229,6 @@ it('keeps CLI and issuance closed while github-org delivers webhooks through wor
     for (const [method, path] of [
       ['POST', '/v1/cli-logins'], ['POST', `/v1/cli-logins/${id}/session`],
       ['GET', `/v1/console/cli-logins/${id}`], ['POST', `/v1/console/cli-logins/${id}/decision`],
-      ['POST', '/v1/requests'], ['POST', `/v1/grants/${id}/credentials`],
     ] as const) {
       expect((await runtime.dispatchFetch(`https://test.invalid${path}`, { method })).status).toBe(503);
     }

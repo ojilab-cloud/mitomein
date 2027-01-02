@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Response as RuntimeResponse } from 'miniflare';
 import { expect, it } from 'vitest';
 import { canonicalJson, hash, type RequestContent } from '../src/domain/request-content.js';
-import { BrokerStore } from '../src/store/index.js';
+import { HistoricalActivity } from './support/historical-activity.js';
 import { hashCredential } from '../src/store/login.js';
 import { delegationStatements } from './support/delegation.js';
 import { applyD1Migrations } from './support/migrations.js';
@@ -32,7 +32,7 @@ it('reads consistent token lifetime projections with real local D1 and cookie gu
       .bind(await hashCredential(token)).run();
     for (const { sql, values } of delegationStatements({ permissions: pending.content.capabilities,
       rule: 'ApprovalRequest', maxGrantDuration: 300 })) await db.prepare(sql).bind(...values).run();
-    const store = new BrokerStore(db);
+    const store = new HistoricalActivity(db);
     for (const state of ['delivered', 'issued', 'unknown', 'claimed', 'failed', 'revoked'] as const) {
       const content: RequestContent = { ...pending.content, requestId: state, intent: `intent-${state}` };
       const contentHash = await hash(canonicalJson(content));

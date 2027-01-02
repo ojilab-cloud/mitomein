@@ -2,7 +2,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Miniflare } from 'miniflare';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuditStore } from '../src/store/audit.js';
-import { BrokerStore, type DecisionRecord, type StoreDatabase } from '../src/store/index.js';
+import { HistoricalActivity, type DecisionRecord } from './support/historical-activity.js';
+import type { StoreDatabase } from '../src/store/index.js';
 import { delegationStatements } from './support/delegation.js';
 import { applyMigrationsInWorkerd, migrationWorker, splitSql } from './support/migrations.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
@@ -92,7 +93,7 @@ async function createFixture(backend: Backend, outcome: Outcome = 'permit') {
       await database.prepare(sql).bind(...values).all();
     }
   }
-  const store = new BrokerStore(database);
+  const store = new HistoricalActivity(database);
   await store.recordRequest({ id: 'request', sessionId: 'workload', contentHash: 'hash',
     content: JSON.stringify({ submission: { token: secrets[1], cookie: secrets[2] } }),
     createdAt: 3, approvalExpiresAt: 30, grantExpiresAt: 90, maxIssuances: 3 });
@@ -123,7 +124,7 @@ async function createFixture(backend: Backend, outcome: Outcome = 'permit') {
   return { db, store, audit, reads, snapshot: () => snapshotTables(source) };
 }
 
-async function issue(store: BrokerStore, id: string, time: number) {
+async function issue(store: HistoricalActivity, id: string, time: number) {
   expect(await store.claim(id, 'request', `acquire-${id}`, 'workload', time)).toBe(true);
   expect(await store.recordProviderResult(id, 'issued', 80, time + 1)).toBe(true);
   expect(await store.deliver(id, 'workload', time + 2)).toBe(true);
@@ -235,7 +236,7 @@ describe.each<Backend>(['node:sqlite', 'local D1'])('historical audit traces (%s
     expect(await store.recordRevocation('first', 'requested', 'recipient', 12, 'workload')).toBe(true);
     expect(await store.recordRevocation('first', 'confirmed', 'recipient', 13, 'workload')).toBe(true);
     const beforeRows = await snapshot();
-    expect(beforeRows.issuances).toHaveLength(1);
+    expect(beforeRows.archived_issuances).toHaveLength(1);
     const before = (await db.prepare('SELECT total_changes() AS n').all()).results;
     for (const trace of [await audit.traceRequest('request'), await audit.traceIssuance('first')]) {
       const json = JSON.stringify(trace);

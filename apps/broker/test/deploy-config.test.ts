@@ -12,9 +12,7 @@ const cliVariables = [
   'SIGNATURE_CLOCK_SKEW_SECONDS', 'SIGNATURE_MAX_VALIDITY_SECONDS',
   'CLI_LOGIN_LIFETIME_SECONDS', 'CLI_SESSION_LIFETIME_SECONDS', 'WORKLOAD_SESSION_LIFETIME_SECONDS',
 ];
-const issuanceVariables = [
-  'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES', 'GITHUB_APP_SLUG',
-];
+const issuanceVariables = ['GITHUB_APP_SLUG'];
 const githubLinkVariables = ['GITHUB_APP_CLIENT_ID'];
 const requiredVariables = [...githubLinkVariables, 'MITOMEIN_GITHUB_EVENTS_QUEUE', 'CLOUDFLARE_ACCOUNT_ID', 'MITOMEIN_D1_ID', 'MITOMEIN_SECRETS_STORE_ID', ...consoleVariables, ...cliVariables, ...issuanceVariables];
 const config = (mode: string) => deploymentConfig({ mode, isPreview: false });
@@ -36,6 +34,8 @@ describe('deployment modes', () => {
     expect(() => config('github-issuance')).toThrow('DELEGATION_DELEGATOR_ISSUER');
     vi.stubEnv('DELEGATION_DELEGATOR_ISSUER', 'urn:humans');
     vi.stubEnv('DELEGATION_CLI_ISSUER', 'urn:cli');
+    expect(() => config('github-issuance')).toThrow('DELEGATION_AUDIENCE');
+    vi.stubEnv('DELEGATION_AUDIENCE', 'urn:verifier');
     const env = config('github-issuance').worker.env!;
     expect(env).toMatchObject({ DELEGATION_ISSUER_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
       storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: 'MITOMEIN_DELEGATION_ISSUER_PRIVATE_KEY' }) });
@@ -145,18 +145,18 @@ describe('deployment modes', () => {
   });
 
   it.each(
-    requiredVariables.filter((name) => ![...cliVariables, ...issuanceVariables.filter((item) => item !== 'GITHUB_APP_SLUG')].includes(name))
+    requiredVariables.filter((name) => !cliVariables.includes(name))
       .flatMap((name) => [undefined, '', ' ', ' leading', 'trailing ', '\tvalue\n'].map((value) => ({ name, value }))),
   )('rejects invalid github-org setting $name: $value', ({ name, value }) => {
     vi.stubEnv(name, value);
     expect(() => config('github-org')).toThrow(`Missing or invalid deployment environment variable: ${name}`);
   });
 
-  it('does not require CLI or issuance settings for github-org', () => {
-    for (const name of [...cliVariables, ...issuanceVariables.filter((item) => item !== 'GITHUB_APP_SLUG')]) vi.stubEnv(name, undefined);
+  it('does not require CLI settings for github-org', () => {
+    for (const name of cliVariables) vi.stubEnv(name, undefined);
     expect(() => config('github-org')).not.toThrow();
     const env = config('github-org').worker.env;
-    for (const name of [...cliVariables, 'APPROVAL_DURATION_SECONDS', 'MAX_GRANT_DURATION_SECONDS', 'PERMIT_MAX_ISSUANCES']) {
+    for (const name of cliVariables) {
       expect(env).not.toHaveProperty(name);
     }
   });

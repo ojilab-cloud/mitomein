@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { AuditHistory, AuditTrail } from "./audit/view.js";
+import { AuditHistory, AuditTrail, Grounds } from "./audit/view.js";
 import { ApiError } from "./requests/api.js";
 import { parseOverview, parseTokens } from "./requests/model.js";
 import { RequestSummary } from "./requests/RequestSummary.js";
@@ -45,15 +45,18 @@ function Overview(props: { data: ReturnType<typeof parseOverview> }) {
 function TokenList(props: { data: ReturnType<typeof parseTokens>; onLoggedOut(): void }) {
   return <><ul class="summary-list"><For each={props.data.tokens} fallback={<li>該当するトークンはありません</li>}>{token =>
     <li><details>
-      <summary><span class="summary-title"><bdi>{token.intent}</bdi></span>{" "}
+      <summary><span class="summary-title"><bdi>{"grounds" in token ? token.id : token.intent}</bdi></span>{" "}
         <span class="status-chip" data-status={token.status}>{token.status === "active" ? labels.active : labels.uncertain}</span>{" "}
         <span class="summary-meta">{token.expiresAt === null ? "期限不明" : `${time(token.expiresAt)} まで`}</span>
       </summary>
-      <dl>
+      {"grounds" in token ? <Grounds rows={token.grounds} /> : <dl>
         <dt>GitHub リポジトリ ID</dt><dd>{token.repositoryIds.join(", ")}</dd>
         <dt>権限</dt><dd>{Object.entries(token.permissions).map(([name, level]) => `${name}:${level}`).join(", ")}</dd>
+        <dt>申請 ID</dt><dd>{token.requestId}</dd>
+      </dl>}
+      <dl>
         <dt>{token.status === "active" ? "発行日時" : "発行処理日時"}</dt><dd>{time(token.issuedAt)}</dd>
-        <dt>申請 ID</dt><dd>{token.requestId}</dd><dt>発行 ID</dt><dd>{token.id}</dd>
+        <dt>発行 ID</dt><dd>{token.id}</dd>
       </dl>
       <AuditTrail id={token.id} kind="issuance" onLoggedOut={props.onLoggedOut} />
     </details></li>

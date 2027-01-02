@@ -57,7 +57,7 @@
     <article id="linking-creates-no-authority" data-kind="requirement" data-status="accepted">
       <h2>登録、インストール、検出、連携は委譲を成立させない</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>次のいずれも、委譲権限、Policy、Grant を作らない。委譲には Human の委譲権限と申請ごとの評価を要する。</p>
+      <p>次のいずれも、委譲権限、Policy、委譲を作らない。委譲には Human の委譲権限と申請ごとの評価を要する。</p>
       <ul>
         <li>App の登録とインストール。公開 App を第三者がインストールしても Mitomein の許可にはならない。</li>
         <li>Installation の検出。検出しただけでは信頼の起点にならない。</li>
@@ -74,7 +74,7 @@
       <ol>
         <li>対象が App のインストール先にあり、アクセスできる。</li>
         <li>Human にその範囲を委譲する権限がある。</li>
-        <li>今回の Grant がその範囲を許可している。</li>
+        <li>今回の委譲がその範囲を許可している。</li>
       </ol>
       <p>Broker は<a href="../../requirements/permissions/index.html">権限ごとの承認方針</a>に基づき、発行前に承認範囲を確かめ、発行結果とも照合する。権限が意図せず広がる場合、必要な範囲を満たせない場合、実効権限を確認できない場合は、トークンを引き渡さない。確認と照合の内容は<a href="../../contracts/github/index.html#target-resolution">対象の確認</a>と<a href="../../contracts/github/index.html#issuance-verification">発行応答の照合</a>が定める。</p>
     </article>
@@ -117,7 +117,7 @@
       <h2>新規発行の停止と、発行済みトークンの失効を区別する</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>組織連携を解除すると、新規の申請と発行が止まる。発行済みのトークンは、別途失効するか期限に達するまで残り得る。失効の結果は、新規発行の停止とは別に確かめる。</p>
-      <p>本人連携の解除は、既存の組織連携、委譲、Grant の記録を変更しない。</p>
+      <p>本人連携の解除は、既存の組織連携、委譲の記録を変更しない。</p>
     </article>
 
     <article id="trace-limits" data-kind="requirement" data-status="accepted">

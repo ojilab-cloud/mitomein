@@ -5,9 +5,11 @@ import { validateAudit } from '../../console/src/audit/model.js';
 import { createBroker } from '../src/app.js';
 import type { ConsoleLoginConfig } from '../src/config/oidc.js';
 import { canonicalJson, hash, type RequestContent } from '../src/domain/request-content.js';
+import { AssertionBasisStore } from '../src/store/assertion-basis.js';
+import { VerifiedIssuanceStore } from '../src/store/verified-issuance.js';
 import { BrokerStore } from '../src/store/index.js';
 import { hashCredential } from '../src/store/login.js';
-import { seedDelegation } from './support/delegation.js';
+import { contents as permission, managedPolicies, seedDelegation } from './support/delegation.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
 const pending = JSON.parse(readFileSync(new URL('../../../fixtures/console-api/pending.json', import.meta.url), 'utf8'));
@@ -56,7 +58,61 @@ async function fixture() {
   return { db, store, broker, request, issuance, queries, setNow: (value: number) => { now = value; } };
 }
 
+const actor = { humanId: 'human', sessionId: 'console' };
+async function applications(db: DatabaseSync) {
+  const basis = new AssertionBasisStore(sqliteAdapter(db));
+  const policyId = await managedPolicies(sqliteAdapter(db), 5, actor.humanId).create([permission], 'ApprovalRequest');
+  async function submit(id: string, at: number) {
+    const receipt = await basis.receive({ id, applicant: { principal: 'workload', delegator: 'human',
+      binding: { method: 'cli', id: 'workload', keyThumbprint: 'thumb', validUntil: 10000 } }, audience: 'verifier',
+      expiresAt: 100, requests: [{ permission, conditions: [] }] }, null, at,
+    { audience: 'verifier', accepts: async () => true, approvalRequired: () => false });
+    if (receipt.status !== 'received') throw Error('Missing receipt');
+    return receipt.id;
+  }
+  return { basis, policyId, submit };
+}
+
 describe('Console historical audit', () => {
+  it('traces every verified ground after withdrawal and distinguishes recipient reports from Provider confirmation', async () => {
+    const { broker, db, setNow } = await fixture();
+    const { basis, policyId, submit } = await applications(db);
+    const delegator = { issuer: 'humans', subject: 'human' }, delegatee = { issuer: 'cli', subject: 'workload' };
+    const requestId = await submit('application', 10), delegationId = 'd'.repeat(43);
+    await basis.decide(requestId, 'approved', actor, 11);
+    db.prepare(`INSERT INTO assertion_delegations VALUES (?, ?, 0, ?, ?, 'da', ?, ?, 12, 60)`)
+      .run(delegationId, requestId, policyId, requestId, canonicalJson(delegator), canonicalJson(delegatee));
+    const ground = { issuer: 'da', delegationId, permission, approvalRequired: true };
+    const records = new VerifiedIssuanceStore(sqliteAdapter(db), new Map());
+    const id = 'v'.repeat(43), withheld = 'w'.repeat(43), foreign = 'f'.repeat(43);
+    for (const key of [id, withheld, foreign]) {
+      db.prepare("INSERT INTO presentation_replays VALUES ('verifier', 'thumb', ?, 60)").run(key);
+      db.prepare(`INSERT INTO verified_issuances VALUES (?, 'verifier', 'thumb', ?, 'humans', 'human', 'cli', 'workload',
+        'github', 'integration', ?, 90, 15)`).run(key, key, JSON.stringify(key === foreign ? [ground, { ...ground, issuer: 'other' }] : [ground]));
+      expect(await records.recordProviderResult(key, 'issued', 90, 16)).toBe(true);
+    }
+    db.prepare("INSERT INTO verified_issuance_events (issuance_id, step, outcome, occurred_at) VALUES (?, 'handover', 'delivered', 17)").run(id);
+    await records.withhold(withheld, 'scope-mismatch', 17);
+    await records.recordRevocation(withheld, 'requested', 'broker', 18);
+    await records.recordRevocation(withheld, 'confirmed', 'broker', 19);
+    await basis.withdrawApproval(requestId, actor, 20);
+    const grounds = [{ ...ground, requestId, policyId }];
+    expect(await (await broker.fetch(http('tokens'))).json()).toEqual({ now: 30, tokens: [
+      { kind: 'issuance', id, grounds, issuedAt: 16, expiresAt: 90, status: 'active' }] });
+    expect(await records.reportRevocation(id, { keyThumbprint: 'thumb', principal: delegatee }, 'confirmed', 31)).toBe(true);
+    setNow(32);
+    expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ tokens: { count: 0, uncertain: 1, nextExpiry: null } });
+    setNow(100);
+    expect(await (await broker.fetch(http('tokens'))).json()).toMatchObject({ tokens: [] });
+    expect(await (await broker.fetch(http('audit'))).json()).toMatchObject({ rows: [withheld, id].map(id => ({ kind: 'issuance', id })) });
+    expect((await broker.fetch(http(`tokens/${foreign}/audit`))).status).toBe(404);
+    const detail = await (await broker.fetch(http(`tokens/${id}/audit`))).json();
+    expect(detail).toEqual({ kind: 'issuance', grounds, authorityEvidence: 'not_recorded', issuance: { id, state: 'delivered', claimedAt: 15,
+      providerResultAt: 16, expiresAt: 90, deliveredAt: 17, withheldReason: null, withheldAt: null,
+      revocationState: 'confirmed', revocationActor: 'recipient', revocationUpdatedAt: 31 } });
+    expect(await (await broker.fetch(http(`tokens/${withheld}/audit`))).json()).toMatchObject({ issuance: {
+      state: 'issued', withheldReason: 'scope-mismatch', withheldAt: 17, revocationState: 'confirmed', revocationActor: 'broker' } });
+  });
   it('follows immutable issuance basis after policy and session revocation without writes or secrets', async () => {
     const { broker, issuance, db } = await fixture();
     await issuance('h'.repeat(37), 'delivered', 90);
@@ -161,24 +217,17 @@ describe('Console read-only overview and token inventory', () => {
     expect(db.prepare('SELECT count(*) AS n FROM audit_events').get()).toEqual(before);
   });
 
-  it('matches the first five pending approvals despite newer resolved requests, ties and expiry', async () => {
-    const { broker, db, request, store, setNow } = await fixture();
-    for (let i = 0; i < 7; i++) await request(`request-${i}`, 'require_approval', 10 + Math.floor(i / 2));
-    await request('hidden-permit', 'permit', 15);
-    await request('hidden-deny', 'deny', 15);
-    await store.cancel('request-6', 'workload', 20);
-    await store.reject('request-5', await hash(canonicalJson({ ...pending.content, requestId: 'request-5', intent: 'intent-request-5' })), 'console', 20);
-    expect(await store.approve('approved', await request('approved', 'require_approval', 16), 'console', 20)).toBe(true);
-    await request('earlier', 'require_approval', 9);
-    const result = await (await broker.fetch(http('overview'))).json() as { requests: { id: string }[] };
-    expect(result.requests).toEqual([4, 3, 2, 1, 0].map(i => ({
-      id: `request-${i}`, intent: `intent-request-${i}`, state: 'pending', createdAt: 10 + Math.floor(i / 2), approvalExpiresAt: 100,
-    })));
-    const list = await (await broker.fetch(http('requests?state=pending'))).json() as { requests: { content: RequestContent }[] };
-    expect(result.requests.map(row => row.id)).toEqual(list.requests.slice(0, 5).map(row => row.content.requestId));
+  it('shows the first five undecided applications, never a legacy request or an expired application', async () => {
+    const { broker, db, request, setNow } = await fixture();
+    await request('legacy');
+    const { submit, basis } = await applications(db);
+    await basis.decide(await submit('resolved', 9), 'rejected', actor, 10);
+    const expected = [];
+    for (let i = 0; i < 6; i++) expected.push({ id: await submit(`application-${i}`, 11 + i),
+      intent: null, state: 'pending', createdAt: 11 + i, approvalExpiresAt: 100 });
+    expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ requests: expected.slice(0, 5) });
     setNow(100);
     expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ requests: [] });
-    expect(db.prepare("SELECT state FROM permission_requests WHERE id = 'request-4'").get()!['state']).toBe('pending');
   });
 
   it('separates delivered tokens from uncertain issuance and nonconfirmed revocation without leaking internal fields', async () => {
@@ -257,9 +306,7 @@ describe('Console read-only overview and token inventory', () => {
       content: canonicalJson(content), createdAt: 10, approvalExpiresAt: 100, grantExpiresAt: 200, maxIssuances: 1 })).toBe(true);
     expect(await store.recordDecision({ id: 'decision-altered', requestId: 'altered', status: 'evaluated', outcome: 'require_approval',
       reason: 'synthetic', evaluatedAt: 10, policies: [{ policyId: 'policy', capabilities: pending.content.capabilities }] })).toBe(true);
-    const overview = await broker.fetch(http('overview'));
-    expect(overview.status).toBe(503);
-    expect(await overview.text()).not.toContain(content.intent);
+    expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ requests: [] });
     expect(await store.approve('altered', 'incorrect', 'console', 20)).toBe(true);
     expect(await store.claim('token-altered', 'altered', 'acquisition-altered', 'workload', 21)).toBe(true);
     expect(await (await broker.fetch(http('overview'))).json()).toMatchObject({ requests: [] });

@@ -1,3 +1,4 @@
+import type { Permission } from '../domain/delegation-assertion.js';
 import type { IssuanceState, RevocationActor, RevocationState, StoreDatabase, WithheldReason } from './index.js';
 
 type Expiry = { expiresAt: number; revokedAt: number | null };
@@ -73,6 +74,54 @@ const issuance = `json_object('id', i.id, 'grantId', i.grant_id, 'acquisitionId'
   'revocationState', i.revocation_state, 'revocationActor', i.revocation_actor,
   'revocationUpdatedAt', i.revocation_updated_at)`;
 
+interface Ground {
+  issuer: string; delegationId: string; requestId: string; policyId: string;
+  approvalRequired: boolean; permission: Permission;
+}
+
+// Local IDs alone do not identify either an issuer or a principal. Every ground must
+// resolve to the same owner's immutable records, not just one of a mixed presentation.
+const matchingGrounds = `FROM json_each(i.grounds) g
+  JOIN (SELECT id, issuer, application_id, policy_id, delegator, delegatee FROM assertion_delegations
+    UNION ALL SELECT id, issuer, application_id, policy_id, delegator, delegatee FROM archived_assertion_delegations) d
+    ON d.id = g.value ->> '$.delegationId' AND d.issuer = g.value ->> '$.issuer'
+  JOIN assertion_applications a ON a.id = d.application_id AND a.human_id = i.delegator_subject
+    AND a.audience = i.audience AND a.key_thumbprint = i.presenter_key_thumbprint
+  WHERE d.delegator ->> '$.issuer' = i.delegator_issuer AND d.delegator ->> '$.subject' = i.delegator_subject
+    AND d.delegatee ->> '$.issuer' = i.delegatee_issuer AND d.delegatee ->> '$.subject' = i.delegatee_subject`;
+const ownedClaims = `SELECT i.id, i.claimed_at, (SELECT json_group_array(json_object(
+    'issuer', d.issuer, 'delegationId', d.id, 'requestId', a.id, 'policyId', d.policy_id,
+    'approvalRequired', json(g.value -> '$.approvalRequired'), 'permission', json_object(
+      'rprv', i.rprv, 'resource', g.value ->> '$.permission.resource', 'operation', g.value ->> '$.permission.operation')))
+    ${matchingGrounds}) AS grounds
+  FROM verified_issuances i WHERE i.delegator_subject = ?
+    AND (SELECT count(*) ${matchingGrounds}) = json_array_length(i.grounds)`;
+
+/** Shared snapshot for inventory and audit. Only the result of a Broker request is
+ * Provider confirmation; the recipient reports its own result, even if 'confirmed'. */
+export const verifiedActivity = `SELECT c.id, c.grounds, c.claimed_at AS claimedAt,
+    CASE WHEN h.outcome = 'delivered' THEN 'delivered' ELSE coalesce(r.outcome, 'claimed') END AS state,
+    r.occurred_at AS providerResultAt, r.provider_expires_at AS expiresAt,
+    CASE WHEN h.outcome = 'delivered' THEN h.occurred_at END AS deliveredAt,
+    CASE WHEN h.outcome != 'delivered' THEN h.outcome END AS withheldReason,
+    CASE WHEN h.outcome != 'delivered' THEN h.occurred_at END AS withheldAt,
+    coalesce(v.outcome, q.outcome, 'not_requested') AS revocationState, coalesce(v.actor, q.actor) AS revocationActor,
+    coalesce(v.occurred_at, q.occurred_at) AS revocationUpdatedAt
+  FROM (${ownedClaims}) c
+  LEFT JOIN verified_issuance_events r ON r.issuance_id = c.id AND r.step = 'result'
+  LEFT JOIN verified_issuance_events h ON h.issuance_id = c.id AND h.step = 'handover'
+  LEFT JOIN verified_issuance_events q ON q.issuance_id = c.id AND q.step = 'revocation_request'
+  LEFT JOIN verified_issuance_events v ON v.issuance_id = c.id AND v.step = 'revocation_result'`;
+
+export function readGrounds(raw: string): Ground[] {
+  const grounds = JSON.parse(raw) as Ground[];
+  if (!grounds.length || grounds.some(g => typeof g.approvalRequired !== 'boolean'
+    || typeof g.permission.resource !== 'string' || typeof g.permission.operation !== 'string')) {
+    throw Error('Invalid issuance grounds');
+  }
+  return grounds;
+}
+
 /** Internal historical read model only; it does not authenticate or authorize readers.
  * One SELECT supplies a consistent snapshot, including expired or revoked evidence.
  * Neither this model nor its audit history may be used as a live permission basis.
@@ -86,18 +135,30 @@ export class AuditStore {
 
   /** A bounded historical index includes denied/failed requests, not only live credentials. */
   async history(humanId: string, before?: { createdAt: number; id: string }) {
-    const { results } = await this.db.prepare(`SELECT r.id, r.created_at AS createdAt, d.status,
-      d.outcome, (SELECT count(*) FROM issuances i JOIN grants g ON g.id = i.grant_id WHERE g.request_id = r.id) AS issuanceCount
+    const { results } = await this.db.prepare(`SELECT * FROM (
+      SELECT r.id, r.created_at AS createdAt, NULL AS kind, d.status,
+        d.outcome, (SELECT count(*) FROM issuances i JOIN grants g ON g.id = i.grant_id WHERE g.request_id = r.id) AS issuanceCount
       FROM permission_requests r JOIN workload_sessions w ON w.id = r.session_id
       JOIN human_sessions h ON h.id = w.human_session_id LEFT JOIN decisions d ON d.request_id = r.id
       WHERE h.kind = 'cli' AND h.human_id = ?
-        ${before ? 'AND (r.created_at < ? OR (r.created_at = ? AND r.id < ?))' : ''}
-      ORDER BY r.created_at DESC, r.id DESC LIMIT 101`)
-      .bind(...(before ? [humanId, before.createdAt, before.createdAt, before.id] : [humanId]))
-      .all<{ id: string; createdAt: number; status: 'evaluated' | 'failed' | null; outcome: 'permit' | 'require_approval' | 'deny' | null; issuanceCount: number }>();
-    const rows = results.slice(0, 100);
+      UNION ALL SELECT id, claimed_at, 'issuance', NULL, NULL, 1 FROM (${ownedClaims})
+    ) ${before ? 'WHERE (createdAt, id) < (?, ?)' : ''}
+      ORDER BY createdAt DESC, id DESC LIMIT 101`)
+      .bind(humanId, humanId, ...(before ? [before.createdAt, before.id] : []))
+      .all<{ id: string; createdAt: number; kind: 'issuance' | null; status: 'evaluated' | 'failed' | null; outcome: 'permit' | 'require_approval' | 'deny' | null; issuanceCount: number }>();
+    const rows = results.slice(0, 100).map(({ kind, ...row }) => kind ? { ...row, kind } : row);
     const last = rows.at(-1);
     return { rows, next: results.length > 100 && last ? { createdAt: last.createdAt, id: last.id } : null };
+  }
+
+  async traceVerifiedIssuance(id: string, humanId: string) {
+    const { results: [row] } = await this.db.prepare(`SELECT * FROM (${verifiedActivity}) WHERE id = ?`)
+      .bind(humanId, id).all<Omit<AuditIssuance, 'grantId' | 'acquisitionId' | 'providerExpiresAt'> & {
+        expiresAt: number | null; grounds: string;
+      }>();
+    if (!row) return null;
+    const { grounds, ...issuance } = row;
+    return { issuance, grounds: readGrounds(grounds) };
   }
 
   traceRequest(requestId: string, humanId?: string): Promise<RequestTrace | null> {

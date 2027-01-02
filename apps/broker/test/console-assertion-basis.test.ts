@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as fc from 'fast-check';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { ConsoleLoginConfig } from '../src/config/oidc.js';
+import { createAssertionsApi } from '../../console/src/assertions/api.js';
 import { createConsoleAssertionBasisHandlers } from '../src/http/console-assertion-basis.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { hashCredential } from '../src/store/login.js';
@@ -182,4 +183,46 @@ it('reports an outage as such, and a target that is not the caller\'s as forbidd
   db.exec("CREATE TRIGGER offline BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'offline'); END");
   expect((await handlers.confirmPolicy(post(draft))).status).toBe(503);
   expect(count('assertion_policies')).toBe(0);
+});
+
+it('speaks the same contract as the Console, whatever the identifiers hold', async () => {
+  const api = createAssertionsApi(async (input, init) => {
+    const url = new URL(String(input), origin), headers = new Headers(init?.headers);
+    headers.set('Cookie', `__Host-mitomein-session=${token}`);
+    if (init?.method === 'POST') headers.set('Origin', origin);
+    const request = new Request(url, { method: init?.method ?? 'GET', headers, body: init?.body ?? null });
+    const [collection, id, operation] = url.pathname.replace('/v1/console/assertions/', '').split('/');
+    if (collection === 'policies') return id ? handlers.withdrawPolicy(request, id) : init?.method === 'POST' ? handlers.confirmPolicy(request) : handlers.policies(request);
+    if (!id) return handlers.pending(request);
+    if (id === 'history') return handlers.history(request);
+    return operation === 'decision' ? handlers.decide(request, id) : operation ? handlers.withdrawApproval(request, id) : handlers.review(request, id);
+  });
+  const text = fc.string({ minLength: 1, maxLength: 20, unit: 'grapheme' });
+  let n = 0;
+  await fc.assert(fc.asyncProperty(text, text, fc.array(fc.record({ type: text, value: fc.string() }), { maxLength: 2 }),
+    fc.option(fc.string({ unit: 'grapheme' })), fc.integer({ min: now + 1, max: Number.MAX_SAFE_INTEGER }), fc.boolean(), async (rprv, operation, conditions, intent, expiresAt, approve) => {
+      const asked = { rprv, resource: 'admin', operation };
+      const body = { condition: { kind: 'cli' }, audiences: ['verifier'], permissions: [asked], conditions, rule: 'ApprovalRequest', validUntil: null } as const;
+      expect(await api.confirmPolicy(body)).toBeNull();
+      const confirmed = (await api.policies()).policies.find(p => !p.withdrawn)!;
+      expect(confirmed).toMatchObject(body);
+      const receipt = await store.receive({ id: `application ${n++}`, audience: 'verifier', expiresAt, requests: [{ permission: asked, conditions }],
+        applicant: { principal: 'workload', delegator: 'alice', binding: { method: 'cli', id: 'workload', keyThumbprint: 'thumb', validUntil: 1500 } } }, intent, now, approvalRequired);
+      if (receipt.status !== 'received') throw new Error(receipt.status);
+      const { id } = receipt, [listed] = (await api.pending()).applications, reviewed = await api.review(id);
+      expect(reviewed).toEqual(listed);
+      expect(reviewed).toMatchObject({ id, expiresAt, state: 'pending', declared: { intent }, requests: [{ permission: asked, conditions, policy: { id: confirmed.id, withdrawn: null } }] });
+      expect(await api.decide(id, approve ? 'approve' : 'reject', 'x'.repeat(43))).toBe('review_changed');
+      expect(await api.decide(id, approve ? 'approve' : 'reject', reviewed.reviewHash)).toBeNull();
+      expect(await api.decide(id, 'reject', reviewed.reviewHash)).toBe('already_decided');
+      expect(await api.withdrawApproval(id)).toBe(approve ? null : 'not_approved');
+      expect(await api.withdrawPolicy(confirmed.id)).toBeNull();
+      expect(await api.withdrawPolicy(confirmed.id)).toBe('already_withdrawn');
+      const final = await api.review(id);
+      expect(final.state).toBe(approve ? 'withdrawn' : 'rejected');
+      expect(final.requests[0]!.policy!.withdrawn).toEqual({ sessionId: 'console', at: now });
+    }), { numRuns: 30 });
+  const first = await api.history();
+  expect(first.applications).toHaveLength(Math.min(n, 100));
+  expect(first.next).toBeNull();
 });

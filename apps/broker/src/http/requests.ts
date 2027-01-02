@@ -1,13 +1,13 @@
 import { validRequestLimits, type RequestLimits } from '../config/limits.js';
 import { evaluatePolicy, type Evidence, type EvaluationResult } from '../domain/policy.js';
-import { canonicalJson, hash, parseRequestSubmission, requestId, type RequestContent } from '../domain/request-content.js';
+import { bindRequestContent, canonicalJson, hash, parseRequestSubmission, requestId, type RequestContent } from '../domain/request-content.js';
 import { unavailableGithubScopeResolver, type GithubScopeResolver } from '../github/resolver.js';
 import { resolveRepositoryRules } from '../github/repository-policy.js';
 import { prepareInstallationTokenRequest, type ResolvedScope } from '../github/scope.js';
 import { BrokerStore, type DecisionRecord, type StoreDatabase } from '../store/index.js';
 import { RequestSnapshotStore, type StoredRequest } from '../store/snapshot.js';
 
-import type { VerifiedCaller } from './signature.js';
+import { cliSubject, type VerifiedCaller } from './signature.js';
 export type { VerifiedCaller } from './signature.js';
 export interface RequestDependencies {
   database: StoreDatabase;
@@ -56,36 +56,36 @@ export function createRequestHandlers(deps: RequestDependencies) {
       let submission;
       try { submission = parseRequestSubmission(await request.json()); } catch { return problem(400); }
       if (!submission || submission.grantDurationSeconds > limits.maxGrantDurationSeconds) return problem(400);
+      const subject = cliSubject(caller);
       try {
-        const id = await requestId(caller.workloadSessionId, submission.idempotencyKey);
-        let row = await snapshots.request(id, caller.workloadSessionId);
+        const id = await requestId(subject.binding.id, submission.idempotencyKey);
+        let row = await snapshots.request(id, subject.binding.id);
         let content: RequestContent;
         let resolution: Evidence<ResolvedScope>;
         if (row) {
           content = JSON.parse(row.content) as RequestContent;
           if (canonicalJson(content.submission) !== canonicalJson(submission)) return problem(409);
-          if (content.delegator !== caller.humanId) return problem(404);
+          if (content.delegator !== subject.delegator) return problem(404);
           resolution = content.github === null ? { status: 'unavailable', reason: 'unresolved-target' }
             : { status: 'verified', value: content.github };
         } else {
-          try { resolution = await (deps.resolveGithubScope ?? unavailableGithubScopeResolver)(submission.github, caller.humanId); }
+          try { resolution = await (deps.resolveGithubScope ?? unavailableGithubScopeResolver)(submission.github, subject.delegator); }
           catch { resolution = { status: 'unavailable', reason: 'unresolved-target' }; }
           const prepared = prepareInstallationTokenRequest(resolution);
           const approvalExpiresAt = now + limits.approvalDurationSeconds;
           const grantExpiresAt = now + submission.grantDurationSeconds;
           if (![approvalExpiresAt, grantExpiresAt].every(Number.isSafeInteger)) return problem(503);
-          content = { schema: 'mitomein-request-content-v1', requestId: id, workload: caller.workloadSessionId,
-            delegator: caller.humanId, recipient: caller.workloadSessionId, intent: submission.intent,
-            environment: submission.environment, github: resolution.status === 'verified' ? resolution.value : null,
+          content = bindRequestContent(subject, submission, { requestId: id,
+            github: resolution.status === 'verified' ? resolution.value : null,
             capabilities: prepared.status === 'prepared' ? prepared.capabilities : [], approvalExpiresAt,
             grantExpiresAt, maxIssuances: prepared.status === 'prepared'
               && prepared.mandatoryApproval.status === 'verified' && prepared.mandatoryApproval.value.length > 0
-              ? 1 : limits.permitMaxIssuances, providerMaxDurationSeconds: 3600, submission };
+              ? 1 : limits.permitMaxIssuances });
           const canonical = canonicalJson(content);
-          await store.recordRequest({ id, sessionId: caller.workloadSessionId, contentHash: await hash(canonical),
+          await store.recordRequest({ id, sessionId: subject.binding.id, contentHash: await hash(canonical),
             content: canonical, createdAt: now, approvalExpiresAt, grantExpiresAt, maxIssuances: content.maxIssuances });
           // Re-read the winner, including on parallel retries. Do not evaluate losing content.
-          row = await snapshots.request(id, caller.workloadSessionId);
+          row = await snapshots.request(id, subject.binding.id);
           if (!row) return problem(503);
           const winner = JSON.parse(row.content) as RequestContent;
           if (canonicalJson(winner.submission) !== canonicalJson(submission)) return problem(409);
@@ -95,14 +95,14 @@ export function createRequestHandlers(deps: RequestDependencies) {
         }
         if (row.status === null && row.state === 'pending') {
           const prepared = prepareInstallationTokenRequest(resolution);
-          const snapshot = await snapshots.read(caller.workloadSessionId, caller.humanId, caller.humanSessionId, now);
+          const snapshot = await snapshots.read(subject.binding.id, subject.delegator, caller.humanSessionId, now);
           let result: EvaluationResult;
           if (resolution.status === 'unavailable') result = { status: 'failed', stage: 'effectiveCapabilities', reason: 'unresolved-target' };
           else if (prepared.status === 'rejected') result = { status: 'evaluated', decision: 'Deny', reason: 'authority-out-of-scope', policies: [] };
           else result = evaluatePolicy({ session: snapshot.session, ...resolveRepositoryRules(snapshot, resolution.value),
             now, mandatoryApproval: prepared.mandatoryApproval,
             request: { status: 'verified', value: { id, delegator: content.delegator, workload: content.workload,
-              session: caller.workloadSessionId, recipient: content.recipient, expiresAt: content.approvalExpiresAt,
+              session: subject.binding.id, recipient: content.recipient, expiresAt: content.approvalExpiresAt,
               grantExpiresAt: content.grantExpiresAt, effectiveCapabilities: { status: 'verified', value: prepared.capabilities } } } });
           const base = { id: 'decision:' + id, requestId: id, evaluatedAt: now };
           let decision: DecisionRecord;
@@ -119,7 +119,7 @@ export function createRequestHandlers(deps: RequestDependencies) {
             }
           }
           await store.recordDecision(decision);
-          row = (await snapshots.request(id, caller.workloadSessionId))!;
+          row = (await snapshots.request(id, subject.binding.id))!;
         }
         return await response(row, 201, now);
       } catch { return problem(503); }

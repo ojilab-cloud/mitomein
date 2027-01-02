@@ -1,20 +1,20 @@
 use super::*;
 use serde_json::Map;
 
-fn exact<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Error> {
+pub(super) fn exact<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Error> {
     let object = v.as_object().ok_or(Error::InvalidResponse)?;
     if object.len() != keys.len() || !keys.iter().all(|k| object.contains_key(*k)) {
         return Err(Error::InvalidResponse);
     }
     Ok(object)
 }
-fn text(v: &Value) -> Result<&str, Error> {
+pub(super) fn text(v: &Value) -> Result<&str, Error> {
     v.as_str().ok_or(Error::InvalidResponse)
 }
-fn id(v: &Value) -> Result<Id, Error> {
+pub(super) fn id(v: &Value) -> Result<Id, Error> {
     Id::parse(text(v)?).map_err(|_| Error::InvalidResponse)
 }
-fn number(v: &Value) -> Result<u64, Error> {
+pub(super) fn number(v: &Value) -> Result<u64, Error> {
     v.as_u64()
         .filter(|n| *n <= SAFE_INTEGER)
         .ok_or(Error::InvalidResponse)

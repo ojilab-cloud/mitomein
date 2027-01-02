@@ -70,7 +70,7 @@ const includesAll = (all: readonly Permission[], some: readonly Permission[]): b
  * Only handing the Credential directly to the delegatee is supported. */
 export function checkPresentation(now: number, presentation: ExercisePresentation,
   assertions: readonly (AuthenticatedAssertion | null)[],
-  holds: (condition: Condition) => boolean | undefined): ConsistentPresentation | null {
+  holds: (condition: Condition, rprv: string) => boolean | undefined): ConsistentPresentation | null {
   const { request } = presentation;
   const first = assertions[0];
   if (!first || assertions.length !== request.assertions.length) return null;
@@ -81,7 +81,7 @@ export function checkPresentation(now: number, presentation: ExercisePresentatio
     if (!a || a.audience !== first.audience || a.presenterKey !== presentation.presenterKeyThumbprint
       || !samePrincipal(a.delegation.delegator, delegator) || !samePrincipal(a.delegation.delegatee, delegatee)
       || !proofTimesAccepted(now, a, presentation)
-      || !delegationAllows(a, a.delegation.permission, holds)) return null;
+      || !delegationAllows(a, a.delegation.permission, c => holds(c, a.delegation.permission.rprv))) return null;
     verified.push(a);
   }
   return samePrincipal(request.recipient, delegatee) && request.permissions.length > 0
@@ -95,7 +95,7 @@ export function checkPresentation(now: number, presentation: ExercisePresentatio
  * The issued Credential must still be compared with `grounds` before it is handed over.
  * docs/contracts/delegation/authority.html#assertion-verification */
 export function authorizeExercise(now: number, presentation: ExercisePresentation,
-  assertions: readonly (AuthenticatedAssertion | null)[], holds: (condition: Condition) => boolean | undefined,
+  assertions: readonly (AuthenticatedAssertion | null)[], holds: (condition: Condition, rprv: string) => boolean | undefined,
   authority: Evidence<EffectiveAuthority>, approvals: readonly ConfirmedApproval[]): AuthorizedExercise | null {
   const checked = checkPresentation(now, presentation, assertions, holds);
   if (!checked || authority.status !== 'verified') return null;

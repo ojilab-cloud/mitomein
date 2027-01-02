@@ -52,6 +52,12 @@
       </table>
       <p><a href="../../operations/deploy/index.html#authority-cutover">通常の更新と侵害時の停止</a>を区別する。署名鍵を止めても発行済み応答の再取得や提示を止める効果はない。検証者の信頼設定を外す場合は、反映済みの検証者と未反映の検証者を区別する。Provider が未登録なら認証情報を払い出さない。</p>
     </article>
+    <article id="delegated-github-read" data-kind="contract" data-status="draft">
+      <h2>GitHub の単一リポジトリの読み取り</h2>
+      <p>適用範囲：製品の段階導入。検証者の <code>DELEGATION_GITHUB_READ_REPOSITORY_ID</code> に一つのリポジトリの数値 ID を指定する。未設定、不正な値、別の対象では払い出さない。この設定は許可ではなく、本人が委譲できる範囲の上限である。</p>
+      <p>CLI は署名付きの <code>POST /v1/github/installation-binding</code> で、指定した Installation と Organization に対する本人の連携 ID を取得する。本人が審査する Contents と Metadata の読み取りの両方に、同じ連携 ID を <code>github:installation-binding</code> 条件として指定する。連携を解除して再登録した場合、以前の連携 ID を新しいものに読み替えない。</p>
+      <p>検証者は DA の内部記録を照会せず、GitHub で本人の現在の権限と連携先を確認する。発行したトークンの権限と対象が一致した場合だけ引き渡す。トークンの寿命は GitHub が定める 1 時間であり、CLI が終了時に失効を試みても成功は保証しない。</p>
+    </article>
     <article id="settings-validation" data-kind="contract" data-status="accepted">
       <h2>設定値の検証と利用不可時の応答</h2>
       <p>適用範囲：現行 MVP。</p>

@@ -18,7 +18,7 @@ export interface DelegationVerifierSettings {
   /** Unix seconds. */
   readonly now: () => number;
   /** Anything but true, such as for an unknown type, refuses. */
-  readonly holds: (condition: Condition) => boolean | undefined;
+  readonly holds: (condition: Condition, rprv?: string) => boolean | undefined;
 }
 
 export interface ExerciseEvidence {

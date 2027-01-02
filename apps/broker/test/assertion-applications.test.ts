@@ -71,6 +71,23 @@ async function fixture() {
 const identities = ['ws-a', 'ws-b', 'cli-a', 'owner', 'cli'];
 const declared = fc.oneof(fc.constantFrom(...identities), fc.string({ unit: 'grapheme', minLength: 1, maxLength: 30 }).filter(s => !s.includes('\0')));
 
+it('only identifies the authenticated human’s live GitHub registration for the exact target', async () => {
+  const { broker, db } = await fixture();
+  db.exec(`INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+    VALUES ('mine', 1, 2, 'owner', 'authorized', 90)`);
+  const endpoint = `${signature.publicOrigin}/v1/github/installation-binding`;
+  let nonce = 0;
+  const lookup = async (installationId: number, organizationId: number) => broker.fetch(await a.sign(now, {
+    method: 'POST', url: endpoint, body: JSON.stringify({ installationId, organizationId }), nonce: `lookup-${nonce++}` }));
+  expect((await broker.fetch(new Request(endpoint, { method: 'POST' }))).status).toBe(401);
+  expect(await (await lookup(1, 2)).json()).toEqual({ bindingId: 'mine' });
+  expect((await lookup(3, 2)).status).toBe(404);
+  expect((await lookup(1, 4)).status).toBe(404);
+  expect((await lookup(1, -2)).status).toBe(400);
+  db.exec(`UPDATE github_installation_bindings SET unbound_at = 900, unbound_by = 'owner' WHERE id = 'mine'`);
+  expect((await lookup(1, 2)).status).toBe(404);
+});
+
 it('checks the issued response on a separate verifier with no DA records and no implicit Provider', async () => {
   const { policy, basis, submit } = await fixture();
   await policy('ApprovalRequest', [read]);

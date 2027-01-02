@@ -56,11 +56,16 @@ impl SessionKey {
         ml_dsa_65::KG::keygen_from_seed(&self.seed).0.into_bytes()
     }
 
+    /// The `pub` member of the public JWK.
+    pub fn public_key_base64url(&self) -> String {
+        BASE64_URL_SAFE_NO_PAD.encode(self.public_key())
+    }
+
     /// RFC 9964 AKP, in RFC 7638 lexicographic member order.
     pub fn public_jwk(&self) -> String {
         format!(
             r#"{{"alg":"ML-DSA-65","kty":"AKP","pub":"{}"}}"#,
-            BASE64_URL_SAFE_NO_PAD.encode(self.public_key())
+            self.public_key_base64url()
         )
     }
 
@@ -87,8 +92,17 @@ impl SessionKey {
         request: &Request<'_>,
         mode: SigningMode,
     ) -> Result<SignedRequest, Error> {
+        self.sign_request_as(Profile::Workload, request, mode)
+    }
+
+    pub fn sign_request_as(
+        &self,
+        profile: Profile,
+        request: &Request<'_>,
+        mode: SigningMode,
+    ) -> Result<SignedRequest, Error> {
         let key_id = self.key_id();
-        let prepared = request.prepare(&key_id)?;
+        let prepared = request.prepare_as(profile, &key_id)?;
         let signature = self.sign(prepared.signature_base.as_bytes(), mode)?;
         Ok(SignedRequest {
             content_digest: prepared.content_digest,
@@ -96,6 +110,24 @@ impl SessionKey {
             signature_base: prepared.signature_base,
             signature: format!("sig1=:{}:", BASE64_STANDARD.encode(signature)),
         })
+    }
+}
+
+/// What a signature is for. The signed tag keeps one purpose from being accepted as another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    /// A request authenticated by a Workload Session.
+    Workload,
+    /// Proof of possession for presenting Delegation Assertions.
+    DelegationPresentation,
+}
+
+impl Profile {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Workload => "mitomein-v1",
+            Self::DelegationPresentation => "mitomein-delegation-presentation-v1",
+        }
     }
 }
 
@@ -152,6 +184,10 @@ pub struct SignedRequest {
 impl Request<'_> {
     /// Construct the narrow profile, not a general RFC 9421 component interpreter.
     pub fn prepare(&self, key_id: &str) -> Result<PreparedRequest, Error> {
+        self.prepare_as(Profile::Workload, key_id)
+    }
+
+    pub fn prepare_as(&self, profile: Profile, key_id: &str) -> Result<PreparedRequest, Error> {
         let url = url::Url::parse(self.target_uri).map_err(|_| Error::InvalidRequest)?;
         if self.method.is_empty()
             || !self
@@ -183,8 +219,10 @@ impl Request<'_> {
             "\"@method\" \"@target-uri\""
         };
         let parameters = format!(
-            "({components});created={};expires={};nonce={nonce};keyid={key_id};alg=\"ml-dsa-65\";tag=\"mitomein-v1\"",
-            self.created, self.expires
+            "({components});created={};expires={};nonce={nonce};keyid={key_id};alg=\"ml-dsa-65\";tag=\"{}\"",
+            self.created,
+            self.expires,
+            profile.tag()
         );
         let mut base = format!(
             "\"@method\": {}\n\"@target-uri\": {}\n",

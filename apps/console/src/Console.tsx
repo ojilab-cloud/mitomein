@@ -103,7 +103,7 @@ export function Console(props: { api: ConsoleApi; authority: AuthorityApi; activ
       case "sessions": return <SessionsPage api={sessions} onLoggedOut={login} />;
       case "integrations": return <GithubPage api={github} onLoggedOut={login} navigate={url => { remember(paths.integrations); location.assign(url); }} />;
       case "policy": case "permission-sets": return <PolicyPage api={props.authority} githubApi={github} mode={target.kind} onLoggedOut={login} onDenied={denied} />;
-      case "assertion-policies": return <AssertionPoliciesPage api={assertions} sessions={sessions} onLoggedOut={login} />;
+      case "assertion-policies": return <AssertionPoliciesPage api={assertions} sessions={sessions} github={github} onLoggedOut={login} />;
       case "assertion-pending": return <AssertionApplicationsPage api={assertions} list="pending" onLoggedOut={login} />;
       case "assertion-history": return <AssertionApplicationsPage api={assertions} list="history" onLoggedOut={login} />;
       case "assertion-request": return <AssertionReviewPage api={assertions} id={target.id} onLoggedOut={login} />;

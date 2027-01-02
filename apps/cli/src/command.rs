@@ -62,6 +62,14 @@ pub enum Command {
         program: OsString,
         args: Vec<OsString>,
     },
+    /// `run --assertion`. It never falls back to `Run`, and only a named session can be used.
+    RunAssertion {
+        config: PathBuf,
+        request: PathBuf,
+        session: SessionName,
+        program: OsString,
+        args: Vec<OsString>,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UsageError;
@@ -87,6 +95,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         return Err(UsageError);
     }
     let (mut config, mut request, mut session, mut session_ttl) = (None, None, None, None);
+    let mut assertion = false;
     loop {
         let Some(option) = args.next() else {
             if run {
@@ -99,6 +108,13 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
                 return Err(UsageError);
             }
             break;
+        }
+        if run && option == "--assertion" {
+            if assertion {
+                return Err(UsageError);
+            }
+            assertion = true;
+            continue;
         }
         if option != "--config"
             && option != "--session"
@@ -148,6 +164,15 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, UsageE
         });
     }
     let program = args.next().filter(|p| !p.is_empty()).ok_or(UsageError)?;
+    if assertion {
+        return Ok(Command::RunAssertion {
+            config,
+            request: request.ok_or(UsageError)?,
+            session: session.ok_or(UsageError)?,
+            program,
+            args: args.collect(),
+        });
+    }
     Ok(Command::Run {
         config,
         request: request.ok_or(UsageError)?,

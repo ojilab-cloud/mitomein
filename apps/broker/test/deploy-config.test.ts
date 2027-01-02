@@ -30,6 +30,32 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('deployment modes', () => {
+  it('declares the DA key only for the issuer and never infers trust from it', () => {
+    vi.stubEnv('DELEGATION_ISSUER_PRIVATE_KEY', 'never-copy-a-key');
+    vi.stubEnv('DELEGATION_ISSUER', 'urn:da');
+    expect(() => config('github-issuance')).toThrow('DELEGATION_DELEGATOR_ISSUER');
+    vi.stubEnv('DELEGATION_DELEGATOR_ISSUER', 'urn:humans');
+    vi.stubEnv('DELEGATION_CLI_ISSUER', 'urn:cli');
+    const env = config('github-issuance').worker.env!;
+    expect(env).toMatchObject({ DELEGATION_ISSUER_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
+      storeId: 'synthetic-MITOMEIN_SECRETS_STORE_ID', secretName: 'MITOMEIN_DELEGATION_ISSUER_PRIVATE_KEY' }) });
+    expect(env).not.toHaveProperty('DELEGATION_ACCEPTANCE_SECONDS');
+    expect(env).not.toHaveProperty('DELEGATION_TRUSTED_ISSUER_A');
+    expect(JSON.stringify(env)).not.toContain('never-copy-a-key');
+    vi.stubEnv('DELEGATION_ACCEPTANCE_SECONDS', '300');
+    expect(config('github-issuance').worker.env).toMatchObject({ DELEGATION_ACCEPTANCE_SECONDS: bindings.text('300') });
+  });
+
+  it('allows a verifier without the issuer key and requires an audience for either public key', () => {
+    vi.stubEnv('DELEGATION_TRUSTED_ISSUER_B', 'public-slot');
+    expect(() => config('github-issuance')).toThrow('DELEGATION_AUDIENCE');
+    vi.stubEnv('DELEGATION_AUDIENCE', 'urn:verifier');
+    const env = config('github-issuance').worker.env!;
+    expect(env).not.toHaveProperty('DELEGATION_ISSUER_PRIVATE_KEY_STORE');
+    expect(env).not.toHaveProperty('DELEGATION_TRUSTED_ISSUER_A');
+    expect(env).toMatchObject({ DELEGATION_TRUSTED_ISSUER_B: bindings.text('public-slot') });
+  });
+
   it.each(['console-login', 'cli-pairing', 'github-link', 'github-org', 'github-issuance'])(
     '%s exposes the Cookie-only delegation routes using its existing Console bindings', async mode => {
       const environment = config(mode).worker.env!;

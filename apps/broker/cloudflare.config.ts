@@ -36,6 +36,26 @@ function required(name: string): string {
   return value;
 }
 
+// Provisioning one side never supplies a key or identifier to the other.
+function delegationBindings() {
+  const issuer = ["DELEGATION_ISSUER", "DELEGATION_DELEGATOR_ISSUER", "DELEGATION_CLI_ISSUER"];
+  const slots = ["DELEGATION_TRUSTED_ISSUER_A", "DELEGATION_TRUSTED_ISSUER_B"];
+  const supplied = (name: string) => process.env[name] !== undefined;
+  const texts = (names: string[]) => Object.fromEntries(names.map(name => [name, bindings.text(required(name))]));
+  return {
+    ...([...issuer, "DELEGATION_ACCEPTANCE_SECONDS"].some(supplied) ? {
+      ...texts(issuer),
+      // Leave the intake window unset to stop applications while retaining management.
+      ...(supplied("DELEGATION_ACCEPTANCE_SECONDS") ? texts(["DELEGATION_ACCEPTANCE_SECONDS"]) : {}),
+      DELEGATION_ISSUER_PRIVATE_KEY_STORE: bindings.secretsStoreSecret({
+        storeId: required("MITOMEIN_SECRETS_STORE_ID"), secretName: "MITOMEIN_DELEGATION_ISSUER_PRIVATE_KEY",
+      }),
+    } : {}),
+    ...(supplied("DELEGATION_AUDIENCE") || slots.some(supplied)
+      ? texts(["DELEGATION_AUDIENCE", ...slots.filter(supplied)]) : {}),
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   ...(configuredModes.includes(mode ?? "")
     ? { accountId: required("CLOUDFLARE_ACCOUNT_ID") }
@@ -55,6 +75,7 @@ export default defineConfig(({ mode }) => ({
       ? {
           env: {
             DB: bindings.d1({ id: required("MITOMEIN_D1_ID") }),
+            ...(mode === "github-issuance" ? delegationBindings() : {}),
             ...Object.fromEntries(
               [
                 ...consoleVariables,

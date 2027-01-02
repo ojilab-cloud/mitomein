@@ -188,7 +188,6 @@ it('reports an outage as such, and a target that is not the caller\'s as forbidd
 
 it('speaks the same contract as the Console, whatever the identifiers hold', async () => {
   const broker = createBroker({ database: sqliteAdapter(db), consoleLogin: config, now: () => now,
-    limits: { approvalDurationSeconds: 600, maxGrantDurationSeconds: 600, permitMaxIssuances: 1 },
     authority: { issuer: 'urn:da', approvalRequired, identify: () => null,
       sign: async () => { throw new Error('Console actions must not sign assertions'); } } });
   const api = createAssertionsApi(async (input, init) => {

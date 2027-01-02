@@ -8,6 +8,7 @@ import { createDelegatedCredentialHandler, type ProviderAdapter, type ResolvedEx
 import { signPresentation, type PresentationMessage } from '../src/http/delegation-presentation.js';
 import type { StoreDatabase, StoreStatement } from '../src/store/index.js';
 import { integrationCondition } from '../src/store/verified-issuance.js';
+import { createBroker } from '../src/app.js';
 import { applyMigrationsInWorkerd, migrationWorker } from './support/migrations.js';
 import { createSigner } from './support/signer.js';
 
@@ -74,8 +75,9 @@ async function present(proven = [permission(0), permission(1)], requested = [per
   return signPresentation(url, { recipient, permissions: requested, assertions }, presenter.keys, { createdAt: start, expiresAt: proofEnds });
 }
 const post = (message: PresentationMessage) => new Request(message.url, message);
-const handlerFor = (providers: ReadonlyMap<string, ProviderAdapter>, db = database) => createDelegatedCredentialHandler({ url, audience: 'urn:verifier',
-  database: db, now: () => clock, holds: () => undefined, trusted: [{ issuer: 'urn:da', publicKey: (da.publicJwk as { pub: string }).pub }], providers });
+const handlerFor = (providers: ReadonlyMap<string, ProviderAdapter>, db = database) => createBroker({ database: db, now: () => clock,
+  verifier: { url, audience: 'urn:verifier', holds: () => undefined,
+    trusted: [{ issuer: 'urn:da', publicKey: (da.publicJwk as { pub: string }).pub }], providers } }).fetch;
 /** Rules under which the delegator holds all of `effective`. */
 const evidence = (requested: readonly ReturnType<typeof permission>[], effective = [permission(0), permission(1)]) => ({ approvals: [] as ConfirmedApproval[],
   authority: { status: 'verified' as const, value: { delegator, requested, permissions: effective.map(permission => ({ permission, held: true, approvalRequired: false })) } } });

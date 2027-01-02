@@ -2,11 +2,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as fc from 'fast-check';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { createBroker } from '../src/app.js';
+import { signPresentation } from '../src/http/delegation-presentation.js';
 import type { AuthenticatedSubject } from '../src/domain/authenticated-subject.js';
 import { createAssertionSigner, type DelegationAssertion } from '../src/domain/delegation-assertion.js';
 import { principalNames } from '../src/domain/principal-names.js';
 import { createAssertionApplicationHandlers } from '../src/http/assertion-applications.js';
-import { cliSubject } from '../src/http/signature.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { AssertionIssuer } from '../src/store/assertion-issuance.js';
 import type { StoreDatabase } from '../src/store/index.js';
@@ -22,12 +22,13 @@ const entry = (permission: typeof read) => ({ permission, conditions: [] as { ty
 const body = { applicationId: 'application', audience: 'verifier', expiresAt: now + 500, requests: [entry(read)], intent: null as string | null };
 
 type Signer = Awaited<ReturnType<typeof createSigner>>;
-let a: Signer, b: Signer, signAssertion: (assertion: DelegationAssertion) => Promise<string>;
+let a: Signer, b: Signer, da: Signer, signAssertion: (assertion: DelegationAssertion) => Promise<string>;
 // Long enough for real names; what remains is what MAX_ENTRY_BYTES leaves for them.
 const long = (name: string) => `https://${name}.${'x'.repeat(80)}.example`;
 beforeAll(async () => {
   [a, b] = await Promise.all([createSigner(), createSigner()]);
-  signAssertion = await createAssertionSigner(long('da'), (await createSigner()).keys);
+  da = await createSigner();
+  signAssertion = await createAssertionSigner(long('da'), da.keys);
 });
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
@@ -50,11 +51,12 @@ async function fixture() {
   const clock = { time: now }, basis = new AssertionBasisStore(database);
   const policy = (rule: 'Permit' | 'ApprovalRequest', permissions: typeof read[], audience = 'verifier') => basis.confirmPolicy({
     condition: { kind: 'cli-session', sessionId: 'ws-a' }, audiences: [audience], permissions, conditions: [], rule, validUntil: null }, actor, now, () => false);
-  const handlers = createAssertionApplicationHandlers({ maxAcceptanceSeconds, now: () => clock.time, issuer: new AssertionIssuer(database, {
-    issuer: long('da'), sign: signAssertion, approvalRequired: () => false, clock: () => clock.time,
-    identify: principalNames({ delegators: long('humans'), delegatees: new Map([['cli', long('sessions')]]) }) }) });
-  const broker = createBroker({ database, signature, now: () => clock.time, signedRoutes: [{ method: 'POST', matches: path => path === '/v1/assertion-applications',
-    handle: (request, caller) => handlers.submit(request, cliSubject(caller)) }] });
+  const authority = { issuer: long('da'), sign: signAssertion, approvalRequired: () => false,
+    identify: principalNames({ delegators: long('humans'), delegatees: new Map([['cli', long('sessions')]]) }) };
+  const handlers = createAssertionApplicationHandlers({ maxAcceptanceSeconds, now: () => clock.time,
+    issuer: new AssertionIssuer(database, { ...authority, clock: () => clock.time }) });
+  const broker = createBroker({ database, signature, now: () => clock.time, authority,
+    limits: { approvalDurationSeconds: maxAcceptanceSeconds, maxGrantDurationSeconds: 600, permitMaxIssuances: 1 } });
   let nonce = 0;
   const sign = (signer: Signer, content: unknown) => signer.sign(clock.time, { method: 'POST', url, body: JSON.stringify(content), nonce: `nonce-${nonce++}` });
   const submit = async (signer: Signer, content: unknown) => {
@@ -67,6 +69,39 @@ async function fixture() {
 
 const identities = ['ws-a', 'ws-b', 'cli-a', 'owner', 'cli'];
 const declared = fc.oneof(fc.constantFrom(...identities), fc.string({ unit: 'grapheme', minLength: 1, maxLength: 30 }).filter(s => !s.includes('\0')));
+
+it('checks the issued response on a separate verifier with no DA records and no implicit Provider', async () => {
+  const { policy, basis, submit } = await fixture();
+  await policy('ApprovalRequest', [read]);
+  const pending = await submit(a, body);
+  await basis.decide(pending.json.id!, 'approved', actor, now);
+  const issued = await submit(a, body);
+  const assertions = issued.json.assertions!.map(token => { if (!token) throw new Error('Missing assertion'); return token; });
+  const endpoint = 'https://verifier.example/v1/credentials';
+  const db = migratedSqlite();
+  databases.push(db);
+  const database = sqliteAdapter(db);
+  const verifier = (keys: Signer[]) => createBroker({ database, now: () => now, verifier: {
+    url: endpoint, audience: body.audience, providers: new Map(), holds: () => undefined,
+    trusted: keys.map(key => ({ issuer: long('da'), publicKey: (key.publicJwk as { pub: string }).pub })),
+  } });
+  const present = () => signPresentation(endpoint, { recipient: { issuer: long('sessions'), subject: 'ws-a' },
+    permissions: [read], assertions }, a.keys, { createdAt: now, expiresAt: now + 60 });
+  const signed = await present();
+  const send = async (broker: ReturnType<typeof createBroker>, message = signed) => (await broker.fetch(new Request(endpoint, message))).status;
+  expect(await send(createBroker({ database }))).toBe(404);
+  expect(await send(verifier([b]))).toBe(401);
+  // A verified presentation is consumed before the missing Provider is discovered.
+  expect(await send(verifier([b, da]))).toBe(503);
+  expect(await send(verifier([da]))).toBe(409);
+  await basis.withdrawApproval(pending.json.id!, actor, now);
+  expect((await submit(a, body)).status).toBe(403);
+  const again = await present();
+  expect(await send(verifier([da]), again)).toBe(503);
+  expect(await send(verifier([]), again)).toBe(401);
+  expect(db.prepare('SELECT count(*) AS n FROM presentation_replays').get()!.n).toBe(2);
+  expect(db.prepare('SELECT count(*) AS n FROM verified_issuances').get()!.n).toBe(0);
+});
 
 it('takes the applicant only from the signature, whatever is declared, and repeats one response', async () => {
   const { db, policy, submit, count } = await fixture();

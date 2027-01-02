@@ -23,7 +23,11 @@ import { createConsoleRequestHandlers } from './http/console-requests.js';
 import { normalizeProblem, problem } from './http/problem.js';
 import { createRequestHandlers } from './http/requests.js';
 import { createSessionHandlers } from './http/session.js';
-import { verifySignedRequest, type VerifiedCaller } from './http/signature.js';
+import { cliSubject, verifySignedRequest, type VerifiedCaller } from './http/signature.js';
+import { createAssertionApplicationHandlers } from './http/assertion-applications.js';
+import { consoleAssertionRoutes } from './http/console-assertion-basis.js';
+import { createDelegatedCredentialHandler, type DelegatedCredentialSettings } from './http/delegated-credentials.js';
+import { AssertionIssuer } from './store/assertion-issuance.js';
 import type { OidcFetch } from './oidc/client.js';
 import type { StoreDatabase } from './store/index.js';
 import { ConsoleLoginStore } from './store/login.js';
@@ -55,6 +59,9 @@ export interface BrokerDependencies {
   fetch?: OidcFetch;
   now?: () => number;
   signedRoutes?: readonly SignedRoute[];
+  /** Each side is provisioned independently. A signing key never establishes verifier trust. */
+  authority?: Omit<ConstructorParameters<typeof AssertionIssuer>[1], 'clock'>;
+  verifier?: Omit<DelegatedCredentialSettings, 'database' | 'now'>;
 }
 
 function match(pattern: string, path: string): Params | undefined {
@@ -103,7 +110,27 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const consoleHypervGuests = dependencies.database ? createConsoleHypervGuestHandlers({ database: dependencies.database,
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
+  const { authority, verifier, database } = dependencies;
+  const authorityRoutes: Route[] = [];
+  if (database && authority && dependencies.limits) {
+    const applications = createAssertionApplicationHandlers({ now, issuer: new AssertionIssuer(database, { ...authority, clock: now }),
+      maxAcceptanceSeconds: dependencies.limits.approvalDurationSeconds });
+    authorityRoutes.push({ method: 'POST', pattern: '/v1/assertion-applications', auth: 'signed',
+      handle: (request, caller) => applications.submit(request, cliSubject(caller)) });
+    if (dependencies.consoleLogin) authorityRoutes.push(...consoleAssertionRoutes({ database, now,
+      config: dependencies.consoleLogin, approvalRequired: authority.approvalRequired }));
+  }
+  // The verifier authenticates the presentation, not the CLI Session. Do not import keys on unrelated requests.
+  const verifierRoutes: Route[] = [];
+  if (database && verifier) {
+    let handler: ReturnType<typeof createDelegatedCredentialHandler> | undefined;
+    verifierRoutes.push({ method: 'POST', pattern: '/v1/credentials', auth: 'public', handle: async request => {
+      handler ??= createDelegatedCredentialHandler({ ...verifier, database, now });
+      return (await handler)(request);
+    } });
+  }
   const routes: readonly Route[] = [
+    ...authorityRoutes, ...verifierRoutes,
     { method: 'GET', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.guests(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/guests/challenges', auth: 'cookie', handle: request => consoleHypervGuests?.challenge(request) ?? problem(503) },
     { method: 'POST', pattern: '/v1/console/hyperv/guests', auth: 'cookie', handle: request => consoleHypervGuests?.register(request) ?? problem(503) },

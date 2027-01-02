@@ -3,7 +3,8 @@ import * as fc from 'fast-check';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { ConsoleLoginConfig } from '../src/config/oidc.js';
 import { createAssertionsApi } from '../../console/src/assertions/api.js';
-import { consoleAssertionRoutes, createConsoleAssertionBasisHandlers } from '../src/http/console-assertion-basis.js';
+import { createBroker } from '../src/app.js';
+import { createConsoleAssertionBasisHandlers } from '../src/http/console-assertion-basis.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { hashCredential } from '../src/store/login.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
@@ -186,22 +187,16 @@ it('reports an outage as such, and a target that is not the caller\'s as forbidd
 });
 
 it('speaks the same contract as the Console, whatever the identifiers hold', async () => {
-  const routes = consoleAssertionRoutes({ database: sqliteAdapter(db), config, now: () => now, approvalRequired }), used = new Set<unknown>();
+  const broker = createBroker({ database: sqliteAdapter(db), consoleLogin: config, now: () => now,
+    limits: { approvalDurationSeconds: 600, maxGrantDurationSeconds: 600, permitMaxIssuances: 1 },
+    authority: { issuer: 'urn:da', approvalRequired, identify: () => null,
+      sign: async () => { throw new Error('Console actions must not sign assertions'); } } });
   const api = createAssertionsApi(async (input, init) => {
     const url = new URL(String(input), origin), headers = new Headers(init?.headers);
     headers.set('Cookie', `__Host-mitomein-session=${token}`);
     if (init?.method === 'POST') headers.set('Origin', origin);
     const request = new Request(url, { method: init?.method ?? 'GET', headers, body: init?.body ?? null });
-    // The router's own rule: an :id is exactly 43 base64url characters.
-    const matching = routes.flatMap(route => {
-      const found = new RegExp(`^${route.pattern.replace(':id', '(?<id>[A-Za-z0-9_-]{43})')}$`).exec(url.pathname);
-      return found && route.method === request.method ? [{ route, params: { ...found.groups } }] : [];
-    });
-    expect(matching).toHaveLength(1);
-    const { route, params } = matching[0]!;
-    expect(route.auth).toBe('cookie');
-    used.add(route);
-    return route.handle(request, params);
+    return broker.fetch(request);
   });
   await api.probe();
   const text = fc.string({ minLength: 1, maxLength: 20, unit: 'grapheme' });
@@ -232,7 +227,6 @@ it('speaks the same contract as the Console, whatever the identifiers hold', asy
   const first = await api.history();
   expect(first.applications).toHaveLength(Math.min(n, 100));
   expect(first.next).toBeNull();
-  expect(used.size).toBe(routes.length);
 });
 
 it('tells only the delegator that the basis can be managed here, without reading it', async () => {

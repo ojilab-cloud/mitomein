@@ -22,13 +22,31 @@ export type Receipt =
   /** Nothing was recorded, or the registration is no longer current. */
   | { readonly status: 'refused' };
 
+/** Who acted, by Console session, and when. */
+export interface Act { readonly sessionId: string; readonly at: number }
+
+/** History included: `policy.active` is false once withdrawn, while expiry is left to the reader. */
+export interface PolicyRecord { readonly policy: AdoptedPolicy<PolicyCondition>; readonly confirmed: Act; readonly withdrawn: Act | null }
+
+/** One application as recorded. Its state follows from these facts and the current time. */
+export interface ApplicationReview extends Omit<Extract<Receipt, { status: 'received' }>, 'status'> {
+  /** Self-reported and unverified. */
+  readonly intent: string | null;
+  readonly receivedAt: number;
+  readonly decision: (Act & { readonly outcome: 'approved' | 'rejected'; readonly withdrawn: Act | null }) | null;
+}
+
 interface ApplicationRow {
   id: string; method: string; principal: string; application_key: string; human_id: string; binding_id: string;
   key_thumbprint: string; audience: string; requests: string;
-  policies: string; intent: string | null; expires_at: number;
+  policies: string; intent: string | null; received_at: number; expires_at: number;
+}
+interface ReviewRow extends ApplicationRow {
+  valid_until: number | null; outcome: 'approved' | 'rejected' | null; decided_by: string; decided_at: number;
+  withdrawn_by: string | null; withdrawn_at: number;
 }
 interface PolicyRow {
-  id: string; human_id: string; condition: string; audiences: string; permissions: string; conditions: string;
+  id: string; human_id: string; human_session_id: string; withdrawn_by: string | null; withdrawn_at: number; condition: string; audiences: string; permissions: string; conditions: string;
   rule: PolicyDraft['rule']; created_at: number; expires_at: number | null;
 }
 
@@ -62,14 +80,20 @@ export class AssertionBasisStore {
 
   /** Policies of this delegator that are neither withdrawn nor expired. */
   async activePolicies(delegator: string, now: number): Promise<readonly AdoptedPolicy<PolicyCondition>[]> {
-    const { results } = await this.db.prepare(`SELECT * FROM assertion_policies p
-      WHERE human_id = ? AND created_at <= ? AND (expires_at IS NULL OR expires_at > ?)
-        AND NOT EXISTS (SELECT 1 FROM assertion_policy_withdrawals w WHERE w.policy_id = p.id) ORDER BY id`)
-      .bind(delegator, now, now).all<PolicyRow>();
-    return results.map(row => ({ id: row.id, delegator: row.human_id, condition: JSON.parse(row.condition) as PolicyCondition,
+    return (await this.policies(delegator)).map(({ policy }) => policy)
+      .filter(p => p.active && p.validFrom <= now && (p.validUntil === null || now < p.validUntil));
+  }
+
+  /** Every policy this delegator confirmed, including withdrawn and expired ones. */
+  async policies(delegator: string): Promise<readonly PolicyRecord[]> {
+    const { results } = await this.db.prepare(`SELECT p.*, w.human_session_id AS withdrawn_by, w.withdrawn_at
+      FROM assertion_policies p LEFT JOIN assertion_policy_withdrawals w ON w.policy_id = p.id
+      WHERE p.human_id = ? ORDER BY p.created_at, p.id`).bind(delegator).all<PolicyRow>();
+    return results.map(row => ({ policy: { id: row.id, delegator: row.human_id, condition: JSON.parse(row.condition) as PolicyCondition,
       audiences: JSON.parse(row.audiences) as string[], permissions: JSON.parse(row.permissions) as Permission[],
       conditions: JSON.parse(row.conditions) as AdoptedPolicy<PolicyCondition>['conditions'],
-      rule: row.rule, validFrom: row.created_at, validUntil: row.expires_at, active: true }));
+      rule: row.rule, validFrom: row.created_at, validUntil: row.expires_at, active: row.withdrawn_by === null },
+      confirmed: { sessionId: row.human_session_id, at: row.created_at }, withdrawn: act(row.withdrawn_by, row.withdrawn_at) }));
   }
 
   /** Receives an application, or finds the same one again. `applicant` must be the subject
@@ -99,10 +123,48 @@ export class AssertionBasisStore {
       ? { status: 'received', id: row.id, application: readApplication(row, binding.validUntil),
         policyIds: JSON.parse(row.policies) as (string | null)[] } : { status: 'conflict' };
   }
+
+  /** One application of this delegator by its internal id; null if there is none. */
+  async review(id: string, delegator: string): Promise<ApplicationReview | null> {
+    return (await this.reviews('a.id = ? AND a.human_id = ?', id, delegator))[0] ?? null;
+  }
+
+  /** Undecided, unexpired applications that need a decision, oldest first. */
+  async pending(delegator: string, now: number): Promise<readonly ApplicationReview[]> {
+    return this.reviews(`a.human_id = ? AND a.expires_at > ? AND d.application_id IS NULL AND EXISTS (
+      SELECT 1 FROM json_each(a.policies) e JOIN assertion_policies p ON p.id = e.value WHERE p.rule = 'ApprovalRequest')`, delegator, now);
+  }
+
+  /** Records the delegator's one decision on the application with this internal id. Issues
+   * nothing. Throws when not recorded. */
+  async decide(id: string, outcome: 'approved' | 'rejected', actor: ConsoleActor, now: number): Promise<void> {
+    await this.db.prepare('INSERT INTO assertion_decisions (application_id, outcome, human_session_id, decided_at) VALUES (?, ?, ?, ?)')
+      .bind(id, outcome, actor.sessionId, now).all();
+  }
+
+  /** Ends what rests on this approval and leaves the policies. Throws when not recorded. */
+  async withdrawApproval(id: string, actor: ConsoleActor, now: number): Promise<void> {
+    await this.db.prepare('INSERT INTO assertion_approval_withdrawals (application_id, human_session_id, withdrawn_at) VALUES (?, ?, ?)')
+      .bind(id, actor.sessionId, now).all();
+  }
+
+  private async reviews(where: string, ...values: (string | number)[]): Promise<ApplicationReview[]> {
+    const { results } = await this.db.prepare(`SELECT a.*, r.valid_until, d.outcome, d.human_session_id AS decided_by, d.decided_at,
+        w.human_session_id AS withdrawn_by, w.withdrawn_at
+      FROM assertion_applications a LEFT JOIN current_registrations r ON r.method = a.method AND r.binding_id = a.binding_id
+      LEFT JOIN assertion_decisions d ON d.application_id = a.id
+      LEFT JOIN assertion_approval_withdrawals w ON w.application_id = a.id
+      WHERE ${where} ORDER BY a.received_at, a.id`).bind(...values).all<ReviewRow>();
+    return results.map(row => ({ id: row.id, application: readApplication(row, row.valid_until ?? 0),
+      policyIds: JSON.parse(row.policies) as (string | null)[], intent: row.intent, receivedAt: row.received_at,
+      decision: row.outcome && { outcome: row.outcome, sessionId: row.decided_by, at: row.decided_at, withdrawn: act(row.withdrawn_by, row.withdrawn_at) } }));
+  }
 }
 
 /** The form the Console routes accept for an object ID. */
 const internalId = (): string => base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+
+const act = (sessionId: string | null, at: number): Act | null => sessionId === null ? null : { sessionId, at };
 
 function readApplication(row: ApplicationRow, validUntil: number): Application {
   const applicant: AuthenticatedSubject = { principal: row.principal, delegator: row.human_id,

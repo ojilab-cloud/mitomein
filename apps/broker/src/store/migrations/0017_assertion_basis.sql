@@ -108,3 +108,69 @@ END;
 CREATE TRIGGER assertion_application_no_delete BEFORE DELETE ON assertion_applications BEGIN
   SELECT RAISE(ABORT, 'assertion basis: immutable');
 END;
+
+-- The delegator's one decision on one application. The application row is immutable and names
+-- the adopted policies, so its id alone fixes what was reviewed. An application resting only on
+-- Permits awaits no decision.
+CREATE TABLE assertion_decisions (
+  application_id TEXT PRIMARY KEY REFERENCES assertion_applications(id),
+  outcome TEXT NOT NULL CHECK (outcome IN ('approved', 'rejected')),
+  human_session_id TEXT NOT NULL REFERENCES human_sessions(id),
+  decided_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TABLE assertion_approval_withdrawals (
+  application_id TEXT PRIMARY KEY REFERENCES assertion_decisions(application_id),
+  human_session_id TEXT NOT NULL REFERENCES human_sessions(id),
+  withdrawn_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER assertion_decision_insert BEFORE INSERT ON assertion_decisions BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: forbidden actor') WHERE NOT EXISTS (
+    SELECT 1 FROM assertion_applications a JOIN human_sessions h ON h.human_id = a.human_id
+    WHERE a.id = NEW.application_id AND h.id = NEW.human_session_id
+      AND h.kind = 'console' AND h.revoked_at IS NULL AND h.expires_at > NEW.decided_at);
+  SELECT RAISE(ABORT, 'assertion basis: already decided') WHERE EXISTS (
+    SELECT 1 FROM assertion_decisions WHERE application_id = NEW.application_id);
+  SELECT RAISE(ABORT, 'assertion basis: not awaiting a decision') WHERE NOT EXISTS (
+    SELECT 1 FROM assertion_applications a, json_each(a.policies) e JOIN assertion_policies p ON p.id = e.value
+    WHERE a.id = NEW.application_id AND a.expires_at > NEW.decided_at AND p.rule = 'ApprovalRequest');
+  -- Approval needs everything it would rest on. Whether a part could be approved is undecided,
+  -- so an application with any unsupported Permission is refused for now.
+  SELECT RAISE(ABORT, 'assertion basis: basis changed') WHERE NEW.outcome = 'approved' AND (
+    NOT EXISTS (SELECT 1 FROM assertion_applications a JOIN current_registrations r
+      ON r.method = a.method AND r.binding_id = a.binding_id AND r.principal = a.principal
+        AND r.delegator = a.human_id AND r.key_thumbprint = a.key_thumbprint
+      WHERE a.id = NEW.application_id AND r.active AND r.valid_until > NEW.decided_at)
+    OR EXISTS (SELECT 1 FROM assertion_applications a, json_each(a.policies) e
+      WHERE a.id = NEW.application_id AND NOT EXISTS (SELECT 1 FROM assertion_policies p
+        WHERE p.id = e.value AND (p.expires_at IS NULL OR p.expires_at > NEW.decided_at)
+          AND NOT EXISTS (SELECT 1 FROM assertion_policy_withdrawals w WHERE w.policy_id = p.id))));
+END;
+CREATE TRIGGER assertion_decision_audit AFTER INSERT ON assertion_decisions BEGIN
+  INSERT INTO audit_events (entity_id, event, occurred_at)
+    VALUES (NEW.application_id, 'assertion_application_' || NEW.outcome, NEW.decided_at);
+END;
+CREATE TRIGGER assertion_decision_no_update BEFORE UPDATE ON assertion_decisions BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+CREATE TRIGGER assertion_decision_no_delete BEFORE DELETE ON assertion_decisions BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+CREATE TRIGGER assertion_approval_withdrawal_insert BEFORE INSERT ON assertion_approval_withdrawals BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: forbidden actor') WHERE NOT EXISTS (
+    SELECT 1 FROM assertion_applications a JOIN human_sessions h ON h.human_id = a.human_id
+    WHERE a.id = NEW.application_id AND h.id = NEW.human_session_id
+      AND h.kind = 'console' AND h.revoked_at IS NULL AND h.expires_at > NEW.withdrawn_at);
+  SELECT RAISE(ABORT, 'assertion basis: not approved') WHERE NOT EXISTS (
+    SELECT 1 FROM assertion_decisions WHERE application_id = NEW.application_id AND outcome = 'approved');
+  SELECT RAISE(ABORT, 'assertion basis: already withdrawn') WHERE EXISTS (
+    SELECT 1 FROM assertion_approval_withdrawals WHERE application_id = NEW.application_id);
+END;
+CREATE TRIGGER assertion_approval_withdrawal_audit AFTER INSERT ON assertion_approval_withdrawals BEGIN
+  INSERT INTO audit_events (entity_id, event, occurred_at) VALUES (NEW.application_id, 'assertion_approval_withdrawn', NEW.withdrawn_at);
+END;
+CREATE TRIGGER assertion_approval_withdrawal_no_update BEFORE UPDATE ON assertion_approval_withdrawals BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+CREATE TRIGGER assertion_approval_withdrawal_no_delete BEFORE DELETE ON assertion_approval_withdrawals BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;

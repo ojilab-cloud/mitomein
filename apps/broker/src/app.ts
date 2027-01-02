@@ -14,6 +14,7 @@ import { createConsoleCliLoginHandlers } from './http/console-cli-logins.js';
 import { CliLoginStore } from './store/cli-login.js';
 import type { GithubAppConfig } from './config/github.js';
 import { createConsoleAuditHandlers } from './http/console-audit.js';
+import { installationBinding } from './http/github-installation-binding.js';
 import { createCredentialHandlers } from './http/credentials.js';
 import type { RequestLimits } from './config/limits.js';
 import type { ConsoleLoginConfig } from './config/oidc.js';
@@ -62,6 +63,7 @@ export interface BrokerDependencies {
   /** Each side is provisioned independently. A signing key never establishes verifier trust. */
   authority?: Omit<ConstructorParameters<typeof AssertionIssuer>[1], 'clock'>;
   applicationWindowSeconds?: number;
+  cliIssuer?: string;
   verifier?: Omit<DelegatedCredentialSettings, 'database' | 'now'>;
 }
 
@@ -117,6 +119,8 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     // Stopping intake must not prevent a delegator from withdrawing a prior decision.
     const applications = createAssertionApplicationHandlers({ now, issuer: new AssertionIssuer(database, { ...authority, clock: now }),
       maxAcceptanceSeconds: dependencies.applicationWindowSeconds });
+    authorityRoutes.push({ method: 'POST', pattern: '/v1/github/installation-binding', auth: 'signed',
+      handle: (request, caller) => installationBinding(database, caller, request) });
     authorityRoutes.push({ method: 'POST', pattern: '/v1/assertion-applications', auth: 'signed',
       handle: (request, caller) => applications.submit(request, cliSubject(caller)) });
     if (dependencies.consoleLogin) authorityRoutes.push(...consoleAssertionRoutes({ database, now,

@@ -52,7 +52,7 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
   const now = () => Math.floor(Date.now() / 1000);
   return {
     ...(db ? { database: db } : {}),
-    ...(signature ? { signature } : {}),
+    ...(signature ? { signature, cliIssuer: `${signature.publicOrigin}/cli` } : {}),
     ...(validRequestLimits(limits) ? { limits } : {}),
     ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
     ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),

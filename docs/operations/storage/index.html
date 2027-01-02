@@ -13,8 +13,9 @@
     <article id="scheduled-maintenance" data-kind="operation" data-status="accepted">
       <h2>定期メンテナンス</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>scheduled ハンドラーは 5 分ごとに予定時刻を Unix 秒に変換し、保持期限を過ぎた使用済み nonce と、承認期限に達した審査待ちの申請を各最大 100 件処理する。期限の有効性は各要求でも検査し、定期処理の完了には依存しない。</p>
+      <p>scheduled ハンドラーは 5 分ごとに予定時刻を Unix 秒に変換し、保持期限を過ぎた使用済み nonce と、承認期限に達した審査待ちの申請を各最大 100 件処理する。続けて、満了した<a href="../../contracts/storage/index.html#presentation-replay-records">提示要求の再送防止記録</a>を最大 100 件削除する。期限の有効性は各要求でも検査し、定期処理の完了には依存しない。</p>
       <p>申請の期限切れと監査は同時に確定し、重複実行でも一件だけ記録する。nonce の削除と申請更新は別々の文であり、後者の失敗時は次回に未処理分を再試行できる。監査や発行の記録は削除しない。</p>
+      <p>再送防止記録の削除に失敗しても、残った記録は再送を拒否し続け、次回に削除を再試行する。この失敗では GitHub Installation の同期を止めないが、定期実行は失敗として終わる。再送防止記録の表は 0016 の migration が追加するため、Worker より先に適用する。</p>
       <p>実行間隔は<a href="../../../apps/broker/cloudflare.config.ts">Broker の配布設定</a>、一回の処理件数は<a href="../../../apps/broker/src/store/maintenance.ts">保守処理</a>が定める。</p>
     </article>
   </main>

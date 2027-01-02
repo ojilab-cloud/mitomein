@@ -14,7 +14,8 @@ export function Grounds(props: { rows: ReturnType<typeof parseGrounds> }) {
   return <ul><For each={props.rows}>{g => <li><dl>
     <dt>{m.issuer}</dt><dd>{g.issuer}</dd><dt>{m.delegationId}</dt><dd>{g.delegationId}</dd>
     <dt>{m.requestId}</dt><dd>{g.requestId}</dd><dt>{m.policyId}</dt><dd>{g.policyId}</dd>
-    <dt>{m.approval}</dt><dd>{g.approvalRequired ? m.required : m.notRequired}</dd>
+    <dt>{m.individualApproval}</dt><dd>{g.approvalBasis === null ? m.unavailable : g.approvalBasis === "approved" ? m.approved : m.permitApproval}</dd>
+    <dt>{m.providerRequirement}</dt><dd>{g.approvalRequired ? m.required : m.notRequired}</dd>
     <dt>{m.provider}</dt><dd>{g.permission.rprv}</dd><dt>{m.resource}</dt><dd>{g.permission.resource}</dd>
     <dt>{m.operation}</dt><dd>{g.permission.operation}</dd>
   </dl></li>}</For></ul>;

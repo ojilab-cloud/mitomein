@@ -33,7 +33,8 @@
       <h2>委譲証明を提示した発行の監査</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>証明の提示による発行は <code>kind</code> が <code>issuance</code> の行で、発行の <code>id</code> と <code>createdAt</code> を返す。<code>status</code> と <code>outcome</code> は null、<code>issuanceCount</code> は 1 である。</p>
-      <p>発行 ID から読む新しい詳細は、同じ <code>kind</code>、旧形式の issuances の一要素と同形の <code>issuance</code>、権限ごとの <code>grounds</code>、未記録（not_recorded）を示す <code>authorityEvidence</code> を返す。各根拠は <code>issuer</code>、<code>delegationId</code>、<code>requestId</code>、<code>policyId</code>、<code>approvalRequired</code> と <code>permission</code>（rprv、resource、operation）を持つ。</p>
+      <p>発行 ID から読む新しい詳細は、同じ <code>kind</code>、旧形式の issuances の一要素と同形の <code>issuance</code>、権限ごとの <code>grounds</code>、未記録（not_recorded）を示す <code>authorityEvidence</code> を返す。各根拠は <code>issuer</code>、<code>delegationId</code>、<code>requestId</code>、<code>policyId</code>、<code>approvalBasis</code>、<code>approvalRequired</code> と <code>permission</code>（rprv、resource、operation）を持つ。</p>
+      <p><code>approvalBasis</code> は委譲時に保存した個別承認 ID があれば approved、個別承認を使わなかった委譲では permit を返す。Console はこの項目がない場合や null の場合は未確認とし、現在の Policy から推定しない。<code>approvalRequired</code> は発行時に利用先が個別承認を必須としたかだけを示す。</p>
     </article>
 
     <article id="audit-access" data-kind="contract" data-status="accepted">

@@ -84,6 +84,14 @@
       <p>Console は一覧を 1 ページずつ表示し、次のページへ進む操作を備える。承認待ちと履歴の画面を開き直すと、最新のページから始める。古い履歴を黙って切り捨てない。ページの上限、順序、閲覧中に状態が変わる場合の扱いは<a href="../../contracts/console/requests.html#request-lists">申請の一覧</a>が定める。</p>
     </article>
 
+    <article id="assertion-basis-management" data-kind="requirement" data-status="draft">
+      <h2>Assertion の委譲規則と個別承認</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>本人は「Assertion の委譲規則」で規則を作成・撤回し、「Assertion の承認待ち」から申請を一件ずつ審査する。「Assertion の申請と判断の履歴」では、判断を終えた申請も開ける。規則の作成と申請の承認には、それぞれの操作のほかに確認の段階を加えない。</p>
+      <p>審査画面に表示する情報は <a href="../human/index.html#request-approval-screen">Console の個別承認画面</a>、撤回の確認で示す効果は<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>が定める。規則の撤回と個別承認の撤回は、別の操作として扱う。</p>
+      <p>Broker がこの管理を提供しない間は、ナビゲーションに項目を出さず、画面を直接開いても操作を表示しない。送信結果が不明な場合の扱いは<a href="#management-failures">委譲の管理で通信が失敗したとき</a>と同じである。API は <a href="../../contracts/console/assertions.html">Assertion の根拠の管理 API</a> が定める。</p>
+    </article>
+
     <article id="integrations" data-kind="requirement" data-status="accepted">
       <h2>外部連携</h2>
       <p>適用範囲：現行 MVP。</p>

@@ -62,6 +62,10 @@ export function token(value: unknown): string {
 }
 /** Where one application is reviewed. A locator grants nothing. */
 export const locator = (id: string): string => `/#assertion-request=${token(id)}`;
+export function parseAssertionLocator(fragment: string): { kind: "assertion-request"; id: string } | null {
+  const id = /^#assertion-request=([A-Za-z0-9_-]{43})$/.exec(fragment)?.[1];
+  return id && fragment.endsWith(id) ? { kind: "assertion-request", id } : null;
+}
 function distinct<T extends { readonly id: string }>(items: T[]): T[] {
   if (new Set(items.map(item => item.id)).size !== items.length) throw Error("Duplicate identifier");
   return items;

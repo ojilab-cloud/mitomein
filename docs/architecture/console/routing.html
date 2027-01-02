@@ -18,7 +18,7 @@
       <p><a href="../../../apps/console/src/Layout.tsx">サイドバー</a>には通常のリンクを使う。<a href="../../../apps/console/src/routes.ts">Navigation API のハンドラー</a>は、同じオリジンの既知の画面と、申請・ペアリングのリンクだけを処理する。再読み込み、ログイン先への移動、フォーム送信、ダウンロードはブラウザに任せる。Navigation API に対応しないブラウザでも、リンク先を直接開ける。</p>
       <p>画面とパスの対応は、同じ <a href="../../../apps/console/src/routes.ts">routes.ts</a> の定義が定める。画面ごとの操作は<a href="../../requirements/console/screens.html">画面別要件</a>が定める。URL については次の条件を守る。</p>
       <ul>
-        <li>申請詳細と CLI ログイン確認は、既存のフラグメントを受け付ける。手続き ID をパスやクエリーに移すと、ページ取得時にサーバーへ送信される。現行の一度限りの引き継ぎを保つ。</li>
+        <li>申請詳細と CLI ログイン確認は、既存のフラグメントを受け付ける。手続き ID をパスやクエリーに移すと、ページ取得時にサーバーへ送信される。現行の一度限りの引き継ぎを保つ。製品未導入の <a href="../../contracts/console/assertions.html#assertion-review-url">Assertion の審査画面の URL</a> も同じ方式で扱う。</li>
         <li>ポリシーの画面では、未保存の編集内容を URL に含めない。</li>
         <li>判断の履歴では、一覧の絞り込みと詳細の ID を区別する。</li>
         <li>外部連携では、OAuth への移動とコールバックを Broker に任せる。</li>

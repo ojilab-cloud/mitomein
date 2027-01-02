@@ -1,8 +1,14 @@
-import { parseLocator } from "./requests/model.js";
+import { parseAssertionLocator } from "./assertions/model.js";
+import { parseLocator as parseRequestLocator } from "./requests/model.js";
 
-export const paths = { home: "/", tokens: "/tokens", sessions: "/cli-sessions", "hyperv-hosts": "/hyperv-hosts", "hyperv-guests": "/hyperv-guests", pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies", "permission-sets": "/permission-sets" } as const;
+export const paths = { home: "/", tokens: "/tokens", sessions: "/cli-sessions", "hyperv-hosts": "/hyperv-hosts", "hyperv-guests": "/hyperv-guests", pending: "/requests", resolved: "/requests/history", integrations: "/integrations", policy: "/policies", "permission-sets": "/permission-sets",
+  "assertion-policies": "/assertion-policies", "assertion-pending": "/assertion-requests", "assertion-history": "/assertion-requests/history" } as const;
 type Page = keyof typeof paths;
-export type Route = { kind: Page } | NonNullable<ReturnType<typeof parseLocator>>;
+const parseLocator = (fragment: string) => parseRequestLocator(fragment) ?? parseAssertionLocator(fragment);
+type Target = NonNullable<ReturnType<typeof parseLocator>>;
+export type Route = { kind: Page } | Target;
+/** The list a located target belongs to, shown in the address bar instead of its fragment. */
+export const listOf = (target: Target): Page => target.kind === "assertion-request" ? "assertion-pending" : "pending";
 const pages = new Map<string, Page>(Object.entries(paths).map(([page, path]) => [path, page as Page]));
 const returnKey = "mitomein.console.return-fragment";
 
@@ -25,7 +31,7 @@ export function initialRoute(): Route {
   const { pathname, hash, search } = location;
   const resume = pathname === "/" && !hash && !search ? saved ?? "" : "";
   const target = parseLocator(hash || resume);
-  const page = target ? "pending" : pages.get(resume) ?? pages.get(pathname) ?? "home";
+  const page = target ? listOf(target) : pages.get(resume) ?? pages.get(pathname) ?? "home";
   if (pathname === "/" || hash && hash !== "#console-content") {
     replacePath(paths[page] + search + (hash === "#console-content" ? hash : ""));
   }
@@ -43,7 +49,7 @@ export function listen(show: (route: Route) => void): () => void {
     if (!locator && (!page || url.hash || event.hashChange)) return;
     event.intercept({ focusReset: "manual", handler: async () => {
       if (event.signal.aborted) return;
-      if (locator) replacePath(paths.pending);
+      if (locator) replacePath(paths[listOf(locator)]);
       show(locator ?? { kind: page! });
       document.getElementById("console-content")?.focus({ preventScroll: true });
     } });
@@ -53,7 +59,7 @@ export function listen(show: (route: Route) => void): () => void {
     if (location.pathname !== "/") return;
     const locator = parseLocator(location.hash);
     if (!locator) return;
-    replacePath(paths.pending);
+    replacePath(paths[listOf(locator)]);
     show(locator);
     document.getElementById("console-content")?.focus();
   }

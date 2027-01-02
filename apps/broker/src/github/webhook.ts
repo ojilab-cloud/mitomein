@@ -1,3 +1,5 @@
+import { readBody } from '../http/body.js';
+
 export const githubWebhookLimit = 1024 * 1024;
 const events = ['installation', 'installation_repositories', 'installation_target'] as const;
 export interface GithubEvent {
@@ -15,25 +17,8 @@ const metadata = (value: unknown): string | null => typeof value === 'string' &&
 export async function receiveGithubWebhook(request: Request, secret: unknown, queue: unknown): Promise<Response> {
   const reply = (status: number) => new Response(null, { status, headers: { 'Cache-Control': 'no-store' } });
   if (typeof secret !== 'string' || !secret.length || !record(queue) || typeof queue.send !== 'function') return reply(503);
-  const length = request.headers.get('Content-Length');
-  if (length !== null && /^\d+$/.test(length) && Number(length) > githubWebhookLimit) return reply(413);
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = request.body?.getReader();
-  if (reader) {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > githubWebhookLimit) { void reader.cancel().catch(() => {}); return reply(413); }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-  }
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+  const body = await readBody(request, githubWebhookLimit);
+  if (!body) return reply(413);
   const signature = request.headers.get('X-Hub-Signature-256');
   if (!signature || !/^sha256=[a-fA-F0-9]{64}$/.test(signature)) return reply(401);
   const bytes = Uint8Array.from(signature.slice(7).match(/../g)!, hex => Number.parseInt(hex, 16));

@@ -11,6 +11,6 @@ Broker and Console tests read this file to check the actual handler output again
 | Detail profile, original content and hash, impacts, expiry projection | [Request API contract](../../docs/contracts/console/requests.html) |
 | Bounded lists and cursors | [Request lists](../../docs/contracts/console/requests.html#request-lists) |
 | Producer and Console field constraints | [Field constraints](../../docs/contracts/console/requests.html#field-constraints) |
-| Regression coverage and what it does not cover | [Request wire verification](../../docs/verification/console/index.html#request-wire) |
+| Request properties and verification limits | [Request wire verification](../../docs/verification/console/index.html#request-wire) |
 
 Do not restate the contract here. Update the linked documents and this fixture together when the wire format changes.

@@ -74,7 +74,7 @@
     </article>
 
     <article id="git-adapter-checks" data-kind="verification" data-status="accepted">
-      <h2>Git・gh adapter の回帰検査</h2>
+      <h2>Git・gh adapter の検証</h2>
       <p>適用範囲：現行 MVP。</p>
       <p><code>pnpm run test:cli:git</code> は、既存の認証選択検査に加え、実 CLI、合成 Broker、起動検出用の Git/gh で、通常 adapter の成功と拒否を検査する。非対話 Bash の有効化と直接 CLI、各操作の申請権限、子の非 TTY 出力と終了コード、承認・拒否とセッション再利用を確認する。実 Git の credential コマンドで生成された helper を呼び、対象一致、別パス拒否、保存・削除要求の無視も検査する。</p>
       <p>検査は Linux の Docker を使い、ローカルと CI で同じ方法で実行する。Docker を利用できない場合は、スキップせず失敗とする。実行条件は次のとおりである。</p>

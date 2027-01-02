@@ -29,6 +29,7 @@ const seed = [
   `INSERT INTO workload_sessions VALUES ('a', 'cli-a', 'public-a', 'key-a', 'ml-dsa-65', 1000, NULL),
     ('b', 'cli-b', 'public-b', 'key-b', 'ml-dsa-65', 1000, NULL), ('c', 'cli-other', 'public-c', 'key-c', 'ml-dsa-65', 1000, NULL)`,
 ];
+const receive = (store: AssertionBasisStore, a: Application, at: number, intent: string | null = null) => store.receive(a, intent, at, noApprovalRequired);
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 function open() {
@@ -62,6 +63,7 @@ it('confirms and withdraws a policy only by its owner in a live Console session'
   }
   await expect(store.confirmPolicy({ ...draft, condition: { kind: 'cli-session', sessionId: 'c' } }, actor, now, noApprovalRequired)).rejects.toThrow('inactive registration');
   const id = await store.confirmPolicy({ ...draft, validUntil: 300 }, actor, now, noApprovalRequired);
+  expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
   const stored = { ...draft, id, delegator: 'owner', validFrom: now, validUntil: 300, active: true };
   expect(await store.activePolicies('owner', 299)).toEqual([stored]);
   expect(await store.activePolicies('owner', 300)).toEqual([]);
@@ -97,7 +99,7 @@ it('binds an application identifier of a delegatee to what was received first', 
     for (const s of submissions) {
       const key = JSON.stringify([s.applicant.principal, s.id]);
       const content = JSON.stringify([s.audience, s.expiresAt, s.requests.map(r => [Object.entries(r.permission).sort(), r.conditions.map(c => [c.type, c.value])])]);
-      const result = await store.receive(s, now);
+      const result = await receive(store, s, now);
       const known = first.get(key);
       if (known && known.content !== content) expect(result).toEqual({ status: 'conflict' });
       else {
@@ -118,24 +120,52 @@ it.each<[string, Partial<Application>]>([
   ['conditions', { requests: [{ permission: read, conditions: [] }, { permission: write, conditions: [{ type: 'x', value: 'y' }] }] }],
 ])('reports a conflict when only the %s differs', async (_, changes) => {
   const { store } = open();
-  expect(await store.receive(application(), now)).toMatchObject({ status: 'received' });
-  expect(await store.receive(application(changes), now)).toEqual({ status: 'conflict' });
+  expect(await receive(store, application(), now)).toMatchObject({ status: 'received' });
+  expect(await receive(store, application(changes), now)).toEqual({ status: 'conflict' });
+});
+
+it('keeps the intent as declared, and the policy adopted at first receipt', async () => {
+  const { store } = open();
+  const [first, second] = [await store.confirmPolicy({ ...draft, permissions: [read] }, actor, now, noApprovalRequired),
+    await store.confirmPolicy({ ...draft, permissions: [read], audiences: ['another'] }, actor, now, noApprovalRequired)];
+  expect(await receive(store, application(), now, 'release')).toMatchObject({ policyIds: [first, null] });
+  expect(await receive(store, application(), now, 'cleanup')).toEqual({ status: 'conflict' });
+  expect(await receive(store, application({ audience: 'another', id: 'second' }), now)).toMatchObject({ policyIds: [second, null] });
+  // Neither a later policy nor a withdrawal changes what an earlier application rests on.
+  await store.confirmPolicy(draft, actor, now, noApprovalRequired);
+  await store.withdrawPolicy(first, actor, now);
+  expect(await receive(store, application(), now, 'release')).toMatchObject({ policyIds: [first, null] });
+});
+
+it.each(['withdrawn', 'expired', 'foreign'])('records nothing on a policy that is %s by the time of the insert', async reason => {
+  const { db, store } = open();
+  const stale = await store.confirmPolicy({ ...draft, validUntil: 150 }, actor, now, noApprovalRequired);
+  const listed = (await store.activePolicies('owner', now)).map(p => ({ ...p, validUntil: null }));
+  if (reason === 'withdrawn') await store.withdrawPolicy(stale, actor, now);
+  if (reason === 'foreign') {
+    const foreign = await store.confirmPolicy(draft, { humanId: 'other', sessionId: 'other-console' }, now, noApprovalRequired);
+    listed[0] = { ...listed[0]!, id: foreign };
+  }
+  // The read happened before the change that the insert has to notice.
+  store.activePolicies = () => Promise.resolve(listed);
+  expect(await receive(store, application(), reason === 'expired' ? 150 : now)).toEqual({ status: 'refused' });
+  expect(db.prepare('SELECT count(*) AS n FROM assertion_applications').get()).toEqual({ n: 0 });
 });
 
 it('receives only from the registration as currently recorded, also when sent again', async () => {
   const { db, store } = open();
   const refused = { status: 'refused' };
-  expect(await store.receive(application({ applicant: cli('a', 'key-b') }), now)).toEqual(refused);
-  expect(await store.receive(application({ applicant: cli('a', 'key-a', 'other') }), now)).toEqual(refused);
-  expect(await store.receive(application({ applicant: { ...cli('a'), binding: { ...cli('a').binding, method: 'synthetic' } } }), now)).toEqual(refused);
-  expect(await store.receive(application({ expiresAt: now }), now)).toEqual(refused);
-  expect(await store.receive(application(), now)).toMatchObject({ status: 'received' });
-  expect(await store.receive(application(), 199)).toMatchObject({ status: 'received' });
-  expect(await store.receive(application(), 200)).toEqual(refused);
+  expect(await receive(store, application({ applicant: cli('a', 'key-b') }), now)).toEqual(refused);
+  expect(await receive(store, application({ applicant: cli('a', 'key-a', 'other') }), now)).toEqual(refused);
+  expect(await receive(store, application({ applicant: { ...cli('a'), binding: { ...cli('a').binding, method: 'synthetic' } } }), now)).toEqual(refused);
+  expect(await receive(store, application({ expiresAt: now }), now)).toEqual(refused);
+  expect(await receive(store, application(), now)).toMatchObject({ status: 'received' });
+  expect(await receive(store, application(), 199)).toMatchObject({ status: 'received' });
+  expect(await receive(store, application(), 200)).toEqual(refused);
   db.exec("UPDATE human_sessions SET revoked_at = 150 WHERE id = 'cli-a'");
-  expect(await store.receive(application(), 150)).toEqual(refused);
+  expect(await receive(store, application(), 150)).toEqual(refused);
   // The same name from another registration is a different applicant.
-  expect(await store.receive(application({ applicant: cli('b') }), 150)).toMatchObject({ status: 'received' });
+  expect(await receive(store, application({ applicant: cli('b') }), 150)).toMatchObject({ status: 'received' });
   expect(db.prepare('SELECT count(*) AS n FROM assertion_applications').get()).toEqual({ n: 2 });
 });
 
@@ -143,7 +173,7 @@ it('keeps recorded facts from being changed, deleted or replaced', async () => {
   const { db, store } = open();
   const policy = await store.confirmPolicy(draft, actor, now, noApprovalRequired);
   await store.withdrawPolicy(policy, actor, now);
-  await store.receive(application(), now);
+  await receive(store, application(), now);
   const tables = ['assertion_policies', 'assertion_policy_withdrawals', 'assertion_applications'];
   const facts = () => tables.map(t => db.prepare(`SELECT * FROM ${t}`).all());
   const before = facts();
@@ -155,7 +185,7 @@ it('keeps recorded facts from being changed, deleted or replaced', async () => {
   expect(() => db.exec("INSERT OR REPLACE INTO assertion_policies SELECT * FROM assertion_policies")).toThrow('existing policy');
   expect(() => db.exec("INSERT OR REPLACE INTO assertion_policy_withdrawals SELECT policy_id, human_session_id, 101 FROM assertion_policy_withdrawals")).toThrow('already withdrawn');
   db.exec(`INSERT OR REPLACE INTO assertion_applications SELECT 'new', method, principal, application_key, human_id, binding_id,
-    key_thumbprint, 'replaced', requests, received_at, expires_at FROM assertion_applications`);
+    key_thumbprint, 'replaced', requests, policies, intent, received_at, expires_at FROM assertion_applications`);
   expect(facts()).toEqual(before);
 });
 
@@ -178,7 +208,7 @@ it('settles concurrent submissions under one identifier on a single content in D
     const store = new AssertionBasisStore(d1 as unknown as D1Database);
     for (let round = 0; round < 10; round++) {
       const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
-        store.receive(application({ id: `round-${round}`, audience: `verifier-${i % 2}` }), now)));
+        receive(store, application({ id: `round-${round}`, audience: `verifier-${i % 2}` }), now)));
       const received = results.filter(r => r.status === 'received');
       expect(received).toHaveLength(4);
       expect(new Set(received.map(r => `${r.id} ${r.application.audience}`)).size).toBe(1);

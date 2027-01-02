@@ -49,12 +49,12 @@ export interface DelegationCandidate {
 const sameApplicant = (a: AuthenticatedSubject, b: AuthenticatedSubject): boolean =>
   a.principal === b.principal && a.delegator === b.delegator && a.binding.method === b.binding.method
   && a.binding.id === b.binding.id && a.binding.keyThumbprint === b.binding.keyThumbprint;
-const samePermission = (a: Permission, b: Permission): boolean =>
+export const samePermission = (a: Permission, b: Permission): boolean =>
   a.rprv === b.rprv && a.resource === b.resource && a.operation === b.operation;
-const sameConditions = (a: readonly Condition[], b: readonly Condition[]): boolean =>
+export const sameConditions = (a: readonly Condition[], b: readonly Condition[]): boolean =>
   a.length === b.length && a.every((c, i) => c.type === b[i]!.type && c.value === b[i]!.value);
 /** The single entry for a Permission; an ambiguous list has none. */
-function entryFor<E extends Entrusted>(entries: readonly E[], permission: Permission): E | undefined {
+export function entryFor<E extends Entrusted>(entries: readonly E[], permission: Permission): E | undefined {
   const found = entries.filter(e => samePermission(e.permission, permission));
   return found.length === 1 ? found[0] : undefined;
 }

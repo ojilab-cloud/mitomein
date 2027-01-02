@@ -1,7 +1,9 @@
+import { base64urlEncode } from '@mitomein/base64url';
 import type { AuthenticatedSubject } from '../domain/authenticated-subject.js';
 import type { Permission } from '../domain/delegation-assertion.js';
 import type { AdoptedPolicy, Application } from '../domain/delegation-candidate.js';
-import type { PolicyCondition } from '../domain/policy.js';
+import { adoptPolicies, type ApprovalRequired } from '../domain/policy-adoption.js';
+import { cliCondition, type PolicyCondition } from '../domain/policy.js';
 import { canonicalJson } from '../domain/request-content.js';
 import type { StoreDatabase } from './index.js';
 
@@ -12,14 +14,18 @@ export type PolicyDraft = Pick<AdoptedPolicy<PolicyCondition>, 'condition' | 'au
 
 export type Receipt =
   /** `id` is internal; the application itself keeps the identifier the applicant chose. */
-  | { readonly status: 'received'; readonly id: string; readonly application: Application }
-  /** The identifier is already bound to another key, deadline or content. */
+  | { readonly status: 'received'; readonly id: string; readonly application: Application;
+    /** Adopted at first receipt for each request in order; null where nothing supported it. */
+    readonly policyIds: readonly (string | null)[] }
+  /** The identifier is already bound to another key, deadline, content or intent. */
   | { readonly status: 'conflict' }
+  /** Nothing was recorded, or the registration is no longer current. */
   | { readonly status: 'refused' };
 
 interface ApplicationRow {
   id: string; method: string; principal: string; application_key: string; human_id: string; binding_id: string;
-  key_thumbprint: string; audience: string; requests: string; expires_at: number;
+  key_thumbprint: string; audience: string; requests: string;
+  policies: string; intent: string | null; expires_at: number;
 }
 interface PolicyRow {
   id: string; human_id: string; condition: string; audiences: string; permissions: string; conditions: string;
@@ -35,11 +41,11 @@ export class AssertionBasisStore {
   /** `approvalRequired` is the management side's classification of a Permission. A Permit is
    * refused unless it is known to be false for every Permission. Throws when not confirmed. */
   async confirmPolicy(draft: PolicyDraft, actor: ConsoleActor, now: number,
-    approvalRequired: (permission: Permission) => boolean | undefined): Promise<string> {
+    approvalRequired: ApprovalRequired): Promise<string> {
     if (draft.rule === 'Permit' && !draft.permissions.every(p => approvalRequired(p) === false)) {
       throw new Error('Permit is not allowed for these permissions');
     }
-    const id = crypto.randomUUID();
+    const id = internalId();
     await this.db.prepare(`INSERT INTO assertion_policies
       (id, human_id, human_session_id, condition, audiences, permissions, conditions, rule, created_at, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -67,17 +73,21 @@ export class AssertionBasisStore {
   }
 
   /** Receives an application, or finds the same one again. `applicant` must be the subject
-   * authenticated for this call, with possession of its key proven. Grants nothing. */
-  async receive(submitted: Application, now: number): Promise<Receipt> {
+   * authenticated for this call, with possession of its key proven. Grants nothing.
+   * `intent` is a declaration for the reviewer and never reaches the choice of a policy. */
+  async receive(submitted: Application, intent: string | null, now: number, approvalRequired: ApprovalRequired): Promise<Receipt> {
     const { applicant: { principal, delegator, binding }, audience, expiresAt } = submitted;
     const requests = canonicalJson(submitted.requests);
-    canonicalJson([submitted.id, audience]); // Text that is not well formed would be altered when stored.
+    canonicalJson([submitted.id, audience, intent]); // Text that is not well formed would be altered when stored.
     if (now >= expiresAt || now >= binding.validUntil) return { status: 'refused' };
+    // The insert refuses a subject that is not the current registration, and a policy withdrawn since.
+    const adopted = adoptPolicies({ now, application: submitted, registration: { ...submitted.applicant, active: true },
+      policies: await this.activePolicies(delegator, now), conditionHolds: cliCondition, approvalRequired });
     await this.db.prepare(`INSERT INTO assertion_applications
-      (id, method, principal, application_key, human_id, binding_id, key_thumbprint, audience, requests, received_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(crypto.randomUUID(), binding.method, principal, submitted.id, delegator, binding.id, binding.keyThumbprint,
-        audience, requests, now, expiresAt).all();
+      (id, method, principal, application_key, human_id, binding_id, key_thumbprint, audience, requests, policies, intent, received_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(internalId(), binding.method, principal, submitted.id, delegator, binding.id, binding.keyThumbprint,
+        audience, requests, canonicalJson(adopted.map(p => p && p.id)), intent, now, expiresAt).all();
     const { results: [row] } = await this.db.prepare(`SELECT a.* FROM assertion_applications a
       WHERE a.method = ?1 AND a.principal = ?2 AND a.application_key = ?3 AND EXISTS (
         SELECT 1 FROM current_registrations WHERE method = ?1 AND principal = ?2 AND delegator = ?4 AND binding_id = ?5
@@ -85,10 +95,14 @@ export class AssertionBasisStore {
       .bind(binding.method, principal, submitted.id, delegator, binding.id, binding.keyThumbprint, now).all<ApplicationRow>();
     if (!row) return { status: 'refused' };
     return row.human_id === delegator && row.binding_id === binding.id && row.key_thumbprint === binding.keyThumbprint
-      && row.audience === audience && row.requests === requests && row.expires_at === expiresAt
-      ? { status: 'received', id: row.id, application: readApplication(row, binding.validUntil) } : { status: 'conflict' };
+      && row.audience === audience && row.requests === requests && row.expires_at === expiresAt && row.intent === intent
+      ? { status: 'received', id: row.id, application: readApplication(row, binding.validUntil),
+        policyIds: JSON.parse(row.policies) as (string | null)[] } : { status: 'conflict' };
   }
 }
+
+/** The form the Console routes accept for an object ID. */
+const internalId = (): string => base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
 
 function readApplication(row: ApplicationRow, validUntil: number): Application {
   const applicant: AuthenticatedSubject = { principal: row.principal, delegator: row.human_id,

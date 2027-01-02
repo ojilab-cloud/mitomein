@@ -66,7 +66,9 @@ CREATE TRIGGER assertion_policy_withdrawal_no_delete BEFORE DELETE ON assertion_
 END;
 
 -- One row per application identifier of a delegatee, binding it to the key and content first
--- received. expires_at is what was submitted; this schema sets no length for it.
+-- received. expires_at is what was submitted; this schema sets no length for it. policies holds
+-- the one policy adopted for each entry of requests, in the same order, or null where none
+-- applied. It is fixed with the row, so a basis is never replaced. intent is self-reported.
 CREATE TABLE assertion_applications (
   id TEXT PRIMARY KEY,
   method TEXT NOT NULL,
@@ -77,6 +79,8 @@ CREATE TABLE assertion_applications (
   key_thumbprint TEXT NOT NULL,
   audience TEXT NOT NULL CHECK (audience != ''),
   requests TEXT NOT NULL CHECK (json_valid(requests) AND json_type(requests) = 'array' AND json_array_length(requests) > 0),
+  policies TEXT NOT NULL CHECK (json_valid(policies) AND json_type(policies) = 'array' AND json_array_length(policies) = json_array_length(requests)),
+  intent TEXT,
   received_at INTEGER NOT NULL CHECK (received_at >= 0),
   expires_at INTEGER NOT NULL CHECK (expires_at > received_at),
   UNIQUE (method, principal, application_key)
@@ -87,7 +91,12 @@ WHEN EXISTS (SELECT 1 FROM assertion_applications WHERE id = NEW.id
     OR (method = NEW.method AND principal = NEW.principal AND application_key = NEW.application_key))
   OR NOT EXISTS (SELECT 1 FROM current_registrations
     WHERE method = NEW.method AND binding_id = NEW.binding_id AND principal = NEW.principal AND delegator = NEW.human_id
-      AND key_thumbprint = NEW.key_thumbprint AND active AND valid_until > NEW.received_at) BEGIN
+      AND key_thumbprint = NEW.key_thumbprint AND active AND valid_until > NEW.received_at)
+  -- The store matched the immutable content; only what can change since is checked again.
+  OR EXISTS (SELECT 1 FROM json_each(NEW.policies) a WHERE a.type != 'null' AND NOT EXISTS (
+    SELECT 1 FROM assertion_policies p WHERE p.id = a.value AND p.human_id = NEW.human_id
+      AND p.created_at <= NEW.received_at AND (p.expires_at IS NULL OR p.expires_at > NEW.received_at)
+      AND NOT EXISTS (SELECT 1 FROM assertion_policy_withdrawals w WHERE w.policy_id = p.id))) BEGIN
   SELECT RAISE(IGNORE);
 END;
 CREATE TRIGGER assertion_application_audit AFTER INSERT ON assertion_applications BEGIN

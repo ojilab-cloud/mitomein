@@ -9,6 +9,18 @@ export interface PolicyDraft {
   readonly condition: PolicyCondition; readonly audiences: readonly string[]; readonly permissions: readonly Permission[];
   readonly conditions: readonly Condition[]; readonly rule: Rule; readonly validUntil: number | null;
 }
+/** The one shape of rule the Console composes itself: reading a single GitHub repository, from one
+ * CLI session, approved per application, and only while the chosen installation binding stands.
+ * null when the input does not name exactly that. */
+export function githubReadPolicy(input: { readonly origin: string; readonly bindingId: string; readonly repositoryId: string;
+  readonly sessionId: string; readonly validUntil: number | null }): PolicyDraft | null {
+  const { origin, bindingId, repositoryId, sessionId, validUntil } = input;
+  if (!bindingId || !sessionId || !/^[1-9][0-9]*$/.test(repositoryId) || !Number.isSafeInteger(Number(repositoryId))) return null;
+  const resource = `github:repository:${repositoryId}`;
+  return { condition: { kind: "cli-session", sessionId }, audiences: [`${origin}/v1/credentials`],
+    permissions: ["github:contents:read", "github:metadata:read"].map(operation => ({ rprv: "github", resource, operation })),
+    conditions: [{ type: "github:installation-binding", value: bindingId }], rule: "ApprovalRequest", validUntil };
+}
 export interface Policy extends PolicyDraft { readonly id: string; readonly confirmed: Act; readonly withdrawn: Act | null }
 export interface PolicyList { readonly now: number; readonly policies: readonly Policy[] }
 export interface RequestedPermission {

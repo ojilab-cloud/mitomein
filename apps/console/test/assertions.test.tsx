@@ -30,8 +30,11 @@ function mount(page: Page, get: (path: string) => unknown, post: (path: string, 
     return post(path, body);
   });
   const sessions = { read: async () => [{ id: "cli-1", label: "terminal", expiresAt: 2000 }], revoke: async () => {} };
+  const installation = (accountLogin: string, state: object = {}) => ({ installationId: 1, accountId: 456, accountLogin, suspended: false, removed: false, binding: { id: `${accountLogin}-binding`, boundAt: 1 }, ...state });
+  const github = { installations: async () => ({ installUrl: null, installations: [installation("live"), installation("suspended", { suspended: true }),
+    installation("removed", { removed: true }), installation("unbound", { binding: null })] }) };
   root = document.createElement("div"); document.body.append(root);
-  dispose = render(() => page === "policies" ? <AssertionPoliciesPage api={api} sessions={sessions} onLoggedOut={onLoggedOut} />
+  dispose = render(() => page === "policies" ? <AssertionPoliciesPage api={api} sessions={sessions} github={github} onLoggedOut={onLoggedOut} />
     : page === "review" ? <AssertionReviewPage api={api} id={id} onLoggedOut={onLoggedOut} />
       : <AssertionApplicationsPage api={api} list={page} onLoggedOut={onLoggedOut} />, root);
   return { sent, read, onLoggedOut };
@@ -127,6 +130,33 @@ it("confirms exactly what the form shows, and keeps the input when it is refused
   const body = { condition: { kind: "cli-session", sessionId: "cli-1" }, audiences: [" verifier "], permissions: [{ rprv: "r1", resource: "s1", operation: "o1" }, { rprv: "r3", resource: "s3", operation: "o3" }],
     conditions: [{ type: "t2", value: "" }], rule: "ApprovalRequest", validUntil: null };
   expect(sent).toEqual([["policies", body], ["policies", body]]);
+});
+
+it("composes a GitHub rule for one repository, binding and CLI session, and never sends an incomplete one", async () => {
+  const { sent } = mount("policies", () => ({ now: 200, policies: [] }), () => Response.json({ id: policyId }, { status: 201 }));
+  await press("GitHub の読み取り規則を作成");
+  await vi.waitFor(() => expect(root.querySelectorAll('select[name="bindingId"] option, select[name="sessionId"] option')).toHaveLength(4));
+  const field = (name: string) => root.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)!;
+  const set = (name: string, value: string) => { field(name).value = value; for (const type of ["input", "change"]) field(name).dispatchEvent(new Event(type, { bubbles: true })); };
+  // Only usable bindings are offered, and none is chosen for the delegator.
+  expect([...field("bindingId").querySelectorAll("option")].map(option => option.value)).toEqual(["", "live-binding"]);
+  expect([field("bindingId").value, field("sessionId").value]).toEqual(["", ""]);
+  // Dispatched directly, so that the browser's own validation is not what stops it.
+  const submit = () => root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  const complete = { bindingId: "live-binding", repositoryId: "42", sessionId: "cli-1" };
+  for (const [name, value] of Object.entries(complete)) set(name, value);
+  for (const [name, bad] of [["bindingId", ""], ["sessionId", ""], ...["", "0", "042", "1e3", "-1", "owner/repo", "42 ", "9007199254740992"].map(value => ["repositoryId", value])] as [keyof typeof complete, string][]) {
+    set(name, bad); submit(); set(name, complete[name]);
+  }
+  set("validUntil", "1969-01-01T00:00:00"); submit(); set("validUntil", "");
+  expect(sent).toEqual([]);
+  const shown = root.querySelector("form section")!.textContent;
+  for (const text of ["cli-1", `${location.origin}/v1/credentials`, "github:repository:42", "github:contents:read", "github:metadata:read", "live-binding", "申請ごとに承認", "1 時間"]) expect(shown).toContain(text);
+  await press("作成して承認");
+  await shows("記録しました");
+  expect(sent).toEqual([["policies", { condition: { kind: "cli-session", sessionId: "cli-1" }, audiences: [`${location.origin}/v1/credentials`],
+    permissions: [{ rprv: "github", resource: "github:repository:42", operation: "github:contents:read" }, { rprv: "github", resource: "github:repository:42", operation: "github:metadata:read" }],
+    conditions: [{ type: "github:installation-binding", value: "live-binding" }], rule: "ApprovalRequest", validUntil: null }]]);
 });
 
 it("reads the history page by page and links to the internal id", async () => {

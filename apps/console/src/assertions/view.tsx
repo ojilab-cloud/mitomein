@@ -1,9 +1,10 @@
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Drawer } from "../components/drawer/index.js";
+import type { GithubApi } from "../github/api.js";
 import { ApiError } from "../requests/api.js";
 import type { SessionsApi } from "../sessions/api.js";
 import type { AssertionsApi, Refusal } from "./api.js";
-import { locator, type Act, type Application, type ApplicationPage, type Condition, type Permission, type Policy, type PolicyDraft } from "./model.js";
+import { githubReadPolicy, locator, type Act, type Application, type ApplicationPage, type Condition, type Permission, type Policy, type PolicyDraft } from "./model.js";
 import { formatAct, formatRow, messages as m, refusals, rules, states, time } from "./strings.js";
 
 type View<T> = { kind: "loading" } | { kind: "ready"; value: T; notice: string } | { kind: "failed"; notice: string };
@@ -63,14 +64,18 @@ const conditionRows = (conditions: readonly Condition[]) => conditions.length
   ? conditions.flatMap(c => [[m.conditionType, c.type], [m.conditionValue, c.value]] as const) : [[m.applied, m.none]] as const;
 const actRow = (name: string, act: Act | null) => act ? [[name, formatAct(act.sessionId, act.at)] as const] : [];
 
-function PolicyContent(props: { policy: Policy }): JSX.Element {
-  const p = props.policy;
+function DraftContent(props: { draft: PolicyDraft }): JSX.Element {
+  const p = props.draft;
   return <><Rows rows={[
     [m.condition, p.condition.kind === "cli" ? m.cli : m.cliSession], ...(p.condition.kind === "cli" ? [] : [[m.session, p.condition.sessionId] as const]),
     [m.rule, rules[p.rule]], [m.validUntil, time(p.validUntil)], ...p.audiences.map(audience => [m.audience, audience] as const),
     ...conditionRows(p.conditions),
-  ]} /><ul><For each={p.permissions}>{permission => <li><Rows rows={permissionRows(permission)} /></li>}</For></ul>
-  <Rows rows={[[m.id, p.id], ...actRow(m.confirmedAt, p.confirmed), ...actRow(m.withdrawnAt, p.withdrawn)]} /></>;
+  ]} /><ul><For each={p.permissions}>{permission => <li><Rows rows={permissionRows(permission)} /></li>}</For></ul></>;
+}
+function PolicyContent(props: { policy: Policy }): JSX.Element {
+  const p = props.policy;
+  return <><DraftContent draft={p} />
+    <Rows rows={[[m.id, p.id], ...actRow(m.confirmedAt, p.confirmed), ...actRow(m.withdrawnAt, p.withdrawn)]} /></>;
 }
 function Withdrawal(props: { title: string; effect: string; busy: boolean; onClose: () => void; onCommit: () => void; children: JSX.Element }): JSX.Element {
   return <Drawer title={props.title} busy={props.busy} onClose={() => { if (!props.busy) props.onClose(); }}>
@@ -80,25 +85,32 @@ function Withdrawal(props: { title: string; effect: string; busy: boolean; onClo
   </Drawer>;
 }
 
-export function AssertionPoliciesPage(props: { api: AssertionsApi; sessions: SessionsApi; onLoggedOut: () => void }): JSX.Element {
+export function AssertionPoliciesPage(props: { api: AssertionsApi; sessions: SessionsApi; github: Pick<GithubApi, "installations">; onLoggedOut: () => void }): JSX.Element {
   const reading = createReading(() => props.api.policies(), () => props.onLoggedOut());
   return <Reading title={m.policies} reading={reading}>{({ now, policies }) => {
-    const [creating, setCreating] = createSignal(false);
+    const [creating, setCreating] = createSignal<"any" | "github" | null>(null);
     const [withdrawing, setWithdrawing] = createSignal<Policy | null>(null);
     const [problem, setProblem] = createSignal("");
     const live = (p: Policy) => !p.withdrawn && (p.validUntil === null || now < p.validUntil);
+    const open = (kind: "any" | "github") => { setProblem(""); setCreating(kind); };
     return <>
-      <button type="button" on:click={() => { setProblem(""); setCreating(true); }}>{m.create}</button>
+      <div class="actions"><button type="button" on:click={() => open("any")}>{m.create}</button>
+        <button type="button" on:click={() => open("github")}>{m.createGithub}</button></div>
       <ul class="summary-list"><For each={policies} fallback={<li>{m.noPolicies}</li>}>{policy => <li><article class="summary-row">
         <h2 class="summary-title">{policy.audiences.join("\n")}</h2><span class="status-chip">{policy.withdrawn ? m.withdrawn : live(policy) ? m.active : m.expired}</span>
         <p class="summary-meta">{rules[policy.rule]}</p>
         <details><summary>{m.details}</summary><PolicyContent policy={policy} />
           <Show when={!policy.withdrawn}><button type="button" on:click={() => setWithdrawing(policy)}>{m.withdrawPolicy}</button></Show></details>
       </article></li>}</For></ul>
-      <Show when={creating()}><Drawer title={m.create} busy={reading.busy()} onClose={() => { if (!reading.busy()) setCreating(false); }}>
-        <PolicyForm sessions={props.sessions} now={now} busy={reading.busy()} problem={problem()} onInvalid={() => setProblem(m.invalid)}
-          onConfirm={draft => { setProblem(""); void reading.send(() => props.api.confirmPolicy(draft), () => setProblem(m.invalid)); }} />
-      </Drawer></Show>
+      <Show when={creating()} keyed>{kind => {
+        const onInvalid = () => setProblem(kind === "github" ? m.githubInvalid : m.invalid);
+        const onConfirm = (draft: PolicyDraft) => { setProblem(""); void reading.send(() => props.api.confirmPolicy(draft), onInvalid); };
+        return <Drawer title={kind === "github" ? m.createGithub : m.create} busy={reading.busy()} onClose={() => { if (!reading.busy()) setCreating(null); }}>
+          {kind === "github"
+            ? <GithubReadForm sessions={props.sessions} github={props.github} now={now} busy={reading.busy()} problem={problem()} onInvalid={onInvalid} onConfirm={onConfirm} />
+            : <PolicyForm sessions={props.sessions} now={now} busy={reading.busy()} problem={problem()} onInvalid={onInvalid} onConfirm={onConfirm} />}
+        </Drawer>;
+      }}</Show>
       <Show when={withdrawing()} keyed>{policy => <Withdrawal title={m.withdrawPolicy} effect={m.policyEffect} busy={reading.busy()}
         onClose={() => setWithdrawing(null)} onCommit={() => void reading.send(() => props.api.withdrawPolicy(policy.id))}><PolicyContent policy={policy} /></Withdrawal>}</Show>
     </>;
@@ -118,18 +130,21 @@ function FormRows(props: { label: string; initial: 0 | 1; fields: readonly { rea
     <button type="button" class="secondary" aria-label={`${m.add}: ${props.label}`} on:click={() => setRows([...rows(), ++last])}>{m.add}</button>
   </fieldset>;
 }
-function PolicyForm(props: { sessions: SessionsApi; now: number; busy: boolean; problem: string; onInvalid: () => void; onConfirm: (draft: PolicyDraft) => void }): JSX.Element {
+interface FormProps { sessions: SessionsApi; now: number; busy: boolean; problem: string; onInvalid: () => void; onConfirm: (draft: PolicyDraft) => void }
+const parseExpiry = (input: string): number | null => input ? Date.parse(input) / 1000 : null;
+const acceptable = (validUntil: number | null, now: number): boolean => validUntil === null || Number.isSafeInteger(validUntil) && validUntil > now;
+function PolicyForm(props: FormProps): JSX.Element {
   const [kind, setKind] = createSignal("cli");
-  const sessions = createSessions(() => props.sessions);
+  const sessions = createCandidates(() => props.sessions.read());
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     if (props.busy) return;
     const data = new FormData(event.currentTarget as HTMLFormElement);
     const all = (name: string) => data.getAll(name).map(String);
-    const expiry = String(data.get("validUntil") ?? ""), validUntil = expiry ? Date.parse(expiry) / 1000 : null;
+    const validUntil = parseExpiry(String(data.get("validUntil") ?? ""));
     const resources = all("resource"), operations = all("operation"), values = all("conditionValue");
     const sessionId = String(data.get("sessionId") ?? "");
-    if (validUntil !== null && !(Number.isSafeInteger(validUntil) && validUntil > props.now) || kind() === "cli-session" && !sessionId) { props.onInvalid(); return; }
+    if (!acceptable(validUntil, props.now) || kind() === "cli-session" && !sessionId) { props.onInvalid(); return; }
     props.onConfirm({ condition: kind() === "cli-session" ? { kind: "cli-session", sessionId } : { kind: "cli" }, audiences: all("audience"),
       permissions: all("rprv").map((rprv, i) => ({ rprv, resource: resources[i]!, operation: operations[i]! })),
       conditions: all("conditionType").map((type, i) => ({ type, value: values[i]! })),
@@ -149,13 +164,50 @@ function PolicyForm(props: { sessions: SessionsApi; now: number; busy: boolean; 
     <button type="submit">{m.confirm}</button>
   </fieldset></form>;
 }
-function createSessions(api: () => SessionsApi) {
-  const [rows, setRows] = createSignal<Awaited<ReturnType<SessionsApi["read"]>>>([]);
+/** Shows the very rule it sends. Nothing is chosen on the delegator's behalf, not even a sole candidate. */
+function GithubReadForm(props: FormProps & { github: Pick<GithubApi, "installations"> }): JSX.Element {
+  const [bindingId, setBindingId] = createSignal(""), [repositoryId, setRepositoryId] = createSignal("");
+  const [sessionId, setSessionId] = createSignal(""), [expiry, setExpiry] = createSignal("");
+  const sessions = createCandidates(() => props.sessions.read());
+  const installations = createCandidates(async () => (await props.github.installations()).installations
+    .flatMap(({ binding, suspended, removed, ...row }) => binding && !suspended && !removed ? [{ ...row, bindingId: binding.id }] : []));
+  const draft = createMemo(() => {
+    const validUntil = parseExpiry(expiry());
+    return acceptable(validUntil, props.now)
+      ? githubReadPolicy({ origin: location.origin, bindingId: bindingId(), repositoryId: repositoryId(), sessionId: sessionId(), validUntil }) : null;
+  });
+  function submit(event: SubmitEvent): void {
+    event.preventDefault();
+    if (props.busy) return;
+    const shown = draft();
+    if (shown) props.onConfirm(shown); else props.onInvalid();
+  }
+  return <form on:submit={submit}><p role="alert">{props.problem}</p><fieldset disabled={props.busy}>
+    <Show when={!installations.failed()} fallback={<p role="status">{m.installationsFailed}</p>}>
+      <label>{m.installation}<select name="bindingId" required on:change={event => setBindingId(event.currentTarget.value)}><option value="">{m.installation}</option>
+        <For each={installations.rows()}>{row => <option value={row.bindingId}>{row.accountLogin} · {m.accountId} {row.accountId} · {m.githubBindingId} {row.bindingId}</option>}</For></select></label>
+      <Show when={installations.loaded() && !installations.rows().length}><p role="status">{m.noInstallations}</p></Show>
+    </Show>
+    <label>{m.repositoryId}<input name="repositoryId" required inputmode="numeric" pattern="[1-9][0-9]*" autocomplete="off" aria-describedby="github-repository-help" on:input={event => setRepositoryId(event.currentTarget.value)} /></label>
+    <p id="github-repository-help">{m.repositoryHelp}</p>
+    <Show when={!sessions.failed()} fallback={<p role="status">{m.sessionsFailed}</p>}>
+      <label>{m.session}<select name="sessionId" required on:change={event => setSessionId(event.currentTarget.value)}><option value="">{m.session}</option>
+        <For each={sessions.rows()}>{session => <option value={session.id}>{session.label} · {session.id} · {time(session.expiresAt)}</option>}</For></select></label>
+    </Show>
+    <label>{m.expiryInput}<input name="validUntil" type="datetime-local" step="1" on:input={event => setExpiry(event.currentTarget.value)} /></label>
+    <section><h2>{m.preview}</h2><Show when={draft()} keyed fallback={<p>{m.previewPending}</p>}>{shown => <DraftContent draft={shown} />}</Show>
+      <Rows rows={[[m.reach, m.githubReach], [m.approval, m.githubApproval], [m.tokenLife, m.githubTokenLife], [m.separate, m.githubSeparate]]} /></section>
+    <button type="submit">{m.confirm}</button>
+  </fieldset></form>;
+}
+function createCandidates<T>(read: () => Promise<readonly T[]>) {
+  const [rows, setRows] = createSignal<readonly T[]>([]);
+  const [loaded, setLoaded] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   let active = true;
   onCleanup(() => { active = false; });
-  onMount(() => void api().read().then(value => { if (active) setRows(value); }, () => { if (active) setFailed(true); }));
-  return { rows, failed };
+  onMount(() => void read().then(value => { if (active) { setRows(value); setLoaded(true); } }, () => { if (active) setFailed(true); }));
+  return { rows, loaded, failed };
 }
 
 export function AssertionApplicationsPage(props: { api: AssertionsApi; list: "pending" | "history"; onLoggedOut: () => void }): JSX.Element {

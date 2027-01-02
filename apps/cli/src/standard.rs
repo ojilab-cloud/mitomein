@@ -247,5 +247,11 @@ pub fn run() -> Option<ExitCode> {
         }
     });
     let submission = request_body(&serde_json::to_vec(&request).ok()?, &mut SystemEntropy).ok()?;
-    Some(super::named(&config, &session, &submission, plan.command))
+    Some(super::named(
+        &config,
+        &session,
+        &submission,
+        plan.command,
+        false,
+    ))
 }

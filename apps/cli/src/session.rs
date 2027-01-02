@@ -1,11 +1,13 @@
 //! One-shot and explicitly named session lifecycles.
 use crate::{
+    assertion_flow,
     broker::{
-        BrokerClient, Error, LoginClient, LoginSession, LogoutView, Submission, transport::*,
+        BrokerClient, Error, LoginClient, LoginSession, LogoutView, Submission,
+        assertion::AssertionRequest, transport::*,
     },
     command::{SessionName, SessionTtl},
     config::{ProviderRevocation, RunConfig},
-    exec::{Credential, ProcessResult, Revocation},
+    exec::{Credential, Execution, ProcessResult, Revocation},
     flow::{self, FlowConfig, ProviderRevoker},
     report,
     runtime_store::{RuntimeStore, Snapshot},
@@ -222,11 +224,7 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         },
         out,
     );
-    let code = match outcome.execution.as_ref().map(|e| &e.process) {
-        Some(ProcessResult::Exited(status)) => child_code(status),
-        Some(ProcessResult::SpawnFailed(_) | ProcessResult::WaitFailed(_)) => 5,
-        Some(ProcessResult::UnusableExpiry) | None => 4,
-    };
+    let code = execution_code(outcome.execution.as_ref());
     let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
     if config.provider_revocation == ProviderRevocation::NotRequested {
         let _ = writeln!(out, "Provider での失効は要求していない");
@@ -244,6 +242,13 @@ pub fn run<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     drop(client);
     drop(key);
     ExitCode::from(code)
+}
+fn execution_code(execution: Option<&Execution>) -> u8 {
+    match execution.map(|e| &e.process) {
+        Some(ProcessResult::Exited(status)) => child_code(status),
+        Some(ProcessResult::SpawnFailed(_) | ProcessResult::WaitFailed(_)) => 5,
+        Some(ProcessResult::UnusableExpiry) | None => 4,
+    }
 }
 fn child_code(status: &std::process::ExitStatus) -> u8 {
     if let Some(code) = status.code() {
@@ -524,16 +529,8 @@ pub fn run_stored_command<T: Transport, C: Clock, E: Entropy, S: Sleep>(
     out: &mut impl Write,
     revoker: &mut impl ProviderRevoker,
 ) -> ExitCode {
-    // The loaded value may have outlived preparation or be passed with a different
-    // configuration by a library caller. Recheck before using its signing key.
-    if !binding(config).is_ok_and(|binding| loaded.session.binding.matches(&binding)) {
-        return ExitCode::from(2);
-    }
-    if clock.now() >= loaded.session.expires_at {
-        return ExitCode::from(match cleanup(store, name, &loaded.snapshot) {
-            Ok(()) => 3,
-            Err(code) => code,
-        });
+    if let Err(code) = recheck(&loaded, store, name, config, clock.now()) {
+        return ExitCode::from(code);
     }
     let mut client = match BrokerClient::new(
         &loaded.session.key,
@@ -563,19 +560,9 @@ pub fn run_stored_command<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         || matches!(&outcome.acquisition, Some(flow::AcquisitionResult::Failed(e)) if rejected(e))
         || matches!(&outcome.report, Some(flow::ReportResult::Failed(e)) if rejected(e))
     {
-        if cleanup(store, name, &loaded.snapshot).is_err() {
-            let _ = writeln!(out, "Session cleanup could not be confirmed.");
-        }
-        let _ = writeln!(
-            out,
-            "Session rejected. Log in again with an explicit session name."
-        );
+        discard_rejected(&loaded, store, name, out);
     }
-    let code = match outcome.execution.as_ref().map(|e| &e.process) {
-        Some(ProcessResult::Exited(status)) => child_code(status),
-        Some(ProcessResult::SpawnFailed(_) | ProcessResult::WaitFailed(_)) => 5,
-        Some(ProcessResult::UnusableExpiry) | None => 4,
-    };
+    let code = execution_code(outcome.execution.as_ref());
     let _ = writeln!(out, "{}", report::summarize_flow(&outcome));
     if config.provider_revocation == ProviderRevocation::NotRequested {
         let _ = writeln!(out, "Provider での失効は要求していない");
@@ -587,6 +574,102 @@ pub fn run_stored_command<T: Transport, C: Clock, E: Entropy, S: Sleep>(
         loaded.session.expires_at
     );
     ExitCode::from(code)
+}
+
+/// The loaded value may have outlived preparation or be passed with a different
+/// configuration by a library caller. Recheck before using its signing key.
+fn recheck(
+    loaded: &LoadedSession,
+    store: &RuntimeStore,
+    name: &SessionName,
+    config: &RunConfig,
+    now: u64,
+) -> Result<(), u8> {
+    if !binding(config).is_ok_and(|binding| loaded.session.binding.matches(&binding)) {
+        return Err(2);
+    }
+    if now >= loaded.session.expires_at {
+        cleanup(store, name, &loaded.snapshot)?;
+        return Err(3);
+    }
+    Ok(())
+}
+
+fn discard_rejected(
+    loaded: &LoadedSession,
+    store: &RuntimeStore,
+    name: &SessionName,
+    out: &mut impl Write,
+) {
+    if cleanup(store, name, &loaded.snapshot).is_err() {
+        let _ = writeln!(out, "Session cleanup could not be confirmed.");
+    }
+    let _ = writeln!(
+        out,
+        "Session rejected. Log in again with an explicit session name."
+    );
+}
+
+/// `run --assertion` with an existing named session. Refuses an unsupported request or
+/// revocation setting before any communication.
+#[allow(clippy::too_many_arguments)]
+pub fn run_stored_assertion<T: Transport, C: Clock, E: Entropy, S: Sleep>(
+    loaded: LoadedSession,
+    store: &RuntimeStore,
+    name: &SessionName,
+    transport: &mut T,
+    clock: &C,
+    entropy: &mut E,
+    sleep: &mut S,
+    config: &RunConfig,
+    submission: &Submission,
+    command: std::process::Command,
+    out: &mut impl Write,
+    revoker: &mut impl ProviderRevoker,
+) -> ExitCode {
+    let Ok(request) = AssertionRequest::from_submission(submission) else {
+        let _ = writeln!(
+            out,
+            "--assertion supports exactly one repository with contents:read and metadata:read."
+        );
+        return ExitCode::from(2);
+    };
+    if config.provider_revocation != ProviderRevocation::Recipient {
+        let _ = writeln!(
+            out,
+            "--assertion requires providerRevocation \"recipient\"."
+        );
+        return ExitCode::from(2);
+    }
+    if let Err(code) = recheck(&loaded, store, name, config, clock.now()) {
+        return ExitCode::from(code);
+    }
+    let Ok(mut client) = BrokerClient::new(
+        &loaded.session.key,
+        BorrowTransport(transport),
+        BorrowClock(clock),
+        BorrowEntropy(entropy),
+        config.broker_config(),
+    ) else {
+        return ExitCode::from(2);
+    };
+    let outcome = assertion_flow::run_command(
+        &mut client,
+        &request,
+        command,
+        revoker,
+        sleep,
+        FlowConfig {
+            approval_wait_seconds: config.approval_wait_seconds,
+            poll_interval_seconds: config.approval_poll_interval_seconds,
+        },
+        out,
+    );
+    if outcome.session_rejected() {
+        discard_rejected(&loaded, store, name, out);
+    }
+    let _ = writeln!(out, "{}", report::summarize_assertion(&outcome));
+    ExitCode::from(execution_code(outcome.execution.as_ref()))
 }
 
 /// Remove locally before constructing any network transport. Failed remote logout

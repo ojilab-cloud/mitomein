@@ -1,4 +1,5 @@
 //! Offline Broker protocol client. All Human-selected configuration is required.
+pub mod assertion;
 pub mod https;
 mod login;
 pub use login::{LoginClient, LoginPoll, LoginSession, LoginStarted};
@@ -6,7 +7,7 @@ pub mod transport;
 mod wire;
 
 use crate::exec::{Acquired, Credential, Revocation};
-use mitomein_httpsig::{Request, SessionKey, SigningMode};
+use mitomein_httpsig::{Profile, Request, SessionKey, SigningMode};
 use serde_json::{Value, json};
 use transport::{Clock, Entropy, HttpRequest, HttpResponse, Method, Transport, TransportError};
 
@@ -267,16 +268,27 @@ impl<'k, T: Transport, C: Clock, E: Entropy> BrokerClient<'k, T, C, E> {
         body: Option<Vec<u8>>,
         attempts: usize,
     ) -> Result<HttpResponse, Error> {
+        let lifetime = self.config.signature_lifetime_seconds;
+        self.send_as(Profile::Workload, lifetime, method, path, body, attempts)
+    }
+    fn send_as(
+        &mut self,
+        profile: Profile,
+        lifetime: u64,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        attempts: usize,
+    ) -> Result<HttpResponse, Error> {
         let url = format!("{}{path}", self.config.origin.as_str());
         for attempt in 0..attempts {
             let nonce = self.random_id()?;
             let created = self.clock.now();
-            let expires = created
-                .checked_add(self.config.signature_lifetime_seconds)
-                .ok_or(Error::Invalid)?;
+            let expires = created.checked_add(lifetime).ok_or(Error::Invalid)?;
             let signed = self
                 .key
-                .sign_request(
+                .sign_request_as(
+                    profile,
                     &Request {
                         method: method.as_str(),
                         target_uri: &url,

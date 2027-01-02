@@ -1,4 +1,5 @@
 //! Local workload execution. Authentication and transport belong to the caller.
+pub mod assertion_flow;
 pub mod broker;
 pub mod command;
 pub mod config;

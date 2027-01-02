@@ -1,4 +1,6 @@
 //! Secret-free summaries of local execution and provider revocation results.
+use crate::assertion_flow::{AssertionOutcome, Stopped};
+use crate::broker::assertion::NotDelivered;
 use crate::exec::{Execution, ProcessResult, Revocation};
 use crate::flow::{AcquisitionResult, FlowOutcome, ReportResult, WaitResult};
 
@@ -69,6 +71,66 @@ pub fn summarize_flow(outcome: &FlowOutcome) -> String {
             ReportResult::Failed(error) => {
                 format!("Broker への失効結果の報告を確認できません: {error}。")
             }
+        });
+    }
+    lines.join("\n")
+}
+
+/// Same rules as `summarize_flow`. Keeps the Provider's revocation apart from its report.
+pub fn summarize_assertion(outcome: &AssertionOutcome) -> String {
+    const NOT_ISSUED: &str = "Credential は発行されていません。";
+    let mut lines = Vec::new();
+    if let Some(stopped) = &outcome.stopped {
+        lines.push(match stopped {
+            Stopped::Session(error) => format!("Session を確認できません: {error}。"),
+            Stopped::InstallationBinding(error) => format!(
+                "現在の GitHub 連携を確認できないため、申請していません: {error}。"
+            ),
+            Stopped::Application(error) => format!(
+                "申請の結果を確認できません: {error}。申請が受付期限まで承認画面に残る可能性があります。"
+            ),
+            Stopped::Rejected => "申請は承認されませんでした。".into(),
+            Stopped::Refused => "申請は許可されませんでした。".into(),
+            Stopped::Ended => "申請は終了しています。続けるには新しい申請が必要です。".into(),
+            Stopped::Conflict => "申請は既存の申請と矛盾するため拒否されました。".into(),
+            Stopped::WaitLimit => "承認待ちの上限に達しました。申請は取り消せず、受付期限まで承認画面に残ります。この後に承認しても、この実行では使いません。".into(),
+        });
+        lines.push(NOT_ISSUED.into());
+    }
+    if let Some(reason) = &outcome.not_delivered {
+        lines.push(match reason {
+            NotDelivered::NotSent(error) => {
+                format!("証明を提示できませんでした: {error}。{NOT_ISSUED}")
+            }
+            NotDelivered::Refused(status) => {
+                format!("証明の提示は拒否されました（HTTP {status}）。{NOT_ISSUED}")
+            }
+            NotDelivered::Failed => format!("GitHub での発行に失敗しました。{NOT_ISSUED}"),
+            NotDelivered::Revoked { issuance_id } => format!(
+                "Credential は引き渡されず、Broker が失効を確認しました。発行 ID: {}。",
+                issuance_id.as_str()
+            ),
+            NotDelivered::PossiblyIssued { issuance_id } => format!(
+                "Credential は受領していませんが、発行済みで有効な可能性があります。{}自動では再提示しません。",
+                issuance_id
+                    .as_ref()
+                    .map(|id| format!("発行 ID: {}。", id.as_str()))
+                    .unwrap_or_default()
+            ),
+        });
+    }
+    if let Some(execution) = &outcome.execution {
+        if let Some(until) = execution.credential_expires_at {
+            lines.push(format!(
+                "Credential を受領しました。GitHub が定めた期限: {until}（Unix 時刻・秒）。"
+            ));
+        }
+        lines.push(summarize(execution));
+    }
+    if let Some(report) = &outcome.report {
+        lines.push(match report {
+            Ok(()) => "失効結果の報告: 確認済み。".into(),
+            Err(error) => format!("失効結果の報告: 未確認（{error}）。"),
         });
     }
     lines.join("\n")

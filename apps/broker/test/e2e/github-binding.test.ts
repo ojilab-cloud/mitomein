@@ -101,7 +101,8 @@ it('binds GitHub, issues read assertions under managed policies and independentl
       expect.objectContaining({ name: 'contents', levels: ['read'] }),
     ]) });
     const permission = (operation: string) => ({ provider: 'github', resource: 'github:repository:3', operation });
-    const proposal = { kind: 'set_create', name: 'code-review', description: '', permissions: [permission('github:contents:read')] };
+    const proposal = { kind: 'set_create', name: 'code-review', description: '',
+      permissions: [{ ...permission('github:contents:read'), resource: 'github:repositories:2' }] };
     const proposed = await signer.sign(now, { url: `${origin}/v1/delegation`, method: 'POST', nonce: crypto.randomUUID(), body: JSON.stringify(proposal) });
     proposed.headers.set('Content-Type', 'application/json');
     const pending = await runtime.dispatchFetch(proposed.url, { method: 'POST', headers: Object.fromEntries(proposed.headers), body: await proposed.text() });

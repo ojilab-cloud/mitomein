@@ -60,6 +60,7 @@ struct Broker {
     binding: Answer,
     /// Pending answers before the assertions are returned.
     pending: usize,
+    assertions: Value,
     presentation: Answer,
     report: Value,
 }
@@ -93,7 +94,7 @@ impl Transport for Broker {
             APPLY => Ok((
                 200,
                 JSON,
-                json!({"status":"issued","assertions":ASSERTIONS}),
+                json!({"status":"issued","assertions":self.assertions}),
             )),
             PRESENT => self.presentation.clone(),
             p if p == format!("/v1/issuances/{ID}/revocation") => {
@@ -175,6 +176,7 @@ impl Run {
                 events: Events::default(),
                 binding: Ok((200, JSON, json!({"bindingId":"earlier_binding-1"}))),
                 pending: 0,
+                assertions: json!(ASSERTIONS),
                 presentation: Ok((201, JSON, issued())),
                 report: reported("confirmed"),
             },
@@ -232,8 +234,9 @@ impl Run {
             &mut Provider(events.clone()),
         );
         let output = String::from_utf8(out).unwrap();
-        for secret in [TOKEN, ASSERTIONS[0], ASSERTIONS[1]] {
-            assert!(!output.contains(secret));
+        assert!(!output.contains(TOKEN));
+        for secret in self.broker.assertions.as_array().unwrap() {
+            assert!(!output.contains(secret.as_str().unwrap()));
         }
         let child_ran = match std::fs::read_to_string(&marker) {
             Ok(received) => {
@@ -300,6 +303,91 @@ fn one_approved_application_leads_to_one_child_then_revocation_and_report() {
     let presented = seen.events[5].1.as_ref().unwrap();
     assert_eq!(presented["permissions"], json!(applied));
     assert_eq!(presented["assertions"], json!(ASSERTIONS));
+}
+
+#[test]
+fn development_and_workflow_scopes_preserve_every_permission_through_approval() {
+    for permissions in [
+        json!({"metadata":"read"}),
+        json!({"contents":"write","metadata":"read","workflows":"write"}),
+        json!({"actions":"write","checks":"read","contents":"write","issues":"write",
+            "metadata":"read","pull_requests":"write","statuses":"read"}),
+    ] {
+        let mut run = Run::new();
+        run.github["permissions"] = permissions.clone();
+        run.broker.pending = 2;
+        // Maximum accepted JWS lengths must fit even at the seven-Permission ceiling.
+        let proofs: Vec<_> = (0..permissions.as_object().unwrap().len())
+            .map(|i| format!("{}.b.{i}", "a".repeat(8188)))
+            .collect();
+        run.broker.assertions = json!(proofs);
+        let seen = run.run();
+        assert_eq!(seen.code, ExitCode::from(23));
+        assert!(seen.child_ran);
+        let applications: Vec<_> = seen
+            .events
+            .iter()
+            .filter(|(p, _)| p == APPLY)
+            .map(|(_, body)| body.as_ref().unwrap())
+            .collect();
+        assert_eq!(applications.len(), 3);
+        assert!(applications.iter().all(|body| *body == applications[0]));
+        let expected: Vec<_> = permissions
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, level)| {
+                json!({"rprv":"github","resource":"github:repository:3",
+                "operation":format!("github:{name}:{}", level.as_str().unwrap())})
+            })
+            .collect();
+        let applied: Vec<_> = applications[0]["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                assert_eq!(
+                    entry["conditions"],
+                    json!([{"type":"github:installation-binding","value":"earlier_binding-1"}])
+                );
+                entry["permission"].clone()
+            })
+            .collect();
+        assert_eq!(applied, expected);
+        let presentation = seen
+            .events
+            .iter()
+            .find(|(p, _)| p == PRESENT)
+            .unwrap()
+            .1
+            .as_ref()
+            .unwrap();
+        assert_eq!(presentation["permissions"], json!(expected));
+        assert_eq!(presentation["assertions"], json!(proofs));
+        assert_eq!(seen.count(PRESENT), 1);
+    }
+}
+
+#[test]
+fn malformed_or_incomplete_assertion_sets_never_reach_presentation() {
+    for proofs in [
+        json!([]),
+        json!(["a.b.c", "d.e.f"]),
+        json!(["a.b.c", "d.e.f", "g.h.i", "j.k.l"]),
+        json!(["a.b.c", "a.b.c", "g.h.i"]),
+        json!(["a.b.c", "d.e.f", "not-a-jws"]),
+        json!(["a.b.c", "d.e.f", format!("{}.b.c", "a".repeat(8189))]),
+    ] {
+        let mut run = Run::new();
+        run.github["permissions"] =
+            json!({"contents":"write","metadata":"read","workflows":"write"});
+        run.broker.assertions = proofs;
+        let seen = run.run();
+        assert_eq!(seen.code, ExitCode::from(4));
+        assert!(!seen.child_ran);
+        assert_eq!(seen.count(APPLY), 1);
+        assert_eq!(seen.count(PRESENT), 0);
+    }
 }
 
 #[test]

@@ -3,21 +3,34 @@ use super::*;
 use std::collections::BTreeSet;
 
 const RPRV: &str = "github";
-/// Metadata accompanies every GitHub read, so it is applied for explicitly.
-const OPERATIONS: [&str; 2] = ["github:contents:read", "github:metadata:read"];
+/// The Phase 4A ceiling, independent of the Broker's current Policy decisions.
+const PERMISSION_LEVELS: [(&str, &[&str]); 8] = [
+    ("actions", &["read", "write"]),
+    ("checks", &["read"]),
+    ("contents", &["read", "write"]),
+    ("issues", &["read", "write"]),
+    ("metadata", &["read"]),
+    ("pull_requests", &["read", "write"]),
+    ("statuses", &["read"]),
+    ("workflows", &["write"]),
+];
+// One application is bounded by the Broker's assertion count and response size limits.
+const MAX_PERMISSIONS: usize = 7;
 const BINDING_CONDITION: &str = "github:installation-binding";
 const CREDENTIALS_PATH: &str = "/v1/credentials";
 /// The verifier's limit for one proof of possession.
 const MAX_PROOF_SECONDS: u64 = 60;
 const MAX_ASSERTION_LENGTH: usize = 8192;
 
-/// The only supported scope: reading the contents and metadata of one repository.
+/// An explicit subset of the supported development permissions for one repository.
+/// Workflow editing still requires the Broker to obtain individual approval.
 pub struct Submission {
     application_id: String,
     intent: String,
     installation_id: u64,
     organization_id: u64,
     repository_id: u64,
+    operations: Vec<String>,
     accept_within_seconds: u64,
 }
 impl Submission {
@@ -68,26 +81,47 @@ impl Submission {
         let [repository] = repositories.as_slice() else {
             return Err(Error::Invalid);
         };
-        if github["permissions"] != json!({"contents": "read", "metadata": "read"}) {
+        let permissions = github["permissions"].as_object().ok_or(Error::Invalid)?;
+        // Metadata is an implicit GitHub right, but must be requested explicitly.
+        if permissions.len() > MAX_PERMISSIONS
+            || permissions.get("metadata") != Some(&json!("read"))
+        {
             return Err(Error::Invalid);
         }
+        let mut operations = Vec::with_capacity(permissions.len());
+        for (name, level) in permissions {
+            let level = level.as_str().ok_or(Error::Invalid)?;
+            if !PERMISSION_LEVELS
+                .iter()
+                .any(|(supported, levels)| name == supported && levels.contains(&level))
+            {
+                return Err(Error::Invalid);
+            }
+            operations.push(format!("github:{name}:{level}"));
+        }
+        // Input member order must not change the signed application or presentation.
+        operations.sort_unstable();
         Ok(Self {
             application_id,
             intent: text(&v["intent"])?,
             installation_id: number(&github["installationId"])?,
             organization_id: number(&github["organizationId"])?,
             repository_id: number(repository)?,
+            operations,
             accept_within_seconds: number(&v["grantDurationSeconds"])?,
         })
     }
-    fn permissions(&self) -> [[String; 3]; 2] {
-        OPERATIONS.map(|operation| {
-            [
-                RPRV.to_owned(),
-                format!("github:repository:{}", self.repository_id),
-                operation.to_owned(),
-            ]
-        })
+    fn permissions(&self) -> Vec<[String; 3]> {
+        self.operations
+            .iter()
+            .map(|operation| {
+                [
+                    RPRV.to_owned(),
+                    format!("github:repository:{}", self.repository_id),
+                    operation.to_owned(),
+                ]
+            })
+            .collect()
     }
 }
 
@@ -108,6 +142,7 @@ pub struct AssertionApplication {
     body: Vec<u8>,
     now: u64,
     expires_at: u64,
+    permission_count: usize,
 }
 impl AssertionApplication {
     /// The deadline for acceptance, not the lifetime of an assertion or a Credential.
@@ -190,12 +225,16 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
             return Err(Error::SessionRejected);
         }
         let conditions = json!([{"type": BINDING_CONDITION, "value": binding.0}]);
-        let requests = request.permissions().map(|[rprv, resource, operation]| {
-            json!({
-                "permission": {"rprv": rprv, "resource": resource, "operation": operation},
-                "conditions": conditions,
+        let requests: Vec<_> = request
+            .permissions()
+            .into_iter()
+            .map(|[rprv, resource, operation]| {
+                json!({
+                    "permission": {"rprv": rprv, "resource": resource, "operation": operation},
+                    "conditions": conditions,
+                })
             })
-        });
+            .collect();
         let body = json!({
             "applicationId": request.application_id,
             "audience": format!("{}{CREDENTIALS_PATH}", self.config.origin.as_str()),
@@ -207,6 +246,7 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
             body: body.to_string().into_bytes(),
             now,
             expires_at,
+            permission_count: request.operations.len(),
         })
     }
 
@@ -215,7 +255,7 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
         application: &AssertionApplication,
     ) -> Result<ApplicationOutcome, Error> {
         let response = self.send(Method::Post, "/v1/requests", Some(application.body.clone()))?;
-        wire::application(&response)
+        wire::application(&response, application.permission_count)
     }
 
     /// Presents the assertions with one proof of possession by the same key, exactly once:
@@ -226,6 +266,9 @@ impl<T: Transport, C: Clock, E: Entropy> BrokerClient<'_, T, C, E> {
         workload_session_id: &str,
         assertions: &[Assertion],
     ) -> Result<Delivery, NotDelivered> {
+        if assertions.len() != request.operations.len() {
+            return Err(NotDelivered::NotSent(Error::Invalid));
+        }
         let issuer = format!("{}/cli", self.config.origin.as_str());
         let body = presentation_body(
             [&issuer, workload_session_id],
@@ -328,7 +371,10 @@ mod wire {
         Ok(Assertion(token.to_owned()))
     }
 
-    pub(super) fn application(response: &HttpResponse) -> Result<ApplicationOutcome, Error> {
+    pub(super) fn application(
+        response: &HttpResponse,
+        permission_count: usize,
+    ) -> Result<ApplicationOutcome, Error> {
         if matches!(response.status, 202 | 403 | 409) && is_json(response) {
             let v = json(response)?;
             return match (response.status, v["status"].as_str()) {
@@ -346,15 +392,15 @@ mod wire {
         let v = success(response, 200)?;
         let o = exact(&v, &["status", "assertions"])?;
         let received = o["assertions"].as_array().ok_or(Error::InvalidResponse)?;
+        if received.len() != permission_count {
+            return Err(Error::InvalidResponse);
+        }
         let assertions = received
             .iter()
             .map(assertion)
             .collect::<Result<Vec<_>, _>>()?;
         let distinct: BTreeSet<_> = assertions.iter().map(|a| &a.0).collect();
-        if o["status"] != "issued"
-            || assertions.len() != OPERATIONS.len()
-            || distinct.len() != assertions.len()
-        {
+        if o["status"] != "issued" || distinct.len() != assertions.len() {
             return Err(Error::InvalidResponse);
         }
         Ok(ApplicationOutcome::Issued(assertions))

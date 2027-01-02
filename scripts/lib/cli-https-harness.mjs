@@ -5,12 +5,12 @@ import { once } from 'node:events';
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync, mkdirSync, statSync } from 'node:fs';
 import { createServer as createHttpsServer, request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { createServer } from 'vite';
 import { Response as RuntimeResponse } from 'miniflare';
 import { seedCliDelegation } from './cli-delegation-fixture.mjs';
 
-export function buildCliExecutable() {
+function buildCliExecutable() {
   const build = spawnSync('cargo', ['build', '--offline', '--locked', '-p', 'mitomein'], { stdio: 'inherit' });
   assert.equal(build.status, 0, 'CLI build failed');
   const metadata = spawnSync('cargo', ['metadata', '--offline', '--locked', '--no-deps', '--format-version', '1'], { encoding: 'utf8' });
@@ -18,10 +18,44 @@ export function buildCliExecutable() {
   return join(JSON.parse(metadata.stdout).target_directory, 'debug/mitomein');
 }
 
-// All credentials, OP/GitHub responses and TLS roots are synthetic. The only
-// socket listener is loopback; unknown Worker outbound requests fail closed.
-export async function createCliHttpsHarness({ assets, cliSessionMaxHours, githubPermissions = { metadata: 'read', contents: 'write' },
-  executable = buildCliExecutable() } = {}) {
+// Recipient revocation uses the CLI's real GitHub endpoint. Isolate every test
+// that delivers a token, not just the standard adapter. Never mount host HOME.
+export function isolatedCli() {
+  if (process.argv[2] !== '--isolated-network') {
+    const executable = buildCliExecutable();
+    assert.notEqual(process.getuid(), 0, 'run this test as a non-root host user');
+    const script = basename(process.argv[1]);
+    const mounts = ['scripts', 'apps/broker', 'packages', 'fixtures', 'node_modules',
+      'package.json', 'tsconfig.json', 'tsconfig.base.json'].flatMap(path => [
+      '--mount', `type=bind,src=${resolve(path)},dst=/project/${path},readonly`,
+    ]);
+    if (script === 'check-cli-git.mjs') {
+      const gh = spawnSync('which', ['gh'], { encoding: 'utf8' });
+      assert.equal(gh.status, 0, 'gh must be installed');
+      mounts.push('--mount', `type=bind,src=${gh.stdout.trim()},dst=/usr/local/bin/gh,readonly`);
+    }
+    const result = spawnSync('docker', ['run', '--rm', '--init', '--network', 'none',
+      '--user', `${process.getuid()}:${process.getgid()}`, '--cap-drop', 'ALL',
+      '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,exec,mode=1777',
+      ...mounts, '--mount', `type=bind,src=${executable},dst=/mitomein,readonly`,
+      '--workdir', '/project', '--env', 'HOME=/tmp', '--env', 'CI=true',
+      'node:24.24.0-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5',
+      'node', `scripts/${script}`, '--isolated-network'], { stdio: 'inherit' });
+    assert.equal(result.error, undefined, 'Docker is required; this test cannot be skipped');
+    assert.equal(result.status, 0, `isolated ${script} failed`);
+    process.exit(0);
+  }
+  assert.notEqual(process.getuid(), 0, 'isolated test must remain non-root');
+  const status = readFileSync('/proc/self/status', 'utf8');
+  assert.match(status, /^CapEff:\s+0+$/m, 'isolated test must have no effective capabilities');
+  assert.match(status, /^NoNewPrivs:\s+1$/m, 'isolated test must not gain privileges');
+  const interfaces = readFileSync('/proc/net/dev', 'utf8').split('\n').slice(2).filter(line => line.includes(':'));
+  assert.deepEqual(interfaces.map(line => line.split(':')[0].trim()), ['lo'], 'external interfaces must not exist');
+  return '/mitomein';
+}
+
+export async function createCliHttpsHarness({ assets, cliSessionMaxHours, executable = buildCliExecutable() } = {}) {
+  const githubPermissions = { metadata: 'read', contents: 'read' };
   const directory = mkdtempSync(join(tmpdir(), 'mitomein-cli-https-'));
   const children = new Set();
   const vite = await createServer({ configFile: false, cacheDir: join(directory, 'vite-cache'),
@@ -86,11 +120,16 @@ export async function createCliHttpsHarness({ assets, cliSessionMaxHours, github
     const op = createFakeOp(config, now(), await createOpKey('cli-https-op'), [`${origin}/v1/console/callback`]);
     op.controls.metadata = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const da = await crypto.subtle.generateKey('ML-DSA-65', true, ['sign', 'verify']);
+    const key = await crypto.subtle.exportKey('jwk', da.privateKey);
     runtime = await startWorkerd(new URL('../../apps/broker/test/e2e/worker.ts', import.meta.url), {
       ...(assets ? { assets: { directory: assets, hasUserWorker: true, notFoundHandling: 'none' } } : {}),
       env: {
         DB: { type: 'd1', id: 'cli-https' },
         PUBLIC_ORIGIN: { type: 'text', value: origin },
+        DELEGATION_ISSUER_PRIVATE_KEY: { type: 'text', value: JSON.stringify(key) },
+        DELEGATION_TRUSTED_ISSUER_A: { type: 'text', value: JSON.stringify({ issuer: `${origin}/da`, publicKey: key.pub }) },
+        DELEGATION_GITHUB_READ_REPOSITORY_ID: { type: 'text', value: '3' },
         ...(cliSessionMaxHours === undefined ? {} : { CLI_SESSION_MAX_HOURS: { type: 'text', value: String(cliSessionMaxHours) } }),
         CLOCK: { type: 'fetcher', handler: () => RuntimeResponse.json(now()) },
         GITHUB: { type: 'fetcher', async handler(request) {
@@ -113,6 +152,7 @@ export async function createCliHttpsHarness({ assets, cliSessionMaxHours, github
           providerCalls++;
           const body = await request.json();
           assert.deepEqual(body.repository_ids, [3]);
+          assert.deepEqual(body.permissions, githubPermissions);
           return RuntimeResponse.json({ token, expires_at: new Date((now() + 3600) * 1000).toISOString().replace('.000Z', 'Z'),
             repository_selection: 'selected', repositories: [{ id: 3, name: 'repo-3', owner: { id: 2 } }], permissions: body.permissions }, { status: 201 });
         }
@@ -126,7 +166,8 @@ export async function createCliHttpsHarness({ assets, cliSessionMaxHours, github
     await db.prepare(`INSERT INTO github_installation_bindings
       (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
       VALUES ('binding', 1, 2, 'human', 'explicit-human-decision', 1)`).run();
-    await seedCliDelegation(db, now());
+    await db.prepare(`INSERT INTO github_accounts (human_id, expected_github_user_id, linked_github_user_id, linked_login, linked_at)
+      VALUES ('human', 42, 42, 'person', 1)`).run();
     const count = async table => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n;
     const cookies = new Map();
     const browser = (path, body) => new Promise((accept, reject) => {
@@ -156,6 +197,13 @@ export async function createCliHttpsHarness({ assets, cliSessionMaxHours, github
     const callback = await browser(callbackUrl.pathname + callbackUrl.search);
     assert.equal(callback.status, 302);
 
+    async function assertReported(n) {
+      assert.equal(providerCalls, n);
+      assert.equal(await count('verified_issuances'), n);
+      const reports = await db.prepare(`SELECT count(*) AS n FROM verified_issuance_events
+        WHERE step = 'revocation_result' AND actor = 'recipient' AND outcome = 'failed'`).first();
+      assert.equal(reports.n, n, 'offline revocation failure must be reported once per issuance');
+    }
     function scope(name) {
       const path = join(directory, name);
       mkdirSync(path, { mode: 0o700 });
@@ -163,15 +211,16 @@ export async function createCliHttpsHarness({ assets, cliSessionMaxHours, github
       mkdirSync(home, { mode: 0o700 });
       const runConfig = { brokerOrigin: origin, trustAnchorsFile: resolve('fixtures/tls/ca.pem'), label: `synthetic ${name}`,
         signatureLifetimeSeconds: 60, connectTimeoutSeconds: 2, requestTimeoutSeconds: 10,
-        loginWaitSeconds: 30, approvalWaitSeconds: 0, approvalPollIntervalSeconds: 1, providerRevocation: 'not-requested' };
+        loginWaitSeconds: 30, approvalWaitSeconds: 0, approvalPollIntervalSeconds: 1, providerRevocation: 'recipient' };
       const configPath = join(path, 'config.json');
       const requestPath = join(path, 'request.json');
       writeFileSync(configPath, JSON.stringify(runConfig));
       writeFileSync(requestPath, JSON.stringify({ intent: 'offline HTTPS CLI', environment: 'offline',
-        github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: { metadata: 'read', contents: 'write' } }, grantDurationSeconds: 240 }));
+        github: { installationId: 1, organizationId: 2, repositoryIds: [3], permissions: githubPermissions }, grantDurationSeconds: 240 }));
       return { path, home, runConfig, configPath, requestPath };
     }
     async function command(scope, { command = 'run', session, sessionTtl, decision, onPairing, changeConfig = () => {}, runtimeDir = scope.home, markerName = 'marker', childArgv, managementArgs } = {}) {
+      if (command === 'run') assert.equal(executable, '/mitomein', 'run requires network isolation');
       const runConfig = { ...scope.runConfig };
       changeConfig(runConfig);
       // A unique config permits parallel invocations in the same runtime store.
@@ -266,11 +315,13 @@ export async function createCliHttpsHarness({ assets, cliSessionMaxHours, github
       scan(directory);
       for (const request of requests.filter(r => r.path.startsWith('/v1/') && !r.path.startsWith('/v1/console/'))) {
         assert.equal(request.headers.cookie, undefined, 'CLI sent browser cookies');
+        assert.equal(request.body.includes(token), false, 'CLI sent a provider token to the Broker');
       }
       assert.deepEqual(outbound, []);
       assert.deepEqual(relayErrors, []);
     }
     return { directory, origin, db, requests, token, outputs, now, count, scope, command, executable, assertSafe, close,
+      delegate: () => seedCliDelegation(browser), assertReported,
       browser, authorize: url => op.fetch(url), browserCookies: () => [...cookies].map(([name, value]) => ({ name, value, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' })), get providerCalls() { return providerCalls; }, setOffset(value) { offset = value; } };
   } catch (error) {
     await close();

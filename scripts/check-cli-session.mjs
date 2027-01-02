@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createCliHttpsHarness } from './lib/cli-https-harness.mjs';
+import { createCliHttpsHarness, isolatedCli } from './lib/cli-https-harness.mjs';
 
-const h = await createCliHttpsHarness();
+const h = await createCliHttpsHarness({ executable: isolatedCli() });
 try {
   const { db, count, requests } = h;
+  await h.delegate();
   const scope = h.scope('reusable');
   const name = 'work';
   const recordPath = join(scope.home, 'mitomein', name);
@@ -48,17 +49,16 @@ try {
     return { result, saved, workload };
   }
 
-  // 1. Standalone login persists only a private session, not a Grant or credential.
+  // 1. Standalone login persists only a private session, without issuing a credential.
   const beforeLogin = { workloads: await count('workload_sessions'), humans: await count('human_sessions'),
-    grants: await count('grants'), issuances: await count('issuances') };
+    issuances: await count('verified_issuances') };
   const first = await login();
   assert.equal(statSync(join(scope.home, 'mitomein')).mode & 0o777, 0o700);
   assert.equal(statSync(recordPath).mode & 0o777, 0o600);
   assert.equal(await count('workload_sessions'), beforeLogin.workloads + 1);
   assert.equal(await count('human_sessions'), beforeLogin.humans + 1);
   assert.equal((await cliSession(first.saved.thumbprint)).kind, 'cli');
-  assert.equal(await count('grants'), beforeLogin.grants);
-  assert.equal(await count('issuances'), beforeLogin.issuances);
+  assert.equal(await count('verified_issuances'), beforeLogin.issuances);
   assert.equal(h.providerCalls, 0);
 
   // 2. Two sequential processes reuse the exact Workload Session, with no logout.
@@ -71,23 +71,22 @@ try {
     assert.equal(result.stderr.includes('Code:'), false);
     assert.equal(result.stderr.includes('ログアウトした'), false);
     assert.ok(result.stderr.includes(`Session ${name} remains until ${first.saved.expiresAt}`));
-    assert.ok(result.stderr.includes('Provider での失効は要求していない'));
   }
   assert.equal(await count('cli_logins'), logins);
   assert.equal(await count('workload_sessions'), workloads);
-  const permissionRequests = (await db.prepare('SELECT * FROM permission_requests').all()).results;
-  assert.equal(permissionRequests.length, 2);
-  assert.ok(permissionRequests.every(r => r.session_id === first.workload.id));
+  const issued = (await db.prepare('SELECT delegatee_subject FROM verified_issuances').all()).results;
+  assert.equal(issued.length, 2);
+  assert.ok(issued.every(r => r.delegatee_subject === first.workload.id));
   assert.equal((await cliSession(first.saved.thumbprint)).revoked_at, null);
 
   // 3. Simultaneous processes acquire two credentials using the same record.
-  const beforeParallel = await count('issuances');
+  const beforeParallel = await count('verified_issuances');
   const parallel = await Promise.all(['parallel-a', 'parallel-b'].map(markerName => h.command(scope, { session: name, markerName })));
   for (const result of parallel) {
     assert.equal(result.code, 0, result.stderr);
     assert.ok(existsSync(result.marker));
   }
-  assert.equal(await count('issuances'), beforeParallel + 2);
+  assert.equal(await count('verified_issuances'), beforeParallel + 2);
   assert.equal(await count('cli_logins'), logins);
   assert.equal(await count('workload_sessions'), workloads);
   assert.equal((await cliSession(first.saved.thumbprint)).revoked_at, null);

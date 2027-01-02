@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createCliHttpsHarness } from './lib/cli-https-harness.mjs';
+import { createCliHttpsHarness, isolatedCli } from './lib/cli-https-harness.mjs';
 
-const harness = await createCliHttpsHarness();
+const harness = await createCliHttpsHarness({ executable: isolatedCli() });
 try {
   const { db, count, requests } = harness;
+  await harness.delegate();
   async function run(name, changeConfig, decision) {
     const scope = harness.scope(name);
     const result = await harness.command(scope, { changeConfig, decision });
@@ -26,10 +27,14 @@ try {
   assert.deepEqual(JSON.parse(workload.public_key), JSON.parse(begin.body).publicKey);
   const login = await db.prepare('SELECT * FROM cli_logins').first();
   assert.equal(workload.key_thumbprint, login.key_thumbprint);
-  const issuance = await db.prepare('SELECT * FROM issuances').first();
-  assert.equal(issuance.revocation_actor, 'recipient');
-  assert.equal(issuance.revocation_state, 'unknown');
-  assert.ok(approved.stderr.includes('Provider での失効は要求していない'));
+  const application = JSON.parse(requests.find(r => r.path === '/v1/requests').body);
+  const presentation = JSON.parse(requests.find(r => r.path === '/v1/credentials').body);
+  assert.equal(application.audience, `${harness.origin}/v1/credentials`);
+  assert.deepEqual(presentation.recipient, { issuer: `${harness.origin}/cli`, subject: workload.id });
+  assert.deepEqual(presentation.permissions, application.requests.map(entry => entry.permission));
+  assert.equal(presentation.assertions.length, 2);
+  await harness.assertReported(1);
+  assert.ok(approved.stderr.includes('失効は確認できていません'));
   assert.ok(approved.stderr.includes('ログアウトした'));
 
   const denied = await run('denied', undefined, 'deny');

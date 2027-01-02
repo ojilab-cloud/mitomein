@@ -45,7 +45,7 @@ try {
   assert.equal(reused.status, 409, 'a proposal may be accepted only once');
   assert.equal(await h.count('permission_sets'), initialSets + 1);
   const policyProposal = await propose('policy', ['create', 'Smoke session', '--permission-set', setId,
-    '--cli-session', 'self', '--rule', 'Permit', '--max-grant-duration', '240']);
+    '--cli-session', 'self', '--rule', 'Permit']);
   assert.equal(await h.count('delegation_policies'), initialPolicies, 'CLI must not activate a policy directly');
   const storedProposal = await h.db.prepare('SELECT session_id, change FROM delegation_proposals WHERE id = ?').bind(policyProposal).first();
   assert.equal(storedProposal.session_id, workload.id);
@@ -60,7 +60,7 @@ try {
   assert.equal((await h.db.prepare('SELECT revoked_at FROM delegation_policies WHERE id = ?').bind(policyId).first()).revoked_at, null);
   assert.equal(await accept(revokeProposal), policyId);
   assert.notEqual((await h.db.prepare('SELECT revoked_at FROM delegation_policies WHERE id = ?').bind(policyId).first()).revoked_at, null);
-  assert.equal(await h.count('grants'), 0, 'management must not issue a Grant');
+  assert.equal(await h.count('verified_issuances'), 0, 'management must not issue a credential');
   assert.equal(h.providerCalls, 0, 'management must not issue a provider credential');
   assert.ok(h.requests.filter(request => request.method === 'POST' && !request.path.startsWith('/v1/console/')
     && request.path !== '/v1/cli-logins' && !request.path.endsWith('/session')).every(request => request.path === '/v1/delegation'));

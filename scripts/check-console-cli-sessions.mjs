@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { build } from 'vite';
@@ -31,10 +31,10 @@ try {
   h.setOffset(0);
   assert.notEqual(saved[0].id, saved[1].id);
   assert.notEqual(saved[0].expires_at, saved[1].expires_at, 'controlled Broker clock gives distinguishable expiry');
-  for (let index = 0; index < scopes.length; index++) {
-    const run = await h.command(scopes[index], { session: 'work', markerName: `before-${index}` });
-    assert.equal(run.code, 0, run.stderr); assert.ok(existsSync(run.marker));
-  }
+  // Check the actual signing keys before and after revocation without delivering
+  // a token to the host running the browser.
+  const list = scope => h.command(scope, { command: 'policy', managementArgs: ['list'], session: 'work' });
+  for (const scope of scopes) assert.equal((await list(scope)).code, 0);
   browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   await context.addCookies(h.browserCookies());
@@ -73,21 +73,15 @@ try {
   await first.waitFor({ state: 'detached' }); await second.waitFor();
   assert.equal(mutations().length, 1);
   assert.deepEqual(JSON.parse(mutations()[0].body), { sessionId: saved[0].id });
-  const calls = h.providerCalls;
-  const denied = await h.command(scopes[0], { session: 'work', markerName: 'revoked-must-not-run' });
-  assert.equal(denied.code, 4, denied.stderr);
-  assert.equal(existsSync(denied.marker), false);
-  assert.equal(h.providerCalls, calls, 'revoked session reached token issuance');
-  const continued = await h.command(scopes[1], { session: 'work', markerName: 'other-still-runs' });
-  assert.equal(continued.code, 0, continued.stderr); assert.ok(existsSync(continued.marker));
-  assert.equal(h.providerCalls, calls + 1);
+  const denied = await list(scopes[0]);
+  assert.equal(denied.code, 3, denied.stderr);
+  const continued = await list(scopes[1]);
+  assert.equal(continued.code, 0, continued.stderr);
+  assert.equal(h.providerCalls, 0);
   const revocations = (await h.db.prepare('SELECT target_id, target_kind, human_id, human_session_id FROM revocations WHERE target_kind = ?').bind('workload_session').all()).results;
   assert.equal(revocations.length, 1); assert.equal(revocations[0].target_id, saved[0].id);
   const actor = await h.db.prepare('SELECT kind FROM human_sessions WHERE id = ?').bind(revocations[0].human_session_id).first();
   assert.equal(actor.kind, 'console');
-  const tokens = (await h.browser('/v1/console/tokens')).json().tokens;
-  assert.ok(tokens.length >= 2);
-  assert.ok(tokens.every(token => token.status !== 'revoked'), 'session revocation must not claim token revocation');
   const reloaded = await page.reload();
   assert.equal(reloaded.status(), 200);
   assert.equal(reloaded.headers()['content-security-policy'], document.headers()['content-security-policy']);
@@ -100,7 +94,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'session IDs cause horizontal page overflow');
   await page.screenshot({ path: join(output, 'remaining-session-mobile.png'), fullPage: true });
   writeFileSync(join(output, 'results.json'), JSON.stringify({ commit: spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), node: process.version, browser: browser.version(), sessions: saved, revoked: saved[0].id, maintained: saved[1].id, mutationCount: mutations().length, result: 'passed', nativeAssetRouting: true, externalServices: false }, null, 2));
-  console.log('Console CLI-session isolation passed: actual browser confirmation, exact-ID revocation, denied CLI issuance, same-name CLI continuation, unknown delivered-token revocation and reload persistence.');
+  console.log('Console CLI-session isolation passed: actual browser confirmation, exact-ID revocation, signed CLI rejection, same-name CLI continuation and reload persistence.');
 } finally {
   await browser?.close();
   await h.close();

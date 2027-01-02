@@ -3,7 +3,9 @@ import { beforeAll, expect, it } from 'vitest';
 import { createBroker } from '../src/app.js';
 import { githubAppConfig, type GithubAppConfig } from '../src/config/github.js';
 import { createAssertionSigner, type Condition } from '../src/domain/delegation-assertion.js';
-import { createGithubProviderAdapter, githubConditionHolds, GITHUB_BINDING_CONDITION, GITHUB_RPRV } from '../src/github/provider-adapter.js';
+import { createGithubProviderAdapter, githubApplication, githubConditionHolds, GITHUB_BINDING_CONDITION, GITHUB_RPRV } from '../src/github/provider-adapter.js';
+import type { PermissionLevel, ResolvedScope } from '../src/github/scope.js';
+import type { Application } from '../src/domain/delegation-candidate.js';
 import { createGithubScopeResolver } from '../src/github/resolver.js';
 import { signPresentation } from '../src/http/delegation-presentation.js';
 import { GithubBindingStore } from '../src/store/github-bindings.js';
@@ -23,7 +25,8 @@ const permission = (operation: string, resource = 'github:repository:31', rprv =
 const contents = permission('github:contents:read'), metadata = permission('github:metadata:read');
 const on = (...bindings: string[]): Condition[] => bindings.map(value => ({ type: GITHUB_BINDING_CONDITION, value }));
 
-const fake = fakeGithub({ installationId: 17, body: { repository_ids: [31], permissions: { metadata: 'read', contents: 'read' } } }, now, 'synthetic-client', 29);
+const tokenRequest = { installationId: 17, body: { repository_ids: [31], permissions: { metadata: 'read', contents: 'read' } as Record<string, PermissionLevel> } };
+const fake = fakeGithub(tokenRequest, now, 'synthetic-client', 29);
 let app: GithubAppConfig;
 let da: Awaited<ReturnType<typeof createSigner>>;
 let presenter: typeof da;
@@ -47,11 +50,13 @@ const clean = {
   requested: [contents],
   /** Applied before the presentation, once the delegator is confirmed, and while GitHub issues. */
   before: 'none' as Change, resolved: 'none' as Change, issuing: 'none' as Change,
+  repositoryId: 31, permissions: { metadata: 'read', contents: 'read' } as Record<string, PermissionLevel>,
   installation: {} as object, role: 'admin', response: {} as object | 'rejected' | 'lost',
 };
 
 async function exchange(change: Partial<typeof clean>) {
   const w = { ...clean, ...change };
+  tokenRequest.body = { repository_ids: [w.repositoryId], permissions: w.permissions };
   const sqlite = migratedSqlite();
   try {
     sqlite.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject'), ('other', 'issuer', 'other');
@@ -65,12 +70,12 @@ async function exchange(change: Partial<typeof clean>) {
       if (path === '/orgs/current-org/memberships/current-user' && w.role !== 'admin') {
         return Response.json({ state: 'active', role: w.role, user: { id: 7, login: 'current-user' }, organization: { id: 29, login: 'current-org' } });
       }
-      const owner = githubOwnerResponse(String(input), init, ids);
+      const owner = githubOwnerResponse(String(input), init, { ...ids, repositoryIds: [w.repositoryId] });
       if (owner) { calls.others++; return owner; }
       if (path === '/app/installations/17') {
         calls.others++;
         return Response.json({ id: 17, account: { id: 29, type: 'Organization' }, suspended_at: null,
-          permissions: { metadata: 'read', contents: 'write', members: 'read' }, ...w.installation });
+          permissions: { ...w.permissions, contents: 'write', members: 'read' }, ...w.installation });
       }
       const response = await fake.fetch(input, init);
       if (init?.method === 'DELETE') { calls.revoke++; return response; }
@@ -83,7 +88,7 @@ async function exchange(change: Partial<typeof clean>) {
     const database = sqliteAdapter(sqlite);
     const resolve = createGithubScopeResolver({ app, store: new GitHubInstallationStore(database),
       identityStore: new GithubIdentityStore(database), fetch: github, now: () => now });
-    const adapter = createGithubProviderAdapter({ repositoryId: 31, delegators: `${origin}/humans`, app, bindings: new GithubBindingStore(database), fetch: github, now: () => now,
+    const adapter = createGithubProviderAdapter({ delegators: `${origin}/humans`, app, bindings: new GithubBindingStore(database), fetch: github, now: () => now,
       resolve: async (scope, human) => { const result = await resolve(scope, human); sqlite.exec(changes[w.resolved]); return result; } });
     const broker = createBroker({ database, now: () => now, verifier: { url, audience: url, holds: githubConditionHolds,
       trusted: [{ issuer: origin, publicKey: (da.publicJwk as { pub: string }).pub }], providers: new Map([[GITHUB_RPRV, adapter]]) } });
@@ -100,6 +105,50 @@ async function exchange(change: Partial<typeof clean>) {
   } finally { sqlite.close(); }
 }
 
+it('resolves applications from their exact permissions and reviewed binding, including explicit repository policies', async () => {
+  const sqlite = migratedSqlite();
+  try {
+    sqlite.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject');
+      INSERT INTO github_accounts (human_id, expected_github_user_id, linked_github_user_id, linked_login, linked_at)
+        VALUES ('human', 7, 7, 'user', 1); ${bind('binding', 'human')};`);
+    const store = new GithubBindingStore(sqliteAdapter(sqlite));
+    const resolved: { input: ResolvedScope; human: string }[] = [];
+    let available = true;
+    const adapter = githubApplication(store, async (input, human) => {
+      resolved.push({ input, human });
+      return available ? { status: 'verified', value: input } : { status: 'unavailable', reason: 'not-owner' };
+    });
+    const requested = [permission('github:metadata:read', 'github:repository:32'), permission('github:contents:write', 'github:repository:32'),
+      permission('github:workflows:write', 'github:repository:32')];
+    const application: Application = { id: 'application', audience: url, expiresAt: now + 300,
+      applicant: { principal: 'workload', delegator: 'human', binding: { method: 'cli', id: 'session', keyThumbprint: 'key', validUntil: now + 300 } },
+      requests: requested.map(permission => ({ permission, conditions: on('binding') })) };
+    for (const request of application.requests) expect(await adapter.accepts(application.applicant, request)).toBe(true);
+    expect(requested.map(p => adapter.approvalRequired(p))).toEqual([false, false, true]);
+    expect(adapter.approvalRequired(permission('github:administration:write'))).toBeUndefined();
+    const explicit = [{ permissions: requested.map(({ resource, operation }) => ({ provider: 'github' as const, resource, operation })) }];
+    expect(await adapter.resolvePolicies(application, explicit)).toEqual(explicit);
+    expect(resolved).toEqual([{ human: 'human', input: { installationId: 17, organizationId: 29,
+      repositoryIds: [32], permissions: { metadata: 'read', contents: 'write', workflows: 'write' } } }]);
+    const group = explicit.map(p => ({ permissions: p.permissions.map(m => ({ ...m, resource: 'github:repositories:29' })) }));
+    expect(await adapter.resolvePolicies(application, group)).toEqual(explicit);
+    for (const requests of [application.requests.slice(1),
+      [...application.requests, { permission: contents, conditions: on('binding') }],
+      application.requests.map(r => ({ ...r, conditions: on('binding', 'binding') })),
+      [...application.requests, { permission: permission('github:secrets:write', 'github:repository:32'), conditions: on('binding') }]]) {
+      const count = resolved.length;
+      expect(await adapter.resolvePolicies({ ...application, requests }, explicit)).toEqual([]);
+      expect(resolved).toHaveLength(count);
+    }
+    available = false;
+    await expect(adapter.resolvePolicies(application, explicit)).rejects.toThrow('GitHub target unavailable');
+    available = true;
+    sqlite.exec(release);
+    expect(await adapter.accepts(application.applicant, application.requests[0]!)).toBe(false);
+    expect(await adapter.resolvePolicies(application, explicit)).toEqual([]);
+  } finally { sqlite.close(); }
+});
+
 it('issues one token for exactly the delegated repository', async () => {
   for (const requested of [[contents], [contents, metadata]]) {
     const { status, body, calls } = await exchange({ requested });
@@ -107,6 +156,32 @@ it('issues one token for exactly the delegated repository', async () => {
     expect(calls).toMatchObject({ issue: 1, revoke: 0 });
   }
 });
+
+it('uses exactly the delegated Developer permissions for any one repository, but never treats a Workflow proof as approval', async () => {
+  const level = fc.constantFrom(undefined, 'read' as const, 'write' as const);
+  const cases = fc.record({ repositoryId: fc.integer({ min: 1, max: 100_000 }), workflows: fc.boolean(),
+    actions: level, contents: level, issues: level, pull_requests: level,
+    checks: fc.boolean(), statuses: fc.boolean() });
+  const base = { repositoryId: 32, workflows: false, actions: undefined, contents: undefined, issues: undefined,
+    pull_requests: undefined, checks: false, statuses: false };
+  await fc.assert(fc.asyncProperty(cases, async ({ repositoryId, workflows, checks, statuses, ...levels }) => {
+    const permissions: Record<string, PermissionLevel> = { metadata: 'read' };
+    for (const [name, level] of Object.entries(levels)) if (level) permissions[name] = level;
+    if (checks) permissions.checks = 'read';
+    if (statuses) permissions.statuses = 'read';
+    if (workflows) permissions.workflows = 'write';
+    const requested = Object.entries(permissions).map(([name, level]) => permission(`github:${name}:${level}`, `github:repository:${repositoryId}`));
+    const result = await exchange({ repositoryId, permissions, requested,
+      proofs: requested.map(permission => ({ permission, conditions: on('binding') })) });
+    expect(result.status).toBe(workflows ? 403 : 201);
+    expect(result.calls.issue).toBe(workflows ? 0 : 1);
+    expect(result.leaked).toBe(!workflows);
+  }), { numRuns: 20, examples: [[base], [{ ...base, workflows: true }],
+    ...['actions', 'contents', 'issues', 'pull_requests'].flatMap(name =>
+      (['read', 'write'] as const).map(level => [{ ...base, [name]: level }] as [typeof base])),
+    [{ ...base, checks: true, statuses: true }],
+  ] });
+}, 60_000);
 
 it('follows the reviewed binding through any change, and never another one', async () => {
   const change = fc.constantFrom(...Object.keys(changes) as Change[]);
@@ -142,12 +217,14 @@ it('refuses before issuing when the proofs, the delegator or GitHub do not allow
   const organization = [permission('github:contents:read', 'github:repositories:29'), permission('github:metadata:read', 'github:repositories:29')];
   const refused: [string, number, Partial<typeof clean>][] = [
     ['metadata not delegated', 403, { proofs: proofs(contents) }],
-    ['outside the deployment ceiling', 403, { proofs: proofs(other, permission('github:metadata:read', other.resource)), requested: [other] }],
-    ['contents not requested', 403, { requested: [metadata] }],
+
     ['two repositories', 403, { proofs: proofs(contents, metadata, other), requested: [contents, other] }],
     ['a proof for another repository', 403, { proofs: proofs(contents, metadata, other) }],
     ['metadata of another repository', 403, { proofs: proofs(contents, permission('github:metadata:read', 'github:repository:32')) }],
-    ['write', 403, { proofs: proofs(contents, metadata, write), requested: [contents, write] }],
+    ['conflicting levels', 403, { proofs: proofs(contents, metadata, write), requested: [contents, write] }],
+    ...['github:administration:write', 'github:secrets:read', 'github:members:read', 'github:unknown:read',
+      'github:metadata:write', 'github:checks:write', 'github:statuses:write', 'github:workflows:read', 'github:contents:admin']
+      .map((op): [string, number, Partial<typeof clean>] => [op, 403, { proofs: proofs(metadata, permission(op)), requested: [permission(op)] }]),
     ['another spelling', 403, { proofs: proofs(...padded), requested: [padded[0]!] }],
     ['all repositories', 403, { proofs: proofs(...organization), requested: [organization[0]!] }],
     ['an unknown condition', 403, { proofs: clean.proofs.map(p => ({ ...p, conditions: [...p.conditions, { type: 'urn:unknown', value: 'x' }] })) }],

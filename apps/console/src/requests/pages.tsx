@@ -1,12 +1,115 @@
-import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
-import { AuditTrail } from "../audit/view.js";
-import { ApiError, type ConsoleApi } from "./api.js";
-import { formatContentHash, formatProviderLifetime, formatRequestId, formatResolvedAt, messages as m } from "./messages.js";
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Drawer } from "../components/drawer/index.js";
+import { ApiError, type ConsoleApi, type Refusal } from "./api.js";
+import { normalizeConfirmationCode, type Act, type Application, type ApplicationPage, type CliLoginDecision, type CliLoginDetail, type Condition, type Permission } from "./model.js";
+import { formatAct, messages as m, refusals, rules, states, time } from "./messages.js";
 import { RequestSummary } from "./RequestSummary.js";
-import { normalizeConfirmationCode, stateLabels, type CliLoginDecision, type CliLoginDetail, type RequestDetail, type RequestPage as RequestListPage } from "./model.js";
 
-type ListState = "pending" | "resolved";
-type View<T> = { kind: "loading"; message: string } | { kind: "ready"; value: T; token: number; notice?: string }
+type View<T> = { kind: "loading" } | { kind: "ready"; value: T; notice: string } | { kind: "failed"; notice: string };
+/** One reading of the Broker's records and the operations on exactly what it showed. An operation
+ * is never sent twice: when its outcome is unknown, nothing can be operated until a new reading. */
+function createReading<T>(read: () => Promise<T>, onLoggedOut: () => void) {
+  const [view, setView] = createSignal<View<T>>({ kind: "loading" });
+  const [busy, setBusy] = createSignal(false);
+  let active = true, generation = 0;
+  onCleanup(() => { active = false; });
+  const loggedOut = (error: unknown): boolean => {
+    if (!(error instanceof ApiError) || error.status !== 401) return false;
+    setView({ kind: "failed", notice: m.failed });
+    onLoggedOut();
+    return true;
+  };
+  async function load(notice = ""): Promise<void> {
+    const mine = ++generation;
+    setView({ kind: "loading" });
+    try { const value = await read(); if (active && mine === generation) setView({ kind: "ready", value, notice }); }
+    catch (error) { if (active && mine === generation && !loggedOut(error)) setView({ kind: "failed", notice: notice || m.failed }); }
+  }
+  async function send(shown: T, operation: () => Promise<Refusal | null>): Promise<void> {
+    const current = view();
+    if (!active || busy() || current.kind !== "ready" || current.value !== shown) return;
+    setBusy(true);
+    try {
+      const refusal = await operation();
+      if (active) await load(refusal ? refusals[refusal] : m.saved);
+    } catch (error) {
+      if (!active || loggedOut(error)) return;
+      setView({ kind: "failed", notice: m.uncertain });
+    } finally { if (active) setBusy(false); }
+  }
+  onMount(() => void load());
+  return { view, busy, load, send };
+}
+function Reading<T>(props: { title: string; reading: ReturnType<typeof createReading<T>>; children: (value: T) => JSX.Element }): JSX.Element {
+  const { view, busy, load } = props.reading;
+  return <section class="authority-screen">
+    <header class="toolbar"><h1>{props.title}</h1><button type="button" disabled={busy() || view().kind === "loading"} on:click={() => void load()}>{m.refresh}</button></header>
+    <Show when={view()} keyed>{current => <>
+      <p role="status">{current.kind === "loading" ? m.loading : current.notice}</p>
+      {current.kind === "ready" ? props.children(current.value) : null}
+    </>}</Show>
+  </section>;
+}
+
+function Rows(props: { rows: readonly (readonly [string, string])[] }): JSX.Element {
+  return <dl><For each={props.rows}>{([name, value]) => <><dt>{name}</dt><dd><bdi>{value}</bdi></dd></>}</For></dl>;
+}
+function Section(props: { title: string; rows: readonly (readonly [string, string])[] }): JSX.Element {
+  return <section><h2>{props.title}</h2><Rows rows={props.rows} /></section>;
+}
+// Each opaque string keeps an element of its own, so that none can pass for another.
+const permissionRows = (p: Permission) => [[m.rprv, p.rprv], [m.resource, p.resource], [m.operation, p.operation]] as const;
+const conditionRows = (conditions: readonly Condition[]) => conditions.length
+  ? conditions.flatMap(c => [[m.conditionType, c.type], [m.conditionValue, c.value]] as const) : [[m.applied, m.none]] as const;
+const actRow = (name: string, act: Act | null) => act ? [[name, formatAct(act.sessionId, act.at)] as const] : [];
+
+function Withdrawal(props: { title: string; effect: string; busy: boolean; onClose: () => void; onCommit: () => void; children: JSX.Element }): JSX.Element {
+  return <Drawer title={props.title} busy={props.busy} onClose={() => { if (!props.busy) props.onClose(); }}>
+    {props.children}<Rows rows={[[m.effect, props.effect], [m.exposure, m.exposureDetail]]} />
+    <div class="actions"><button type="button" disabled={props.busy} on:click={() => props.onCommit()}>{m.commit}</button>
+      <button type="button" disabled={props.busy} on:click={() => props.onClose()}>{m.cancel}</button></div>
+  </Drawer>;
+}
+
+export function RequestList(props: { api: ConsoleApi; state: "pending" | "resolved"; onLoggedOut: () => void }): JSX.Element {
+  let before: string | undefined;
+  const reading = createReading<ApplicationPage>(() => props.state === "pending" ? props.api.pending() : props.api.history(before), () => props.onLoggedOut());
+  return <Reading title={m[props.state]} reading={reading}>{({ applications, next }) => <>
+    <ul class="summary-list"><For each={applications} fallback={<li>{m.noApplications}</li>}>{item => <RequestSummary id={item.id} intent={item.declared.intent} state={item.state} createdAt={item.receivedAt} />}</For></ul>
+    <Show when={next}>{cursor => <button type="button" on:click={() => { before = cursor(); void reading.load(); }}>{m.next}</button>}</Show>
+  </>}</Reading>;
+}
+
+export function RequestPage(props: { api: ConsoleApi; id: string; onState: (state: "pending" | "resolved") => void; onLoggedOut: () => void }): JSX.Element {
+  const reading = createReading<Application>(() => props.api.review(props.id), () => props.onLoggedOut());
+  return <Reading title={m.review} reading={reading}>{shown => {
+    props.onState(shown.state === "pending" ? "pending" : "resolved");
+    const [withdrawing, setWithdrawing] = createSignal(false);
+    const { verified: v, declared: d, decision } = shown;
+    const github = shown.requests.some(({ permission }) => permission.rprv === "github");
+    const decide = (action: "approve" | "reject") => void reading.send(shown, () => props.api.decide(shown.id, action, shown.reviewHash));
+    return <article><p class="status-chip" data-status={shown.state}>{states[shown.state]}</p>
+      <Section title={m.verified} rows={[[m.principal, v.principal], [m.delegator, v.delegator], [m.method, v.method], [m.bindingId, v.bindingId], [m.keyThumbprint, v.keyThumbprint]]} />
+      <section><h2>{m.requested}</h2><Rows rows={[[m.audience, shown.audience]]} /><ul><For each={shown.requests}>{({ permission, conditions, policy }) => <li><Rows rows={[
+        ...permissionRows(permission), ...conditionRows(conditions),
+        ...(policy ? [[m.basis, rules[policy.rule]], [m.policyId, policy.id], [m.validUntil, time(policy.validUntil)], ...actRow(m.withdrawnAt, policy.withdrawn)] as const : [[m.basis, m.noBasis]] as const),
+      ]} /></li>}</For></ul></section>
+      <Section title={m.limits} rows={[[m.scope, m.thisApplicationOnly], [m.receivedAt, time(shown.receivedAt)], [m.expiresAt, time(shown.expiresAt)], ...(github ? [[m.githubToken, m.githubRisk] as const] : []), [m.exposure, m.exposureDetail]]} />
+      <Section title={m.declared} rows={[[m.intent, d.intent ?? m.noIntent], [m.applicationId, d.applicationId]]} />
+      <Show when={decision}>{made => <Section title={m.trail} rows={[[m.decidedAt, `${states[made().outcome]} / ${formatAct(made().sessionId, made().at)}`], ...actRow(m.withdrawnAt, made().withdrawn)]} />}</Show>
+      <details><summary>{m.identifiers}</summary><Rows rows={[[m.id, shown.id], [m.reviewHash, shown.reviewHash]]} /></details>
+      <Show when={shown.state === "pending"}><div class="actions">
+        <button type="button" disabled={reading.busy()} on:click={() => decide("approve")}>{m.approve}</button>
+        <button type="button" class="secondary" disabled={reading.busy()} on:click={() => decide("reject")}>{m.reject}</button></div></Show>
+      <Show when={shown.state === "approved"}><button type="button" class="secondary" on:click={() => setWithdrawing(true)}>{m.withdrawApproval}</button></Show>
+      <Show when={withdrawing()}><Withdrawal title={m.withdrawApproval} effect={m.approvalEffect} busy={reading.busy()} onClose={() => setWithdrawing(false)}
+        onCommit={() => void reading.send(shown, () => props.api.withdrawApproval(shown.id))}><Rows rows={[[m.id, shown.id], [m.principal, v.principal], [m.audience, shown.audience]]} />
+        <ul><For each={shown.requests}>{({ permission }) => <li><Rows rows={permissionRows(permission)} /></li>}</For></ul></Withdrawal></Show>
+    </article>;
+  }}</Reading>;
+}
+
+type LoginView<T> = { kind: "loading"; message: string } | { kind: "ready"; value: T; token: number; notice?: string }
   | { kind: "failure" } | { kind: "forbidden" } | { kind: "outcome"; message: string; notice?: string };
 
 function lifetime() {
@@ -15,113 +118,11 @@ function lifetime() {
   onCleanup(() => { active = false; generation++; });
   return { next: () => ++generation, current: (token: number) => active && token === generation };
 }
-function time(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString("ja-JP", { timeZone: "UTC" }) + " UTC";
-}
-function Section(props: { title: string; rows: [string, string][] }): JSX.Element {
-  return <section><h2>{props.title}</h2><dl><For each={props.rows}>{row => <><dt>{row[0]}</dt><dd>{row[1]}</dd></>}</For></dl></section>;
-}
 function Status(props: { children: JSX.Element }): JSX.Element {
   return <p role="status">{props.children}</p>;
 }
 function Failure(): JSX.Element {
   return <><Status>最新の状態を確認できません。</Status><a href="/requests">最新の一覧を取得</a></>;
-}
-
-export function RequestList(props: { api: ConsoleApi; state: ListState; onLoggedOut: () => void }): JSX.Element {
-  const alive = lifetime();
-  const [view, setView] = createSignal<View<RequestListPage>>({ kind: "loading", message: "一覧を取得中…" });
-  async function load(cursor?: string): Promise<void> {
-    const token = alive.next();
-    setView({ kind: "loading", message: "一覧を取得中…" });
-    try {
-      const value = await (cursor === undefined ? props.api.list(props.state) : props.api.list(props.state, cursor));
-      if (alive.current(token)) setView({ kind: "ready", value, token });
-    } catch (error) {
-      if (!alive.current(token)) return;
-      setView({ kind: "failure" });
-      if (error instanceof ApiError && error.status === 401) props.onLoggedOut();
-    }
-  }
-  void load();
-  return <Show when={view()} keyed>{current => {
-    if (current.kind === "loading") return <Status>{current.message}</Status>;
-    if (current.kind !== "ready") {
-      const token = alive.next();
-      return <><Status>最新の状態を確認できません。</Status><button type="button" on:click={() => { if (alive.current(token)) void load(); }}>最新の一覧を取得</button></>;
-    }
-    return <><h1>{props.state === "pending" ? "承認待ちの申請" : "判断の履歴"}</h1>
-      <ul class="summary-list"><For each={current.value.requests}>{request => <RequestSummary id={request.content.requestId} intent={request.content.intent} state={request.state} />}</For></ul>
-      <Show when={current.value.nextCursor}>{cursor => <button type="button" on:click={() => { if (alive.current(current.token)) void load(cursor()); }}>次のページ</button>}</Show>
-      <Show when={current.value.requests.length === 0}><p>該当する申請はありません。</p></Show>
-    </>;
-  }}</Show>;
-}
-
-function RequestEvidence(props: { detail: RequestDetail }): JSX.Element {
-  const detail = props.detail;
-  const c = detail.content;
-  return <><div class="toolbar"><h1>{m.review}</h1><p class="status-chip" data-status={detail.state}>{stateLabels[detail.state]}</p></div>
-    <Section title={m.subjects} rows={[[m.workload, c.workload], [m.delegator, c.delegator], [m.recipient, c.recipient]]} />
-    <Section title={m.scope} rows={[
-      [m.installation, String(c.github.installationId)], [m.organization, String(c.github.organizationId)], [m.repositories, c.github.repositoryIds.join(", ")],
-      ...Object.entries(c.github.permissions).map(([name, level]): [string, string] => [name, level]),
-    ]} />
-    <Show when={detail.impacts.length > 0}><Section title={m.impacts} rows={detail.impacts.map(impact => [m.impact, impact])} /></Show>
-    <Section title={m.limits} rows={[
-      [m.approvalScope, m.thisRequestOnly],
-      [m.approvalExpiry, time(c.approvalExpiresAt)], [m.grantExpiry, time(c.grantExpiresAt)],
-      [m.tokenLifetime, formatProviderLifetime(c.providerMaxDurationSeconds)], [m.maxIssuances, String(c.maxIssuances)],
-      [m.revocationLimit, m.revocationLimitDetail],
-    ]} />
-    <Section title={m.declared} rows={[[m.intent, c.intent], [m.environment, c.environment]]} />
-    <Show when={detail.resolvedAt !== null}><p>{formatResolvedAt(time(detail.resolvedAt!))}</p></Show>
-    <details><summary>{m.capabilities}</summary><ul><For each={c.capabilities}>{item =>
-      <li><code>{item.resource}</code> · <code>{item.operation}</code></li>
-    }</For></ul></details>
-    <details><summary>{m.identifiers}</summary><p>{formatRequestId(c.requestId)}</p><p>{formatContentHash(detail.contentHash)}</p></details>
-  </>;
-}
-
-export function RequestPage(props: { api: ConsoleApi; id: string; onLoggedOut: () => void; onState: (state: ListState) => void }): JSX.Element {
-  const alive = lifetime();
-  const [view, setView] = createSignal<View<RequestDetail>>({ kind: "loading", message: "申請を再取得中…" });
-  function failure(error: unknown, token: number): void {
-    if (!alive.current(token)) return;
-    setView({ kind: "failure" });
-    if (error instanceof ApiError && error.status === 401) props.onLoggedOut();
-  }
-  async function load(notice?: string): Promise<void> {
-    const token = alive.next();
-    setView({ kind: "loading", message: "申請を再取得中…" });
-    try {
-      const detail = await props.api.detail(props.id);
-      if (!alive.current(token)) return;
-      setView({ kind: "ready", value: detail, token, ...(notice === undefined ? {} : { notice }) });
-      props.onState(detail.state === "pending" ? "pending" : "resolved");
-    } catch (error) { failure(error, token); }
-  }
-  async function send(action: "approve" | "reject", current: Extract<View<RequestDetail>, { kind: "ready" }>): Promise<void> {
-    if (!alive.current(current.token)) return;
-    const token = alive.next();
-    setView({ kind: "loading", message: "判断を送信中…" });
-    try {
-      const result = await props.api.decide(props.id, action, current.value.contentHash);
-      if (alive.current(token)) await load(result === "stale" ? "申請の状態が変わりました。判断は未確定です。" : "状態を更新しました。");
-    } catch (error) { failure(error, token); }
-  }
-  void load();
-  return <Show when={view()} keyed>{current => {
-    if (current.kind === "loading") return <Status>{current.message}</Status>;
-    if (current.kind !== "ready") return <Failure />;
-    const expired = current.value.content.approvalExpiresAt <= Math.floor(Date.now() / 1000);
-    return <><Show when={current.notice}><Status>{current.notice}</Status></Show><article><RequestEvidence detail={current.value} />
-      <Show when={current.value.state === "pending"}>
-        <Show when={!expired} fallback={<p>承認期限切れ</p>}><div class="actions"><button type="button" on:click={() => void send("approve", current)}>{m.approve}</button><button type="button" class="secondary" on:click={() => void send("reject", current)}>{m.reject}</button></div></Show>
-      </Show>
-      <AuditTrail id={props.id} kind="request" onLoggedOut={props.onLoggedOut} />
-    </article></>;
-  }}</Show>;
 }
 
 function CliEvidence(props: { detail: CliLoginDetail }): JSX.Element {
@@ -135,7 +136,7 @@ function CliEvidence(props: { detail: CliLoginDetail }): JSX.Element {
 
 export function CliLoginPage(props: { api: ConsoleApi; id: string; requestedHours?: number | undefined; onLoggedOut: () => void; onDone: () => void }): JSX.Element {
   const alive = lifetime();
-  const [view, setView] = createSignal<View<CliLoginDetail>>({ kind: "loading", message: "CLI ログインを再取得中…" });
+  const [view, setView] = createSignal<LoginView<CliLoginDetail>>({ kind: "loading", message: "CLI ログインを再取得中…" });
   function failure(error: unknown, token: number): void {
     if (!alive.current(token)) return;
     setView({ kind: error instanceof ApiError && error.status === 403 ? "forbidden" : "failure" });

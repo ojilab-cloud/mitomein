@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-import * as fc from "fast-check";
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import { ApiError, createConsoleApi, type ConsoleApi } from "../src/requests/api.js";
+import { ApiError, type ConsoleApi } from "../src/requests/api.js";
 import { CliLoginPage, RequestList, RequestPage } from "../src/requests/pages.js";
-import { fixture } from "./fixtures.js";
+import { application, id } from "./fixtures.js";
+import { parseReview } from "../src/requests/model.js";
+const fixture = () => parseReview({ now: 200, application: application() }, id);
 
 const cliDetail = () => ({ label: "ssh-host", initiatorIp: "192.0.2.1", initiatorCountry: "JP", createdAt: 100, expiresAt: 9999999999, sessionLifetimeSeconds: 3600 });
 function api(): ConsoleApi {
-  return { cliLogin: vi.fn().mockResolvedValue(cliDetail()), decideCliLogin: vi.fn().mockResolvedValue("approved"), session: vi.fn().mockResolvedValue(true), list: vi.fn().mockResolvedValue({ requests: [fixture()], nextCursor: null }), detail: vi.fn().mockResolvedValue(fixture()), decide: vi.fn().mockResolvedValue("saved"), logout: vi.fn().mockResolvedValue(undefined) };
+  return { cliLogin: vi.fn().mockResolvedValue(cliDetail()), decideCliLogin: vi.fn().mockResolvedValue("approved"), session: vi.fn().mockResolvedValue(true),
+    probe: vi.fn(), pending: vi.fn().mockResolvedValue({ applications: [fixture()], next: null }), history: vi.fn(), review: vi.fn().mockResolvedValue(fixture()),
+    decide: vi.fn().mockResolvedValue(null), withdrawApproval: vi.fn(), logout: vi.fn().mockResolvedValue(undefined) };
 }
 const disposals: (() => void)[] = [];
 afterEach(() => { for (const dispose of disposals.splice(0)) dispose(); document.body.replaceChildren(); });
@@ -17,7 +20,7 @@ async function settle(): Promise<void> { for (let i = 0; i < 30; i++) await Prom
 function mount(client = api(), page: "request" | "cli" | "pending" | "resolved" = "request", requestedHours?: number) {
   const root = document.createElement("div"); document.body.append(root);
   const onLoggedOut = vi.fn(); const onDone = vi.fn(); const onState = vi.fn();
-  const dispose = render(() => page === "request" ? <RequestPage api={client} id="request-1" onLoggedOut={onLoggedOut} onState={onState} />
+  const dispose = render(() => page === "request" ? <RequestPage api={client} id={id} onLoggedOut={onLoggedOut} onState={onState} />
     : page === "cli" ? <CliLoginPage api={client} id="login-id" requestedHours={requestedHours} onLoggedOut={onLoggedOut} onDone={onDone} />
       : <RequestList api={client} state={page} onLoggedOut={onLoggedOut} />, root);
   disposals.push(dispose);
@@ -28,79 +31,6 @@ function button(root: HTMLElement, text: string): HTMLButtonElement {
   if (!found) throw new Error(`Missing button: ${text}`);
   return found;
 }
-it("separates Broker authority, self reports, impacts and deadlines without inserting markup or retry keys", async () => {
-  const client = api(); const detail = fixture(); detail.content.intent = '<img src=x onerror="alert(1)">';
-  vi.mocked(client.detail).mockResolvedValue(detail);
-  const { root } = mount(client); await settle();
-  for (const label of [detail.content.intent, "Broker が確認した主体", "Workload の自己申告（未検証）", "Broker が確認した対象・実効権限", "承認期限", "Grant 期限", "取得後のトークン自体の最長有効期間", "3600 秒", "Deploy Key", "トークン失効後も続き得ます", "github:repository:30", "github:workflows:write", "発行済みトークンの早期失効保証なし", "利用先の鍵やアクセス権は残存し得る"]) expect(root.textContent).toContain(label);
-  expect(root.querySelector("dialog")).toBeNull();
-  const identity = [...root.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent === "識別情報");
-  expect(identity?.open).toBe(false);
-  expect(identity?.textContent).toContain(detail.contentHash);
-  expect(root.querySelector("img")).toBeNull(); expect(root.textContent).not.toContain("retry-key-not-for-display"); expect(root.textContent).not.toContain("[object Object]");
-});
-it("keeps any self-report out of what the Broker verified and limits the approval to the reviewed request", async () => {
-  const declared = "Workload の自己申告（未検証）";
-  const show = async (intent: string, environment: string) => {
-    const client = api(); const detail = fixture(); Object.assign(detail.content, { intent, environment });
-    vi.mocked(client.detail).mockResolvedValue(detail);
-    const { root, dispose } = mount(client); await settle();
-    const sections = [...root.querySelectorAll("article > section")];
-    const own = sections.filter(section => section.querySelector("h2")?.textContent === declared);
-    const values = own.map(section => [...section.querySelectorAll("dd")].map(node => node.textContent));
-    for (const section of own) section.remove();
-    const rest = root.textContent; dispose(); root.remove();
-    return { values, rest };
-  };
-  const { rest } = await show("目的", "環境");
-  expect(rest).toContain("この申請だけ（別の申請には、同じ内容でも改めて承認が必要）");
-  expect(rest).not.toContain("Assertion");
-  const text = fc.oneof(fc.string({ minLength: 1, unit: "grapheme" }), fc.constantFrom(declared, "Broker が確認した主体", "</dd></section>"));
-  await fc.assert(fc.asyncProperty(text, text, async (intent, environment) => {
-    expect(await show(intent, environment)).toEqual({ values: [[intent, environment]], rest });
-  }), { numRuns: 50 });
-});
-it.each(["pending", "resolved"] as const)("loads %s with standard request links and guarded pagination", async state => {
-  const client = api(); vi.mocked(client.list).mockResolvedValueOnce({ requests: [fixture()], nextCursor: "next-cursor" }).mockResolvedValueOnce({ requests: [], nextCursor: null });
-  const { root } = mount(client, state); await settle();
-  expect(client.list).toHaveBeenCalledExactlyOnceWith(state);
-  expect(root.querySelector("ul.summary-list a")?.getAttribute("href")).toBe("/#request=request-1");
-  expect(root.querySelector("li.summary-row .status-chip")?.textContent).toBe("承認待ち");
-  const next = button(root, "次のページ"); next.click(); await settle(); next.click();
-  expect(client.list).toHaveBeenCalledTimes(2); expect(client.list).toHaveBeenLastCalledWith(state, "next-cursor");
-  expect(root.textContent).toContain("該当する申請はありません。"); expect(root.textContent).not.toContain("Workflow を更新する");
-});
-it("refetches stale decisions, binds the displayed hash, and ignores duplicate and detached actions", async () => {
-  const client = api(); vi.mocked(client.decide).mockResolvedValue("stale");
-  const { root } = mount(client); await settle();
-  const approve = button(root, "この申請を承認"); approve.click(); approve.click(); await settle(); approve.click();
-  expect(client.decide).toHaveBeenCalledExactlyOnceWith("request-1", "approve", fixture().contentHash);
-  expect(client.detail).toHaveBeenCalledTimes(2); expect(root.textContent).toContain("申請の状態が変わりました");
-});
-it("reads the final result after success without resending", async () => {
-  const client = api(); vi.mocked(client.detail).mockResolvedValueOnce(fixture()).mockResolvedValueOnce({ ...fixture(), state: "approved", resolvedAt: 123 });
-  const { root, onState } = mount(client); await settle(); button(root, "拒否").click(); await settle();
-  expect(client.decide).toHaveBeenCalledExactlyOnceWith("request-1", "reject", fixture().contentHash);
-  expect(client.detail).toHaveBeenCalledTimes(2); expect(onState).toHaveBeenLastCalledWith("resolved"); expect(root.textContent).toContain("承認済み"); expect(root.querySelector("button")).toBeNull();
-});
-it("removes the approval target after a lost POST response without retrying", async () => {
-  const client = api(); vi.mocked(client.decide).mockRejectedValue(new Error("lost"));
-  const { root } = mount(client); await settle(); const approve = button(root, "この申請を承認"); approve.click(); await settle(); approve.click();
-  expect(client.decide).toHaveBeenCalledTimes(1); expect(root.textContent).toContain("最新の状態を確認できません"); expect(root.textContent).not.toContain("human-1"); expect(root.querySelector("article")).toBeNull();
-});
-it.each([{ ...fixture(), state: "rejected" as const, resolvedAt: 123 }, { ...fixture(), content: { ...fixture().content, approvalExpiresAt: 1 } }])("does not offer decisions for resolved or expired requests", async detail => {
-  const client = api(); vi.mocked(client.detail).mockResolvedValue(detail); const { root } = mount(client); await settle(); expect(root.querySelector("button")).toBeNull();
-});
-it.each([null, ["approved"], [["approved"]], ["pending"], 123, {}, { toString: "approved" }].map(state => ({ state })))("does not display malformed request states: %j", async ({ state }) => {
-  for (const resolvedAt of [null, 123]) {
-    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...fixture(), state, resolvedAt }));
-    const { root } = mount(createConsoleApi(transport)); await settle(); expect(root.querySelector("article")).toBeNull(); expect(root.textContent).not.toContain("human-1"); expect(root.textContent).toContain("最新の状態を確認できません");
-  }
-});
-it("does not display a malformed content hash", async () => {
-  const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...fixture(), contentHash: null }));
-  const { root } = mount(createConsoleApi(transport)); await settle(); expect(root.querySelector("article")).toBeNull();
-});
 it.each(["read", "decision"])("explains CLI 403 during %s and retries only the read", async phase => {
   const client = api(); if (phase === "read") vi.mocked(client.cliLogin).mockRejectedValueOnce(new ApiError(403)); else vi.mocked(client.decideCliLogin).mockRejectedValue(new ApiError(403));
   const { root } = mount(client, "cli"); await settle(); if (phase === "decision") { button(root, "CLI ログインを拒否").click(); await settle(); }
@@ -203,31 +133,28 @@ it.each(["request", "cli"] as const)("ignores late reads and detached %s buttons
   const first = mount(api(), page); await settle(); const action = button(first.root, page === "request" ? "拒否" : "CLI ログインを拒否"); first.dispose(); action.click();
   expect(first.client.decide).not.toHaveBeenCalled(); expect(first.client.decideCliLogin).not.toHaveBeenCalled();
   const client = api(); let resolve!: () => void;
-  if (page === "request") vi.mocked(client.detail).mockImplementation(() => new Promise(done => { resolve = () => done(fixture()); })); else vi.mocked(client.cliLogin).mockImplementation(() => new Promise(done => { resolve = () => done(cliDetail()); }));
+  if (page === "request") vi.mocked(client.review).mockImplementation(() => new Promise(done => { resolve = () => done(fixture()); })); else vi.mocked(client.cliLogin).mockImplementation(() => new Promise(done => { resolve = () => done(cliDetail()); }));
   const late = mount(client, page); late.dispose(); resolve(); await settle(); expect(late.root.textContent).toBe(""); expect(late.onState).not.toHaveBeenCalled(); expect(late.onDone).not.toHaveBeenCalled();
 });
 it.each(["request", "cli", "pending"] as const)("reports 401 from %s without displaying protected content", async page => {
-  const client = api(); vi.mocked(client.detail).mockRejectedValue(new ApiError(401)); vi.mocked(client.cliLogin).mockRejectedValue(new ApiError(401)); vi.mocked(client.list).mockRejectedValue(new ApiError(401));
+  const client = api(); vi.mocked(client.review).mockRejectedValue(new ApiError(401)); vi.mocked(client.cliLogin).mockRejectedValue(new ApiError(401)); vi.mocked(client.pending).mockRejectedValue(new ApiError(401));
   const { root, onLoggedOut } = mount(client, page); await settle(); expect(onLoggedOut).toHaveBeenCalledTimes(1); expect(root.querySelector("article")).toBeNull();
 });
 it.each(["request", "cli"] as const)("ignores late %s decisions after disposal", async page => {
   const client = api(); let resolve!: () => void;
-  if (page === "request") vi.mocked(client.decide).mockImplementation(() => new Promise(done => { resolve = () => done("saved"); }));
+  if (page === "request") vi.mocked(client.decide).mockImplementation(() => new Promise(done => { resolve = () => done(null); }));
   else vi.mocked(client.decideCliLogin).mockImplementation(() => new Promise(done => { resolve = () => done("approved"); }));
   const mounted = mount(client, page); await settle(); button(mounted.root, page === "request" ? "拒否" : "CLI ログインを拒否").click(); mounted.dispose(); resolve(); await settle();
-  expect(client.detail).toHaveBeenCalledTimes(page === "request" ? 1 : 0); expect(client.cliLogin).toHaveBeenCalledTimes(page === "cli" ? 1 : 0); expect(mounted.onDone).not.toHaveBeenCalled(); expect(mounted.root.textContent).toBe("");
+  expect(client.review).toHaveBeenCalledTimes(page === "request" ? 1 : 0); expect(client.cliLogin).toHaveBeenCalledTimes(page === "cli" ? 1 : 0); expect(mounted.onDone).not.toHaveBeenCalled(); expect(mounted.root.textContent).toBe("");
 });
 it.each(["request", "cli"] as const)("reports 401 on a %s decision without retrying it", async page => {
   const client = api(); vi.mocked(client.decide).mockRejectedValue(new ApiError(401)); vi.mocked(client.decideCliLogin).mockRejectedValue(new ApiError(401));
   const mounted = mount(client, page); await settle(); const action = button(mounted.root, page === "request" ? "拒否" : "CLI ログインを拒否"); action.click(); await settle(); action.click();
   expect(mounted.onLoggedOut).toHaveBeenCalledTimes(1); expect(mounted.root.querySelector("article")).toBeNull(); expect(page === "request" ? client.decide : client.decideCliLogin).toHaveBeenCalledTimes(1);
 });
-it("retries failed list reads without retaining the old retry button", async () => {
-  const client = api(); vi.mocked(client.list).mockRejectedValueOnce(new Error("lost")); const { root } = mount(client, "pending"); await settle(); const retry = button(root, "最新の一覧を取得"); retry.click(); await settle(); retry.click(); expect(client.list).toHaveBeenCalledTimes(2); expect(root.textContent).toContain("Workflow を更新する");
-});
 it("binds a new decision to the freshly displayed hash after a conflict", async () => {
-  const client = api(); vi.mocked(client.decide).mockResolvedValue("stale"); vi.mocked(client.detail).mockResolvedValueOnce(fixture()).mockResolvedValue({ ...fixture(), contentHash: "b".repeat(43) });
-  const { root } = mount(client); await settle(); button(root, "拒否").click(); await settle(); button(root, "この申請を承認").click(); await settle(); expect(client.decide).toHaveBeenLastCalledWith("request-1", "approve", "b".repeat(43));
+  const client = api(); vi.mocked(client.decide).mockResolvedValue("review_changed"); vi.mocked(client.review).mockResolvedValueOnce(fixture()).mockResolvedValue({ ...fixture(), reviewHash: "b".repeat(43) });
+  const { root } = mount(client); await settle(); button(root, "拒否").click(); await settle(); button(root, "この申請を承認").click(); await settle(); expect(client.decide).toHaveBeenLastCalledWith(id, "approve", "b".repeat(43));
 });
 it("preserves CLI input through unrelated reactive updates", async () => {
   const root = document.createElement("div"); document.body.append(root); const [count, setCount] = createSignal(0); const client = api();

@@ -1,7 +1,7 @@
 // Optional real-browser check with synthetic API responses; no Broker or external services.
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright-core";
-import { fixture } from "./fixtures.ts";
+import { application } from "./fixtures.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -19,7 +19,7 @@ for (const [path, type] of [[jsPath, 'text/javascript'], [cssPath, 'text/css'], 
 }
 const csp = /Content-Security-Policy: (.+)/i.exec(await readFile(resolve(dist, '_headers'), 'utf8'))[1];
 const origin = 'https://console.test/';
-for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations', '/cli-sessions', '/assertion-policies', '/assertion-requests', '/assertion-requests/history']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
+for (const path of ['/', '/tokens', '/requests', '/requests/history', '/policies', '/permission-sets', '/integrations', '/cli-sessions']) files.set(path, ['text/html; charset=utf-8', Buffer.from(html)]);
 // WebKit's route interception cannot fulfill a 302; a same-origin external script models the return.
 files.set('/test-login.js', ['text/javascript', Buffer.from(`location.replace(${JSON.stringify(origin)})`)]);
 const browserType = { chromium, firefox, webkit }[engine];
@@ -95,7 +95,7 @@ try {
     await disclosures.first().focus();
     await disclosures.first().press('Enter');
     assert.equal(await page.locator('main details').first().getAttribute('open') !== null, true);
-    assert.equal(await page.locator('main details').first().getByText(request.content.requestId, { exact: true }).isVisible(), true, 'Token details identify their source request');
+    assert.equal(await page.locator('main details').first().getByText(request.content.id, { exact: true }).isVisible(), true, 'Token details identify their source request');
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await screenshot(`token-details-${width}`);
     await disclosures.first().press('Enter');
@@ -258,7 +258,7 @@ try {
     assert.equal(await postCount(), beforePolicy + 1, 'Console creation is the single explicit final approval');
     assert.deepEqual(await evaluate('window.lastMutation'), {
       kind: 'policy_create', name: 'all-cli-reader', description: '', condition: { kind: 'cli' },
-      permissionSetId: setId, rule: 'Permit', expiresAt: null, maxGrantDuration: 600,
+      permissionSetId: setId, rule: 'Permit', expiresAt: null,
     });
     const createdPolicy = page.locator('article[data-policy-id]').filter({ hasText: 'all-cli-reader' });
     assert.equal(await createdPolicy.locator('details').getAttribute('open'), null, 'New policy facts start collapsed');
@@ -278,12 +278,10 @@ try {
     }
     await sessions.selectOption('t'.repeat(43));
     await input('ルール', 'ApprovalRequest');
-    await input('最長 Grant 期間（秒）', '300');
     await click('作成して承認');
     await wait("window.delegationState.policies.some(row => row.name === 'specific-cli-reader') && !document.querySelector('main form') && !document.querySelector('.authority-screen fieldset').disabled");
     assert.deepEqual(await evaluate('window.lastMutation.condition'), { kind: 'cli-session', sessionId: 't'.repeat(43) });
     assert.equal(await evaluate('window.lastMutation.expiresAt'), null);
-    assert.equal(await evaluate('window.lastMutation.maxGrantDuration'), 300);
     assert.equal(await evaluate('window.lastMutation.rule'), 'ApprovalRequest');
     assert.equal(await evaluate("window.delegationState.policies.filter(row => row.revokedAt === null).length"), 2, 'Independent policies do not replace one another');
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
@@ -353,8 +351,7 @@ try {
     assert.equal(await page.evaluate(() => window.calls.some(([path]) => /\/(admin|presets)(\/|$)/.test(path))), false);
   }
   await page.bringToFront();
-  const request = fixture();
-  request.content.requestId = 'B'.repeat(43);
+  const request = application({}, { id: 'B'.repeat(43), receivedAt: 1797854300, expiresAt: 1797854700 });
   await page.addInitScript({ content: `
     if (location.origin === ${JSON.stringify(new URL(origin).origin)}) {
     const request = ${JSON.stringify(request)};
@@ -368,9 +365,9 @@ try {
     window.mutationStatus = 0;
     window.overviewStatus = Number(location.hash.split('overview-status=')[1]) || 200;
     window.tokensStatus = Number(location.hash.split('tokens-status=')[1]) || 200;
-    window.overviewState = { now: 1797854400, requests: [{ id: request.content.requestId, intent: request.content.intent, state: 'pending', createdAt: 1797854300, approvalExpiresAt: 1797854700 }], tokens: { count: 1, uncertain: 1, nextExpiry: 1797858000 } };
+    window.overviewState = { now: 1797854400, requests: [{ id: request.content.id, intent: request.content.declared.intent, state: 'pending', createdAt: 1797854300, approvalExpiresAt: 1797854700 }], tokens: { count: 1, uncertain: 1, nextExpiry: 1797858000 } };
     window.tokensState = { now: 1797854400, tokens: [
-      { id: 'i'.repeat(43), requestId: request.content.requestId, intent: 'ソースを確認する', repositoryIds: [30], permissions: { contents: 'read', metadata: 'read' }, issuedAt: 1797854400, expiresAt: 1797858000, status: 'active' },
+      { id: 'i'.repeat(43), requestId: request.content.id, intent: 'ソースを確認する', repositoryIds: [30], permissions: { contents: 'read', metadata: 'read' }, issuedAt: 1797854400, expiresAt: 1797858000, status: 'active' },
       { id: 'j'.repeat(43), requestId: 'C'.repeat(43), intent: '失効を確認中の作業', repositoryIds: [31], permissions: { contents: 'write' }, issuedAt: 1797854400, expiresAt: null, status: 'uncertain' },
     ] };
     if (location.hash === '#empty=1') {
@@ -400,7 +397,6 @@ try {
       window.calls.push([String(path), init.method ?? 'GET']);
       if (init.method === 'POST') sessionStorage.setItem('posts', String(Number(sessionStorage.getItem('posts') ?? 0) + 1));
       if (window.expired) return new Response(null, { status: 401 });
-      if (path.includes('/assertions/')) return new Response(null, { status: 404 });
       if (path.endsWith('/delegation')) {
         if (init.method === 'HEAD') return new Response(null, { status: window.delegationStatus });
         if (init.method !== 'POST') return window.delegationStatus === 200 ? Response.json(window.delegationState) : new Response(null, { status: window.delegationStatus });
@@ -410,7 +406,7 @@ try {
         const id = String(++serial).padStart(43, '0');
         const state = window.delegationState;
         if (body.kind === 'set_create') state.sets.push({ id, name: body.name, description: body.description, permissions: body.permissions, createdAt: state.now, retiredAt: null });
-        else if (body.kind === 'policy_create') state.policies.push({ id, name: body.name, description: body.description, condition: body.condition, permissionSetId: body.permissionSetId, rule: body.rule, expiresAt: body.expiresAt, maxGrantDuration: body.maxGrantDuration, createdAt: state.now, revokedAt: null });
+        else if (body.kind === 'policy_create') state.policies.push({ id, name: body.name, description: body.description, condition: body.condition, permissionSetId: body.permissionSetId, rule: body.rule, expiresAt: body.expiresAt, createdAt: state.now, revokedAt: null });
         else if (body.kind === 'policy_revoke') state.policies.find(row => row.id === body.id).revokedAt = state.now;
         else if (body.kind === 'set_retire') state.sets.find(row => row.id === body.id).retiredAt = state.now;
         else if (body.kind === 'proposal_accept') {
@@ -433,16 +429,17 @@ try {
       if (path.endsWith('/overview')) return window.overviewStatus === 200 ? Response.json(window.overviewState) : new Response(null, { status: window.overviewStatus });
       if (path.endsWith('/tokens')) return window.tokensStatus === 200 ? Response.json(window.tokensState) : new Response(null, { status: window.tokensStatus });
       if (path.endsWith('/session')) return Response.json({ authenticated: true });
-      if (path.endsWith('/requests/' + request.content.requestId + '/decision')) {
+      if (path.endsWith('/requests/' + request.content.id + '/decision')) {
         window.lastDecision = JSON.parse(init.body);
-        if (window.lastDecision.contentHash !== request.contentHash) return new Response(null, { status: 409 });
+        if (window.lastDecision.reviewHash !== request.reviewHash) return Response.json({ reason: 'review_changed' }, { status: 409 });
         request.state = window.lastDecision.action === 'approve' ? 'approved' : 'rejected';
-        request.resolvedAt = 1797854400;
+        request.decision = { outcome: request.state, sessionId: 'console-1', at: 1797854400, withdrawn: null };
         persist();
-        return new Response(null, { status: 200 });
+        return Response.json({ id: request.content.id, outcome: request.state, decidedAt: request.decision.at });
       }
-      if (path.endsWith('/requests?state=pending')) return Response.json({ requests: request.state === 'pending' ? [request] : [], nextCursor: null });
-      if (path.endsWith('/requests/' + request.content.requestId)) return Response.json(request);
+      if (path.endsWith('/requests')) return Response.json({ now: 1797854400, applications: request.state === 'pending' ? [request] : [] });
+      if (path.endsWith('/requests/history')) return Response.json({ now: 1797854400, applications: [request], next: null });
+      if (path.endsWith('/requests/' + request.content.id)) return Response.json({ now: 1797854400, application: request });
       if (path.includes('/cli-logins/')) return Response.json({ label: 'ssh-build-host', initiatorIp: '192.0.2.1', initiatorCountry: 'JP', createdAt: 1797854400, expiresAt: 4102444800, sessionLifetimeSeconds: 3600 });
       if (path.endsWith('/github/unlink')) { window.linked = false; persist(); return Response.json({ expectedUserId: 123, linked: null }); }
       if (path.endsWith('/bindings/unbind')) {
@@ -456,7 +453,6 @@ try {
         { installationId: 77, accountId: 88, accountLogin: 'example-org', suspended: false, removed: false, binding: window.bound ? { id: 'b'.repeat(43), boundAt: 1797854400 } : null },
         { installationId: 78, accountId: 89, accountLogin: 'retained-org', suspended: false, removed: false, binding: { id: 'c'.repeat(43), boundAt: 1797854400 } },
       ] });
-      if (path.includes('/requests?')) return Response.json({ requests: [], nextCursor: null });
       throw new Error('Unexpected API call: ' + path);
     };
     }
@@ -473,12 +469,12 @@ try {
   assert.equal(await page.locator('main a[href="/requests/history"]').count(), 0);
   assert.equal(await page.locator('main a[href="/tokens"]').count(), 1);
   assert.equal(await page.locator('main a[href^="/#request="]').count(), 1);
-  const detail = page.locator(`main a[href="/#request=${request.content.requestId}"]`);
-  assert.equal(await detail.getAttribute('href'), `/#request=${request.content.requestId}`);
+  const detail = page.locator(`main a[href="/#request=${request.content.id}"]`);
+  assert.equal(await detail.getAttribute('href'), `/#request=${request.content.id}`);
   await detail.press('Enter');
   await wait("location.pathname === '/requests' && !location.hash && document.querySelector('main h1')?.textContent === '申請の確認'");
   assert.equal(await evaluate('document.activeElement.id'), 'console-content');
-  for (const impact of request.impacts) assert.equal(await page.getByText(impact, { exact: true }).isVisible(), true, 'Safety-critical approval facts stay visible at decision time');
+  for (const fact of [request.content.verified.principal, request.content.requests[0].permission.resource, request.content.declared.intent]) assert.equal(await page.getByText(fact, { exact: true }).isVisible(), true, 'Safety-critical approval facts stay visible at decision time');
   await click('承認待ち');
   await wait("document.querySelector('main h1')?.textContent === '承認待ちの申請'");
   await goto(`${origin}requests/history`);
@@ -518,6 +514,7 @@ try {
     assert.equal(await evaluate("window.calls.some(([path]) => path.includes('/requests'))"), false);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await evaluate("document.querySelector('input').value = 'ABCD-1234'; window.approval = document.querySelector('article')");
+    const callsAtLogin = await evaluate('window.calls.length');
     await screenshot(`cli-${width}`);
     await click(mobile ? "ナビゲーションを開く" : "サイドバーを折りたたむ");
     assert.equal(await evaluate("document.querySelector('input').value"), "ABCD-1234");
@@ -536,7 +533,7 @@ try {
     }
     await evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('blur')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
     assert.equal(await evaluate("document.querySelector('article') === window.approval && document.querySelector('input').value === 'ABCD-1234'"), true);
-    assert.equal(await evaluate("window.calls.length"), 4);
+    assert.equal(await evaluate("window.calls.length"), callsAtLogin);
     await navigate('ポリシー', mobile);
     await wait("document.querySelector('main h1')?.textContent === 'ポリシー'");
     assert.equal(await postCount(), 0);
@@ -602,7 +599,7 @@ try {
   await wait("document.querySelector('main h1')?.textContent === 'Permission Sets'");
   assert.equal(await postCount(), 0, 'Discovery failure and direct-route reload never mutate delegation');
   results.push({ permissionsStatus: 503, width: 390, status: 'passed' });
-  for (const [path, state, readyText] of [['', 'overview', request.content.intent], ['tokens', 'tokens', 'ソースを確認する']]) {
+  for (const [path, state, readyText] of [['', 'overview', request.content.declared.intent], ['tokens', 'tokens', 'ソースを確認する']]) {
     await goto('about:blank');
     await goto(`${origin}${path}#${state}-status=503`);
     await page.getByText('取得できませんでした', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
@@ -639,12 +636,12 @@ try {
   }
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   for (const action of ['approve', 'reject']) {
-    await goto(`${origin}#request=${request.content.requestId}`);
+    await goto(`${origin}#request=${request.content.id}`);
     await page.getByRole('button', { name: 'この申請を承認', exact: true }).waitFor({ state: 'visible' });
     const before = await postCount();
     await click(action === 'approve' ? 'この申請を承認' : '拒否');
-    await page.getByText('状態を更新しました。', { exact: true }).waitFor({ state: 'visible' });
-    assert.deepEqual(await evaluate('window.lastDecision'), { action, contentHash: request.contentHash });
+    await page.getByText('記録しました。', { exact: true }).waitFor({ state: 'visible' });
+    assert.deepEqual(await evaluate('window.lastDecision'), { action, reviewHash: request.reviewHash });
     assert.equal(await postCount(), before + 1);
     assert.equal(await page.getByRole('button', { name: 'この申請を承認', exact: true }).count(), 0);
     await navigate('判断の履歴', true);
@@ -657,7 +654,7 @@ try {
     assert.equal(await postCount(), before + 1, 'History and restoration never replay a request decision');
     results.push({ decision: action, historyReplay: false, status: 'passed' });
   }
-  for (const locator of [`#request=${request.content.requestId}`, `#cli-login=${'A'.repeat(43)}`]) {
+  for (const locator of [`#request=${request.content.id}`, `#cli-login=${'A'.repeat(43)}`]) {
     await goto(origin);
     await evaluate('sessionStorage.setItem("login-required", "1")');
     await page.goto('about:blank');

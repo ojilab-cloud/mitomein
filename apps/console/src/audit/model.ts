@@ -25,6 +25,27 @@ const condition = (value: unknown) => {
   const row = object(value);
   return row.kind === "cli" ? shape({ kind: oneOf("cli") })(row) : shape({ kind: oneOf("cli-session"), sessionId: text })(row);
 };
+const issuance = shape({ id: text, state: oneOf("claimed", "issued", "unknown", "delivered", "failed"), claimedAt: seconds,
+  providerResultAt: nullable(seconds), expiresAt: nullable(seconds), deliveredAt: nullable(seconds),
+  withheldReason: nullable(oneOf("scope-mismatch", "expiry-out-of-range", "basis-changed")), withheldAt: nullable(seconds),
+  revocationState: oneOf("not_requested", "requested", "confirmed", "failed", "unknown"),
+  revocationActor: nullable(oneOf("broker", "recipient")), revocationUpdatedAt: nullable(seconds) });
+function parseIssuance(value: unknown) {
+  const row = issuance(value);
+  if ((row.state === "issued" || row.state === "delivered") && (row.expiresAt === null || row.providerResultAt === null)
+    || (row.state === "delivered") !== (row.deliveredAt !== null)
+    || row.revocationState !== "not_requested" && (row.revocationActor === null || row.revocationUpdatedAt === null)) throw Error("Unconfirmed issuance result");
+  return row;
+}
+const ground = shape({ issuer: text, delegationId: text, requestId: text, policyId: text,
+  approvalRequired(value: unknown) { if (typeof value !== "boolean") throw Error("Invalid approval requirement"); return value; },
+  permission: shape({ rprv: text, resource: text, operation: text }) });
+export function parseGrounds(value: unknown) {
+  const grounds = list(ground)(value);
+  if (!grounds.length) throw Error("Missing issuance grounds");
+  return grounds;
+}
+const issuanceAudit = shape({ kind: oneOf("issuance"), issuance: parseIssuance, grounds: parseGrounds, authorityEvidence: oneOf("not_recorded") });
 export const parseAudit = shape({
   request: shape({ id: text, contentHash: text, workload: text, delegator: text, recipient: text, intent: text, environment: text,
     github: nullable(github), capabilities: list(capability), createdAt: seconds,
@@ -37,16 +58,27 @@ export const parseAudit = shape({
   approval: nullable(shape({ humanId: text, sessionId: text, at: seconds, revokedAt: nullable(seconds) })),
   resolution: nullable(actor),
   grant: nullable(shape({ id: text, expiresAt: seconds, maxIssuances: positive, revokedAt: nullable(seconds) })),
-  issuances: list(shape({ id: text, state: oneOf("claimed", "issued", "unknown", "delivered", "failed"), claimedAt: seconds,
-    providerResultAt: nullable(seconds), expiresAt: nullable(seconds), deliveredAt: nullable(seconds),
-    withheldReason: nullable(oneOf("scope-mismatch", "expiry-out-of-range", "basis-changed")), withheldAt: nullable(seconds),
-    revocationState: oneOf("not_requested", "requested", "confirmed", "failed", "unknown"),
-    revocationActor: nullable(oneOf("broker", "recipient")), revocationUpdatedAt: nullable(seconds) })),
+  issuances: list(parseIssuance),
   authorityEvidence: oneOf("not_recorded"),
 });
 export type Audit = ReturnType<typeof parseAudit>;
-export const parseHistory = shape({ rows: list(shape({ id: text, createdAt: seconds,
-  status: nullable(oneOf("evaluated", "failed")), outcome: nullable(oneOf("permit", "require_approval", "deny")), issuanceCount: seconds })), next: nullable(text) });
+const historyFields = { id: text, createdAt: seconds, status: nullable(oneOf("evaluated", "failed")),
+  outcome: nullable(oneOf("permit", "require_approval", "deny")), issuanceCount: seconds };
+const requestRow = shape(historyFields);
+const issuanceRow = shape({ ...historyFields, kind: oneOf("issuance") });
+export const parseHistory = shape({ rows: list(value => {
+  if (!("kind" in object(value))) return { ...requestRow(value), kind: "request" as const };
+  const row = issuanceRow(value);
+  if (row.status !== null || row.outcome !== null || row.issuanceCount !== 1) throw Error("Invalid issuance summary");
+  return row;
+}), next: nullable(text) });
+
+export function parseTrail(value: unknown, id: string, kind: "request" | "issuance") {
+  if (!("kind" in object(value))) return validateAudit(value, id, kind);
+  const audit = issuanceAudit(value);
+  if (kind !== "issuance" || audit.issuance.id !== id) throw Error("Audit target mismatch");
+  return audit;
+}
 
 export function validateAudit(value: unknown, id: string, kind: "request" | "issuance"): Audit {
   const audit = parseAudit(value);
@@ -57,10 +89,5 @@ export function validateAudit(value: unknown, id: string, kind: "request" | "iss
   if (audit.grant && (!audit.decision || !["permit", "require_approval"].includes(audit.decision.outcome ?? "")
     || audit.decision.outcome === "require_approval" && !audit.approval)) throw Error("Invalid Grant basis");
   if (!audit.grant && audit.issuances.length) throw Error("Issuance without Grant");
-  for (const row of audit.issuances) {
-    if ((row.state === "issued" || row.state === "delivered") && (row.expiresAt === null || row.providerResultAt === null)
-      || (row.state === "delivered") !== (row.deliveredAt !== null)
-      || row.revocationState !== "not_requested" && (row.revocationActor === null || row.revocationUpdatedAt === null)) throw Error("Unconfirmed issuance result");
-  }
   return audit;
 }

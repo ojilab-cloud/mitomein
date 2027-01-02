@@ -1,16 +1,23 @@
-import { parseCliLogin, parseList, parseRequest, type CliLoginDecision, type CliLoginDetail, type RequestDetail, type RequestPage } from "./model.js";
+import { parseCliLogin, parseHistory, parsePending, parseReview, token, type Application, type ApplicationPage, type CliLoginDecision, type CliLoginDetail } from "./model.js";
 
 export class ApiError extends Error {
   constructor(readonly status: number) { super("Broker request failed"); }
 }
+const refusals = ["already_decided", "not_awaiting_decision", "basis_changed", "not_approved", "already_withdrawn", "inactive_registration", "review_changed"] as const;
+/** Why the Broker recorded nothing. */
+export type Refusal = typeof refusals[number];
 export interface ConsoleApi {
   session(): Promise<boolean>;
-  list(state: "pending" | "resolved", cursor?: string): Promise<RequestPage>;
-  detail(id: string): Promise<RequestDetail>;
-  decide(id: string, action: "approve" | "reject", contentHash: string): Promise<"saved" | "stale">;
   cliLogin(id: string): Promise<CliLoginDetail>;
   decideCliLogin(id: string, decision: CliLoginDecision): Promise<"approved" | "denied" | "stale" | "incorrect">;
   logout(): Promise<void>;
+  /** Rejects unless the Broker offers request review to the current session. */
+  probe(): Promise<void>;
+  pending(): Promise<ApplicationPage>;
+  history(before?: string): Promise<ApplicationPage>;
+  review(id: string): Promise<Application>;
+  decide(id: string, action: "approve" | "reject", reviewHash: string): Promise<Refusal | null>;
+  withdrawApproval(id: string): Promise<Refusal | null>;
 }
 
 export function createConsoleApi(transport: typeof fetch = fetch): ConsoleApi {
@@ -22,10 +29,22 @@ export function createConsoleApi(transport: typeof fetch = fetch): ConsoleApi {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   }
-  async function json(response: Response): Promise<unknown> {
-    if (!response.ok) throw new ApiError(response.status);
-    if (response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") throw new Error("Invalid response type");
+  async function json(response: Response, status = 200): Promise<unknown> {
+    if (!response.ok && response.status !== status) throw new ApiError(response.status);
+    if (response.status !== status || response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") throw Error("Invalid response");
     return response.json();
+  }
+  const get = async (path: string) => json(await request(path));
+  async function post(path: string, body: object, recorded: (value: Record<string, unknown>) => boolean): Promise<Refusal | null> {
+    const response = await request(path, body);
+    const value = await json(response, response.status === 409 ? 409 : 200) as Record<string, unknown> | null;
+    if (response.status === 409) {
+      const refusal = refusals.find(name => name === value?.reason);
+      if (!refusal) throw new ApiError(409);
+      return refusal;
+    }
+    if (!value || !recorded(value)) throw Error("Invalid mutation response");
+    return null;
   }
   return {
     async session() {
@@ -37,24 +56,20 @@ export function createConsoleApi(transport: typeof fetch = fetch): ConsoleApi {
       }
       return true;
     },
-    async list(state, cursor) {
-      const page = parseList(await json(await request(`requests?state=${state}${cursor === undefined ? "" : `&cursor=${encodeURIComponent(cursor)}`}`)));
-      if (page.requests.some(item => (item.state === "pending") !== (state === "pending"))) throw new Error("Wrong list state");
-      if (cursor !== undefined && page.nextCursor === cursor) throw new Error("Non-advancing cursor");
+    async probe() {
+      const response = await transport("/v1/console/requests", { method: "HEAD", credentials: "same-origin", cache: "no-store", redirect: "error" });
+      if (response.status !== 200) throw new ApiError(response.status);
+    },
+    pending: async () => parsePending(await get("requests")),
+    async history(before) {
+      const page = parseHistory(await get(`requests/history${before === undefined ? "" : `?before=${encodeURIComponent(before)}`}`));
+      if (before !== undefined && page.next === before) throw Error("Non-advancing cursor");
       return page;
     },
-    async detail(id) {
-      const detail = parseRequest(await json(await request(`requests/${encodeURIComponent(id)}`)));
-      if (detail.content.requestId !== id) throw new Error("Request mismatch");
-      return detail;
-    },
-    async decide(id, action, contentHash) {
-      const response = await request(`requests/${encodeURIComponent(id)}/decision`, { action, contentHash });
-      if (response.status === 409) return "stale";
-      if (response.status !== 200) throw new ApiError(response.status);
-      // Never treat a POST response as a new approval target. Read the detail again.
-      return "saved";
-    },
+    review: async id => parseReview(await get(`requests/${token(id)}`), id),
+    decide: (id, action, reviewHash) => post(`requests/${token(id)}/decision`, { action, reviewHash },
+      value => value.id === id && value.outcome === (action === "approve" ? "approved" : "rejected") && Number.isSafeInteger(value.decidedAt)),
+    withdrawApproval: id => post(`requests/${token(id)}/withdrawal`, {}, value => value.id === id && Number.isSafeInteger(value.withdrawnAt)),
     async cliLogin(id) {
       return parseCliLogin(await json(await request(`cli-logins/${encodeURIComponent(id)}`)));
     },

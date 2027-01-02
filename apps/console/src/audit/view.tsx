@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { ApiError } from "../requests/api.js";
-import { parseHistory, validateAudit, type Audit } from "./model.js";
+import { parseHistory, parseTrail, type parseGrounds, type Audit } from "./model.js";
 import { formatActor, formatCliSession, formatIssuanceCount, messages as m, outcomes, requestStates, revocations, states } from "./messages.js";
 
 const date = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "medium", timeZone: "UTC" });
@@ -10,8 +10,19 @@ const actor = (value: { humanId: string; sessionId: string; at: number } | null)
 function Capabilities(props: { rows: readonly { resource: string; operation: string }[] }) {
   return <ul><For each={props.rows}>{row => <li><code>{row.resource}</code> · <code>{row.operation}</code></li>}</For></ul>;
 }
-export function AuditEvidence(props: { data: Audit; issuanceId?: string }) {
+export function Grounds(props: { rows: ReturnType<typeof parseGrounds> }) {
+  return <ul><For each={props.rows}>{g => <li><dl>
+    <dt>{m.issuer}</dt><dd>{g.issuer}</dd><dt>{m.delegationId}</dt><dd>{g.delegationId}</dd>
+    <dt>{m.requestId}</dt><dd>{g.requestId}</dd><dt>{m.policyId}</dt><dd>{g.policyId}</dd>
+    <dt>{m.approval}</dt><dd>{g.approvalRequired ? m.required : m.notRequired}</dd>
+    <dt>{m.provider}</dt><dd>{g.permission.rprv}</dd><dt>{m.resource}</dt><dd>{g.permission.resource}</dd>
+    <dt>{m.operation}</dt><dd>{g.permission.operation}</dd>
+  </dl></li>}</For></ul>;
+}
+export function AuditEvidence(props: { data: ReturnType<typeof parseTrail>; issuanceId?: string }) {
   const a = props.data;
+  if ("kind" in a) return <><p>{m.history}</p><Grounds rows={a.grounds} /><p>{m.authority}</p>
+    <Issuances rows={[a.issuance]} selected={a.issuance.id} /></>;
   return <>
     <p>{m.history}</p>
     <details><summary>{m.original}</summary>
@@ -50,7 +61,11 @@ export function AuditEvidence(props: { data: Audit; issuanceId?: string }) {
       <h3>{m.supported}</h3><Capabilities rows={p.capabilities} />
       <details><summary>{m.permissionSet} <bdi>{p.permissionSet.name}</bdi></summary><p>{m.id} {p.permissionSet.id}</p><Capabilities rows={p.permissionSet.permissions} /></details>
     </details>}</For></details>
-    <details><summary>{m.issuance}</summary><For each={a.issuances} fallback={<p>{m.noIssuance}</p>}>{i => <details open={i.id === props.issuanceId}>
+    <Issuances rows={a.issuances} selected={props.issuanceId} />
+  </>;
+}
+function Issuances(props: { rows: Audit["issuances"]; selected: string | undefined }) {
+  return <details><summary>{m.issuance}</summary><For each={props.rows} fallback={<p>{m.noIssuance}</p>}>{i => <details open={i.id === props.selected}>
       <summary>{m.issuanceId} {i.id} · {states[i.state]}</summary><dl>
         <dt>{m.claimed}</dt><dd>{time(i.claimedAt)}</dd><dt>{m.providerResult}</dt><dd>{time(i.providerResultAt)}</dd>
         <dt>{m.tokenExpiry}</dt><dd>{time(i.expiresAt)}</dd><dt>{m.delivery}</dt><dd>{time(i.deliveredAt)}</dd>
@@ -58,8 +73,7 @@ export function AuditEvidence(props: { data: Audit; issuanceId?: string }) {
         <dt>{m.revocation}</dt><dd>{revocations[i.revocationState]}</dd>
         <dt>{m.revocationSource}</dt><dd>{i.revocationActor === "recipient" ? m.recipient : i.revocationActor === "broker" ? m.broker : m.unavailable}</dd>
         <dt>{m.revocationTime}</dt><dd>{time(i.revocationUpdatedAt)}</dd></dl>
-    </details>}</For><p>{m.limitation}</p></details>
-  </>;
+    </details>}</For><p>{m.limitation}</p></details>;
 }
 
 export function AuditHistory(props: { onLoggedOut(): void; transport?: typeof fetch }) {
@@ -89,15 +103,15 @@ export function AuditHistory(props: { onLoggedOut(): void; transport?: typeof fe
     <Show when={status() === "loading"}><p role="status">{m.loading}</p></Show>
     <Show when={status() === "failed"}><p role="status">{m.failed}</p><button type="button" on:click={() => void load()}>{m.retry}</button></Show>
     <Show when={data()} keyed>{page => <><ul class="summary-list"><For each={page.rows} fallback={<li>{m.emptyHistory}</li>}>{row => <li>
-      <p>{m.requestId}: {row.id}</p><p>{time(row.createdAt)} · {row.status === "failed" ? m.evaluationFailed : row.outcome === null ? m.unavailable : outcomes[row.outcome]} · {formatIssuanceCount(new Intl.NumberFormat("ja-JP").format(row.issuanceCount))}</p>
-      <AuditTrail id={row.id} kind="request" onLoggedOut={props.onLoggedOut} {...(props.transport ? { transport: props.transport } : {})} />
+      <p>{row.kind === "issuance" ? m.issuanceId : `${m.requestId}:`} {row.id}</p><p>{time(row.createdAt)} · {row.kind === "issuance" ? m.issuance : row.status === "failed" ? m.evaluationFailed : row.outcome === null ? m.unavailable : outcomes[row.outcome]} · {formatIssuanceCount(new Intl.NumberFormat("ja-JP").format(row.issuanceCount))}</p>
+      <AuditTrail id={row.id} kind={row.kind} onLoggedOut={props.onLoggedOut} {...(props.transport ? { transport: props.transport } : {})} />
     </li>}</For></ul><Show when={page.next}>{next => <button type="button" disabled={status() === "loading"} on:click={() => void load(next())}>{m.next}</button>}</Show></>}</Show>
   </details>;
 }
 
 /** Native disclosure keeps this secondary read independent from inventory and approval actions. */
 export function AuditTrail(props: { id: string; kind: "request" | "issuance"; onLoggedOut(): void; transport?: typeof fetch }) {
-  const [data, setData] = createSignal<Audit>();
+  const [data, setData] = createSignal<ReturnType<typeof parseTrail>>();
   const [status, setStatus] = createSignal<"idle" | "loading" | "failed">("idle");
   let active = true;
   onCleanup(() => { active = false; });
@@ -109,7 +123,7 @@ export function AuditTrail(props: { id: string; kind: "request" | "issuance"; on
         { credentials: "same-origin", cache: "no-store", redirect: "error", headers: { Accept: "application/json" } });
       if (!response.ok) throw new ApiError(response.status);
       if (response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") throw Error("Invalid audit type");
-      const value = validateAudit(await response.json(), props.id, props.kind);
+      const value = parseTrail(await response.json(), props.id, props.kind);
       if (active) { setData(value); setStatus("idle"); }
     } catch (error) {
       if (!active) return;

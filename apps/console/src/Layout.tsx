@@ -1,8 +1,7 @@
 import { createEffect, createSignal, onCleanup, type JSX } from "solid-js";
-import { messages as assertion } from "./assertions/strings.js";
 import { paths, remember } from "./routes.js";
 
-export function Layout(props: { authenticated: boolean; view: keyof typeof paths | "cli-login" | "assertion-request"; policyAvailable: boolean; assertionsAvailable?: boolean; logout: () => void; children: JSX.Element }) {
+export function Layout(props: { authenticated: boolean; view: keyof typeof paths | "cli-login"; policyAvailable: boolean; logout: () => void; children: JSX.Element }) {
   const media = window.matchMedia?.("(max-width: 640px)");
   const [mobile, setMobile] = createSignal(media?.matches ?? false);
   const [expanded, setExpanded] = createSignal(!mobile());
@@ -41,7 +40,6 @@ export function Layout(props: { authenticated: boolean; view: keyof typeof paths
       {item("home", "概要", "⌂")}{item("pending", "承認待ち", "○")}{item("resolved", "判断の履歴", "◷")}
       {item("tokens", "トークン", "▣")}{item("sessions", "CLI セッション", "⌘")}{item("integrations", "外部連携", "◇")}{item("hyperv-hosts", "Hyper-V ホスト", "▱")}{item("hyperv-guests", "Hyper-V ゲスト", "▱")}
       <div class="authority-navigation" hidden={!props.policyAvailable}><span class="nav-label">権限</span>{item("policy", "ポリシー", "≡")}{item("permission-sets", "Permission Sets", "▤")}</div>
-      <div class="authority-navigation" hidden={!props.assertionsAvailable}><span class="nav-label">{assertion.group}</span>{item("assertion-policies", assertion.policies, "≡")}{item("assertion-pending", assertion.pending, "○")}{item("assertion-history", assertion.history, "◷")}</div>
       <span aria-label="CLI ログイン" title="CLI ログイン" aria-current={props.view === "cli-login" ? "page" : "false"} hidden={props.view !== "cli-login"}><span class="nav-icon" aria-hidden="true">⌘</span><span class="nav-label">CLI ログイン</span></span>
       <button type="button" aria-label="ログアウト" title="ログアウト" on:click={() => { if (active && props.authenticated) props.logout(); }}><span class="nav-icon" aria-hidden="true">→</span><span class="nav-label">ログアウト</span></button>
     </nav>

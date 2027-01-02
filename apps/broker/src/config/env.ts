@@ -4,6 +4,7 @@ import { GithubIdentityStore } from '../store/github-identity.js';
 import { GitHubInstallationStore } from '../store/github-installations.js';
 import { createGithubScopeResolver, unavailableGithubScopeResolver } from '../github/resolver.js';
 import type { StoreDatabase } from '../store/index.js';
+import { delegationAuthority, delegationVerifier } from './delegation.js';
 import { validCliLoginLifetimes } from './cli-login.js';
 import { githubAppConfig } from './github.js';
 import { validRequestLimits } from './limits.js';
@@ -43,6 +44,11 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
   const db = database(env.DB);
   const app = githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY });
   const githubUser = githubUserConfig({ clientId: env.GITHUB_APP_CLIENT_ID, clientSecret: env.GITHUB_APP_CLIENT_SECRET });
+  // Each side gets only its own settings: signing never implies trust, and verifying never sees the key.
+  const authority = delegationAuthority({ issuer: env.DELEGATION_ISSUER, delegators: env.DELEGATION_DELEGATOR_ISSUER,
+    cli: env.DELEGATION_CLI_ISSUER, privateKey: env.DELEGATION_ISSUER_PRIVATE_KEY_STORE });
+  const verifier = delegationVerifier({ publicOrigin: env.PUBLIC_ORIGIN, audience: env.DELEGATION_AUDIENCE,
+    trusted: [env.DELEGATION_TRUSTED_ISSUER_A, env.DELEGATION_TRUSTED_ISSUER_B] });
   const now = () => Math.floor(Date.now() / 1000);
   return {
     ...(db ? { database: db } : {}),
@@ -50,6 +56,8 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
     ...(validRequestLimits(limits) ? { limits } : {}),
     ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
     ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),
+    ...(authority ? { authority } : {}),
+    ...(verifier ? { verifier } : {}),
     githubApp: app,
     ...(githubUser ? { githubUser } : {}),
     ...(typeof env.GITHUB_APP_SLUG === 'string' && /^[A-Za-z0-9-]+$/.test(env.GITHUB_APP_SLUG)

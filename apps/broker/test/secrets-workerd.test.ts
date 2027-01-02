@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { expect, it } from 'vitest';
+import { createAssertionVerifier } from '../src/domain/delegation-assertion.js';
 import { startWorkerd } from './support/workerd.js';
 
 it('loads Store values in workerd without falling back to legacy Worker secrets', async () => {
@@ -31,6 +32,42 @@ it('loads Store values in workerd without falling back to legacy Worker secrets'
     expect(await probe()).toEqual({ consoleLogin: true, githubApp: false, legacyUsed: false });
     await oidc.delete(oidcId);
     expect(await probe()).toEqual({ consoleLogin: false, githubApp: false, legacyUsed: false });
+  } finally {
+    await runtime.dispose();
+  }
+}, 30_000);
+
+it('signs in workerd only with the key that the Store holds now', async () => {
+  const generate = async () => crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey('ML-DSA-65', true, ['sign', 'verify']) as CryptoKeyPair).privateKey) as Promise<JsonWebKey & { pub: string }>;
+  const [first, second] = await Promise.all([generate(), generate()]);
+  const principal = { issuer: 'urn:principals', subject: 'subject' };
+  const assertion = { issuer: 'urn:da', audience: 'urn:verifier', presenterKey: 'key', issuedAt: 1, expiresAt: 2, delegation: {
+    id: 'id', delegator: principal, delegatee: principal, permission: { rprv: 'rprv', resource: 'resource', operation: 'read' }, conditions: [] } };
+  const runtime = await startWorkerd(new URL('./secrets-worker.ts', import.meta.url), { env: {
+    DELEGATION_ISSUER: { type: 'text', value: 'urn:da' },
+    DELEGATION_DELEGATOR_ISSUER: { type: 'text', value: 'urn:humans' },
+    DELEGATION_CLI_ISSUER: { type: 'text', value: 'urn:sessions' },
+    DELEGATION_ISSUER_PRIVATE_KEY: { type: 'text', value: JSON.stringify(first) },
+    DELEGATION_ISSUER_PRIVATE_KEY_STORE: { type: 'secrets-store-secret', storeId: 'synthetic-store', secretName: 'MITOMEIN_DELEGATION_ISSUER_PRIVATE_KEY' },
+  } });
+  try {
+    const sign = async () => {
+      const response = await runtime.dispatchFetch('https://test.invalid/sign', { method: 'POST', body: JSON.stringify(assertion) });
+      return response.ok ? response.text() : response.status;
+    };
+    const signedBy = async ({ pub }: { pub: string }) =>
+      (await createAssertionVerifier('urn:verifier', [{ issuer: 'urn:da', publicKey: pub }]))(await sign() as string);
+    expect(await sign()).toBe(503);
+    const store = (await runtime.getSecretsStoreSecretAPI('DELEGATION_ISSUER_PRIVATE_KEY_STORE'))();
+    const id = await store.create(JSON.stringify(first));
+    expect(await signedBy(first)).toEqual(assertion);
+    await store.update(JSON.stringify(second), id);
+    expect(await signedBy(first)).toBeNull();
+    expect(await signedBy(second)).toEqual(assertion);
+    await store.update(JSON.stringify({ ...second, pub: first.pub }), id);
+    expect(await sign()).toBe(503);
+    await store.delete(id);
+    expect(await sign()).toBe(503);
   } finally {
     await runtime.dispose();
   }

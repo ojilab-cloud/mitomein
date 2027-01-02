@@ -61,9 +61,9 @@ describe('delegation HTTP wire', () => {
     expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const p = await handlers.delegation(request({ kind: 'policy_create', name: 'Read', description: '', condition: { kind: 'cli' }, permissionSetId: id, rule: 'Permit', expiresAt: null }));
     expect(p.status).toBe(201);
-    const catalog = await (await handlers.delegation(request())).json() as { policies: { maxGrantDuration: number; revokedAt: null }[] };
+    const catalog = await (await handlers.delegation(request())).json() as { policies: { permissionSetId: string; revokedAt: null }[] };
     expect(catalog.policies).toHaveLength(1);
-    expect(catalog.policies[0]).toMatchObject({ maxGrantDuration: 600, revokedAt: null });
+    expect(catalog.policies[0]).toMatchObject({ permissionSetId: id, revokedAt: null });
   });
   it('CLI changes only propose; Console accepts once and returns target ID', async () => {
     const proposed = await handlers.delegation(request(set), caller);

@@ -104,7 +104,7 @@
     <article id="assertion-response-records" data-kind="contract" data-status="draft">
       <h2>DA の委譲の記録と、再取得用の Assertion</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><a href="../delegation/authority.html#issuance-retry">申請の再送と発行の確定</a>を満たすため、DA は成立した委譲の記録と、応答を再び返すための署名済み Assertion を別の表に保存する。表と制約は <a href="../../../apps/broker/src/store/migrations/0019_assertion_delegations.sql">0019</a> が定める。旧方式の発行記録は証明の再取得に使わない。</p>
+      <p><a href="../delegation/authority.html#issuance-retry">申請の再送と発行の確定</a>を満たすため、DA は成立した委譲の記録と、応答を再び返すための署名済み Assertion を別の表に保存する。<a href="../../../apps/broker/src/store/migrations/0019_assertion_delegations.sql">0019</a> で導入した委譲記録の参照先を、<a href="../../../apps/broker/src/store/migrations/0022_managed_assertion_basis.sql">0022</a> で Permission Set を参照する Delegation Policy に切り替える。旧 Policy、未受理の提案、旧申請を新しい許可に使わず、旧委譲の応答は破棄する。旧 Worker が使う申請表と発行表は読み取り専用のビューに置き換える。これにより、移行後に旧 Worker が稼働しても Grant から発行・配送できない。旧発行分の失効報告は引き続き記録する。</p>
       <table>
         <thead>
           <tr><th>記録</th><th>保持する内容</th><th>期間</th></tr>

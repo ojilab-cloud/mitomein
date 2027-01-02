@@ -5,6 +5,7 @@ CREATE TABLE archived_basis (
 ) STRICT, WITHOUT ROWID;
 INSERT INTO archived_basis SELECT 'application', id FROM assertion_applications;
 INSERT INTO archived_basis SELECT 'policy', id FROM delegation_policies;
+INSERT INTO archived_basis SELECT 'proposal', id FROM delegation_proposals WHERE accepted_at IS NULL;
 CREATE TRIGGER archived_basis_closed BEFORE INSERT ON archived_basis BEGIN
   SELECT RAISE(ABORT, 'assertion basis: immutable');
 END;
@@ -159,4 +160,88 @@ WHEN EXISTS (SELECT 1 FROM assertion_responses WHERE delegation_id = NEW.delegat
 END;
 CREATE TRIGGER assertion_response_no_update BEFORE UPDATE ON assertion_responses BEGIN
   SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+
+-- The previous Worker must not accept applications, claim or deliver via a Grant
+-- between D1 migration and Worker activation (or on rollback). Preserve audit reads.
+ALTER TABLE permission_requests RENAME TO archived_requests;
+ALTER TABLE issuances RENAME TO archived_issuances;
+CREATE VIEW permission_requests AS SELECT * FROM archived_requests;
+CREATE VIEW issuances AS SELECT * FROM archived_issuances;
+
+-- Reject old Policy writes during the same interval. Do not invent a Grant limit
+-- in a Human action. Only the historical NOT NULL column still needs a value.
+DROP TRIGGER delegation_action_validate;
+DROP TRIGGER delegation_action_apply;
+CREATE TRIGGER delegation_action_validate BEFORE INSERT ON delegation_actions BEGIN
+  SELECT RAISE(ABORT, 'delegation: forbidden actor') WHERE NOT EXISTS (
+    SELECT 1 FROM human_sessions WHERE id = NEW.human_session_id AND human_id = NEW.human_id
+      AND kind = 'console' AND revoked_at IS NULL AND expires_at > NEW.created_at
+  );
+  SELECT RAISE(ABORT, 'delegation: proposal conflict') WHERE NEW.proposal_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM delegation_proposals p JOIN workload_sessions w ON w.id = p.session_id
+    JOIN human_sessions h ON h.id = w.human_session_id
+    WHERE p.id = NEW.proposal_id AND p.human_id = NEW.human_id AND p.accepted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM archived_basis WHERE kind = 'proposal' AND id = p.id)
+      AND p.change = NEW.change AND p.created_at <= NEW.created_at AND p.expires_at > NEW.created_at
+      AND h.human_id = NEW.human_id AND h.kind = 'cli' AND h.revoked_at IS NULL AND w.revoked_at IS NULL
+      AND min(h.expires_at, w.expires_at) > NEW.created_at
+  );
+  SELECT RAISE(ABORT, 'delegation: invalid change') WHERE
+    json_extract(NEW.change, '$.kind') IS NULL OR json_extract(NEW.change, '$.kind') NOT IN
+      ('set_create', 'set_retire', 'policy_create', 'policy_revoke');
+  SELECT RAISE(ABORT, 'delegation: invalid change') WHERE json_extract(NEW.change, '$.kind') IN ('set_create', 'policy_create') AND (
+    json_type(NEW.change, '$.name') IS NOT 'text' OR length(trim(json_extract(NEW.change, '$.name'))) NOT BETWEEN 1 AND 100
+    OR json_type(NEW.change, '$.description') IS NOT 'text' OR length(json_extract(NEW.change, '$.description')) > 500
+  );
+  SELECT RAISE(ABORT, 'delegation: invalid change') WHERE json_extract(NEW.change, '$.kind') = 'set_create' AND (
+    json_type(NEW.change, '$.permissions') IS NOT 'array'
+    OR json_array_length(NEW.change, '$.permissions') NOT BETWEEN 1 AND 256
+    OR EXISTS (SELECT 1 FROM json_each(NEW.change, '$.permissions') p WHERE p.type != 'object'
+      OR json_extract(p.value, '$.provider') IS NOT 'github'
+      OR json_type(p.value, '$.resource') IS NOT 'text' OR json_extract(p.value, '$.resource') NOT GLOB 'github:*:*'
+      OR json_type(p.value, '$.operation') IS NOT 'text' OR json_extract(p.value, '$.operation') NOT GLOB 'github:*:*')
+    OR (SELECT count(*) FROM json_each(NEW.change, '$.permissions')) !=
+       (SELECT count(*) FROM (SELECT json_extract(value, '$.resource'), json_extract(value, '$.operation')
+          FROM json_each(NEW.change, '$.permissions') GROUP BY 1, 2))
+  );
+  SELECT RAISE(ABORT, 'delegation: target conflict') WHERE json_extract(NEW.change, '$.kind') = 'set_retire' AND NOT EXISTS (
+    SELECT 1 FROM permission_sets WHERE id = json_extract(NEW.change, '$.id') AND human_id = NEW.human_id AND retired_at IS NULL
+  );
+  SELECT RAISE(ABORT, 'delegation: target conflict') WHERE json_extract(NEW.change, '$.kind') = 'policy_revoke' AND NOT EXISTS (
+    SELECT 1 FROM delegation_policies WHERE id = json_extract(NEW.change, '$.id') AND human_id = NEW.human_id AND revoked_at IS NULL
+  );
+  SELECT RAISE(ABORT, 'delegation: target conflict') WHERE json_extract(NEW.change, '$.kind') = 'policy_create' AND NOT EXISTS (
+    SELECT 1 FROM permission_sets WHERE id = json_extract(NEW.change, '$.permissionSetId') AND human_id = NEW.human_id AND retired_at IS NULL
+  );
+  SELECT RAISE(ABORT, 'delegation: invalid change') WHERE json_extract(NEW.change, '$.kind') = 'policy_create' AND (
+    json_extract(NEW.change, '$.rule') IS NULL OR json_extract(NEW.change, '$.rule') NOT IN ('Permit', 'ApprovalRequest')
+    OR json_type(NEW.change, '$.maxGrantDuration') IS NOT NULL
+    OR json_type(NEW.change, '$.expiresAt') NOT IN ('null', 'integer') OR json_type(NEW.change, '$.expiresAt') IS NULL
+    OR (json_type(NEW.change, '$.expiresAt') = 'integer' AND json_extract(NEW.change, '$.expiresAt') <= NEW.created_at)
+    OR json_type(NEW.change, '$.condition') IS NOT 'object'
+    OR json_extract(NEW.change, '$.condition.kind') IS NULL OR json_extract(NEW.change, '$.condition.kind') NOT IN ('cli', 'cli-session')
+    OR (json_extract(NEW.change, '$.condition.kind') = 'cli-session' AND NOT EXISTS (
+      SELECT 1 FROM workload_sessions w JOIN human_sessions h ON h.id = w.human_session_id
+      WHERE w.id = json_extract(NEW.change, '$.condition.sessionId') AND h.human_id = NEW.human_id AND h.kind = 'cli'
+        AND w.revoked_at IS NULL AND h.revoked_at IS NULL AND min(w.expires_at, h.expires_at) > NEW.created_at))
+  );
+END;
+CREATE TRIGGER delegation_action_apply AFTER INSERT ON delegation_actions BEGIN
+  INSERT INTO permission_sets (id, human_id, name, description, permissions, created_at)
+    SELECT NEW.id, NEW.human_id, json_extract(NEW.change, '$.name'), json_extract(NEW.change, '$.description'),
+      json_extract(NEW.change, '$.permissions'), NEW.created_at WHERE json_extract(NEW.change, '$.kind') = 'set_create';
+  INSERT INTO delegation_policies (id, human_id, name, description, condition, permission_set_id, rule, expires_at, max_grant_duration, created_at)
+    SELECT NEW.id, NEW.human_id, json_extract(NEW.change, '$.name'), json_extract(NEW.change, '$.description'),
+      json_extract(NEW.change, '$.condition'), json_extract(NEW.change, '$.permissionSetId'), json_extract(NEW.change, '$.rule'),
+      json_extract(NEW.change, '$.expiresAt'), 1, NEW.created_at
+    WHERE json_extract(NEW.change, '$.kind') = 'policy_create';
+  UPDATE permission_sets SET retired_at = NEW.created_at
+    WHERE id = json_extract(NEW.change, '$.id') AND json_extract(NEW.change, '$.kind') = 'set_retire';
+  INSERT INTO revocations (target_kind, target_id, human_id, authority_reference, human_session_id, revoked_at)
+    SELECT 'policy', json_extract(NEW.change, '$.id'), NEW.human_id, 'delegation-action:' || NEW.id, NEW.human_session_id, NEW.created_at
+    WHERE json_extract(NEW.change, '$.kind') = 'policy_revoke';
+  UPDATE delegation_proposals SET accepted_at = NEW.created_at WHERE id = NEW.proposal_id;
+  INSERT INTO audit_events (entity_id, event, occurred_at)
+    VALUES (NEW.id, 'delegation_' || json_extract(NEW.change, '$.kind'), NEW.created_at);
 END;

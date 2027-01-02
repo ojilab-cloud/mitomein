@@ -4,6 +4,7 @@ import { Miniflare } from 'miniflare';
 import { afterEach, expect, it } from 'vitest';
 import type { AuthenticatedSubject } from '../src/domain/authenticated-subject.js';
 import type { Application } from '../src/domain/delegation-candidate.js';
+import { ManagementStore } from '../src/store/management.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { contents, managedPolicies, metadata } from './support/delegation.js';
 import { applyMigrationsInWorkerd, migrationWorker } from './support/migrations.js';
@@ -44,7 +45,14 @@ it('keeps prior approvals and delegations for audit without carrying any authori
     const database = d1 as unknown as D1Database;
     for (const sql of seed) await d1.prepare(sql).run();
     const policies = managedPolicies(database, now);
-    const old = await policies.create([contents, metadata], 'Permit');
+    const management = new ManagementStore(database);
+    const old = 'old-policy';
+    const permissionSetId = await management.save('set', 'owner', 'console', { kind: 'set_create', name: 'set', description: '',
+      permissions: [contents, metadata].map(({ resource, operation }) => ({ provider: 'github', resource, operation })) }, now);
+    const oldAction = JSON.stringify({ kind: 'policy_create', name: 'policy', description: '', permissionSetId, rule: 'Permit',
+      condition: { kind: 'cli' }, expiresAt: null, maxGrantDuration: 600 });
+    await d1.prepare(`INSERT INTO delegation_actions VALUES (?, 'owner', 'console', NULL, ?, 100)`).bind(old, oldAction).run();
+    await d1.prepare(`INSERT INTO delegation_proposals VALUES ('proposal', 'owner', 'a', ?, 100, 200, NULL)`).bind(oldAction).run();
     await d1.prepare(`INSERT INTO assertion_policies VALUES ('p','owner','console','{"kind":"cli"}','["verifier"]',?,'[]','ApprovalRequest',100,NULL)`)
       .bind(JSON.stringify([contents, metadata])).run();
     await d1.prepare(`INSERT INTO assertion_applications VALUES ('old','cli','a','application','owner','a','key-a','verifier',?,'["p","p"]',NULL,100,200)`)
@@ -53,6 +61,11 @@ it('keeps prior approvals and delegations for audit without carrying any authori
     await d1.prepare("INSERT INTO assertion_delegations VALUES ('d','old',0,'p','old','da','{}','{}',100,200)").run();
     await d1.prepare("INSERT INTO assertion_responses VALUES ('d','signed',200)").run();
     await applyMigrationsInWorkerd(mf, 21, 22);
+    expect(await management.catalog('owner', now)).toMatchObject({ policies: [], proposals: [], sets: [{ id: permissionSetId }] });
+    await expect(management.accept('proposal', 'owner', 'console', 'action', now)).rejects.toThrow('Proposal unavailable');
+    await expect(d1.prepare(`INSERT INTO delegation_actions VALUES ('late', 'owner', 'console', NULL, ?, 100)`).bind(oldAction).run()).rejects.toThrow('invalid change');
+    for (const sql of ['INSERT INTO permission_requests DEFAULT VALUES', 'INSERT INTO issuances DEFAULT VALUES',
+      "UPDATE issuances SET state = 'delivered'"]) await expect(d1.prepare(sql).run()).rejects.toThrow(/view/i);
     const store = new AssertionBasisStore(database);
     expect(await d1.prepare('SELECT revoked_at FROM delegation_policies WHERE id = ?').bind(old).first()).toEqual({ revoked_at: null });
     expect(await d1.prepare('SELECT id FROM archived_assertion_delegations').first()).toEqual({ id: 'd' });

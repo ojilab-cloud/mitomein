@@ -2,14 +2,13 @@ import { githubUserConfig } from './github-user.js';
 import type { BrokerDependencies } from '../app.js';
 import { GithubIdentityStore } from '../store/github-identity.js';
 import { GithubBindingStore } from '../store/github-bindings.js';
-import { createGithubProviderAdapter, GITHUB_RPRV, githubConditionHolds } from '../github/provider-adapter.js';
+import { createGithubProviderAdapter, GITHUB_RPRV, githubConditionHolds, githubReadApplication } from '../github/provider-adapter.js';
 import { GitHubInstallationStore } from '../store/github-installations.js';
 import { createGithubScopeResolver, unavailableGithubScopeResolver } from '../github/resolver.js';
 import type { StoreDatabase } from '../store/index.js';
 import { delegationAuthority, delegationVerifier } from './delegation.js';
 import { validCliLoginLifetimes } from './cli-login.js';
 import { githubAppConfig } from './github.js';
-import { validRequestLimits } from './limits.js';
 import { validConsoleLoginConfig, type ConsoleLoginConfig } from './oidc.js';
 import { signatureConfig } from './signature.js';
 
@@ -30,9 +29,6 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
   const signature = signatureConfig({ publicOrigin: env.PUBLIC_ORIGIN,
     clockSkewSeconds: integer(env.SIGNATURE_CLOCK_SKEW_SECONDS),
     maxValiditySeconds: integer(env.SIGNATURE_MAX_VALIDITY_SECONDS) });
-  const limits = { approvalDurationSeconds: integer(env.APPROVAL_DURATION_SECONDS),
-    maxGrantDurationSeconds: integer(env.MAX_GRANT_DURATION_SECONDS),
-    permitMaxIssuances: integer(env.PERMIT_MAX_ISSUANCES) };
   const algorithms = text(env.OIDC_ALGORITHMS).split(',');
   const consoleLogin = { issuer: text(env.OIDC_ISSUER), clientId: text(env.OIDC_CLIENT_ID),
     clientSecret: text(env.OIDC_CLIENT_SECRET), hostedDomain: text(env.OIDC_HOSTED_DOMAIN),
@@ -47,7 +43,9 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
   const app = githubAppConfig({ clientId: env.GITHUB_APP_CLIENT_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY });
   const githubUser = githubUserConfig({ clientId: env.GITHUB_APP_CLIENT_ID, clientSecret: env.GITHUB_APP_CLIENT_SECRET });
   // Each side gets only its own settings: signing never implies trust, and verifying never sees the key.
+  const repositoryId = integer(env.DELEGATION_GITHUB_READ_REPOSITORY_ID);
   const authority = delegationAuthority({ issuer: env.DELEGATION_ISSUER, delegators: env.DELEGATION_DELEGATOR_ISSUER,
+    audience: env.DELEGATION_AUDIENCE, ...githubReadApplication(repositoryId, db && new GithubBindingStore(db)),
     cli: env.DELEGATION_CLI_ISSUER, privateKey: env.DELEGATION_ISSUER_PRIVATE_KEY_STORE });
   const verifier = delegationVerifier({ publicOrigin: env.PUBLIC_ORIGIN, audience: env.DELEGATION_AUDIENCE,
     trusted: [env.DELEGATION_TRUSTED_ISSUER_A, env.DELEGATION_TRUSTED_ISSUER_B] });
@@ -55,14 +53,12 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
   const resolveGithubScope = db ? createGithubScopeResolver({ app, store: new GitHubInstallationStore(db),
     identityStore: new GithubIdentityStore(db), fetch: globalThis.fetch, now }) : unavailableGithubScopeResolver;
   // This verifier accepts only local Human identities for GitHub. No issuer-side settings or DA records.
-  const repositoryId = integer(env.DELEGATION_GITHUB_READ_REPOSITORY_ID);
   const github = db && verifier && Number.isSafeInteger(repositoryId) && repositoryId > 0
     ? createGithubProviderAdapter({ repositoryId, delegators: `${new URL(verifier.url).origin}/humans`,
       app, resolve: resolveGithubScope, bindings: new GithubBindingStore(db), fetch: globalThis.fetch, now }) : undefined;
   return {
     ...(db ? { database: db } : {}),
     ...(signature ? { signature, cliIssuer: `${signature.publicOrigin}/cli` } : {}),
-    ...(validRequestLimits(limits) ? { limits } : {}),
     ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
     ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),
     ...(authority ? { authority, applicationWindowSeconds: integer(env.DELEGATION_ACCEPTANCE_SECONDS) } : {}),
@@ -74,7 +70,6 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
       ? { githubAppSlug: env.GITHUB_APP_SLUG } : {}),
     githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
     githubEvents: env.GITHUB_EVENTS,
-    resolveGithubScope,
     fetch: globalThis.fetch,
     now,
   };

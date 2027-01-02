@@ -18,12 +18,6 @@ const cliPairingVariables = [
   "WORKLOAD_SESSION_LIFETIME_SECONDS",
 ] as const;
 
-const githubIssuanceVariables = [
-  "APPROVAL_DURATION_SECONDS",
-  "MAX_GRANT_DURATION_SECONDS",
-  "PERMIT_MAX_ISSUANCES",
-] as const;
-
 const githubOrgVariables = ["GITHUB_APP_SLUG"] as const;
 const githubLinkVariables = ["GITHUB_APP_CLIENT_ID"] as const;
 const configuredModes = ["console-login", "cli-pairing", "github-link", "github-org", "github-issuance"];
@@ -52,7 +46,7 @@ function delegationBindings() {
       }),
     } : {}),
     ...(supplied("DELEGATION_GITHUB_READ_REPOSITORY_ID") ? texts(["DELEGATION_GITHUB_READ_REPOSITORY_ID"]) : {}),
-    ...(supplied("DELEGATION_AUDIENCE") || slots.some(supplied)
+    ...(issuer.some(supplied) || supplied("DELEGATION_AUDIENCE") || slots.some(supplied)
       ? texts(["DELEGATION_AUDIENCE", ...slots.filter(supplied)]) : {}),
   };
 }
@@ -84,7 +78,6 @@ export default defineConfig(({ mode }) => ({
                   ? cliPairingVariables
                   : []),
                 ...(mode === "github-link" || mode === "github-org" || mode === "github-issuance" ? githubLinkVariables : []),
-                ...(mode === "github-issuance" ? githubIssuanceVariables : []),
                 ...(mode === "github-org" || mode === "github-issuance" ? githubOrgVariables : []),
               ].map((name) => [name, bindings.text(required(name))]),
             ),

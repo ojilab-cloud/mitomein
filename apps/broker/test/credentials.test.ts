@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { createCredentialHandlers } from '../src/http/credentials.js';
-import { BrokerStore } from '../src/store/index.js';
+import { HistoricalActivity } from './support/historical-activity.js';
 import { PresentationReplayStore } from '../src/store/presentation-replay.js';
 import { integrationCondition, VerifiedIssuanceStore } from '../src/store/verified-issuance.js';
 import { seedDelegation } from './support/delegation.js';
@@ -49,9 +49,9 @@ it('accepts reports only from the recipient, and refuses an ID shared with an ou
       INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000);
       INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', 1000, NULL);`);
     seedDelegation(db, { permissions: [permission], maxGrantDuration: 1000 });
-    const store = new BrokerStore(database);
+    const store = new HistoricalActivity(database);
     for (const id of ['outstanding', 'ambiguous']) {
-      db.prepare(`INSERT INTO permission_requests VALUES (?, 'ws', 'hash', '{}', 0, 90, 500, 1, 'pending', NULL, NULL)`).run(id);
+      db.prepare(`INSERT INTO archived_requests VALUES (?, 'ws', 'hash', '{}', 0, 90, 500, 1, 'pending', NULL, NULL)`).run(id);
       db.prepare(`INSERT INTO decisions VALUES (?, ?, ?, 'evaluation', 'evaluated', 'permit', 1)`)
         .run(id, id, JSON.stringify([{ policyId: 'policy', capabilities: [permission] }]));
       expect(await store.grantPermit(id, 'hash', 10)).toBe(true);

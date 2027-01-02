@@ -5,7 +5,7 @@ import type { Change } from '../src/domain/authority.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 let db: DatabaseSync, store: ManagementStore;
 const set: Change = { kind: 'set_create', name: 'Read', description: '', permissions: [{ provider: 'github', resource: 'github:repository:42', operation: 'github:contents:read' }] };
-const policy: Change = { kind: 'policy_create', name: 'Read', description: '', condition: { kind: 'cli-session', sessionId: 'workload' }, permissionSetId: 's', rule: 'Permit', expiresAt: null, maxGrantDuration: 600 };
+const policy: Change = { kind: 'policy_create', name: 'Read', description: '', condition: { kind: 'cli-session', sessionId: 'workload' }, permissionSetId: 's', rule: 'Permit', expiresAt: null };
 beforeEach(() => {
   db = migratedSqlite(); store = new ManagementStore(sqliteAdapter(db));
   db.exec(`INSERT INTO humans VALUES ('alice','issuer','alice');

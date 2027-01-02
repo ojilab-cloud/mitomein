@@ -3,7 +3,7 @@ import { seedDelegation, delegationStatements } from './support/delegation.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import worker from '../src/index.js';
 import { createBroker } from '../src/app.js';
-import { BrokerStore } from '../src/store/index.js';
+import { HistoricalActivity } from './support/historical-activity.js';
 import { maintainStore, MAINTENANCE_BATCH_SIZE } from '../src/store/maintenance.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 import { createSigner, signRequest } from './support/signer.js';
@@ -22,10 +22,10 @@ function fixture() {
     INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', 10000, NULL);`);
   seedDelegation(db, { permissions, expiresAt: 10000, maxGrantDuration: 3600 });
   const database = sqliteAdapter(db);
-  return { db, database, store: new BrokerStore(database) };
+  return { db, database, store: new HistoricalActivity(database) };
 }
 function request(db: DatabaseSync, id: string, outcome: string | null = 'require_approval', deadline = 20) {
-  db.prepare(`INSERT INTO permission_requests VALUES (?, 'ws', 'hash', '{}', 0, ?, 3000, 1, 'pending', NULL, NULL)`)
+  db.prepare(`INSERT INTO archived_requests VALUES (?, 'ws', 'hash', '{}', 0, ?, 3000, 1, 'pending', NULL, NULL)`)
     .run(id, deadline);
   if (outcome === 'undecided') return;
   db.prepare(`INSERT INTO decisions VALUES (?, ?, ?, 'evaluation', ?, ?, 1)`)
@@ -168,7 +168,7 @@ it('invokes production scheduled cleanup without outbound requests when App conf
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000)").run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', 1000, NULL)").run();
     await db.prepare("INSERT INTO used_nonces VALUES ('ws', 'old', 19), ('ws', 'boundary', 20), ('ws', 'future', 21)").run();
-    await db.prepare("INSERT INTO permission_requests VALUES ('pending', 'ws', 'hash', '{}', 0, 20, 900, 1, 'pending', NULL, NULL)").run();
+    await db.prepare("INSERT INTO archived_requests VALUES ('pending', 'ws', 'hash', '{}', 0, 20, 900, 1, 'pending', NULL, NULL)").run();
     for (const { sql, values } of delegationStatements({ permissions })) await db.prepare(sql).bind(...values).run();
     await db.prepare(`INSERT INTO decisions VALUES ('decision', 'pending', ?, 'evaluation', 'evaluated', 'require_approval', 1)`)
       .bind(JSON.stringify(policies)).run();

@@ -7,7 +7,7 @@ import type { ConsoleLoginConfig } from '../src/config/oidc.js';
 import { canonicalJson, hash, type RequestContent } from '../src/domain/request-content.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { VerifiedIssuanceStore } from '../src/store/verified-issuance.js';
-import { BrokerStore } from '../src/store/index.js';
+import { HistoricalActivity } from './support/historical-activity.js';
 import { hashCredential } from '../src/store/login.js';
 import { contents as permission, managedPolicies, seedDelegation } from './support/delegation.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
@@ -35,7 +35,7 @@ async function fixture() {
   let now = 30;
   const queries: string[] = [];
   const database = sqliteAdapter(db, { beforeAll: sql => { queries.push(sql); } });
-  const store = new BrokerStore(database);
+  const store = new HistoricalActivity(database);
   const broker = createBroker({ database, consoleLogin: config, now: () => now });
   async function request(id: string, outcome: 'require_approval' | 'permit' | 'deny' = 'require_approval', createdAt = 10) {
     const content: RequestContent = { ...pending.content, requestId: id, intent: `intent-${id}` };

@@ -5,6 +5,7 @@ import { productionDependencies, type ProductionEnvironment } from '../src/confi
 import { createAssertionVerifier, type DelegationAssertion } from '../src/domain/delegation-assertion.js';
 import { signPresentation } from '../src/http/delegation-presentation.js';
 import worker from '../src/index.js';
+import { ManagementStore } from '../src/store/management.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { hashCredential } from '../src/store/login.js';
 import type { StoreDatabase } from '../src/store/index.js';
@@ -33,13 +34,13 @@ afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 
 const store = (value: () => unknown) => ({ get: vi.fn(async () => value()) });
 const trust = (key: number, issuer = da) => JSON.stringify({ issuer, publicKey: keys[key]!.pub });
-const issuing = (binding: unknown) => ({ DELEGATION_ISSUER: da, DELEGATION_DELEGATOR_ISSUER: 'urn:humans',
+const issuing = (binding: unknown) => ({ DELEGATION_AUDIENCE: audience, DELEGATION_ISSUER: da, DELEGATION_DELEGATOR_ISSUER: 'urn:humans',
   DELEGATION_CLI_ISSUER: 'urn:sessions', DELEGATION_ISSUER_PRIVATE_KEY_STORE: binding });
 const verifying = (...trusted: (string | undefined)[]) => ({ PUBLIC_ORIGIN: origin, DELEGATION_AUDIENCE: audience,
   DELEGATION_TRUSTED_ISSUER_A: trusted[0], DELEGATION_TRUSTED_ISSUER_B: trusted[1] });
 
 it('enables each side only by its own complete settings, and neither by default', async () => {
-  const authoritySettings = ['DELEGATION_ISSUER', 'DELEGATION_DELEGATOR_ISSUER', 'DELEGATION_CLI_ISSUER'];
+  const authoritySettings = ['DELEGATION_AUDIENCE', 'DELEGATION_ISSUER', 'DELEGATION_DELEGATOR_ISSUER', 'DELEGATION_CLI_ISSUER'];
   const verifierSettings = ['PUBLIC_ORIGIN', 'DELEGATION_AUDIENCE'];
   const slots = ['DELEGATION_TRUSTED_ISSUER_A', 'DELEGATION_TRUSTED_ISSUER_B'];
   const binding = store(() => keys[0]!.secret);
@@ -56,7 +57,7 @@ it('enables each side only by its own complete settings, and neither by default'
     expect(Number.isSafeInteger(applicationWindowSeconds)).toBe(false);
     expect(authority !== undefined).toBe(!authoritySettings.some(name => name in changes));
     expect(verifier !== undefined).toBe(![...verifierSettings, ...slots].some(name => name in changes));
-    // Nothing can be permitted without review, held as a condition or issued by a Provider yet.
+    // No deployment target is configured.
     if (authority) expect(authority.approvalRequired(read)).toBeUndefined();
     if (verifier) expect([verifier.providers.size, verifier.holds({ type: 't', value: 'v' })]).toEqual([0, undefined]);
   }), { examples: [[{}]] });
@@ -123,20 +124,26 @@ it('connects both sides through the Worker settings and reads the key only to si
     try { for (const s of statements) await s.all(); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
   } };
   const basis = new AssertionBasisStore(database), actor = { humanId: 'owner', sessionId: 'console' };
-  const policy = { condition: { kind: 'cli-session' as const, sessionId: 'ws' }, audiences: [audience], permissions: [read], conditions: [], validUntil: null };
+  const management = new ManagementStore(database);
+  const permission = { rprv: 'github', resource: 'github:repository:31', operation: 'github:contents:read' };
+  db.exec(`INSERT INTO github_installation_bindings (id, installation_id, organization_id, bound_by, authority_reference, bound_at)
+    VALUES ('installed', 1, 2, 'owner', 'confirmed', ${now})`);
+  const conditions = [{ type: 'github:installation-binding', value: 'installed' }];
   let secret: string | undefined;
   const binding = store(() => secret);
   const base = { DB: database, PUBLIC_ORIGIN: origin, SIGNATURE_CLOCK_SKEW_SECONDS: '0', SIGNATURE_MAX_VALIDITY_SECONDS: '60',
     DELEGATION_ACCEPTANCE_SECONDS: '600',
     OIDC_ISSUER: 'https://issuer.example', OIDC_CLIENT_ID: 'client', OIDC_CLIENT_SECRET_STORE: store(() => 'synthetic'), OIDC_HOSTED_DOMAIN: 'example.test',
     OIDC_ALGORITHMS: 'RS256', CONSOLE_SESSION_LIFETIME_SECONDS: '600', CONSOLE_LOGIN_LIFETIME_SECONDS: '300' };
-  const env = { ...base, ...issuing(binding), ...verifying(trust(1), trust(0)) };
-  await expect(basis.confirmPolicy({ ...policy, rule: 'Permit' }, actor, now, productionDependencies(env).authority!.approvalRequired)).rejects.toThrow();
-  await basis.confirmPolicy({ ...policy, rule: 'ApprovalRequest' }, actor, now, () => undefined);
+  const env = { ...base, ...issuing(binding), ...verifying(trust(1), trust(0)), DELEGATION_GITHUB_READ_REPOSITORY_ID: '31' };
+  const permissionSetId = await management.save('s'.repeat(43), actor.humanId, actor.sessionId, { kind: 'set_create', name: 'Read', description: '',
+    permissions: [{ provider: 'github', resource: permission.resource, operation: permission.operation }] }, now);
+  await management.save('p'.repeat(43), actor.humanId, actor.sessionId, { kind: 'policy_create', name: 'Review', description: '',
+    condition: { kind: 'cli-session', sessionId: 'ws' }, permissionSetId, rule: 'ApprovalRequest', expiresAt: null }, now);
 
   let nonce = 0;
-  const url = `${origin}/v1/assertion-applications`;
-  const body = JSON.stringify({ applicationId: 'application', audience, expiresAt: now + 500, requests: [{ permission: read, conditions: [] }], intent: null });
+  const url = `${origin}/v1/requests`;
+  const body = JSON.stringify({ applicationId: 'application', audience, expiresAt: now + 500, requests: [{ permission, conditions }], intent: null });
   const apply = async (settings: ProductionEnvironment) => worker.fetch(await workload.sign(Math.floor(Date.now() / 1000), { method: 'POST', url, body, nonce: `n-${nonce++}` }), settings);
   expect((await apply(base)).status).toBe(404);
   const pending = await apply(env);
@@ -153,7 +160,7 @@ it('connects both sides through the Worker settings and reads the key only to si
   expect(binding.get).toHaveBeenCalledTimes(2);
 
   const at = Math.floor(Date.now() / 1000);
-  const message = await signPresentation(endpoint, { recipient: { issuer: 'urn:sessions', subject: 'ws' }, permissions: [read], assertions },
+  const message = await signPresentation(endpoint, { recipient: { issuer: 'urn:sessions', subject: 'ws' }, permissions: [permission], assertions },
     workload.keys, { createdAt: at, expiresAt: at + 60 });
   const present = async (settings: ProductionEnvironment) => (await worker.fetch(new Request(endpoint, message), { ...base, ...settings })).status;
   const used = () => db.prepare('SELECT count(*) AS n FROM presentation_replays').get()!.n;
@@ -163,8 +170,9 @@ it('connects both sides through the Worker settings and reads the key only to si
   // Well-formed text that is no key, and one key given twice.
   for (const slots of [[JSON.stringify({ issuer: da, publicKey: 'x' }), trust(0)], [trust(0), trust(0)]]) expect(await present(verifying(...slots))).toBe(503);
   expect(used()).toBe(0);
-  // Accepted without any setting of the DA, then refused because no Provider is registered.
-  expect(await present(verifying(trust(0)))).toBe(503);
+  // Without a Provider the binding condition cannot be checked. With one, Metadata is still missing.
+  expect(await present(verifying(trust(0)))).toBe(403);
+  expect(await present({ ...verifying(trust(0)), DELEGATION_GITHUB_READ_REPOSITORY_ID: '31' })).toBe(403);
   expect(used()).toBe(1);
   expect(await present(env)).toBe(409);
   expect(db.prepare('SELECT count(*) AS n FROM verified_issuances').get()!.n).toBe(0);
@@ -175,9 +183,9 @@ it('connects both sides through the Worker settings and reads the key only to si
   // Stopping the key stops new signatures only. What was issued is repeated until the basis is withdrawn.
   secret = undefined;
   expect(await (await apply(env)).json()).toEqual({ status: 'issued', assertions });
-  const withdraw = async (settings: ProductionEnvironment) => (await worker.fetch(new Request(`${origin}/v1/console/assertions/applications/${id}/withdrawal`, {
+  const withdraw = async (settings: ProductionEnvironment) => (await worker.fetch(new Request(`${origin}/v1/console/requests/${id}/withdrawal`, {
     method: 'POST', headers: { Cookie: `__Host-mitomein-session=${token}`, Origin: origin, 'Content-Type': 'application/json' }, body: '{}' }), settings)).status;
-  const stopped = { ...env, DELEGATION_ACCEPTANCE_SECONDS: undefined, APPROVAL_DURATION_SECONDS: '600' };
+  const stopped = { ...env, DELEGATION_ACCEPTANCE_SECONDS: undefined };
   expect((await apply(stopped)).status).toBe(503);
   expect(await withdraw(stopped)).toBe(200);
   expect((await apply(env)).status).toBe(403);

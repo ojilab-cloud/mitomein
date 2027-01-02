@@ -7,11 +7,11 @@ export type PolicyCondition = { kind: 'cli' } | { kind: 'cli-session'; sessionId
 export type Change = { kind: 'set_create'; name: string; description: string; permissions: Permission[] }
   | { kind: 'set_retire'; id: string }
   | { kind: 'policy_create'; name: string; description: string; condition: PolicyCondition;
-    permissionSetId: string; rule: 'Permit' | 'ApprovalRequest'; expiresAt: number | null; maxGrantDuration: number }
+    permissionSetId: string; rule: 'Permit' | 'ApprovalRequest'; expiresAt: number | null }
   | { kind: 'policy_revoke'; id: string };
 export interface PermissionSet { id: string; name: string; description: string; permissions: Permission[]; createdAt: number; retiredAt: number | null }
 export interface ManagedPolicy { id: string; name: string; description: string; condition: PolicyCondition; permissionSetId: string;
-  rule: 'Permit' | 'ApprovalRequest'; expiresAt: number | null; maxGrantDuration: number; createdAt: number; revokedAt: number | null }
+  rule: 'Permit' | 'ApprovalRequest'; expiresAt: number | null; createdAt: number; revokedAt: number | null }
 export interface ManagedSession { id: string; label: string; expiresAt: number }
 export interface Proposal { id: string; sessionId: string; expiresAt: number; change: Change }
 export const authorityOperationId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);
@@ -56,12 +56,10 @@ export function parseChange(value: unknown): Change | null {
     if (new Set(permissions.map(p => JSON.stringify([p.resource, p.operation]))).size !== permissions.length) return null;
     return { kind: value.kind, name, description, permissions };
   }
-  if (value.kind !== 'policy_create' || !exactKeys(value, ['kind', 'name', 'description', 'condition', 'permissionSetId', 'rule', 'expiresAt', ...(Object.hasOwn(value, 'maxGrantDuration') ? ['maxGrantDuration'] : [])])
+  if (value.kind !== 'policy_create' || !exactKeys(value, ['kind', 'name', 'description', 'condition', 'permissionSetId', 'rule', 'expiresAt'])
     || !id(value.permissionSetId) || (value.rule !== 'Permit' && value.rule !== 'ApprovalRequest')
     || (value.expiresAt !== null && !integer(value.expiresAt))) return null;
   const condition = parseCondition(value.condition);
   if (!condition) return null;
-  const maxGrantDuration = Object.hasOwn(value, 'maxGrantDuration') ? value.maxGrantDuration : 600;
-  if (!integer(maxGrantDuration) || maxGrantDuration < 1 || maxGrantDuration > 3600) return null;
-  return { kind: value.kind, name, description, condition, permissionSetId: value.permissionSetId, rule: value.rule, expiresAt: value.expiresAt, maxGrantDuration };
+  return { kind: value.kind, name, description, condition, permissionSetId: value.permissionSetId, rule: value.rule, expiresAt: value.expiresAt };
 }

@@ -17,7 +17,7 @@ export function managedPolicies(db: StoreDatabase, now: number, human = 'owner',
       const permissionSetId = await management.save(newId(), human, session, { kind: 'set_create', name: 'set', description: '',
         permissions: permissions.map(({ resource, operation }) => ({ provider: 'github', resource, operation })) }, now);
       return management.save(newId(), human, session, { kind: 'policy_create', name: 'policy', description: '',
-        permissionSetId, rule, condition, expiresAt, maxGrantDuration: 600 }, now);
+        permissionSetId, rule, condition, expiresAt }, now);
     },
     revoke: (id: string, at = now) => management.save(newId(), human, session, { kind: 'policy_revoke', id }, at),
   };

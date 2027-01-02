@@ -1,0 +1,101 @@
+-- Basis for issuing Delegation Assertions. Additive only: nothing here reads or converts the
+-- MVP policies, permission sets, requests or grants, and the MVP never reads these tables.
+
+-- Registrations as their own adapters currently record them; no copy is kept. One branch per
+-- authentication method, and only the existing CLI registrations so far.
+CREATE VIEW current_registrations AS
+SELECT 'cli' AS method, w.id AS binding_id, w.id AS principal, h.human_id AS delegator, w.key_thumbprint,
+  min(w.expires_at, h.expires_at) AS valid_until, w.revoked_at IS NULL AND h.revoked_at IS NULL AS active
+FROM workload_sessions w JOIN human_sessions h ON h.id = w.human_session_id AND h.kind = 'cli';
+
+-- Policies confirmed by the delegator in Console. Withdrawal is a separate fact.
+CREATE TABLE assertion_policies (
+  id TEXT PRIMARY KEY,
+  human_id TEXT NOT NULL REFERENCES humans(id),
+  human_session_id TEXT NOT NULL REFERENCES human_sessions(id),
+  condition TEXT NOT NULL CHECK (json_valid(condition) AND json_extract(condition, '$.kind') IN ('cli', 'cli-session')),
+  audiences TEXT NOT NULL CHECK (json_valid(audiences) AND json_type(audiences) = 'array' AND json_array_length(audiences) > 0),
+  permissions TEXT NOT NULL CHECK (json_valid(permissions) AND json_type(permissions) = 'array' AND json_array_length(permissions) > 0),
+  conditions TEXT NOT NULL CHECK (json_valid(conditions) AND json_type(conditions) = 'array'),
+  rule TEXT NOT NULL CHECK (rule IN ('Permit', 'ApprovalRequest')),
+  created_at INTEGER NOT NULL CHECK (created_at >= 0),
+  expires_at INTEGER CHECK (expires_at > created_at)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE assertion_policy_withdrawals (
+  policy_id TEXT PRIMARY KEY REFERENCES assertion_policies(id),
+  human_session_id TEXT NOT NULL REFERENCES human_sessions(id),
+  withdrawn_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+-- REPLACE deletes conflicting rows without firing DELETE triggers, so inserts refuse them first.
+CREATE TRIGGER assertion_policy_insert BEFORE INSERT ON assertion_policies BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: existing policy') WHERE EXISTS (SELECT 1 FROM assertion_policies WHERE id = NEW.id);
+  SELECT RAISE(ABORT, 'assertion basis: forbidden actor') WHERE NOT EXISTS (
+    SELECT 1 FROM human_sessions WHERE id = NEW.human_session_id AND human_id = NEW.human_id
+      AND kind = 'console' AND revoked_at IS NULL AND expires_at > NEW.created_at);
+  SELECT RAISE(ABORT, 'assertion basis: inactive registration')
+    WHERE json_extract(NEW.condition, '$.kind') = 'cli-session' AND NOT EXISTS (
+      SELECT 1 FROM current_registrations WHERE method = 'cli' AND binding_id = json_extract(NEW.condition, '$.sessionId')
+        AND delegator = NEW.human_id AND active AND valid_until > NEW.created_at);
+END;
+CREATE TRIGGER assertion_policy_audit AFTER INSERT ON assertion_policies BEGIN
+  INSERT INTO audit_events (entity_id, event, occurred_at) VALUES (NEW.id, 'assertion_policy_confirmed', NEW.created_at);
+END;
+CREATE TRIGGER assertion_policy_no_update BEFORE UPDATE ON assertion_policies BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+CREATE TRIGGER assertion_policy_no_delete BEFORE DELETE ON assertion_policies BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+CREATE TRIGGER assertion_policy_withdrawal_insert BEFORE INSERT ON assertion_policy_withdrawals BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: already withdrawn') WHERE EXISTS (
+    SELECT 1 FROM assertion_policy_withdrawals WHERE policy_id = NEW.policy_id);
+  SELECT RAISE(ABORT, 'assertion basis: forbidden actor') WHERE NOT EXISTS (
+    SELECT 1 FROM assertion_policies p JOIN human_sessions h ON h.human_id = p.human_id
+    WHERE p.id = NEW.policy_id AND h.id = NEW.human_session_id
+      AND h.kind = 'console' AND h.revoked_at IS NULL AND h.expires_at > NEW.withdrawn_at);
+END;
+CREATE TRIGGER assertion_policy_withdrawal_audit AFTER INSERT ON assertion_policy_withdrawals BEGIN
+  INSERT INTO audit_events (entity_id, event, occurred_at) VALUES (NEW.policy_id, 'assertion_policy_withdrawn', NEW.withdrawn_at);
+END;
+CREATE TRIGGER assertion_policy_withdrawal_no_update BEFORE UPDATE ON assertion_policy_withdrawals BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+CREATE TRIGGER assertion_policy_withdrawal_no_delete BEFORE DELETE ON assertion_policy_withdrawals BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+
+-- One row per application identifier of a delegatee, binding it to the key and content first
+-- received. expires_at is what was submitted; this schema sets no length for it.
+CREATE TABLE assertion_applications (
+  id TEXT PRIMARY KEY,
+  method TEXT NOT NULL,
+  principal TEXT NOT NULL,
+  application_key TEXT NOT NULL CHECK (application_key != ''),
+  human_id TEXT NOT NULL REFERENCES humans(id),
+  binding_id TEXT NOT NULL,
+  key_thumbprint TEXT NOT NULL,
+  audience TEXT NOT NULL CHECK (audience != ''),
+  requests TEXT NOT NULL CHECK (json_valid(requests) AND json_type(requests) = 'array' AND json_array_length(requests) > 0),
+  received_at INTEGER NOT NULL CHECK (received_at >= 0),
+  expires_at INTEGER NOT NULL CHECK (expires_at > received_at),
+  UNIQUE (method, principal, application_key)
+) STRICT, WITHOUT ROWID;
+-- IGNORE inserts nothing: the earlier row stays, and the store reads back what is recorded.
+CREATE TRIGGER assertion_application_insert BEFORE INSERT ON assertion_applications
+WHEN EXISTS (SELECT 1 FROM assertion_applications WHERE id = NEW.id
+    OR (method = NEW.method AND principal = NEW.principal AND application_key = NEW.application_key))
+  OR NOT EXISTS (SELECT 1 FROM current_registrations
+    WHERE method = NEW.method AND binding_id = NEW.binding_id AND principal = NEW.principal AND delegator = NEW.human_id
+      AND key_thumbprint = NEW.key_thumbprint AND active AND valid_until > NEW.received_at) BEGIN
+  SELECT RAISE(IGNORE);
+END;
+CREATE TRIGGER assertion_application_audit AFTER INSERT ON assertion_applications BEGIN
+  INSERT INTO audit_events (entity_id, event, occurred_at) VALUES (NEW.id, 'assertion_application_received', NEW.received_at);
+END;
+CREATE TRIGGER assertion_application_no_update BEFORE UPDATE ON assertion_applications BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;
+CREATE TRIGGER assertion_application_no_delete BEFORE DELETE ON assertion_applications BEGIN
+  SELECT RAISE(ABORT, 'assertion basis: immutable');
+END;

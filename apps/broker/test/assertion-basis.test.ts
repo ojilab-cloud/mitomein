@@ -1,0 +1,188 @@
+import type { DatabaseSync } from 'node:sqlite';
+import * as fc from 'fast-check';
+import { Miniflare } from 'miniflare';
+import { afterEach, expect, it } from 'vitest';
+import type { AuthenticatedSubject } from '../src/domain/authenticated-subject.js';
+import type { Application } from '../src/domain/delegation-candidate.js';
+import { AssertionBasisStore, type PolicyDraft } from '../src/store/assertion-basis.js';
+import { seedDelegation } from './support/delegation.js';
+import { applyMigrationsInWorkerd, migrationWorker, schemaQuery } from './support/migrations.js';
+import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
+
+const now = 100;
+const actor = { humanId: 'owner', sessionId: 'console' };
+const noApprovalRequired = () => false;
+const read = { rprv: 'rprv', resource: 'repository', operation: 'read' };
+const write = { ...read, operation: 'write' };
+const draft: PolicyDraft = { condition: { kind: 'cli' }, audiences: ['verifier'], permissions: [read, write], conditions: [],
+  rule: 'ApprovalRequest', validUntil: null };
+const cli = (session: string, key = `key-${session}`, delegator = 'owner'): AuthenticatedSubject =>
+  ({ principal: session, delegator, binding: { method: 'cli', id: session, keyThumbprint: key, validUntil: 1000 } });
+const application = (changes: Partial<Application> = {}): Application => ({ id: 'application', applicant: cli('a'), audience: 'verifier',
+  expiresAt: 200, requests: [{ permission: read, conditions: [] }, { permission: write, conditions: [] }], ...changes });
+
+const seed = [
+  "INSERT INTO humans VALUES ('owner', 'https://op.test', 'owner'), ('other', 'https://op.test', 'other')",
+  `INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('console', 'owner', 'console', 1000), ('other-console', 'other', 'console', 1000),
+    ('expired-console', 'owner', 'console', 100), ('cli-a', 'owner', 'cli', 1000), ('cli-b', 'owner', 'cli', 1000), ('cli-other', 'other', 'cli', 1000)`,
+  "INSERT INTO human_sessions (id, human_id, kind, expires_at, revoked_at) VALUES ('revoked-console', 'owner', 'console', 1000, 50)",
+  `INSERT INTO workload_sessions VALUES ('a', 'cli-a', 'public-a', 'key-a', 'ml-dsa-65', 1000, NULL),
+    ('b', 'cli-b', 'public-b', 'key-b', 'ml-dsa-65', 1000, NULL), ('c', 'cli-other', 'public-c', 'key-c', 'ml-dsa-65', 1000, NULL)`,
+];
+const databases: DatabaseSync[] = [];
+afterEach(() => { for (const db of databases.splice(0)) db.close(); });
+function open() {
+  const db = migratedSqlite();
+  databases.push(db);
+  for (const sql of seed) db.exec(sql);
+  return { db, store: new AssertionBasisStore(sqliteAdapter(db)) };
+}
+
+it('only adds to the schema, and never offers MVP policies as a basis', async () => {
+  const mf = runtime();
+  try {
+    await applyMigrationsInWorkerd(mf, 0, 16);
+    const d1 = await mf.getD1Database('DB');
+    const before = (await d1.prepare(schemaQuery).all()).results;
+    await applyMigrationsInWorkerd(mf, 16, 17);
+    const after = (await d1.prepare(schemaQuery).all<{ name: string }>()).results;
+    expect(after.filter(({ name }) => !/^(assertion_|current_registrations$)/.test(name))).toEqual(before);
+  } finally { await mf.dispose(); }
+  const { db, store } = open();
+  seedDelegation(db, { humanId: 'owner', policyId: 'mvp', permissions: [{ resource: 'repository', operation: 'read' }] });
+  expect(await store.activePolicies('owner', now)).toEqual([]);
+  await expect(store.withdrawPolicy('mvp', actor, now)).rejects.toThrow('forbidden actor');
+}, 30_000);
+
+it('confirms and withdraws a policy only by its owner in a live Console session', async () => {
+  const { db, store } = open();
+  for (const bad of [{ humanId: 'owner', sessionId: 'other-console' }, { humanId: 'owner', sessionId: 'cli-a' }, { humanId: 'owner', sessionId: 'expired-console' },
+    { humanId: 'owner', sessionId: 'revoked-console' }]) {
+    await expect(store.confirmPolicy(draft, bad, now, noApprovalRequired)).rejects.toThrow('forbidden actor');
+  }
+  await expect(store.confirmPolicy({ ...draft, condition: { kind: 'cli-session', sessionId: 'c' } }, actor, now, noApprovalRequired)).rejects.toThrow('inactive registration');
+  const id = await store.confirmPolicy({ ...draft, validUntil: 300 }, actor, now, noApprovalRequired);
+  const stored = { ...draft, id, delegator: 'owner', validFrom: now, validUntil: 300, active: true };
+  expect(await store.activePolicies('owner', 299)).toEqual([stored]);
+  expect(await store.activePolicies('owner', 300)).toEqual([]);
+  expect(await store.activePolicies('other', now)).toEqual([]);
+  await expect(store.withdrawPolicy(id, { humanId: 'other', sessionId: 'other-console' }, now)).rejects.toThrow('forbidden actor');
+  for (const sessionId of ['cli-a', 'expired-console', 'revoked-console']) {
+    await expect(store.withdrawPolicy(id, { humanId: 'owner', sessionId }, now)).rejects.toThrow('forbidden actor');
+  }
+  await store.withdrawPolicy(id, actor, now);
+  expect(await store.activePolicies('owner', now)).toEqual([]);
+  await expect(store.withdrawPolicy(id, actor, now)).rejects.toThrow('already withdrawn');
+  expect(db.prepare("SELECT event FROM audit_events WHERE entity_id = ? ORDER BY id").all(id).map(r => r['event']))
+    .toEqual(['assertion_policy_confirmed', 'assertion_policy_withdrawn']);
+});
+
+it('refuses a Permit unless approval is known not to be required', async () => {
+  const { store } = open();
+  for (const answer of [true, undefined]) {
+    await expect(store.confirmPolicy({ ...draft, rule: 'Permit' }, actor, now, p => p.operation === 'write' ? answer : false)).rejects.toThrow('Permit is not allowed');
+  }
+  await store.confirmPolicy({ ...draft, rule: 'Permit' }, actor, now, noApprovalRequired);
+});
+
+it('binds an application identifier of a delegatee to what was received first', async () => {
+  const text = fc.constantFrom('x', 'y');
+  const entry = fc.record({ permission: fc.record({ rprv: text, resource: text, operation: text }),
+    conditions: fc.array(fc.record({ type: text, value: text }), { maxLength: 1 }) });
+  const submitted = fc.record({ id: text, applicant: fc.constantFrom(cli('a'), cli('b')), audience: text,
+    expiresAt: fc.constantFrom(200, 201), requests: fc.array(entry, { minLength: 1, maxLength: 2 }) });
+  await fc.assert(fc.asyncProperty(fc.array(submitted, { maxLength: 12 }), async submissions => {
+    const { db, store } = open();
+    const first = new Map<string, { id: string; content: string }>();
+    for (const s of submissions) {
+      const key = JSON.stringify([s.applicant.principal, s.id]);
+      const content = JSON.stringify([s.audience, s.expiresAt, s.requests.map(r => [Object.entries(r.permission).sort(), r.conditions.map(c => [c.type, c.value])])]);
+      const result = await store.receive(s, now);
+      const known = first.get(key);
+      if (known && known.content !== content) expect(result).toEqual({ status: 'conflict' });
+      else {
+        expect(result).toMatchObject({ status: 'received', application: s });
+        if (result.status !== 'received') return;
+        if (known) expect(result.id).toBe(known.id);
+        else first.set(key, { id: result.id, content });
+      }
+    }
+    expect(db.prepare('SELECT count(*) AS n FROM assertion_applications').get()).toEqual({ n: first.size });
+  }), { numRuns: 60 });
+}, 30_000);
+
+it.each<[string, Partial<Application>]>([
+  ['audience', { audience: 'another' }],
+  ['deadline', { expiresAt: 201 }],
+  ['permissions', { requests: [{ permission: read, conditions: [] }] }],
+  ['conditions', { requests: [{ permission: read, conditions: [] }, { permission: write, conditions: [{ type: 'x', value: 'y' }] }] }],
+])('reports a conflict when only the %s differs', async (_, changes) => {
+  const { store } = open();
+  expect(await store.receive(application(), now)).toMatchObject({ status: 'received' });
+  expect(await store.receive(application(changes), now)).toEqual({ status: 'conflict' });
+});
+
+it('receives only from the registration as currently recorded, also when sent again', async () => {
+  const { db, store } = open();
+  const refused = { status: 'refused' };
+  expect(await store.receive(application({ applicant: cli('a', 'key-b') }), now)).toEqual(refused);
+  expect(await store.receive(application({ applicant: cli('a', 'key-a', 'other') }), now)).toEqual(refused);
+  expect(await store.receive(application({ applicant: { ...cli('a'), binding: { ...cli('a').binding, method: 'synthetic' } } }), now)).toEqual(refused);
+  expect(await store.receive(application({ expiresAt: now }), now)).toEqual(refused);
+  expect(await store.receive(application(), now)).toMatchObject({ status: 'received' });
+  expect(await store.receive(application(), 199)).toMatchObject({ status: 'received' });
+  expect(await store.receive(application(), 200)).toEqual(refused);
+  db.exec("UPDATE human_sessions SET revoked_at = 150 WHERE id = 'cli-a'");
+  expect(await store.receive(application(), 150)).toEqual(refused);
+  // The same name from another registration is a different applicant.
+  expect(await store.receive(application({ applicant: cli('b') }), 150)).toMatchObject({ status: 'received' });
+  expect(db.prepare('SELECT count(*) AS n FROM assertion_applications').get()).toEqual({ n: 2 });
+});
+
+it('keeps recorded facts from being changed, deleted or replaced', async () => {
+  const { db, store } = open();
+  const policy = await store.confirmPolicy(draft, actor, now, noApprovalRequired);
+  await store.withdrawPolicy(policy, actor, now);
+  await store.receive(application(), now);
+  const tables = ['assertion_policies', 'assertion_policy_withdrawals', 'assertion_applications'];
+  const facts = () => tables.map(t => db.prepare(`SELECT * FROM ${t}`).all());
+  const before = facts();
+  for (const table of tables) {
+    const [column] = Object.keys(db.prepare(`SELECT * FROM ${table}`).get()!);
+    expect(() => db.exec(`UPDATE ${table} SET ${column} = ${column}`)).toThrow('immutable');
+    expect(() => db.exec(`DELETE FROM ${table}`)).toThrow('immutable');
+  }
+  expect(() => db.exec("INSERT OR REPLACE INTO assertion_policies SELECT * FROM assertion_policies")).toThrow('existing policy');
+  expect(() => db.exec("INSERT OR REPLACE INTO assertion_policy_withdrawals SELECT policy_id, human_session_id, 101 FROM assertion_policy_withdrawals")).toThrow('already withdrawn');
+  db.exec(`INSERT OR REPLACE INTO assertion_applications SELECT 'new', method, principal, application_key, human_id, binding_id,
+    key_thumbprint, 'replaced', requests, received_at, expires_at FROM assertion_applications`);
+  expect(facts()).toEqual(before);
+});
+
+function runtime(): Miniflare {
+  return new Miniflare({
+    workers: [{ config: { name: 'assertion-basis', compatibilityDate: '2026-10-01',
+      manifest: { mainModule: 'migrations.js', modules: { 'migrations.js': { type: 'esm', contents: migrationWorker() } } },
+      env: { DB: { type: 'd1', id: 'isolated-assertion-basis' } },
+    }, dev: { outboundService: { type: 'fetcher', handler() { throw new Error('Outbound forbidden'); } } } }],
+    host: '127.0.0.1', port: 0,
+  });
+}
+
+it('settles concurrent submissions under one identifier on a single content in D1', async () => {
+  const mf = runtime();
+  try {
+    await applyMigrationsInWorkerd(mf);
+    const d1 = await mf.getD1Database('DB');
+    for (const sql of seed) await d1.prepare(sql).run();
+    const store = new AssertionBasisStore(d1 as unknown as D1Database);
+    for (let round = 0; round < 10; round++) {
+      const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+        store.receive(application({ id: `round-${round}`, audience: `verifier-${i % 2}` }), now)));
+      const received = results.filter(r => r.status === 'received');
+      expect(received).toHaveLength(4);
+      expect(new Set(received.map(r => `${r.id} ${r.application.audience}`)).size).toBe(1);
+      expect(results.filter(r => r.status === 'conflict')).toHaveLength(4);
+    }
+  } finally { await mf.dispose(); }
+}, 30_000);

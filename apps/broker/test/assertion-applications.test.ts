@@ -131,9 +131,11 @@ it('traces both granted permissions back to one review after delivery, even on a
   const policyId = await policy('ApprovalRequest', permissions);
   const application = { ...body, requests: permissions.map(entry) };
   const pending = await submit(a, application);
+  expect(await submit(a, application)).toEqual(pending);
   const review = pending.json.id!;
   await basis.decide(review, 'approved', actor, now);
   const issued = await submit(a, application);
+  expect(await submit(a, application)).toEqual(issued);
   const assertions = issued.json.assertions!.map(token => { if (!token) throw new Error('Missing assertion'); return token; });
   const db = migratedSqlite();
   databases.push(db);
@@ -171,6 +173,22 @@ it('traces both granted permissions back to one review after delivery, even on a
       WHERE application_id = ? AND approval_id = ? AND policy_id = ? ORDER BY id`).all(review, review, policyId));
   };
   await deliver();
+  // Even a subset or a change to the declared intent must have its own review.
+  const grounds = records.prepare(`SELECT d.approval_id, json_extract(a.requests, '$[' || d.request_index || '].permission') AS permission
+    FROM assertion_delegations d JOIN assertion_applications a ON a.id = d.application_id WHERE a.id = ? ORDER BY d.request_index`);
+  for (const next of [
+    { ...application, applicationId: 'same' },
+    { ...application, applicationId: 'subset', requests: [entry(read)] },
+    { ...application, applicationId: 'intent', intent: 'another purpose' },
+  ]) {
+    const { status, json } = await submit(a, next);
+    expect(status).toBe(202);
+    expect(grounds.all(json.id!)).toEqual([]);
+    await basis.decide(json.id!, 'approved', actor, now);
+    expect((await submit(a, next)).json.assertions).toHaveLength(next.requests.length);
+    expect(grounds.all(json.id!).map(row => [row.approval_id, JSON.parse(String(row.permission))]))
+      .toEqual(next.requests.map(({ permission }) => [json.id, permission]));
+  }
   await basis.withdrawApproval(review, actor, now);
   expect((await submit(a, application)).status).toBe(403);
   await deliver();

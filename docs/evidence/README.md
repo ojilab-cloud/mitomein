@@ -39,6 +39,7 @@
 | deploy | [デプロイ手順のオフライン確認](deploy/2026-12-13-runbook-offline.md) | 手順のオフライン確認（2026-12-13） |
 | deploy | [Secrets Store 移行のオフライン確認](deploy/2026-12-19-secrets-store.md) | 移行のオフライン確認（2026-12-19） |
 | deploy | [github-org モードのローカル検査](deploy/2026-12-20-github-org-mode.md) | 配布モードのローカル検査（2026-12-20） |
+| github | [CLI の委譲から GitHub での行使まで](github/2027-01-03-delegation.md) | Phase 3・4A の本番操作とローカル検査（2027-01-02〜03） |
 | github | [組織連携と Members 読み取り権限の本番報告](github/members-read.md) | 本番環境での報告 |
 | hyperv | [Windows ホストと Linux ゲストの認証に関する調査記録](hyperv/host-guest-authentication.md) | 調査の記録 |
 | hyperv | [Hyper-V 登録のローカル結合検査](hyperv/local-integration.md) | ローカル結合検査 |

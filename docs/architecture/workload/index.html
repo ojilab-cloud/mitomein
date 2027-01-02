@@ -12,7 +12,7 @@
     <h1>Workload の識別とセッションの構成</h1>
     <article id="principal-execution-roles" data-kind="architecture" data-status="accepted">
       <h2>主体、実行、提示者、受領者の区別</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>委譲の判断では、次の対象を同じものと仮定しない。一つの Workload が複数を兼ねる場合も、それぞれを別に確かめる。</p>
       <table>
         <thead>
@@ -28,7 +28,7 @@
       <p>粒度と同一性の条件は<a href="../../requirements/workload/index.html#principal-granularity">要件</a>が定める。</p>
     </article>
     <article id="identity-session-key-grant" data-kind="architecture" data-status="accepted">
-      <h2>識別子、セッション、鍵、Grant の区別</h2>
+      <h2>識別子、セッション、鍵、委譲証明の区別</h2>
       <p>適用範囲：現行 MVP。一つの Principal が複数のセッションを持つ構成は将来構想である。</p>
       <p>Workload Identity は、Broker が Workload を識別するための情報である。Broker はその出所と有効性を検証し、同じ主体と判断できる範囲で Workload Principal に対応付ける。Workload Session は、その Principal と要求の署名に使う鍵を一定期間結び付けた認証状態である。</p>
       <p>MVP では Principal とセッションの有効期間が一致する。将来、実行基盤が継続して同じ Workload を識別できる場合は、一つの Principal が複数のセッションを持てる。どのセッションから届いた申請かは引き続き個別に記録する。</p>
@@ -40,7 +40,7 @@
           <tr><td>Workload の識別子</td><td>身元を保証する発行者の管理範囲。主体が消滅した後も、別の主体に同じ識別子を割り当てない</td></tr>
           <tr><td>セッション ID</td><td>一回のセッション。別のセッションに移っても引き継がない</td></tr>
           <tr><td>セッション鍵</td><td>その鍵と結び付いた要求の署名と検証。鍵の交換によって別の主体になったとは判断しない</td></tr>
-          <tr><td>Grant</td><td>承認を受けた対象、権限、受領者と条件。同じ Principal が新しいセッションを開始しても自動的に引き継がない</td></tr>
+          <tr><td>委譲証明</td><td>承認を受けた対象、権限、受領者と条件。同じ Principal が新しいセッションを開始しても自動的に引き継がない</td></tr>
         </tbody>
       </table>
     </article>

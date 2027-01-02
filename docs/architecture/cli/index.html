@@ -24,13 +24,12 @@
           <tr><td><a href="../../../apps/cli/src/command.rs">command.rs</a>、<a href="../../../apps/cli/src/config.rs">config.rs</a></td><td>引数と設定の解析。環境とファイルシステムに触れず、既定値を補わない</td></tr>
           <tr><td><a href="../../../apps/cli/src/session.rs">session.rs</a></td><td>一回完結と名前付きのセッションの確立、保存、ログアウト</td></tr>
           <tr><td><a href="../../../apps/cli/src/flow.rs">flow.rs</a></td><td>申請から実行、失効、報告までの合成。待機上限、照会間隔、Provider の振る舞いは呼び出し側が与える</td></tr>
-          <tr><td><a href="../../../apps/cli/src/assertion_flow.rs">assertion_flow.rs</a></td><td><a href="../../contracts/cli/assertion.html">Assertion の提示による実行</a>の合成。<code>flow.rs</code> の申請と Grant の経路を呼ばない</td></tr>
           <tr><td><a href="../../../apps/cli/src/exec.rs">exec.rs</a></td><td>子プロセスへの引き渡しと失効アダプターの呼び出し。認証と通信は持たない</td></tr>
           <tr><td><a href="../../../apps/cli/src/broker/mod.rs">broker/</a></td><td>Broker プロトコルクライアント、ペアリング、HTTPS Transport。通信、時刻、乱数、待機は trait で注入する</td></tr>
           <tr><td><a href="../../../apps/cli/src/github.rs">github.rs</a></td><td>受領者としての GitHub トークン失効。Broker 用とは別の Transport で固定オリジンだけに送る</td></tr>
           <tr><td><a href="../../../apps/cli/src/report.rs">report.rs</a></td><td>秘密を含まない要約の生成</td></tr>
           <tr><td><a href="../../../apps/cli/src/delegation.rs">delegation.rs</a></td><td>委譲設定の参照と提案。適用は Console だけが行う</td></tr>
-          <tr><td><a href="../../../apps/cli/src/standard.rs">standard.rs</a>、<a href="../../../apps/cli/src/git.rs">git.rs</a></td><td>Git・gh adapter。CLI は申請を選ぶだけで、Grant を選ばない</td></tr>
+          <tr><td><a href="../../../apps/cli/src/standard.rs">standard.rs</a>、<a href="../../../apps/cli/src/git.rs">git.rs</a></td><td>Git・gh adapter。CLI は操作に応じて申請内容を選ぶ</td></tr>
         </tbody>
       </table>
       <p>期限が欠落している、不正である、または経過済みの Credential は、型の境界により失効アダプター以外へ渡せない。<code>ProviderRevoker</code> は注入する境界であり、本番では設定に応じて CLI の GitHub 失効アダプターを使う。</p>

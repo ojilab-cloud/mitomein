@@ -10,7 +10,7 @@
   <nav><a href="../index.html">構成と責務境界</a></nav>
   <main>
     <h1>委譲の責務境界</h1>
-    <p>委譲の不変条件を保護する部分と、Delegation Authority（DA）のモデルで各主体が担う責務を定める。DA のモデルは採用済みだが、製品には未導入である。要件は<a href="../../requirements/delegation/index.html">主体と権限委譲の要件</a>、境界ごとの入出力は <a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明の契約</a>が定める。</p>
+    <p>委譲の不変条件を保護する部分と、Delegation Authority（DA）のモデルで各主体が担う責務を定める。要件は<a href="../../requirements/delegation/index.html">主体と権限委譲の要件</a>、境界ごとの入出力は <a href="../../contracts/delegation/authority.html">Delegation Authority と委譲証明の契約</a>が定める。</p>
     <article id="invariant-owners" data-kind="architecture" data-status="accepted">
       <h2>不変条件と責任境界</h2>
       <p>適用範囲：全形態。責務の割当は現行 MVP の Broker の構成で記す。</p>
@@ -20,18 +20,18 @@
           <tr><th>不変条件</th><th>保護する責務</th></tr>
         </thead>
         <tbody>
-          <tr><td>有効な委譲の根拠を本人の意思決定まで遡れる</td><td>管理層が作成・受理と本人の監査を原子的に確定し、Decision と Grant が具体的な根拠を保持する</td></tr>
+          <tr><td>有効な委譲の根拠を本人の意思決定まで遡れる</td><td>管理層が作成・受理と本人の監査を原子的に確定し、申請と委譲の記録が具体的な根拠を保持する</td></tr>
           <tr><td>委譲先の権限が本人、申請、Provider の上限を超えない</td><td>Provider アダプターが対象と実効権限を解決し、評価器と発行・引き渡し境界が照合する</td></tr>
           <tr><td>同じ現在状態と申請から同じ判断を得る</td><td>純粋な評価器が現在の有効なスナップショットだけを評価し、監査の順序に依存しない</td></tr>
           <tr><td>確定済みの決定を後から書き換えない</td><td>保存層が Policy・集合・Decision の不変性と、不可逆な取り消し・廃止を保つ</td></tr>
           <tr><td>未承認の提案から権限を得られない</td><td>管理層が Console の本人操作と受理時の再検証を必須にする</td></tr>
-          <tr><td>別セッションや新しい根拠へ Grant を転用しない</td><td>保存・発行境界が元のセッション、受領者、Policy と具体的な権限を再確認する</td></tr>
+          <tr><td>別セッションに委譲を転用しない</td><td>DA が主体と根拠を確認し、検証者が提示鍵と受領者を確認する</td></tr>
         </tbody>
       </table>
     </article>
     <article id="da-roles" data-kind="architecture" data-status="accepted">
       <h2>DA、検証者、RPrv の責務</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>委譲の管理、委譲の証明、権限の強制を別の責務に分ける。DA は申請を委譲規則に照らして評価し、成立した委譲を証明する。稼働中の MVP はこの分担を満たしていない。現行の Broker が委譲の管理と Credential の発行を一か所で担い、委譲の証明を発行しないためである。</p>
       <table>
         <thead>
@@ -47,13 +47,13 @@
       </table>
       <p>検証者が直接信頼するのは、委譲元の意思を確認した DA である。委譲元ごとに DA の権威を登録する仕組みは設けない。そのため、信頼した DA の署名鍵が侵害されると、その検証者が扱う他の委譲元の意思も偽装され得る。提示鍵の所持証明は、正規の Assertion だけが漏れた場合の転用を防ぐもので、DA 自身の誤発行は防げない。</p>
       <p>認証側は委譲先と提示鍵の対応を保証する。DA はその対応と一つの提示先を署名で保護し、検証者は<a href="../../contracts/delegation/authority.html#assertion-verification">提示のたびに両方を照合する</a>。同じ検証者を複数台で運用しても、提示先をサーバーごとに増やす必要はない。</p>
-      <p>検証者には二つの形がある。Assertion に対応した RPrv（Native RPrv）は、自身で Assertion を検証し、短命な Credential を直接払い出す。これを理想とする。対応していない RPrv には、Broker または Proxy が手前で検証者となり、Credential の取得か代理実行で補う。Broker が Assertion を介さずに Credential を直接発行する現行 MVP の方式は、最終形ではない。</p>
+      <p>検証者には二つの形がある。Assertion に対応した RPrv（Native RPrv）は、自身で Assertion を検証し、短命な Credential を直接払い出す。これを理想とする。対応していない RPrv には、Broker または Proxy が手前で検証者となり、Credential の取得か代理実行で補う。</p>
       <p>DA と検証者を同じ基盤に配置しても、署名付き Assertion の発行と検証を省略しない。検証者が DA の記録を直接参照できる配置でも、委譲の確かめ方を変えない。</p>
       <p>Assertion の発行と署名は、そのインスタンスの DA だけが担う。Human の本人確認を担う Identity Provider（IdP）と、Workload の主体と属性の証拠を提供する実行基盤（Workload Platform、WPlt）は、どちらも委譲を認める主体ではない（<a href="../workload-identity/index.html#platform-binding-adapter">IdP と WPlt の区別</a>）。DA は検証済みの主体と属性だけを受け取る。</p>
     </article>
     <article id="da-terms" data-kind="architecture" data-status="accepted">
       <h2>DA のモデルの用語</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>Delegate、Delegation、Delegation Assertion は<a href="../../requirements/delegation/index.html#delegate-and-delegation">要件</a>が定義する。ここでは責務の分担に使う用語を定める。</p>
       <table>
         <thead>
@@ -72,7 +72,6 @@
         </tbody>
       </table>
       <p>Assertion の署名者は DA、権限の委譲元は Delegator である。DA の署名は、個々の発行時に Human が操作したことを意味しない。本人が事前に確定した委譲規則に基づく発行もある。</p>
-      <p>現行 MVP の Grant は、これらの用語の旧称ではない（<a href="../../requirements/delegation/index.html#delegate-and-delegation">Grant との違い</a>）。</p>
     </article>
   </main>
 </body>

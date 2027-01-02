@@ -27,7 +27,7 @@
     <article id="request-scope" data-kind="contract" data-status="accepted">
       <h2>操作ごとに申請する範囲</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>全操作で <code>metadata: read</code> を申請する。Grant の申請期間は 120 秒である。委譲の可否は Broker が決める。個別承認が必要なときは、標準エラーに表示した URL から本人が判断する。拒否、期限切れ、通信失敗時は、別の認証でやり直さない。</p>
+      <p>表は操作ごとに必要な範囲を示す。全操作で <code>metadata: read</code> が必要である。<a href="assertion.html#run-scope">通常の実行対象</a>を超える操作は拒否する。申請の受付期間は 120 秒である。委譲の可否は Broker が決める。個別承認が必要なときは、標準エラーに表示した URL から本人が判断する。拒否、期限切れ、通信失敗時は、別の認証でやり直さない。</p>
       <table>
         <thead>
           <tr><th>操作</th><th>対象と追加の権限</th></tr>
@@ -43,7 +43,7 @@
         </tbody>
       </table>
       <p>Git はサブコマンドを先頭に置く。引数なしの fetch、pull、push は origin を指定する。gh の issue と pr は <code>-R</code> または <code>--repo</code> で対象を指定し、省略時は origin を使う。対応しないオプション、gh 拡張、任意の API は拒否する。</p>
-      <p>Workflow 書き込みは自動追加しない。必要な場合は明示的な申請を使う。起動側が操作を区別する理由は <a href="../../architecture/cli/index.html#git-helper-division">起動側と credential helper の分担</a>にある。</p>
+      <p>Workflow 書き込みは自動追加しない。現在の実行対象には含まれない。起動側が操作を区別する理由は <a href="../../architecture/cli/index.html#git-helper-division">起動側と credential helper の分担</a>にある。</p>
     </article>
 
     <article id="isolation" data-kind="contract" data-status="accepted">

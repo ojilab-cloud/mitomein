@@ -31,7 +31,7 @@
         <tbody>
           <tr><td>作成</td><td>本人がペアリングを承認し、新しい鍵と期限を持つ CLI Human Session と Workload Session を作る。ログインだけでは権限を委譲しない</td></tr>
           <tr><td>継続</td><td><code>run --session</code> が保存済みの鍵を再利用する。要求ごとに署名・セッション・現在の委譲根拠を検証し、元の期限は延ばさない</td></tr>
-          <tr><td>再認証</td><td>期限切れ後などに再ペアリングし、新しい鍵とセッションを作る。同名の <code>login</code> でも旧 Workload Session ID 限定の Policy と Grant は引き継がない。束縛が一致する旧セッションにはログアウトを要求するが、失敗時は旧期限まで残り得る</td></tr>
+          <tr><td>再認証</td><td>期限切れ後などに再ペアリングし、新しい鍵とセッションを作る。同名の <code>login</code> でも旧 Workload Session ID 限定の Policy と委譲証明は引き継がない。束縛が一致する旧セッションにはログアウトを要求するが、失敗時は旧期限まで残り得る</td></tr>
           <tr><td>紛失・乗っ取り時の失効</td><td>本人が Console で完全な Workload Session ID を指定して失効させる。鍵を保持できる場合は CLI の <code>logout</code> も使える。Broker はそのセッションからの新規発行・再発行・未引き渡し分の取得を止める</td></tr>
         </tbody>
       </table>
@@ -40,7 +40,13 @@
       <h2>セッションを使った申請</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>Workload が必要な権限を申請すると、CLI がセッションの秘密鍵で Permission Request に署名する。Broker は署名を検証し、登録したセッションから申請者と Delegator を特定する。Workload は申請先の承認者を変更できない。</p>
-      <p>Broker は <a href="../../requirements/delegation/policy.html">Delegation Policy</a> に従い、事前承認を適用するか、本人に個別承認を求めるか、申請を拒否するかを決める。Grant が成立すると、申請元のセッションから Credential を取得できる。セッション ID はこの対応を引くための識別子である。ID の提示だけで申請や取得を許可しない。同じ Delegator が開始した別のセッションからは、この申請に対する Credential を取得できない。</p>
+      <p>Broker は <a href="../../requirements/delegation/policy.html">Delegation Policy</a> と必要な個別承認を確認する。CLI は、申請元と同じセッション鍵で所持を証明して <a href="../cli/assertion.html#assertion-presentation">Assertion を提示する</a>。セッション ID だけでは申請も取得もできない。</p>
+    </article>
+    <article id="signed-application" data-kind="contract" data-status="draft">
+      <h2>署名付き申請と結果の照会</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>署名付き <code>POST /v1/requests</code> の本文は <code>applicationId</code>、<code>audience</code>、<code>expiresAt</code>、<code>requests</code>、<code>intent</code> からなる。各要求で Permission と条件を指定する。主体は署名とセッションから特定する。形式と応答は<a href="../../../apps/broker/src/http/assertion-applications.ts">申請の受付処理</a>が定める。</p>
+      <p>200 は <code>status</code> と申請順の証明一式（<code>assertions</code>）、202 は <code>status</code> と<a href="../console/requests.html#request-detail">審査画面</a>の受付 ID（<code>id</code>）を返す。拒否・終了は 403、競合は 409 で、証明を返さない。503 や応答喪失でも確定済みの可能性がある。結果の照会には<a href="../delegation/authority.html#issuance-retry">同じ申請の再送</a>を使う。</p>
     </article>
     <article id="request-verification" data-kind="contract" data-status="accepted">
       <h2>セッション中の要求の検証</h2>

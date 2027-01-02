@@ -58,7 +58,7 @@
       <h2>信頼の起点は Human が確定した組織連携である</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>発行対象の信頼の起点は、Human の明示的な判断を保存した D1 の <a href="../../../apps/broker/src/store/migrations/0007_github_installations.sql"><code>github_installation_bindings</code></a> である。対象の解決は、申請の installation ID と組織 ID に一致する未解除の連携を要する。連携がなければ対象の解決は失敗し、申請を承認画面に出さない。</p>
-      <p>連携の登録と解除は信頼の起点を変えるため、Human が判断する。連携だけでは委譲権限、Policy、Grant は作られない。</p>
+      <p>連携の登録と解除は信頼の起点を変えるため、Human が判断する。連携だけでは委譲権限、Policy、委譲は作られない。</p>
       <p>App の所有者、インストール先、Mitomein が信頼する組織は別である。Installation の検出、Setup URL への復帰、戻り先の <code>installation_id</code> は連携の根拠にしない。</p>
     </article>
 

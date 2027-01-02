@@ -24,7 +24,7 @@
       <h2>概要</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>概要のオブジェクトは <code>now</code>、<code>requests</code>、<code>tokens</code> だけを持つ。</p>
-      <p><code>requests</code> は、その Human の元の CLI セッションに属する個別承認の申請を最大 5 件含む。作成時刻の降順、次に ID の降順で並べる。選択は、承認待ち一覧の先頭 5 件と一致する。対象は、評価済みの <code>require_approval</code> の Decision のうち、状態が <code>pending</code> で、承認期限が <code>now</code> より厳密に後のものである。各項目は <code>id</code>、<code>intent</code>、<code>state</code>、<code>createdAt</code>、<code>approvalExpiresAt</code> だけを持つ。intent は Workload の元の申告であり、Provider が検証した事実ではない。</p>
+      <p>概要の <code>requests</code> は<a href="requests.html#request-lists">承認待ち一覧</a>の先頭 5 件までを返す。各項目は <code>id</code>、<code>intent</code>、<code>state</code>、<code>createdAt</code>、<code>approvalExpiresAt</code> だけを持つ。intent は自己申告であり、null の場合もある。</p>
       <p><code>tokens</code> は次の三つだけを持つ。</p>
       <ul>
         <li><code>count</code>：配信済みで期限内、かつ失効が要求されていない Provider トークンの件数。</li>
@@ -36,7 +36,7 @@
     <article id="token-inventory" data-kind="contract" data-status="accepted">
       <h2>トークン一覧</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>一覧のオブジェクトは <code>now</code> と <code>tokens</code> だけを持つ。項目は <code>issuedAt</code> の降順、次に ID の降順で並べる。各項目は次のフィールドだけを持つ。</p>
+      <p>一覧のオブジェクトは <code>now</code> と <code>tokens</code> だけを持つ。項目は <code>issuedAt</code> の降順、次に ID の降順で並べる。<a href="#issuance-inventory">委譲証明を提示した発行</a>と旧方式の項目を区別する。旧方式の項目は次のフィールドを持つ。</p>
       <table>
         <thead>
           <tr><th>フィールド</th><th>意味</th></tr>
@@ -56,13 +56,19 @@
       <p><code>active</code> の項目が記録するのは、Broker での配信遷移である。ネットワーク上の受領者が受け取ったことや、GitHub が直前に受理したことの証明ではない。</p>
     </article>
 
+    <article id="issuance-inventory" data-kind="contract" data-status="draft">
+      <h2>委譲証明を提示した発行の一覧項目</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>証明の提示による発行は <code>kind</code> が <code>issuance</code> で、発行の <code>id</code>、<code>issuedAt</code>、<code>expiresAt</code>、<code>status</code>、<a href="audit.html#issuance-audit">監査と同じ根拠（grounds）</a>を返す。受領者の失効報告だけでは Provider での失効を確認できず、要確認（uncertain）として扱う。</p>
+    </article>
+
     <article id="token-visibility" data-kind="contract" data-status="accepted">
       <h2>一覧に載せる範囲と期限の扱い</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>一覧は、発行に失敗したもの、失効を確認したもの、Provider 上の寿命が終わり得たものを除く。発行または配信を確認した Credential には、記録された Provider の期限を使う。</p>
       <p>発行結果が不明なものは、<code>provider_result_at + 3600</code> より厳密に前まで表示し続ける。その <code>expiresAt</code> は null のままである。これは不確実性の上限であり、確認済みの期限ではないためである。</p>
       <p>Provider の結果がない claim には、安全な期限の上限がない。そのため、無期限に要確認のまま残る。claim の時刻は、遅延した Provider 呼び出しがいつ起きたかを確定しない。</p>
-      <p>Grant、Policy、CLI セッション、Workload Session の期限切れや失効は、存在し得る Provider トークンを一覧から除かない。これらのローカルな変更は新規発行を止めるが、Provider での失効を証明しない。</p>
+      <p>Policy やセッションの期限切れ・失効は、Provider での失効を証明しない。存在し得るトークンを一覧から除かない。</p>
       <p>所有関係は、共有される Policy や自己申告の内容ではなく、元の CLI セッションから導く。Credential の実体、acquisition の識別子、セッションの識別子、監査記録、申請内容の全文は返さない。</p>
     </article>
 

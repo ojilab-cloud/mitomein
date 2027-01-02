@@ -61,7 +61,7 @@
       <p>Console は、CLI の希望と実際に承認する時間を区別して表示する。本人が選び直し、確認コードを入力して承認する。希望が運用上限を超える場合は、選択可能な上限を初期選択にし、制限したことを表示する。整数時間を選択できない配備先では、その旨と既存の秒単位の期間を表示し、既存の承認を使う。運用設定は変更しない。希望は既存の認証後復帰に一度だけ引き継ぎ、別の手続きには保存も継承もしない。</p>
       <p>承認 API の <code>sessionHours</code> は省略できる。指定する場合は数値の整数に限る。最終承認時にも Broker が範囲と現在の運用上限を再検証し、上限外は 400 で拒否する。</p>
       <p>明示選択した時間は承認時に保存し、CLI が確立する時点から CLI Human Session と Workload Session の両方に適用する。承認後に既定値や上限を変えても、その承認の期間は変わらない。競合する承認は一つだけ確定する。</p>
-      <p><code>sessionHours</code> を省略した要求（旧 Console など）は、従来の二つの有効期間設定をそのまま使い、承認時に固定する。移行前に承認済みの手続きは、従来どおり確立時の設定を使う。CLI の要求と保存形式、既存セッション、通常の Console ログイン、Grant と GitHub トークンの期限は変更しない。既定と明示選択の上限は<a href="../deploy/index.html#broker-settings">運用設定</a>で別に指定する。</p>
+      <p><code>sessionHours</code> を省略した要求（旧 Console など）は、従来の二つの有効期間設定をそのまま使い、承認時に固定する。移行前に承認済みの手続きは、従来どおり確立時の設定を使う。CLI の要求と保存形式、既存セッション、通常の Console ログイン、証明と GitHub トークンの期限は変更しない。既定と明示選択の上限は<a href="../deploy/index.html#broker-settings">運用設定</a>で別に指定する。</p>
     </article>
 
     <article id="expiries-and-cleanup" data-kind="contract" data-status="accepted">
@@ -81,7 +81,7 @@
       <h2>各コマンドの処理と失敗時の扱い</h2>
       <p>適用範囲：現行 MVP。</p>
       <p><code>mitomein login</code> は、設定、トラストアンカー、保存領域（ロック取得と既存記録の読み取りの事前検査）を確認する。不備があればペアリングを始めず、終了コード 2 で終わる。ペアリング確立後は、排他ロック下で旧記録を読み、一時ファイルへの 0600 書き込み、<code>fsync</code>、<code>rename</code>、ディレクトリ同期で原子的に置き換える。書き込みや同期に失敗した場合は、自分が書いた新記録（同じ Thumbprint のもの）だけを条件付きで削除し、新セッションのログアウトを一回試みて終了コード 3 を返す。置き換えに成功し、束縛の一致する旧記録があれば、旧鍵でログアウトを一回試みる。旧セッションのログアウトに失敗しても、新記録は維持して終了コード 0 を返し、旧セッションが期限まで残り得る旨を標準エラーへ出力する。</p>
-      <p><code>mitomein run --session</code> は、ロックを取らずに記録を読む。<code>rename</code> による原子置き換えのため、読み手は旧または新の全体だけを得る。通信前の検査では、保存領域の不備、不在、破損・形式版違い、束縛不一致、期限切れによる削除、期限切れ記録の削除失敗を、別々の診断文で示す。診断文には検証済みのセッション名だけを含め、パスと seed は含めない。不在なら <code>mitomein login --session &lt;name&gt;</code> を、破損なら <code>mitomein logout --session &lt;name&gt;</code> 後の再ログインを案内する。記録が使える状態なら、その鍵で申請、承認待ち、取得、子プロセス実行、失効報告を行い、ログアウトは送らない。Broker から 401（<code>SessionRejected</code>）または Thumbprint 不一致（<code>SessionMismatch</code>）を受けた場合は、条件付き削除を試み、<code>Session rejected. Log in again with an explicit session name.</code> を標準エラーへ出力する。</p>
+      <p><code>mitomein run --session</code> は、ロックを取らずに記録を読む。<code>rename</code> による原子置き換えのため、読み手は旧または新の全体だけを得る。通信前の検査では、保存領域の不備、不在、破損・形式版違い、束縛不一致、期限切れによる削除、期限切れ記録の削除失敗を、別々の診断文で示す。診断文には検証済みのセッション名だけを含め、パスと seed は含めない。不在なら <code>mitomein login --session &lt;name&gt;</code> を、破損なら <code>mitomein logout --session &lt;name&gt;</code> 後の再ログインを案内する。記録が使える状態なら、その鍵で申請、承認待ち、取得、子プロセス実行、失効報告を行い、ログアウトは送らない。<a href="assertion.html#run-scope">証明の提示への 401</a> はセッションの拒否ではない。Broker からセッションの拒否（<code>SessionRejected</code>）または Thumbprint 不一致（<code>SessionMismatch</code>）を受けた場合は、条件付き削除を試み、<code>Session rejected. Log in again with an explicit session name.</code> を標準エラーへ出力する。</p>
       <p><code>mitomein logout</code> は、排他ロック下で記録を読み取ってローカルから削除した後にロックを外す。記録が有効かつ束縛一致の場合だけ、Broker へ <code>POST /v1/session/logout</code> を一回試みる。通信失敗、応答喪失、記録破損、束縛不一致のいずれで確認できなくても、ローカルの記録は復元しない。この場合は終了コード 4 と <code>Session &lt;name&gt; removed. Broker logout confirmed: false. Broker session may remain until expiry.</code> を返す。応答喪失後の再送で得た 401 だけを、前回の取り消し確認としない。記録がもともと存在しない場合は通信せず、<code>No stored session &lt;name&gt;.</code> と終了コード 3 を返す。</p>
     </article>
 

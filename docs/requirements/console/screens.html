@@ -38,11 +38,11 @@
     <article id="policy-management" data-kind="requirement" data-status="accepted">
       <h2>ポリシーの作成・複製・取り消し</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>ポリシーは、名前、説明、一つの条件、一つの Permission Set、一つのルール、有効期限、最長 Grant 期間で構成する。複数のポリシーを同時に有効にできる。構成と評価の規則は <a href="../delegation/policy.html#policy-definition">Delegation Policy</a> が定める。入力値の制約は<a href="../../contracts/console/delegation.html#validation">管理 API の検証条件</a>が定める。</p>
+      <p>ポリシーは、名前、説明、一つの条件、一つの Permission Set、一つのルール、有効期限で構成する。複数のポリシーを同時に有効にできる。構成と評価の規則は <a href="../delegation/policy.html#policy-definition">Delegation Policy</a> が定める。入力値の制約は<a href="../../contracts/console/delegation.html#validation">管理 API の検証条件</a>が定める。</p>
       <p>本人は「ポリシーを作成」で内容を入力し、「作成して承認」で最終承認する。保存後に別の版を承認する操作はない。作成済みのポリシーは変更できない。変更する場合は「複製」で新しく作成する。複製は元のポリシーを取り消さない。一覧で詳細を開くと、権限の確認と複製ができる。</p>
       <p>不要なポリシーは、対象を確認して「取り消す」「確定する」の順に取り消す。取り消しは元に戻せない。</p>
       <p>条件の CLI は本人の全 CLI セッションを対象とする。CLI Session は、選択した Workload Session の ID だけを対象とする。選択肢には表示名、完全な ID、有効期限を併記する。同じ表示名で再ログインしても、以前のセッションを指定したポリシーは新しいセッションに適用されない。</p>
-      <p>有効期限の空欄は期限なしを表す。期限なしでも、セッションや Grant の期限は延びない。日時は端末の現地時刻で入力し、表示には <code>Intl</code> を使う。表示言語からタイムゾーンを決めない。</p>
+      <p>有効期限の空欄は期限なしを表す。期限なしでも、セッションや委譲証明の期限は延びない。日時は端末の現地時刻で入力し、表示には <code>Intl</code> を使う。表示言語からタイムゾーンを決めない。</p>
       <p>ルールは Permit と ApprovalRequest から選ぶ。初期値は ApprovalRequest である。Workflow 編集や管理など、個別承認が必要な操作を含むセットには Permit を選べない。本人と GitHub App の権限、セッション、利用先の制約は、引き続き Broker が確認する。</p>
     </article>
 
@@ -81,15 +81,7 @@
       <p>適用範囲：現行 MVP。</p>
       <p>承認待ちの画面では、未判断の申請から詳細を開ける。判断の履歴では、一覧の絞り込みと詳細の ID を区別する。</p>
       <p>申請の判断画面は、Broker が確認した主体、対象と実効権限、自己申告、影響、期限と発行条件を区別して表示する。表示する情報と判断の根拠は <a href="../human/index.html#request-approval-screen">Console の個別承認画面</a>が定める。この画面は、申請と Credential の API、本人の認証手順を変更しない。</p>
-      <p>Console は一覧を 1 ページずつ表示し、次のページへ進む操作を備える。承認待ちと履歴の画面を開き直すと、最新のページから始める。古い履歴を黙って切り捨てない。ページの上限、順序、閲覧中に状態が変わる場合の扱いは<a href="../../contracts/console/requests.html#request-lists">申請の一覧</a>が定める。</p>
-    </article>
-
-    <article id="assertion-basis-management" data-kind="requirement" data-status="draft">
-      <h2>Assertion の委譲規則と個別承認</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p>本人は「Assertion の委譲規則」で規則を作成・撤回し、「Assertion の承認待ち」から申請を一件ずつ審査する。「Assertion の申請と判断の履歴」では、判断を終えた申請も開ける。規則の作成と申請の承認には、それぞれの操作のほかに確認の段階を加えない。</p>
-      <p>審査画面に表示する情報は <a href="../human/index.html#request-approval-screen">Console の個別承認画面</a>、撤回の確認で示す効果は<a href="../delegation/policy.html#request-approval-reuse">個別承認の効力</a>が定める。規則の撤回と個別承認の撤回は、別の操作として扱う。</p>
-      <p>Broker がこの管理を提供しない間は、ナビゲーションに項目を出さず、画面を直接開いても操作を表示しない。送信結果が不明な場合の扱いは<a href="#management-failures">委譲の管理で通信が失敗したとき</a>と同じである。API は <a href="../../contracts/console/assertions.html">Assertion の根拠の管理 API</a> が定める。</p>
+      <p>履歴はページを順に読み、古い申請を黙って切り捨てない。承認待ちと履歴の範囲は<a href="../../contracts/console/requests.html#request-lists">申請の一覧</a>が定める。本人は申請単位で<a href="../delegation/policy.html#request-approval-reuse">個別承認を撤回</a>できる。元の Policy の取り消しとは区別する。</p>
     </article>
 
     <article id="integrations" data-kind="requirement" data-status="accepted">
@@ -101,9 +93,9 @@
     <article id="issuance-and-decision-history" data-kind="requirement" data-status="accepted">
       <h2>発行・判断履歴の表示</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>本人は、トークン詳細の「委譲根拠と発行履歴」から、元の申請、当時の評価、個別承認、Grant、対象別の Policy と Permission Set、発行・配信・失効の結果を順に開ける。個別承認の申請詳細にも同じ表示を設ける。ナビゲーションの項目は増やさない。</p>
+      <p>本人はトークンの詳細から、権限ごとの委譲、元の申請と Policy、個別承認の要否、発行・配信・失効の結果を確認できる。旧方式の履歴は当時の形式で読む。</p>
       <p>有効なトークン一覧とは別に、トークン画面の「過去の発行・判断の履歴」から、期限切れの発行、Policy 評価による Deny、評価失敗、本人による拒否も確認できる。詳細は開いたときだけ読み取る。一覧の順序と件数は<a href="../../contracts/console/audit.html#audit-routes">履歴の読み取り API</a> が定める。</p>
-      <p>Console は、発行処理中、発行結果不明、未配信、引き渡し保留、失効要求中、失効結果不明を成功と表示しない。受領者の失効報告と、Broker による Provider 確認を分けて表示する。Grant やセッションの終了だけから、発行済みトークンが失効したとは推定しない。各状態の意味は<a href="../../contracts/console/audit.html#audit-state-semantics">状態の意味と利用側の検証</a>が定める。</p>
+      <p>Console は、発行処理中、発行結果不明、未配信、引き渡し保留、失効要求中、失効結果不明を成功と表示しない。受領者の失効報告と、Broker による Provider 確認を分けて表示する。委譲証明やセッションの終了だけから、発行済みトークンが失効したとは推定しない。各状態の意味は<a href="../../contracts/console/audit.html#audit-state-semantics">状態の意味と利用側の検証</a>が定める。</p>
       <p>判断時点の委譲権限と承認権限の証拠は記録されていない。Console はこれを未記録と明示し、現在の権限や Policy の作成操作で補完しない。根拠は<a href="../../contracts/console/audit.html#authority-evidence">当時の権限の証拠</a>が定める。</p>
     </article>
 

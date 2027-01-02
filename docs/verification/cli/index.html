@@ -24,10 +24,9 @@
           <tr><td><a href="../../../apps/cli/tests/exec.rs">exec.rs</a></td><td>取得失敗時の起動阻止、環境の分離、終了と失効の結果</td></tr>
           <tr><td><a href="../../../apps/cli/tests/github.rs">github.rs</a></td><td>固定 URL、DELETE、三つのヘッダー、本文なし、一回限りの送信、各応答と通信失敗の分類、不正トークンの非送信、秘密の非表示</td></tr>
           <tr><td><a href="../../../apps/cli/tests/https.rs">https.rs</a></td><td><a href="../../../fixtures/tls/generate.sh">fixtures/tls/</a> の試験用 CA、<code>localhost</code>・<code>127.0.0.1</code> 向けサーバー証明書（2126 年まで有効）、期限切れ証明書、無関係 CA、公開済みの合成サーバー秘密鍵を使い、プロセス内の rustls サーバーへ接続する。正しい CA での GET/POST/DELETE のバイト一致、無関係 CA・期限切れ・名前不一致での要求非送信、3xx 非追跡、プロキシ環境変数の無視、Content-Length 偽装と分割転送を含む 64 KiB + 1 バイト上限、<code>Retry-After</code> の解釈、タイムアウトと接続拒否の <code>NotSent</code>・<code>Lost</code> 分類、別オリジン・空または不正 PEM・不正タイムアウトの拒否、エラーと <code>Debug</code> の診断情報非表示</td></tr>
-          <tr><td><a href="../../../apps/cli/tests/command.rs">command.rs</a>、<a href="../../../apps/cli/tests/session.rs">session.rs</a></td><td>一時 <code>HOME</code>・<code>XDG_RUNTIME_DIR</code>・<code>XDG_CONFIG_HOME</code>・<code>TMPDIR</code> を使う。引数の非 UTF-8 保持、不正設定と呼び出し側指定の <code>idempotencyKey</code> の通信前拒否、16 バイト乱数の <code>idempotencyKey</code> 生成、開始・照会・申請・取得・子実行・失効報告（<code>unknown</code>）・ログアウトの順序、開始 409 での鍵差し替え再試行、全失敗経路と要約出力失敗時のログアウト、子の終了コードと Unix シグナルの維持、ファイル非生成と秘密非表示。一回完結と保存セッションの両方で、子の終了、GitHub DELETE、Broker 報告、必要な場合だけのログアウトという順序と、失効・報告の失敗でも子の終了コードを維持すること</td></tr>
+          <tr><td><a href="../../../apps/cli/tests/command.rs">command.rs</a>、<a href="../../../apps/cli/tests/session.rs">session.rs</a></td><td>構文、実行設定、名前付きセッションと一回完結の実行</td></tr>
           <tr><td><a href="../../../apps/cli/tests/broker.rs">broker.rs</a></td><td>全操作の URL の完全一致、<code>SessionKey</code> の公開鍵による署名検証、本文の digest、nonce の重複なし、署名期間。不正な入力、状態と HTTP ステータスの対応、危険な応答の拒否、再送時の本文維持と送信回数、エラーと <code>Credential</code> の <code>Debug</code> の秘密非表示。ペアリングの開始要求、URL の厳密一致、5 秒と <code>Retry-After</code> の待機、待機上限と終了時の鍵破棄、応答喪失時の <code>GET /v1/session</code> 回復、確認コードの非表示</td></tr>
-          <tr><td><a href="../../../apps/cli/tests/flow.rs">flow.rs</a></td><td>状態を持つ偽 Broker と実際の <code>/bin/sh</code> の子を使う。拒否・失敗・失効セッション・承認待ち終了・取得の 409／502／応答喪失で marker ファイルが作られないこと、待機上限で取り消しが一回であること。Permit と承認後の起動、子だけへの合成トークンの設定、親環境の不変、終了 0・23・signal 15・起動失敗それぞれでの失効一回と報告本文。Provider の三結果と報告 409／503 の組み合わせ、要約と <code>Debug</code> の秘密非表示、Require Approval だけの承認 URL 表示</td></tr>
-          <tr><td><a href="../../../apps/cli/tests/assertion.rs">assertion.rs</a></td><td><a href="../../contracts/cli/assertion.html">Assertion の提示による実行</a>が、どの応答でも既存の申請・Grant 経路を呼ばず、二度提示せず、完全な 201 なしに子を起動しないこと。発行の有無が不明な結果を未発行と表示しないこと。未確認の失効報告を確認済みとしないこと。Broker の検証者との結合は確認しない</td></tr>
+          <tr><td><a href="../../../apps/cli/tests/flow.rs">flow.rs</a></td><td><a href="../../contracts/cli/assertion.html">証明の提示</a>を自動で繰り返さず、受領できなければ子を起動しない。失効と報告の結果を混同しない</td></tr>
           <tr><td><a href="../../../apps/cli/tests/delegation.rs">delegation.rs</a>、<a href="../../../apps/cli/tests/delegation_arguments.rs">delegation_arguments.rs</a></td><td>旧コマンドの拒否、集合の正確な複製、self の ID 解決、無効な集合・セッションの拒否、参照経路の独立、202 と適用済み応答の区別、競合・503 時の再送禁止</td></tr>
           <tr><td><a href="../../../apps/cli/tests/git.rs">git.rs</a></td><td><code>cargo test --locked -p mitomein --test git</code>。空の一時リポジトリ間の file 転送を使い、HTTPS 以外の拒否を検査する。SSH など他のプロトコルと、HTTPS での転送は確認しない</td></tr>
         </tbody>
@@ -38,29 +37,13 @@
     <article id="workerd-integration" data-kind="verification" data-status="accepted">
       <h2>Rust とローカル workerd/D1 の統合</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><code>pnpm run test:cli:workerd</code> は、<a href="../../../apps/cli/examples/broker-driver.rs">broker-driver.rs</a> と本物の Broker（試験用 Worker でペアリング経路を有効化）を接続する。driver は OS 乱数から新しい鍵を生成し、<code>LoginClient</code> でペアリングを開始・待機する。harness が別端末の Console として、偽 OP へのログイン、確認コード入力、承認を実行する。Transport は標準入出力の一要求一行 JSON で、本文だけを base64url にし、harness が Miniflare の dispatchFetch に中継する。CLI のネットワーク Transport、公開ログインコマンド、本番入口は使わない。</p>
-      <ul>
-        <li>ペアリング：別鍵・別手続きの承認混同の拒否、拒否と確認コード 5 回誤入力によるロック、5 秒間隔の 429 と <code>Retry-After</code> 待機、試験用期限による期限切れ、確立後の再照会 409、ログインだけでは <code>grants</code> と <code>issuances</code> が増えないこと。</li>
-        <li>確立後：Rust が署名したセッション照会、申請の作成・照会・取り消し、Grant 照会を Broker が受理すること。Permit と、Console の経路で個別承認した申請は、201 の取得後に実際の子プロセスを起動する。子は合成トークンの一致を確認して marker を作り、試験用 Revoker の確認結果を受領者として報告する。Grant 照会でも <code>revocation.actor = recipient</code> と confirmed を確認する。この確認結果は合成であり、GitHub での失効確認ではない。</li>
-        <li>重複防止：個別承認した Grant の別 <code>acquisitionId</code> は 409 となる。Console の拒否と、未委譲・上限外による Deny では marker が作られない。同じ署名の要求を八件並行で中継すると、一件だけ受理される。取得の 201 応答を捨てた場合、同じ <code>acquisitionId</code> の再送は delivered の 409 となり、発行記録と偽 Provider の呼び出しは一件だけ増え、子は起動しない。</li>
-        <li>ログアウト：Node 側の試験用署名者が、driver と同じ CLI Human Session に属する別の Workload Session からログアウトする。Rust が申請を終え、Credential を取得する前に取り消しを入れると、取得は 401 となり、追加の発行と子の起動は起きない。</li>
-        <li>秘密：driver の stdout・stderr、201 の取得応答以外の中継応答、D1 の全利用者テーブルに、合成トークンと確認コードの平文がないこと。</li>
-      </ul>
-      <p>OP と GitHub はメモリー内の偽サービスに限定し、他の外向き fetch を拒否する。試験用 Worker は既存の Broker 統合検査と共用し、本番の依存と配布物を変更しない。実行記録は <a href="../../evidence/workspace/2026-12-13-cli-workerd.md">2026-12-13 の記録</a>にある。</p>
+      <p>ローカル workerd と D1 に <a href="../../../apps/cli/examples/broker-driver.rs">Rust の driver</a> を接続する。<code>pnpm run test:cli:workerd</code> ではペアリングとセッション照会、同じ署名を同時に再送した際に一件しか受理しないことを確認する。証明の提示とコマンドの実行は実バイナリで別に確かめる。</p>
     </article>
 
     <article id="binary-e2e" data-kind="verification" data-status="accepted">
       <h2>実バイナリによるローカル HTTPS E2E</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><code>pnpm run test:cli:https</code>（<a href="../../../scripts/check-cli-https.mjs">check-cli-https.mjs</a>）と <code>pnpm run test:cli:session</code>（<a href="../../../scripts/check-cli-session.mjs">check-cli-session.mjs</a>）は、ビルドした実バイナリを、試験用 CA とループバック HTTPS 中継、ローカル workerd/D1、メモリー内の偽 OP と偽 GitHub に接続する。前者は一回完結の実行を、後者は名前付きセッションの 12 の筋書きを判定する。判定した事項と結果は <a href="../../evidence/cli/2026-12-14-https-e2e.md">一回完結の記録</a>と<a href="../../evidence/cli/2026-12-14-named-session-e2e.md">名前付きセッションの記録</a>にある。</p>
-      <p><code>test:cli:session</code> は、12 の筋書きに加えて <a href="../../../scripts/check-cli-session-identity.mjs">check-cli-session-identity.mjs</a> を実行する。全 CLI 向けの初期 Policy を取り消し、Console API で特定の Session ID だけを許可してから、次を比較する。</p>
-      <ul>
-        <li>最初のセッションは発行できる。同じ保存名で再ログインした新しい鍵・ID では、旧 Session 限定 Policy が有効なままでも Deny になり、子プロセスは起動せず、Grant と発行は増えない。</li>
-        <li>本人が全 CLI 向け Policy を別途確定すると、新セッションは同じ申請で発行できる。</li>
-        <li>置き換え前にコピーした合成の旧鍵で署名しても、ログアウト済みのセッションは Broker が拒否する。全 CLI 向け Policy があっても、新規発行は増えない。</li>
-        <li>新セッションを Console API で指定して失効した後も、新規発行と子プロセスの起動を拒否する。秘密の非出力・非保存も検査する。</li>
-      </ul>
-      <p>この検査はセッション間の委譲非継承と発行停止の証拠である。実 GitHub のトークン失効、端末の隔離、再認証による自動継続の証拠ではない。実行環境と対象コミットは <a href="../../evidence/workspace/cli-session-identity.md">CLI Session の同一性の記録</a>にある。</p>
+      <p>Docker で外部通信を遮断し、<code>pnpm run test:cli:https</code> と <code>pnpm run test:cli:session</code> で一回完結と名前付きの実行を確かめる。承認後の実行、拒否や対象外の申請で子を起動しないこと、受領者が GitHub に接続できず失効に失敗したときの報告を区別する。実 GitHub での失効は確認できない。</p>
     </article>
 
     <article id="session-ttl-checks" data-kind="verification" data-status="accepted">
@@ -77,7 +60,7 @@
     <article id="git-adapter-checks" data-kind="verification" data-status="accepted">
       <h2>Git・gh adapter の検証</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p><code>pnpm run test:cli:git</code> は、既存の認証選択検査に加え、実 CLI、合成 Broker、起動検出用の Git/gh で、通常 adapter の成功と拒否を検査する。非対話 Bash の有効化と直接 CLI、各操作の申請権限、子の非 TTY 出力と終了コード、承認・拒否とセッション再利用を確認する。実 Git の credential コマンドで生成された helper を呼び、対象一致、別パス拒否、保存・削除要求の無視も検査する。</p>
+      <p>実 CLI と起動検出用の Git・gh で <code>pnpm run test:cli:git</code> を実行する。許可した読み取りと、本人の拒否や対象外の操作を区別し、失敗時に別の認証で続行しないことを確かめる。</p>
       <p>検査は Linux の Docker を使い、ローカルと CI で同じ方法で実行する。Docker を利用できない場合は、スキップせず失敗とする。実行条件は次のとおりである。</p>
       <ul>
         <li>ホストで CLI をビルドし、digest 固定の Node.js 24.24.0 イメージへ、試験に必要なプロジェクト部分と実バイナリだけを読み取り専用でマウントする。ホストのホーム、認証情報、Docker socket、Rust toolchain は渡さない。</li>

@@ -39,7 +39,7 @@
         <tbody>
           <tr><td>保存ファイルや過去のログを一度だけ読む</td><td>残っているデータと、今も再利用できる認証情報</td></tr>
           <tr><td>発行済みの認証情報（Credential）を一つ使う</td><td>実効権限、有効な残り時間、その間に起こせる変更</td></tr>
-          <tr><td>申請元のセッションで有効な委譲（Grant）から取得を要求する</td><td>その Grant が認める範囲、再発行の可否、残りの取得期間</td></tr>
+          <tr><td>申請元のセッションで有効な委譲証明を提示する</td><td>その証明が示す範囲、受理期間、本人の現在の権限</td></tr>
           <tr><td>有効な Workload Session で新しい申請を出させる</td><td>既発行分と、個別承認を経ずに許可（Permit）されるすべての申請の範囲</td></tr>
           <tr><td>委譲者本人を誤認させる、または本人が不正を行う</td><td>個別承認で取得できる範囲を含む委譲権限の上限</td></tr>
           <tr><td>開発端末を継続的に支配する</td><td>別のセッション、将来のログイン、SSH 鍵、ブラウザ、他サービスを含む利用可能な経路</td></tr>
@@ -52,7 +52,7 @@
       <h2>別々に許可された権限の組み合わせ</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>非公開リポジトリの読み取りと、公開先への書き込みが別々の申請で許可される場合を調べる。両方の処理がデータを共有できると、先に読み取った情報を後から公開できる。二つの Credential の有効期間が重なる必要はない。</p>
-      <p><a href="../../requirements/delegation/policy.html#policy-evaluation">Delegation Policy</a> は一件の申請に対して、条件に一致する複数 Policy の権限を具体的な対象と操作ごとに合算する。本人は一件の Grant だけでなく、複数の Grant を順に使う場合の影響も確認する。どの環境で処理を分離するかを決めるときは、利用可能な入力元と出力先の組を確認する。</p>
+      <p><a href="../../requirements/delegation/policy.html#policy-evaluation">Delegation Policy</a> は一件の申請に対して、条件に一致する複数 Policy の権限を具体的な対象と操作ごとに合算する。本人は一件の委譲だけでなく、複数の委譲を順に使う場合の影響も確認する。どの環境で処理を分離するかを決めるときは、利用可能な入力元と出力先の組を確認する。</p>
     </article>
 
     <article id="delegation-end-vs-harm-end" data-kind="verification" data-status="accepted">

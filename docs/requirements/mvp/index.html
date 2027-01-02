@@ -25,7 +25,7 @@
       <p>GitHub Organization の管理者は、GitHub App にアクセスを認めるリポジトリと権限を選ぶ。インスタンスに登録した本人は、自分が委譲できる範囲内で、不変な <a href="../permissions/index.html#permission-set-definition">Permission Set</a> と独立した Policy を作成する。本人を 1 インスタンスにつき 1 人とする原則は<a href="../system/index.html#single-human-instance">全体仕様</a>が定める。</p>
       <p>Console での作成を最終承認とする。CLI からは<a href="../../contracts/cli/delegation.html#proposal">提案</a>だけを作成できる。Policy の版、置き換え、独立した Policy Approval オブジェクトはない。</p>
       <p>Policy は一つの Condition、一つの Permission Set、一つの Rule からなる。MVP の Condition は本人の全 CLI セッション、または特定の有効な Workload Session ID である。Rule は Permit または ApprovalRequest である。Broker は複数の Policy を具体的な権限ごとに合算し、同じ権限では Permit を優先する。一致しない権限は未委譲とする。Provider 必須承認と、本人・Installation・セッションの上限は維持する。評価規則の定義は <a href="../delegation/policy.html#policy-evaluation">Delegation Policy</a> に従う。</p>
-      <p>取り消しは不可逆である。新しい Policy を作成しても古い Policy は自動的に失効しない。取り消された根拠に依存する既存 Grant からは、新規発行、再発行、未引き渡し分の取得のいずれもできない。</p>
+      <p>取り消しは不可逆である。新しい Policy を作成しても古い Policy は自動的に失効しない。取り消した根拠で証明を新規発行・再取得することはできない。</p>
     </article>
 
     <article id="decision-by-request" data-kind="requirement" data-status="accepted">
@@ -51,18 +51,18 @@
       <ol>
         <li>委譲者（Delegator）が CLI から Google Workspace でログインする。Broker は本人を確認し、CLI が生成した公開鍵を <a href="../workload/index.html#workload-scope">Workload Session</a> に紐付ける。ログインだけでは外部サービスの権限は発生しない。</li>
         <li>Workload が目的、対象、必要な権限を申請する。CLI はセッション鍵で署名する。Broker はセッション、委譲権限、実効権限、Policy を確認する。</li>
-        <li>Permit の場合、Broker は事前承認と評価結果を根拠に Grant を作成する。Require Approval の場合、Console で本人の個別承認（Request Approval）を得てから Grant を作成する。Deny の場合と本人が拒否した場合は Grant を作成しない。</li>
-        <li>Broker は Grant ごとに対象と権限を絞って Installation Access Token を取得する。CLI は申請元のセッションで受け取り、対象コマンドに渡す。GitHub CLI は GitHub に直接アクセスする。</li>
+        <li>DA は、有効な Delegation Policy と必要な個別承認に基づき、Permission ごとに委譲証明を発行する。未委譲の権限を含む場合や本人が拒否した場合には発行しない。</li>
+        <li>CLI はセッション鍵の所持を証明して Assertion を提示する。Broker は証明、本人の現在の権限と実効範囲を確認し、対象と権限を絞った Installation Access Token を渡す。対象コマンドは GitHub に直接アクセスする。</li>
         <li>CLI はコマンドの終了を検知したら、そのトークンの失効を要求する。次の作業に別の権限が必要な場合は、新たに申請する。</li>
       </ol>
     </article>
 
     <article id="issuance-and-session-limits" data-kind="requirement" data-status="accepted">
-      <h2>再発行、発行回数、セッション終了の扱い</h2>
+      <h2>証明の提示とセッション終了の扱い</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>Permit と判定した申請について同じ範囲のトークンを再発行するときも、Broker は条件を再評価する。個別承認に基づく Grant からの発行は一回に限る。Workflow の編集や管理操作を承認または拒否しても、開発作業に使う Grant の範囲と期限は変わらない。</p>
+      <p>本人の個別承認は一件の申請に限る。<a href="../credentials/index.html#da-expiry-and-count">証明の再提示</a>と同一の提示要求の再送を区別する。CLI は一回の実行で自動的に再提示しない。</p>
       <p>CLI のログアウトまたはセッションの期限切れにより、Broker はそのセッションからの新規発行、再発行、取得を止める。</p>
-      <p>GitHub が発行するトークンの有効期間は発行から 1 時間である。早期失効に失敗した場合、セッション終了後もトークンを使える可能性がある。発行を一回に限っても、GitHub API の呼び出し回数は制限できない。GitHub 側の制約は <a href="../github/index.html">GitHub での委譲</a>が定める。</p>
+      <p>GitHub が発行するトークンの有効期間は発行から 1 時間である。早期失効に失敗した場合、セッション終了後もトークンを使える可能性がある。直接渡したトークンでは、GitHub API の呼び出し回数は制限できない。GitHub 側の制約は <a href="../github/index.html">GitHub での委譲</a>が定める。</p>
     </article>
 
     <article id="guaranteed-behaviors" data-kind="requirement" data-status="accepted">
@@ -101,9 +101,8 @@
         <li>外部の実行基盤による身元証明</li>
         <li>再委譲</li>
         <li>Proxy</li>
-        <li>DA による署名付き委譲証明（Delegation Assertion）の発行と検証者による検証</li>
       </ul>
-      <p>MVP は Assertion の発行と検証を実装しないため、<a href="../system/index.html#delegation-authority-model">DA のモデル</a>を満たさない。MVP の Grant と、Broker による GitHub トークンの直接発行は、現行の方式であって最終形ではない。現在の GitHub 資格情報と Broker 向けセッション認証は、それぞれの用途に固有であり、汎用の委譲証明ではない。DA のモデルへの移行時の違いは<a href="../policy-extensions/index.html#migration-open-decisions">現行 MVP からの移行と旧データの扱い</a>が定める。</p>
+      <p>現在の <a href="../../contracts/cli/assertion.html#run-scope">CLI の実行対象</a>と<a href="../../contracts/deploy/index.html#delegated-github-read">GitHub 連携の上限</a>は、MVP 全体の完了条件より狭い。対象外の操作は旧方式で実行しない。</p>
     </article>
 
     <article id="decision-ownership" data-kind="requirement" data-status="accepted">
@@ -143,7 +142,7 @@
     <article id="open-validity-period" data-kind="requirement" data-status="draft">
       <h2>未決：有効期間</h2>
       <p>適用範囲：現行 MVP。</p>
-      <p>Human は配備先の既定期間と上限を決め、申請と Grant の期限、終了時の処理を確認する。この決定と確認が未了である。</p>
+      <p>Human は配備先の既定期間と上限を決め、申請と委譲証明の期限、終了時の処理を確認する。この決定と確認が未了である。</p>
       <p>CLI の期間選択は、初期値 6 時間、運用上限内で最大 24 時間として実装済みである。再認証による委譲の自動継続は採用していない。</p>
     </article>
 

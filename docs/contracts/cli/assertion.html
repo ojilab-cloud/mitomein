@@ -10,33 +10,32 @@
   <nav><a href="index.html">CLI の公開コマンドと実行契約</a></nav>
   <main>
     <h1>Assertion の提示による実行</h1>
-    <p><code>mitomein run --assertion</code> が、申請、本人の承認、<a href="../delegation/authority.html">Delegation Assertion</a> の提示、コマンドの実行、失効の報告をどう一続きに行うかを定める。実装は <a href="../../../apps/cli/src/assertion_flow.rs">assertion_flow.rs</a> と <a href="../../../apps/cli/src/broker/assertion.rs">broker/assertion.rs</a> にある。</p>
+    <p><code>mitomein run</code> が、申請、本人の承認、<a href="../delegation/authority.html">Delegation Assertion</a> の提示、コマンドの実行、失効の報告をどう一続きに行うかを定める。実装は <a href="../../../apps/cli/src/flow.rs">flow.rs</a> と <a href="../../../apps/cli/src/broker/assertion.rs">broker/assertion.rs</a> にある。</p>
 
-    <article id="assertion-opt-in" data-kind="contract" data-status="draft">
-      <h2>選択の条件と対象</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p><code>--assertion</code> を付けた起動だけがこの経路を使う。失敗しても、<a href="broker-client.html#flow-sequence">申請と Grant の経路</a>には切り替えない。既存の申請と Grant の API は呼ばず、既存の許可も引き継がない。</p>
+    <article id="run-scope" data-kind="contract" data-status="draft">
+      <h2>実行の条件と対象</h2>
+      <p>適用範囲：現行 MVP。</p>
+      <p>名前付きセッションでも、一回の実行だけのセッションでも、同じ申請と提示の手順を使う。旧方式の許可は引き継がない。</p>
       <p>次の条件をすべて満たさなければ、通信前に終了コード 2 で止める。</p>
       <ul>
-        <li><a href="session.html">名前付きセッション</a>を <code>--session</code> で指定している。</li>
         <li><code>providerRevocation</code> が <code>"recipient"</code> である。</li>
         <li><a href="index.html#request-file">申請ファイル</a>の対象が一つのリポジトリで、権限が Contents と Metadata の読み取りに正確に一致する。Metadata が書かれていなくても補わない。</li>
       </ul>
-      <p>終了コードと保存記録の扱いは <a href="session.html#exit-codes">run --session</a> と同じである。ただし、提示への 401 は一つの証明の拒否なので、保存記録を削除しない。</p>
+      <p>提示への 401 は証明の拒否として扱い、<a href="session.html#exit-codes">名前付きセッション</a>の保存記録を削除しない。</p>
     </article>
 
     <article id="assertion-application" data-kind="contract" data-status="draft">
       <h2>申請と承認待ち</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>CLI は申請の前に、申請ファイルの Installation と組織について、現在の GitHub 連携の ID を Broker に問い合わせる。得られなければ申請しない。その ID をすべての Permission の条件に指定し、連携が替わった後に証明が使われることを防ぐ。</p>
-      <p><code>grantDurationSeconds</code> は、申請と証明を受け付ける期限だけを決める。期限はセッションの期限を超えない。GitHub トークンの有効期間は指定できず、CLI はその旨を表示する。<code>environment</code> は Broker に送らないため、承認画面に表示されない。このことも CLI が表示する。</p>
-      <p>結果の照会では、同じ内容の申請を新しい署名で送り直す。待機は <code>approvalWaitSeconds</code> と受付期限の短い方までとする。申請を取り消す操作はなく、待機を終えた申請は受付期限まで Console に残る。その後に承認されても、終了した CLI は証明を受け取らない。</p>
+      <p><code>grantDurationSeconds</code> は、申請の受付期限だけを決める。期限はセッションの期限を超えない。GitHub トークンの有効期間は指定できず、CLI はその旨を表示する。<code>environment</code> は Broker に送らないため、承認画面に表示されない。このことも CLI が表示する。</p>
+      <p><a href="../workload/index.html#signed-application">署名付き申請</a>の結果の照会では、同じ内容の申請を新しい署名で送り直す。待機は <code>approvalWaitSeconds</code> と受付期限の短い方までとする。申請を取り消す操作はなく、待機を終えた申請は受付期限まで Console に残る。その後に承認されても、終了した CLI は証明を受け取らない。</p>
     </article>
 
     <article id="assertion-presentation" data-kind="contract" data-status="draft">
       <h2>提示と受領</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p>CLI は、受け取った証明をセッションと同じ鍵で一回だけ提示する。通信の失敗や 503 でも自動で再提示しない。別の提示は別の発行になり得るためである。証明の署名は検証せず、検証は<a href="../delegation/authority.html#assertion-verification">提示を受ける検証者</a>が担う。</p>
+      <p>適用範囲：現行 MVP。</p>
+      <p>CLI は <code>POST /v1/credentials</code> に、受け取った証明をセッションと同じ鍵で一回だけ提示する。通信の失敗や 503 でも自動で再提示しない。別の提示は別の発行になり得るためである。証明の署名は検証せず、検証は<a href="../delegation/authority.html#assertion-verification">提示を受ける検証者</a>が担う。</p>
       <p>完全な 201 応答を受けた場合だけ、<a href="index.html#child-environment">子プロセスへの引き渡し</a>に進む。それ以外は次のように区別して表示する。</p>
       <table>
         <thead><tr><th>結果</th><th>条件</th></tr></thead>
@@ -50,8 +49,8 @@
 
     <article id="assertion-revocation-report" data-kind="contract" data-status="draft">
       <h2>失効の報告</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
-      <p><a href="index.html#github-token-revocation">GitHub トークンの失効</a>を試みた後、その結果を Broker に一つ報告する。Broker が同じ発行について同じ結果を受領者の報告として返した場合だけ「確認済み」とする。応答の喪失、409、内容の不一致は「未確認」とする。再送に対する 409 からは、どの報告が記録されたか分からないため、成功とみなさない。</p>
+      <p>適用範囲：現行 MVP。</p>
+      <p><a href="index.html#github-token-revocation">GitHub トークンの失効</a>を試みた後、署名付き <code>POST /v1/issuances/:id/revocation</code> で結果を Broker に報告する。Broker が同じ発行について同じ結果を受領者の報告として返した場合だけ「確認済み」とする。応答の喪失、409、内容の不一致は「未確認」とする。再送に対する 409 からは、どの報告が記録されたか分からないため、成功とみなさない。</p>
       <p>報告の成否は、GitHub での失効結果と分けて表示し、終了コードを変えない。</p>
     </article>
   </main>

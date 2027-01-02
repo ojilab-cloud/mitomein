@@ -10,7 +10,7 @@
   <nav><a href="../index.html">境界を越える契約</a></nav>
   <main>
     <h1>境界の契約</h1>
-    <p>コンポーネントの境界で、権限が移る前に確認することと、確認できない場合の動作を定める。製品未導入の DA のモデルの境界は <a href="../delegation/authority.html#delegation-issuance">委譲証明の発行と検証</a>、委譲の管理 API は<a href="../delegation/index.html#delegation-management-api">委譲の管理</a>が定める。</p>
+    <p>コンポーネントの境界で、権限が移る前に確認することと、確認できない場合の動作を定める。DA のモデルの境界は <a href="../delegation/authority.html#delegation-issuance">委譲証明の発行と検証</a>、委譲の管理 API は<a href="../delegation/index.html#delegation-management-api">委譲の管理</a>が定める。</p>
     <article id="mvp-boundary-checks" data-kind="contract" data-status="accepted">
       <h2>申請から引き渡しまでの境界</h2>
       <p>適用範囲：現行 MVP。</p>
@@ -22,9 +22,9 @@
         <tbody>
           <tr><td><a href="../workload/index.html#request-verification">CLI と Broker</a></td><td>ログインした Delegator とセッション公開鍵の対応、鍵の所持、署名対象と再送の有無</td><td>未確認の鍵でセッションを確立せず、署名を検証できない要求を受け付けない</td></tr>
           <tr><td><a href="../../requirements/delegation/policy.html#policy-evaluation">Broker の認可判断</a></td><td>申請全体の実効権限、委譲権限の上限、有効な不変の Policy と集合、具体的な権限ごとの加算的な評価</td><td>発行を止める。評価の失敗と明示的な Deny は監査で区別する</td></tr>
-          <tr><td><a href="../../requirements/human/index.html#request-approval">Console と Broker</a></td><td>Require Approval の対象となった申請と表示内容の一致、Delegator 本人の認証、判断時の委譲権限</td><td>変更前の画面や別人による承認で Grant を作らない</td></tr>
-          <tr><td><a href="../../requirements/github/index.html#issuance-conditions">Broker と GitHub</a></td><td>発行前と発行結果の双方で、対象と付随権限が Grant の範囲に収まること</td><td>Credential を引き渡さない。未配布のものは可能な範囲で失効させる</td></tr>
-          <tr><td><a href="../credentials/index.html#issuance-and-delivery">Broker と受領者</a></td><td>申請元セッション、受領者、根拠の有効性、Grant の期限と発行回数</td><td>取得を止める。CLI は個人の資格情報で処理を続けない</td></tr>
+          <tr><td><a href="../../requirements/human/index.html#request-approval">Console と Broker</a></td><td>Require Approval の対象となった申請と表示内容の一致、Delegator 本人の認証、判断時の委譲権限</td><td>変更前の画面や別人による承認で委譲を成立させない</td></tr>
+          <tr><td><a href="../../requirements/github/index.html#issuance-conditions">Broker と GitHub</a></td><td>発行前と発行結果の双方で、対象と付随権限が証明の範囲に収まること</td><td>Credential を引き渡さない。未配布のものは可能な範囲で失効させる</td></tr>
+          <tr><td><a href="../credentials/index.html#issuance-and-delivery">Broker と受領者</a></td><td>申請元セッション、受領者、証明の有効性と提示鍵の所持</td><td>取得を止める。CLI は個人の資格情報で処理を続けない</td></tr>
         </tbody>
       </table>
     </article>
@@ -33,8 +33,8 @@
       <p>適用範囲：現行 MVP。</p>
       <ul>
         <li>同じ署名の再送と、新たな署名による同じ処理の再試行を区別する。署名の再送を防いでも、処理の重複を防ぐ必要がある。</li>
-        <li><a href="../delegation/index.html#approval-request-states">承認・拒否・期限切れ・取り消し</a>が競合したときの最終結果は一つである。確定した承認から同じ Grant を重複して作らない。</li>
-        <li>発行と引き渡しの間に根拠の失効を確認したら引き渡しを止める。発行結果が不明なとき、個別承認済みの Grant から二つ目のトークンを発行しない。</li>
+        <li><a href="../delegation/index.html#approval-request-states">承認・拒否・期限切れ</a>が競合したときの最終結果は一つである。確定した承認から同じ委譲を重複して成立させない。</li>
+        <li>発行と引き渡しの間に証明の満了や実効範囲の不一致を確認したら引き渡しを止める。発行結果が不明でも自動再発行しない。</li>
         <li>引き渡し後は、コマンドの終了、失効の要求、GitHub による失効の確認を区別する。利用先に残った別のアクセス手段は<a href="../../requirements/threat-model/scenarios.html#t14-privilege-persistence">利用先で確認</a>する。</li>
       </ul>
       <p>保存層の確定点は<a href="../storage/index.html#confirmation-points">承認、発行、引き渡しの確定点</a>が定める。</p>

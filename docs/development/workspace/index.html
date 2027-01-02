@@ -37,7 +37,7 @@
           <tr><th>場所</th><th>確認できる動作</th></tr>
         </thead>
         <tbody>
-          <tr><td>Broker</td><td>GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請作成・取得・取り消し、Grant 照会・Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503 を返す。未定義のパスは 404、メソッド違いは 405 を認証前に返す</td></tr>
+          <tr><td>Broker</td><td>GET /healthz、CLI ペアリング（開始・セッション確立・Console 詳細と判断）、署名付きセッション照会・CLI ログアウト・申請・証明の提示による Credential 取得・失効報告、Console のログイン・callback・セッション照会・ログアウトを提供する。設定・保存層がない経路は 503 を返す。未定義のパスは 404、メソッド違いは 405 を認証前に返す</td></tr>
           <tr><td><a href="../../../apps/console/README.md">Console</a></td><td>折りたたみ式サイドバーから、本人の申請一覧・詳細・承認・拒否・判断履歴と外部連携を選ぶ。SolidJS と標準 Web API で同じオリジンの Broker に接続し、通信失敗後に再試行できる。ローカルのブラウザ検査手順はリンク先に記載する</td></tr>
           <tr><td><a href="../../contracts/cli/index.html">CLI</a></td><td>公開コマンドはヘルプ・バージョン、1 起動 1 セッションの <code>mitomein run</code>、名前付きセッションの <a href="../../contracts/cli/session.html"><code>mitomein login</code>・<code>run --session</code>・<code>logout</code></a>（明示的トラストアンカーの HTTPS Transport 使用）を提供する。実バイナリのローカル HTTPS E2E（<code>test:cli:https</code>・<code>test:cli:session</code>）は合成サービスで確認済みである。本番入口への接続と期間選択も実装済みである。配備先の有効化・実サービスの検証と、同一 UID 共有・運用上限の Human 判断は別途確認する</td></tr>
         </tbody>

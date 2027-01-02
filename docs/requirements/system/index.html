@@ -13,11 +13,11 @@
     <p>Mitomein のすべての利用形態が従う不変条件と原則を定める。主体と承認の条件は<a href="../delegation/index.html">主体と権限委譲の要件</a>、期限と失効は<a href="../credentials/index.html">Credential の管理の要件</a>、構成要素の分担は<a href="../../architecture/system/index.html">全体の構成</a>、境界ごとの確認は<a href="../../contracts/system/index.html">境界の契約</a>が定める。</p>
     <article id="delegation-authority-model" data-kind="requirement" data-status="accepted">
       <h2>Delegation Authority と Mitomein が目指すモデル</h2>
-      <p>適用範囲：確定済み・製品未導入。</p>
+      <p>適用範囲：現行 MVP。</p>
       <p>Human は自分が持つ権限のうち、作業に必要な範囲を AI エージェントなどの Workload に委譲する。Workload がその範囲で自律的に判断しても、結果の最終責任は Human が負う。委譲先が侵害された場合の影響は、委譲した範囲に限定する。</p>
       <p>委譲を検証可能な形で証明する主体を Delegation Authority（DA）と定義する。DA は Web PKI の認証局（CA）に着想を得た独自の概念であり、既存の一般規格ではない。Mitomein は、DA のリファレンス実装と、委譲を管理・利用する環境を目指す。</p>
       <p>中心となる操作を Delegate、成立した事実を Delegation と呼ぶ。定義は<a href="../delegation/index.html#delegate-and-delegation">主体と権限委譲の要件</a>、構成要素の分担は<a href="../../architecture/system/index.html#delegation-responsibilities">DA を中心とする責務の分担</a>が定める。</p>
-      <p>このモデルでは Grant という概念と呼称を使わない。現行 MVP の実装名、公開契約、証拠に現れる Grant は、Broker が発行の根拠として保存する記録を指す。Delegation とは成立条件と効力が異なるため、一括して読み替えない。現行 MVP はこのモデルを満たしておらず、移行時の影響と旧データの扱いは<a href="../policy-extensions/index.html#migration-open-decisions">現行 MVP からの移行と旧データの扱い</a>が定める。</p>
+      <p>旧方式の Grant は Delegation とは成立条件も効力も異なり、<a href="../policy-extensions/index.html#migration-open-decisions">旧データ</a>を新しい許可に読み替えない。</p>
     </article>
     <article id="single-human-instance" data-kind="requirement" data-status="accepted">
       <h2>1 インスタンスにつき 1 人の Human</h2>
@@ -35,10 +35,10 @@
       <p>適用範囲：全形態。</p>
       <p>委譲先が Mitomein を通じて行使できる権限の上限は、その Human が現に持つすべての権限の総和である。総和とは、サービス・アカウント・対象・操作・適用条件の対応を保った和集合である。異なる対象で持つ権限を組み合わせて、本人が持たない権限を作ることはできない。</p>
       <p>本人確認や端末のペアリングだけでは、Workload に権限を付与しない。行使できる範囲は、本人が持つ権限のうち、申請された範囲と本人が認めた範囲の両方に限る。外部サービスの制約によって、この範囲がさらに狭まることはある。上限の定義は<a href="../delegation/index.html#delegable-upper-bound">委譲可能な権限の上限</a>が定める。</p>
-      <p>上限を確認する主体は経路によって異なる。</p>
+      <p>本人の現在の権限は、委譲証明とは別に確認する。</p>
       <ul>
-        <li>現行 MVP では、Broker が申請時と発行時に外部サービスの権限を確認する。GitHub で対応するのは、<a href="../github/index.html#owner-only-delegation">連携した Organization の owner</a> である。</li>
-        <li>製品未導入の DA のモデルでは、Resource Provider（RPrv）または検証者が確認する。DA は本人の保有権限を証明しない。Delegation が成立していても、本人の権限が足りなければ行使できない。</li>
+        <li>現行 MVP では、検証者である Broker が発行時に外部サービスの権限を確認する。GitHub で対応するのは、<a href="../github/index.html#owner-only-delegation">連携した Organization の owner</a> である。</li>
+        <li>DA のモデルでは、Resource Provider（RPrv）または検証者が確認する。DA は本人の保有権限を証明しない。Delegation が成立していても、本人の権限が足りなければ行使できない。</li>
       </ul>
     </article>
     <article id="three-principles" data-kind="requirement" data-status="accepted">
@@ -62,7 +62,7 @@
         <tbody>
           <tr><td>外部サービスでの権限行使</td><td>いつ、どのリソースに、どの操作が行われたか。その操作に使われた認証情報を特定できるか</td></tr>
           <tr><td>認証情報（Credential）</td><td>どの委譲に基づき、誰に、どの実効権限と有効期間で認証情報を渡したか</td></tr>
-          <tr><td>個々の権限委譲（現行 MVP では Grant、DA のモデルでは Delegation）</td><td>どの Workload のどの申請に対して、誰の権限を、どの対象・操作と条件で委譲したか</td></tr>
+          <tr><td>個々の権限委譲（Delegation）</td><td>どの Workload のどの申請に対して、誰の権限を、どの対象・操作と条件で委譲したか</td></tr>
           <tr><td>委譲の根拠</td><td>誰が何をいつ承認したか。委譲の根拠と行使時点の保有権限は有効だったか。申請は承認範囲に収まっていたか</td></tr>
         </tbody>
       </table>
@@ -71,9 +71,9 @@
     </article>
     <article id="privilege-escalation-prevention" data-kind="requirement" data-status="accepted">
       <h2>権限昇格を防ぐ上限</h2>
-      <p>適用範囲：全形態。確認の分担は現行 MVP と製品未導入の DA のモデルに分けて記す。</p>
+      <p>適用範囲：全形態。</p>
       <p>委譲を受けた Workload は、それまで持っていなかった権限を行使できるようになる。その上限は、委譲元に認められた委譲範囲と、今回の申請に対して有効な承認の両方で決まる。Broker や GitHub App がより広い権限を持っていても、Workload に渡せる範囲は広がらない。</p>
-      <p>現行 MVP では、Broker が Grant 作成時と Credential 発行時に上限と暗黙の権限を照合し、範囲を確定できない場合や上限を超える場合は引き渡さない（<a href="../delegation/index.html#escalation-checkpoints">時点ごとの上限</a>、<a href="../credentials/index.html#provider-guarantees">Provider が保証できること</a>）。製品未導入の DA のモデルでは、DA が有効な委譲規則と必要な承認だけを確かめ、保有権限・実効範囲・Provider 必須承認は RPrv または検証者が行使時に強制する。</p>
+      <p>現行 MVP では、Broker が証明の提示を受けて Credential を発行する時に上限と暗黙の権限を照合し、範囲を確定できない場合や上限を超える場合は引き渡さない（<a href="../delegation/index.html#escalation-checkpoints">時点ごとの上限</a>、<a href="../credentials/index.html#provider-guarantees">Provider が保証できること</a>）。DA のモデルでは、DA が有効な委譲規則と必要な承認だけを確かめ、保有権限・実効範囲・Provider 必須承認は RPrv または検証者が行使時に強制する。</p>
     </article>
     <article id="blast-radius-limitation" data-kind="requirement" data-status="accepted">
       <h2>侵害時の影響範囲の限定</h2>
@@ -86,8 +86,8 @@
       <h2>委譲を認める意思決定</h2>
       <p>適用範囲：現行 MVP。</p>
       <p>MVP の委譲者（Delegator）は、インスタンスに登録した本人である。本人がどの GitHub Organization やリポジトリのどの操作を Workload に認めるかを決める。Google Workspace による本人確認は、GitHub 上の権限の根拠にならない。</p>
-      <p>本人が Policy を確定する操作と、具体的な申請への個別承認は区別する。二つの承認の対象と承認者は<a href="../delegation/index.html#approval-and-grant">承認の対象と Grant の成立</a>、複数の Policy の合算は <a href="../delegation/policy.html#policy-evaluation">Policy Evaluation</a>、申請全体への Permit・RequireApproval・Deny は<a href="../delegation/policy.html#request-decision">申請全体の Decision</a> が定める。GitHub の権限ごとに事前承認を適用できる作業と個別承認を要する作業は、<a href="../permissions/index.html">権限ごとの承認方針</a>が定める。</p>
-      <p>同じ Workload Session でも、ある申請への個別承認が他の Grant の範囲を広げることはない。</p>
+      <p>本人が Policy を確定する操作と、具体的な申請への個別承認は区別する。二つの承認の対象と承認者は<a href="../delegation/index.html#approval-and-grant">承認の対象と委譲の成立</a>、複数の Policy の合算は <a href="../delegation/policy.html#policy-evaluation">Policy Evaluation</a>、申請全体への Permit・RequireApproval・Deny は<a href="../delegation/policy.html#request-decision">申請全体の Decision</a> が定める。GitHub の権限ごとに事前承認を適用できる作業と個別承認を要する作業は、<a href="../permissions/index.html">権限ごとの承認方針</a>が定める。</p>
+      <p>同じ Workload Session でも、ある申請への個別承認が他の委譲の範囲を広げることはない。</p>
       <p>CLI のログインセッションが終了すると、Broker はそのセッションに基づく新たな発行を止める。<a href="../github/index.html#stop-is-not-revocation">発行済みの GitHub トークン</a>は、失効が成功するか、GitHub が定めた期限に達するまで利用できる可能性がある。</p>
     </article>
   </main>

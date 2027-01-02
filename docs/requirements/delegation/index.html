@@ -159,7 +159,7 @@ flowchart TB
           <tr><td>Credential</td><td>利用先で操作できる対象と操作の種類、有効期間</td></tr>
           <tr><td>Grant（現行 MVP）</td><td>同じ申請に基づいて Credential を発行できる回数、期間、受領者</td></tr>
           <tr><td>Request Approval（製品未導入）</td><td>本人が審査した一件の申請、検証済み Identity・Permission・適用条件、元 Policy の有効性（<a href="policy.html#request-approval-reuse">個別承認の効力</a>）</td></tr>
-          <tr><td>Delegation Assertion（製品未導入）</td><td>提示先と提示鍵への束縛（PoP 必須）、および満了までの期間。根拠を撤回しても満了まで有効で、Credential も独立した有効期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
+          <tr><td>Delegation Assertion（製品未導入）</td><td>提示先と提示鍵への束縛（PoP 必須）、証明の寿命と検証者の受理期間。根拠の撤回後も手元の証明は受理期間内に提示でき、Credential は独立した有効期間を持つ（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）</td></tr>
           <tr><td>Workload Session</td><td>別々に申請すれば個別承認なしで取得できる権限の全体と、既に取得した権限</td></tr>
           <tr><td>実行環境と利用先</td><td>別のセッションや認証経路、共有データ、後続の自動処理、<a href="../threat-model/scenarios.html#t14-privilege-persistence">利用先で新たに付与できるアクセス権</a>を通じて影響が及ぶ範囲</td></tr>
         </tbody>

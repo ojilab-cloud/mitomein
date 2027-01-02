@@ -24,7 +24,7 @@
       <p>ApprovalRequest ルールの Policy、または Provider 必須承認に該当する権限は、具体的な申請に対する本人の明示的な個別承認（Request Approval）を要する。Provider 必須承認に該当する権限にも、根拠となる有効な ApprovalRequest の Policy が必要である。Request Approval は不変の決定であり、状態は現在の事実と時刻から導出する。</p>
       <p>本人が承認するのは審査した一件の申請に限る。検証済み Identity、Permission、適用条件がすべて同じでも、別の申請にその承認を使えない。後続の申請も本人の審査なしに認めたい場合は、事前承認が許される範囲で Permit を使う。個別承認を後続の申請に引き継ぐと、本人が今回だけ認めた操作まで事前承認として扱うことになる。</p>
       <p>複数の権限をまとめて承認しても、各 Delegation には Permission ごとに採用した根拠と条件を残す。確定時には、個別承認がその申請に対して有効で、元の Policy が未撤回かつ期限内であること、<a href="../workload/index.html#principal-granularity">検証済み Identity と Binding</a>、Permission の完全一致、適用条件、認証の鮮度を改めて確かめる。別の Policy への差し替えや再登録先への転用は認めない。</p>
-      <p><a href="../../contracts/delegation/authority.html#issuance-retry">同一申請の再送</a>で本人に再承認を求めたり、同じ委譲を重ねて成立させたりしない。発行済みの Assertion を有効期間内に繰り返し提示することも、新しい委譲の申請には当たらない。</p>
+      <p><a href="../../contracts/delegation/authority.html#issuance-retry">同一申請の再送</a>で本人に再承認を求めたり、同じ委譲を重ねて成立させたりしない。発行済みの Assertion を受理期間内に繰り返し提示することも、新しい委譲の申請には当たらない。</p>
       <p>個別承認を撤回すると、その承認に依存する新規発行は止まるが、元の Policy は残る。元の Policy を撤回すると、その Policy に依存するすべての申請で新規発行が止まる。どちらの撤回も発行済みの Assertion や Credential を即時に失効させない（<a href="../credentials/index.html#da-expiry-and-count">撤回と有効期間</a>）。</p>
       <p>申請に添える自然言語の Intent は、本人の審査判断と監査を補助する任意の申告であり、認可条件には入れない。秘密情報や個人情報を含めない前提で扱う（<a href="#decision-evidence-and-audit">Decision の根拠と監査記録</a>）。現行 MVP での一回限りの発行は<a href="#approval-scope-and-issuance-count">現行 MVP の規則</a>として区別する。</p>
     </article>

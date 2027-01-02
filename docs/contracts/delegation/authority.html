@@ -14,6 +14,7 @@
     <p>この文書の項目はいずれも製品に未導入であり、現行 MVP の GitHub 経路と <a href="index.html#grant-effect">Grant の契約</a>を変更しない。項目は次の四つに分かれる。</p>
     <ul>
       <li>共通仕様：適用範囲が「確定済み・製品未導入」で、状態が採用済みの項目。特定の製品、主体の種別、認証方式に依存しない。Mitomein だけの制約は、その旨を本文に記す。</li>
+      <li>Mitomein の製品設定：<a href="#mitomein-lifetimes">証明の寿命と受理期間</a>。</li>
       <li>Mitomein の実証専用の形式：<a href="#trial-presentation">提示の試験プロファイル</a>。共通仕様の一部でも、公開 API でもない。</li>
       <li>未決事項：<a href="#da-open-decisions">DA のモデルの詳細と移行</a>。</li>
       <li>旧 DA 設計：状態が <code>superseded</code> の項目。現在の判断には使わない（<a href="#prior-design-status">位置づけ</a>）。</li>
@@ -35,7 +36,8 @@
         </tbody>
       </table>
       <p>一つの Permission の委譲を一つの Delegation とし、一つの Assertion で一つの提示先に証明する。複数の Permission を申請した場合も、Permission ごとに評価して別々に成立させる。複数の委譲規則を合算しても、各 Permission を支える条件と根拠を混ぜない。</p>
-      <p>Delegation は成立した時点の不変の事実であり、有効期間を持たない。期間を持つのは Assertion である。Assertion は、発行者、提示先、提示鍵、有効期間と、Delegation の識別子、委譲元、委譲先、Permission、条件を署名で保護する。</p>
+      <p>Delegation は成立した時点の不変の事実であり、有効期間を持たない。期間を持つのは Assertion である。Assertion は、発行者、提示先、提示鍵、発行時刻と満了時刻、Delegation の識別子、委譲元、委譲先、Permission、条件を署名で保護する。</p>
+      <p>DA は Assertion の寿命に正の有限な上限を定める。共通仕様は一律の秒数を定めず、撤回後の利用を抑えるため短命な証明を推奨する。満了時刻は、発行時刻に寿命の上限を加えた時刻と、その Permission に実際に採用した委譲の根拠の各期限のうち、最も早い時刻を超えてはならない。発行時刻より後に満了する証明を作れなければ発行しない。</p>
       <p>DA は委譲元の意思と条件だけを証明する。保有権限と行使の可否は確かめず、RPrv にも照会しない。</p>
       <p>Mitomein では、最終責任を負う Human が委譲元であり、委譲は委譲先への一段に限る。委譲先は、受けた Delegation を根拠に別の主体へ委譲できない。委譲規則の確定と撤回は Mitomein Management が扱う。</p>
     </article>
@@ -45,13 +47,14 @@
       <p>検証者は、提示のたびに次のすべてを確かめる。確かめられない条件が一つでもあれば、Credential の払い出しも代理実行もしない。</p>
       <ul>
         <li>Assertion の署名が、検証者が事前に直接信頼した DA のものである。Assertion の識別子は登録済みの鍵を検索するためにだけ使い、未登録の発行者や鍵を信頼しない。委譲元ごとに DA を対応付ける登録は、共通仕様では求めない。</li>
-        <li>現在時刻が Assertion の有効期間内である。</li>
+        <li>Assertion と今回の所持証明がともに有効期間内にある。検証者は DA とは独立に、署名された発行時刻から Assertion を受理する期間を制限できる。判定するのは発行からの経過時間であり、証明に記された寿命がその期間より長いだけでは拒否しない。満了時刻と検証者の受理期限のうち早い方に達したら拒否する。</li>
         <li>提示先が自身と完全に一致する。提示先と RPrv は独立した識別子であり、値が同じか異なるかを判定に使わない。</li>
         <li>提示者が、今回の要求に対する署名で提示鍵の所持を証明している。その署名を別の要求には使えない。</li>
         <li>Delegation の条件をすべて満たす。解釈できない条件があれば拒否する。</li>
         <li>RPrv の規則に照らして、委譲元が対象の権限を現に持ち、付随する権限を含む実効権限の一つひとつに対応する Delegation があり、Provider 必須承認が満たされている。複数の Assertion を合わせて使う場合、委譲元、委譲先、提示鍵、提示先がすべて一致し、今回の要求について各証明の検証に成功している。</li>
       </ul>
-      <p>Assertion は有効期間内であれば何度でも提示できる。検証者は Assertion や Delegation の使用済み記録と利用回数を持たない。ただし、同じ提示要求の再送は受け付けず、払い出しや代理実行を繰り返さない（<a href="../../architecture/policy-extensions/index.html#usage-count-units">再利用と再送の責務</a>）。</p>
+      <p>各主体は信頼できる時刻を使う。時計差を許容するかどうか、許容幅と時刻同期の方法は実装に委ねる。</p>
+      <p>同じ Assertion は受理できる期間内に何度でも提示できる。検証者は Assertion や Delegation の使用済み記録と利用回数を持たない。ただし、同じ提示要求の再送は受け付けず、払い出しや代理実行を繰り返さない（<a href="../../architecture/policy-extensions/index.html#usage-count-units">再利用と再送の責務</a>）。</p>
       <p>応答を受け取れなかった提示者が同じ要求を送り直しても、新しい Credential は得られない。新たに取得する場合は、結果が不明な要求の自動的な再試行としてではなく、明示的な取得として新しい要求に署名する。検証者はすべての条件を確かめ直す。払い出しの結果が不明な場合の扱いと受領者への引き渡しは、<a href="../credentials/index.html#verified-delivery">Credential の契約</a>が定める。</p>
       <p>署名の検証に成功したことは、委譲元が権限を保有していることや、いま行使できることの根拠にならない。検証者は、検証済みのどの Delegation にもない対象や操作を加えない。</p>
       <p>検証者は DA に照会せずに Assertion を検証できる。DA と同じ基盤に配置した検証者も、署名付きの Assertion を同じ条件で検証する。</p>
@@ -59,18 +62,19 @@
     <article id="revocation-and-exposure" data-kind="contract" data-status="accepted">
       <h2>委譲の根拠を撤回しても権限を行使できる期間</h2>
       <p>適用範囲：確定済み・製品未導入。</p>
-      <p>本人が委譲の根拠を撤回すると、DA はその根拠に依存する Delegation と Assertion を新たに成立・発行しない。発行済みの Assertion は満了まで有効である。検証者は DA に照会せずに検証するため、撤回を知る手段を持たない。オンラインでの失効確認は将来の拡張とする。</p>
+      <p>委譲元が根拠を撤回するか、その根拠が期限切れになると、DA はその根拠に依存する Delegation を新たに成立させず、Assertion も新たに発行しない。共通仕様は発行応答の再取得を必須としない。再取得に対応する DA も、根拠の失効後は未満了の Assertion を再交付してはならない。</p>
+      <p>発行時に分かっていた期限は<a href="#delegation-issuance">満了時刻に反映する</a>。一方、発行後の撤回では、すでに引き渡した Assertion の満了時刻は変わらない。検証者は DA に照会せずに検証するため、撤回を知る手段を持たない。オンラインでの失効確認は将来の拡張とする。</p>
       <p>したがって、根拠の撤回だけでは次の二つは止まらない。</p>
       <table>
         <thead>
           <tr><th>撤回後も残るもの</th><th>使えなくなる時点</th></tr>
         </thead>
         <tbody>
-          <tr><td>撤回前に発行した Assertion</td><td>Assertion の満了。それまでは検証者が繰り返し受け付け得る</td></tr>
+          <tr><td>撤回前に引き渡した Assertion</td><td>Assertion の満了と検証者の受理期限のうち早い方。それまでは検証者が繰り返し受け付け得る</td></tr>
           <tr><td>その Assertion の検証後に払い出した Credential</td><td>RPrv が定める満了、または RPrv が確認した失効（<a href="../../requirements/credentials/index.html#revocation-meaning">失効の意味</a>）。根拠の撤回や Assertion の満了だけでは止まらない</td></tr>
         </tbody>
       </table>
-      <p>Assertion と Credential の有効期間は独立しており、両者にまたがる権限行使の最終期限は設けない。撤回後に行使が続き得る時間は、最長でおよそ Assertion の残り期間に Credential の有効期間を加えた長さになる。操作の結果が残る時間は含まない。</p>
+      <p>Assertion と Credential の有効期間は独立しており、両者にまたがる権限行使の最終期限は設けない。撤回後に行使が続き得る時間は、最長で、撤回時点で残っている Assertion の受理期間に Credential の有効期間を加えた長さが目安となる。操作の結果が残る時間は含まない。</p>
       <p>この期間を抑えるため、Assertion は短命にし、発行頻度や負荷との兼ね合いで運用時に調節する（<a href="../../requirements/credentials/index.html#da-expiry-and-count">撤回と有効期間の要件</a>）。</p>
       <p>現行 MVP では、Broker が発行と取得のたびに根拠を再確認し、撤回後の新規発行・再発行・未引き渡し分の取得を止める（<a href="../../requirements/delegation/policy.html#policy-change-and-revocation">変更と失効</a>）。このモデルは MVP と同じ保証を与えない。製品を移行するまでは、MVP の保証と Credential の早期失効を維持する。</p>
     </article>
@@ -86,16 +90,33 @@
           <tr><td>同じ申請が承認待ち、または拒否済み</td><td>承認待ちなら同じ申請を示し、承認依頼を増やさない。承認後は受付期限内に全条件を再評価し、未確定なら一度だけ確定する。拒否済みの申請を再送で再開しない</td></tr>
           <tr><td>確定済みで、同じ委譲先・同じ申請識別子で内容が同じ。元の根拠と Assertion がともに有効</td><td>発行済みの同じ Assertion を返す。Delegation を増やさず、期限も延ばさない</td></tr>
           <tr><td>同じ委譲先からの同じ申請識別子で、提示鍵、受付期限、または委譲元・提示先・Permission・条件を含む申請内容が異なる</td><td>競合として拒否する</td></tr>
-          <tr><td>確定済みの申請だが、根拠が失効した、または Assertion が満了した</td><td>新しく発行しない。満了した Assertion は返さない。有効な証明を再び返せるかは<a href="#da-open-decisions">未決</a></td></tr>
+          <tr><td>確定済みの申請だが、根拠が失効した、または Assertion が満了した</td><td>新たに発行せず、発行済みの Assertion も返さない。最初の応答が届かなかった場合も同じである</td></tr>
           <tr><td>新しい申請識別子</td><td>新しい申請としてすべての条件を評価する。<a href="../../requirements/delegation/policy.html#request-approval-reuse">個別承認</a>が必要なら、その申請について本人の承認を求める</td></tr>
         </tbody>
       </table>
-      <p>DA は、採用した根拠の有効性の確認と、Permission ごとの Delegation、Assertion、申請との対応の確定を、撤回との先後が定まる一つの境界で行う。確定前の署名結果は返さない。同じ申請を扱う発行者間で受付期限まで重複判定の記録を共有し、並行する同じ申請から同一 Permission の委譲を重ねて成立させない。</p>
+      <p>DA は、採用した根拠の有効性の確認と、Permission ごとの Delegation、Assertion、申請との対応の確定を、撤回との先後が定まる一つの境界で行う。確定前の署名結果は返さない。再取得の可否も撤回との先後が定まる時点で元の根拠を確認して決める。同じ申請を扱う発行者間で受付期限まで重複判定の記録を共有し、並行する同じ申請から同一 Permission の委譲を重ねて成立させない。</p>
+    </article>
+    <article id="mitomein-lifetimes" data-kind="contract" data-status="accepted">
+      <h2>Mitomein の証明の寿命と受理期間</h2>
+      <p>適用範囲：確定済み・製品未導入。以下は Mitomein の初期設定であり、DA の共通仕様の数値上限ではない。</p>
+      <table>
+        <thead>
+          <tr><th>設定</th><th>初期値</th><th>適用する条件</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>DA が発行する Assertion の寿命</td><td>既定 5 分、最大 10 分</td><td>元の Policy や必要な個別承認など、採用した根拠の期限が先ならそこで打ち切る</td></tr>
+          <tr><td>検証者が Assertion を受理する期間</td><td>発行から 5 分</td><td>初回提示や再取得を起点にしない。署名された満了時刻を延ばさない</td></tr>
+          <tr><td>所持証明（PoP）の寿命</td><td>最大 60 秒</td><td>提示者は要求ごとに署名する。検証者は上限を超える所持証明を拒否する</td></tr>
+          <tr><td>受理判定で許容する時計差</td><td>0 秒</td><td>時刻同期を前提とし、未来の発行時刻・署名時刻は拒否する。期限に猶予を加えない</td></tr>
+        </tbody>
+      </table>
+      <p>検証者は提示時と払い出しの直前に Assertion と所持証明の双方を確認する。発行者と検証者の期間は独立に設定し、発行負荷、提示までの経過時間、期限切れによる拒否を計測して見直す。</p>
+      <p>受理判定の許容幅がゼロでも、各サーバーの時計が一致するとは限らない。同じ提示先を担う検証者のどれかが同じ提示要求をまだ受理し得る間は、共有する再送防止記録を削除しない。記録を保持しても、証明を受理できる期間は延びない。</p>
     </article>
     <article id="trial-presentation" data-kind="contract" data-status="draft">
       <h2>Mitomein の実証専用：提示の試験プロファイル</h2>
       <p>適用範囲：内部試作。</p>
-      <p>独立した検証者が共通仕様の条件を判定できることを確かめるための形式である。製品の経路には接続せず、互換性を保証しない。申請と発行の転送形式は含まない。</p>
+      <p>独立した検証者が共通仕様の条件を判定できることを確かめるための形式である。製品の経路には接続せず、互換性を保証しない。申請と発行の転送形式は含まない。この試験では Assertion の全寿命を検証者の上限と比べ、時計の許容差を再送防止記録の保持にも使う。<a href="#mitomein-lifetimes">製品の経過時間の判定や複数台での再送防止</a>を実証するものではない。</p>
       <p>署名はすべて <a href="https://www.rfc-editor.org/rfc/rfc9964.html">RFC 9964</a> の ML-DSA-65（空の context）とし、別の方式へ切り替えない。鍵の識別には JWK Thumbprint（SHA-256）を使う。base64url はパディングなしの正規形に限る。</p>
       <h3>Assertion</h3>
       <p>単一署名の JWS Compact で、全体は 8192 文字以下とする。保護ヘッダーは <code>alg</code>（<code>ML-DSA-65</code>）、<code>kid</code>（DA の公開鍵の Thumbprint）、<code>typ</code>（<code>da-trial-assertion+jws</code>）の三項目に限る。本文の項目はすべて必須で、入れ子も含めて未知の項目と重複名を拒否する。</p>
@@ -145,8 +166,6 @@
         <tbody>
           <tr><td>委譲規則の表現</td><td>組（Tuple）や専用言語（DSL）などの形式と、規則を組み合わせる完全な代数</td></tr>
           <tr><td>製品の形式</td><td>Assertion、申請、提示の公開形式。複数の証明を一つの要求に束縛する形式と、検証者が必須承認の対象と成立を照合するための情報の渡し方は、連携を実装するときに確定する。<a href="#trial-presentation">実証専用の形式</a>は一件だけを扱い、必須承認の確認結果は試験用に与える</td></tr>
-          <tr><td>発行応答の再取得</td><td>元の根拠が失効した後も、未満了の Assertion を DA から再取得できるか。再取得を拒めば、応答を失った委譲先への新たな引き渡しを防げる。すでに届いた証明の提示は止まらない</td></tr>
-          <tr><td>期間</td><td>Assertion と所持証明の有効期間の具体値</td></tr>
           <tr><td>MVP からの移行</td><td><a href="../../operations/deploy/index.html#authority-cutover">切り替え条件</a>を満たす具体的な配備方法と時期。既存のデータや通信形式との互換性は要求しない</td></tr>
           <tr><td>再委譲</td><td>再委譲の仕様自体（深さ、許可範囲、撤回の伝播を含む）。権限を行使する能力を持たない隔離した Orchestrator が Worker に再委譲する構成は、将来の候補である</td></tr>
         </tbody>

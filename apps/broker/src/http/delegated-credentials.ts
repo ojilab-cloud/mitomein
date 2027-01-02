@@ -66,14 +66,25 @@ export async function createDelegatedCredentialHandler(settings: DelegatedCreden
           chosen = { provider, resolved };
           return resolved;
         },
-        async (exercise, { presenterKeyThumbprint, nonce }, stillAuthorized) => {
+        async (exercise, { presenterKeyThumbprint, nonce }, stillAuthorized, refuseClaim) => {
           const { provider, resolved } = chosen!;
           const id = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
           const claimedAt = now();
           const notAfter = claimedAt + provider.maxLifetime;
-          // The presentation is new, so only the RPrv or its integration can be refused here.
-          if (!await records.claim({ id, presentation: { audience, presenterKeyThumbprint, nonce }, exercise,
-            integration: resolved.integration, notAfter }, claimedAt)) return problem(403);
+          let claimed: boolean;
+          try {
+            claimed = await records.claim({ id, presentation: { audience, presenterKeyThumbprint, nonce }, exercise,
+              integration: resolved.integration, notAfter }, claimedAt);
+          } catch (error) {
+            // The claim may exist. Then it stays the only record, and this one is not made.
+            try { await refuseClaim('claim-failed', resolved.integration); } catch { /* Nothing is issued all the same. */ }
+            throw error;
+          }
+          // The RPrv or its integration is refused, or the presentation expired and was pruned.
+          if (!claimed) {
+            await refuseClaim('claim-refused', resolved.integration);
+            return problem(403);
+          }
 
           // The verifier has matched this key to the delegatee and the signed recipient.
           const issuance: ClaimedIssuance = { id, recipient: presenterKeyThumbprint, records, now, stillAuthorized };

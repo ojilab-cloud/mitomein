@@ -56,6 +56,9 @@ async function present(count: number, requested: number, { assertion, condition 
     presenter.keys, { createdAt: start, expiresAt });
 }
 
+const refusalOf = async (message: PresentationMessage) => (await database.prepare('SELECT reason, refused_at FROM presentation_refusals WHERE nonce = ?')
+  .bind(/nonce="([^"]+)"/.exec(new Headers(message.headers).get('Signature-Input')!)![1]!).all()).results;
+
 /** Sends one message and reports which steps ran. */
 async function send(message: PresentationMessage, gathered: () => ExerciseEvidence, payOut: () => string = () => 'paid', verifier = verifiers[0]!) {
   const steps: string[] = [];
@@ -86,7 +89,7 @@ it('pays out once for what was signed, however many copies reach the verifiers t
 
 it('stops before the replay record and the Provider when the presentation itself fails', async () => {
   const good = () => evidence([false, true], 1);
-  const records = async () => (await database.prepare('SELECT count(*) AS n FROM presentation_replays').all<{ n: number }>()).results[0]!.n;
+  const records = async () => (await database.prepare('SELECT (SELECT count(*) FROM presentation_replays) + (SELECT count(*) FROM presentation_refusals) AS n').all<{ n: number }>()).results[0]!.n;
   const before = await records();
   clock = start;
   const signed = await present(2, 1);
@@ -112,21 +115,23 @@ it('decides again after the evidence arrives, and never frees a used presentatio
   const fail = (): never => { throw new Error('lost'); };
   const good = evidence([true], 1);
   const late = (seconds: number) => () => { clock = start + seconds; return good; };
-  const outcomes: [string | number, string[], () => ExerciseEvidence, { payOut?: () => string; changes?: Changes }?][] = [
-    ['paid', ['gather', 'pay'], late(59)],
-    [403, ['gather'], late(60)],
+  // After the steps, the recorded reason and the seconds until it was decided.
+  const outcomes: [string | number, string[], [string, number] | null, () => ExerciseEvidence, { payOut?: () => string; changes?: Changes }?][] = [
+    ['paid', ['gather', 'pay'], null, late(59)],
+    [403, ['gather'], ['not-authorized', 60], late(60)],
     // The assertion can expire while the proof of possession is still valid.
-    [403, ['gather'], late(30), { changes: { assertion: { expiresAt: start + 30 } } }],
-    [403, ['gather'], () => ({ ...good, approvals: [] })],
-    [503, ['gather'], () => ({ ...good, authority: { status: 'unavailable', reason: 'timeout' } })],
-    ['lost', ['gather'], fail],
-    ['lost', ['gather', 'pay'], () => good, { payOut: fail }],
+    [403, ['gather'], ['not-authorized', 30], late(30), { changes: { assertion: { expiresAt: start + 30 } } }],
+    [403, ['gather'], ['not-authorized', 0], () => ({ ...good, approvals: [] })],
+    [503, ['gather'], ['rules-unavailable', 0], () => ({ ...good, authority: { status: 'unavailable', reason: 'timeout' } })],
+    ['lost', ['gather'], ['evaluation-failed', 0], fail],
+    ['lost', ['gather', 'pay'], null, () => good, { payOut: fail }],
   ];
-  for (const [outcome, steps, gathered, { payOut, changes } = {}] of outcomes) {
+  for (const [outcome, steps, refusal, gathered, { payOut, changes } = {}] of outcomes) {
     clock = start;
     const message = await present(1, 1, changes);
     expect(await send(message, gathered, payOut)).toEqual({ outcome, steps });
     clock = start;
     expect(await send(message, () => good)).toEqual({ outcome: 409, steps: [] });
+    expect(await refusalOf(message)).toEqual(refusal ? [{ reason: refusal[0], refused_at: start + refusal[1] }] : []);
   }
 });

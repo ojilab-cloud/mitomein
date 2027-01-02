@@ -7,6 +7,7 @@ import { createAssertionSigner } from '../src/domain/delegation-assertion.js';
 import { createDelegatedCredentialHandler, type ProviderAdapter, type ResolvedExercise } from '../src/http/delegated-credentials.js';
 import { signPresentation, type PresentationMessage } from '../src/http/delegation-presentation.js';
 import type { StoreDatabase, StoreStatement } from '../src/store/index.js';
+import { PresentationReplayStore } from '../src/store/presentation-replay.js';
 import { integrationCondition } from '../src/store/verified-issuance.js';
 import { createBroker } from '../src/app.js';
 import { applyMigrationsInWorkerd, migrationWorker } from './support/migrations.js';
@@ -82,12 +83,19 @@ const handlerFor = (providers: ReadonlyMap<string, ProviderAdapter>, db = databa
 const evidence = (requested: readonly ReturnType<typeof permission>[], effective = [permission(0), permission(1)]) => ({ approvals: [] as ConfirmedApproval[],
   authority: { status: 'verified' as const, value: { delegator, requested, permissions: effective.map(permission => ({ permission, held: true, approvalRequired: false })) } } });
 
-const clean = { response: 'issued', claimSeconds: 0, issueSeconds: 0, scope: [0, 1], expiresAt: start + 3600, unlinked: false,
+/** The refusal recorded for one presentation. */
+const refusalOf = (message: PresentationMessage) => query('SELECT * FROM presentation_refusals WHERE nonce = ?',
+  /nonce="([^"]+)"/.exec(new Headers(message.headers).get('Signature-Input')!)![1]!);
+
+const clean = { basis: 'good', audit: 'recorded', response: 'issued', claimSeconds: 0, issueSeconds: 0, scope: [0, 1], expiresAt: start + 3600, unlinked: false,
   handOverFails: false, revocation: 'confirmed' as RevocationResult | 'lost', storage: null as { nth: number; when: string } | null };
 /** Mostly as it should be, so that each defect is also met alone. */
 const usually = <T>(good: T, bad: fc.Arbitrary<T>) => fc.oneof({ weight: 6, arbitrary: fc.constant(good) }, { weight: 1, arbitrary: bad });
 /** What can go wrong between the final authorization and the recipient. */
 const world: fc.Arbitrary<typeof clean> = fc.record({
+  // What is found before the claim, and whether recording a refusal fails before or after it took effect.
+  basis: usually('good', fc.constantFrom('not-held', 'approval-missing', 'unavailable', 'lost', 'not-linked')),
+  audit: usually('recorded', fc.constantFrom('before', 'after')),
   response: usually('issued', fc.constantFrom('failed', 'unknown', 'lost')),
   claimSeconds: usually(0, fc.constantFrom(29, 30)),
   issueSeconds: usually(0, fc.constantFrom(1, 30)),
@@ -100,7 +108,9 @@ const world: fc.Arbitrary<typeof clean> = fc.record({
   // The nth statement from the claim (0) on fails, either before or after it took effect.
   storage: usually<typeof clean.storage>(null, fc.record({ nth: fc.integer({ min: 0, max: 5 }), when: fc.constantFrom('before', 'after') })),
 });
-const examples = [{}, { response: 'failed' }, { response: 'unknown' }, { response: 'lost' }, { scope: [0, 1, 2] }, { scope: [0] },
+const examples = [{}, { basis: 'not-held' }, { basis: 'approval-missing' }, { basis: 'unavailable' }, { basis: 'lost' }, { basis: 'not-linked' },
+  { basis: 'not-held', audit: 'before' }, { basis: 'not-linked', audit: 'after' }, { basis: 'not-linked', storage: { nth: 0, when: 'after' } },
+  { storage: { nth: 0, when: 'before' } }, { response: 'failed' }, { response: 'unknown' }, { response: 'lost' }, { scope: [0, 1, 2] }, { scope: [0] },
   { expiresAt: start + maxLifetime + 1 }, { claimSeconds: 30 }, { issueSeconds: 30 }, { unlinked: true }, { handOverFails: true },
   { storage: { nth: 0, when: 'after' } }, { storage: { nth: 1, when: 'after' } }, { storage: { nth: 2, when: 'after' } },
   { unlinked: true, storage: { nth: 5, when: 'before' } }].map((defect): [typeof clean] => [{ ...clean, ...defect }]);
@@ -109,9 +119,16 @@ it('hands over only what was authorized, and answers for everything else without
   await fc.assert(fc.asyncProperty(world, async w => {
     clock = start;
     const link = `link-${runs++}`;
-    await query("INSERT INTO links VALUES (?, 'human')", link);
+    if (w.basis !== 'not-linked') await query("INSERT INTO links VALUES (?, 'human')", link);
+    const rules = (requested: readonly ReturnType<typeof permission>[]) => ({ delegator, requested, permissions: [0, 1].map(i => ({ permission: permission(i),
+      held: !(i === 1 && w.basis === 'not-held'), approvalRequired: i === 1 && w.basis === 'approval-missing' })) });
     let statements = -1;
     const db = d1(async (sql, run) => {
+      if (sql.includes('INSERT INTO presentation_refusals')) {
+        if (w.audit === 'before') lost();
+        const result = await run();
+        return w.audit === 'after' ? lost() : result;
+      }
       if (!sql.includes('INSERT INTO verified_issuance')) return run();
       const fault = ++statements === w.storage?.nth ? w.storage.when : null;
       if (fault === 'before') lost();
@@ -121,7 +138,8 @@ it('hands over only what was authorized, and answers for everything else without
     });
     const calls = { issue: 0, revoke: 0 };
     const handle = await handlerFor(new Map([['urn:rprv', { condition, maxLifetime, resolve: async (_, requested) => ({
-      ...evidence(requested), integration: link,
+      ...(w.basis === 'lost' ? lost() : { approvals: [], integration: link }),
+      authority: w.basis === 'unavailable' ? { status: 'unavailable', reason: secret } : { status: 'verified', value: rules(requested) },
       issue: async exercise => {
         calls.issue++;
         expect(exercise.grounds.map(ground => ground.permission)).toEqual([permission(0), permission(1)]);
@@ -139,7 +157,8 @@ it('hands over only what was authorized, and answers for everything else without
     const text = await response.text();
     const body = JSON.parse(text) as Record<string, unknown>;
 
-    const claimed = w.storage?.nth !== 0;
+    const claimFails = w.storage?.nth === 0;
+    const claimed = w.basis === 'good' && !claimFails;
     const asked = claimed && start + w.claimSeconds < proofEnds;
     expect(calls.issue).toBe(asked ? 1 : 0);
     const issued = asked && w.response === 'issued';
@@ -155,8 +174,29 @@ it('hands over only what was authorized, and answers for everything else without
     const events = await query('SELECT e.* FROM verified_issuance_events e JOIN verified_issuances i ON i.id = e.issuance_id WHERE i.integration = ?', link);
     const steps = Object.fromEntries(events.map(e => [e.step, e.outcome]));
     const revocation = w.revocation === 'lost' ? 'unknown' : w.revocation;
+    // What ended before the claim says why and on what basis, and nothing else is called a refusal.
+    const reason = w.basis === 'not-held' || w.basis === 'approval-missing' ? 'not-authorized'
+      : w.basis === 'unavailable' ? 'rules-unavailable'
+      : w.basis === 'lost' ? 'evaluation-failed'
+      : w.basis === 'not-linked' ? claimFails ? 'claim-failed' : 'claim-refused'
+      : claimFails && w.storage!.when === 'before' ? 'claim-failed' : null;
+    const atClaim = reason !== null && reason.startsWith('claim');
+    const refusals = await refusalOf(message);
+    expect(refusals.map(row => ({ ...row, requested: JSON.parse(row.requested as string), delegations: JSON.parse(row.delegations as string),
+      evidence: JSON.parse(row.evidence as string | null ?? 'null') }))).toEqual(reason === null || w.audit === 'before' ? [] : [{
+      audience: 'urn:verifier', presenter_key_thumbprint: presenter.keyId, nonce: expect.any(String), proof_expires_at: proofEnds,
+      delegator_issuer: 'urn:idp', delegator_subject: 'human', delegatee_issuer: 'urn:idp', delegatee_subject: 'workload',
+      requested: [permission(0)], reason, integration: atClaim ? link : null,
+      delegations: [0, 1].map(i => ({ issuer: 'urn:da', delegationId: `d${i}`, permission: permission(i), issuedAt: start, expiresAt: start + 300 })),
+      evidence: atClaim || reason === 'not-authorized' ? { ...rules([permission(0)]), approvals: [] } : null,
+      refused_at: atClaim && !(claimFails && w.storage!.when === 'before') ? start + w.claimSeconds : start,
+    }]);
     if (!claimed) {
-      expect([response.status, body, steps]).toEqual([503, { status: 503, title: 'Service Unavailable' }, {}]);
+      const denied = (reason === 'not-authorized' || reason === 'claim-refused') && w.audit === 'recorded';
+      expect([response.status, body, steps]).toEqual(denied ? [403, { status: 403, title: 'Forbidden' }, {}]
+        : [503, { status: 503, title: 'Service Unavailable' }, {}]);
+      // A claim whose confirmation was lost stays the only record.
+      expect(rows).toHaveLength(w.basis === 'good' && w.storage!.when === 'after' ? 1 : 0);
     } else {
       const issuanceId = rows[0]!.id;
       expect(rows).toMatchObject([{ presenter_key_thumbprint: presenter.keyId, delegatee_subject: 'workload', not_after: start + maxLifetime }]);
@@ -184,14 +224,15 @@ it('hands over only what was authorized, and answers for everything else without
     // Without a result, the claim itself says that it may have issued.
     if (asked && (w.response === 'lost' || w.response === 'unknown')) expect(['unknown', undefined]).toContain(steps.result);
     if (steps.revocation_result === 'confirmed') expect([calls.revoke, w.revocation]).toEqual([1, 'confirmed']);
-    expect(JSON.stringify([rows, events])).not.toContain(secret);
+    expect(JSON.stringify([rows, events, refusals])).not.toContain(secret);
 
     // The same request never issues again, whatever became of it.
     const before = { ...calls };
     clock = start;
     expect((await handle(post(message))).status).toBe(409);
     expect(calls).toEqual(before);
-  }), { numRuns: 50, examples });
+    expect(await refusalOf(message)).toEqual(refusals);
+  }), { numRuns: 60, examples });
 }, 60_000);
 
 it('refuses before the Provider issues anything when what is registered, signed or held does not allow it', async () => {
@@ -209,38 +250,55 @@ it('refuses before the Provider issues anything when what is registered, signed 
   const notHeld: ResolvedExercise['authority'] = { status: 'verified', value: { delegator, requested: [permission(0)],
     permissions: [{ permission: permission(0), held: true, approvalRequired: false }, { permission: permission(1), held: false, approvalRequired: false }] } };
 
-  const refusals: [string, number, ReadonlyMap<string, ProviderAdapter>, PresentationMessage][] = [
-    ['no RPrv registered', 503, new Map(), await present()],
-    ['another RPrv registered', 503, new Map([['urn:other', adapter()]]), await present()],
-    ['several RPrvs requested', 503, new Map([['urn:rprv', adapter()], ['urn:other', adapter()]]), await present(elsewhere, elsewhere)],
-    ['another RPrv implied', 403, only(adapter(requested => evidence(requested, elsewhere))), await present(elsewhere)],
-    ['rules unavailable', 503, only(adapter(() => ({ authority: { status: 'unavailable', reason: 'timeout' } }))), await present()],
-    ['resolving fails', 503, only(adapter(lost)), await present()],
-    ['not held', 403, only(adapter(() => ({ authority: notHeld }))), await present()],
-    ['approval missing', 403, only(adapter(() => ({ authority: approvalRequired }))), await present()],
-    ['implied permission not delegated', 403, only(adapter()), await present([permission(0)])],
-    ['integration of someone else', 403, only(adapter(() => ({ integration: 'theirs' }))), await present()],
-    ['unknown integration', 403, only(adapter(() => ({ integration: 'none' }))), await present()],
-    ['no lifetime', 503, only({ ...adapter(), maxLifetime: NaN }), await present()],
-    ['another recipient', 403, only(adapter()), await present(undefined, undefined, delegator)],
-    ['another body', 401, only(adapter()), { ...good, body: (await present(undefined, [permission(1)])).body }],
-    ['too large', 413, only(adapter()), { ...good, body: new Uint8Array(64 * 1024 + 1) }],
+  // The last value is the recorded reason, or null when the presentation was never accepted.
+  const refusals: [string, number, ReadonlyMap<string, ProviderAdapter>, PresentationMessage, string | null][] = [
+    ['no RPrv registered', 503, new Map(), await present(), 'rules-unavailable'],
+    ['another RPrv registered', 503, new Map([['urn:other', adapter()]]), await present(), 'rules-unavailable'],
+    ['several RPrvs requested', 503, new Map([['urn:rprv', adapter()], ['urn:other', adapter()]]), await present(elsewhere, elsewhere), 'rules-unavailable'],
+    ['another RPrv implied', 403, only(adapter(requested => evidence(requested, elsewhere))), await present(elsewhere), 'claim-refused'],
+    ['rules unavailable', 503, only(adapter(() => ({ authority: { status: 'unavailable', reason: 'timeout' } }))), await present(), 'rules-unavailable'],
+    ['resolving fails', 503, only(adapter(lost)), await present(), 'evaluation-failed'],
+    ['not held', 403, only(adapter(() => ({ authority: notHeld }))), await present(), 'not-authorized'],
+    ['approval missing', 403, only(adapter(() => ({ authority: approvalRequired }))), await present(), 'not-authorized'],
+    ['implied permission not delegated', 403, only(adapter()), await present([permission(0)]), 'not-authorized'],
+    ['integration of someone else', 403, only(adapter(() => ({ integration: 'theirs' }))), await present(), 'claim-refused'],
+    ['unknown integration', 403, only(adapter(() => ({ integration: 'none' }))), await present(), 'claim-refused'],
+    ['no lifetime', 503, only({ ...adapter(), maxLifetime: NaN }), await present(), 'claim-failed'],
+    ['another recipient', 403, only(adapter()), await present(undefined, undefined, delegator), null],
+    ['another body', 401, only(adapter()), { ...good, body: (await present(undefined, [permission(1)])).body }, null],
+    ['too large', 413, only(adapter()), { ...good, body: new Uint8Array(64 * 1024 + 1) }, null],
   ];
   const claims = async () => (await query('SELECT count(*) AS n FROM verified_issuances'))[0]!.n;
   const before = await claims();
-  for (const [name, status, providers, message] of refusals) {
+  for (const [name, status, providers, message, reason] of refusals) {
     const response = await (await handlerFor(providers))(post(message));
     expect([name, response.status, response.headers.get('Content-Type')]).toEqual([name, status, 'application/problem+json']);
     expect([name, issues, await claims()]).toEqual([name, 0, before]);
+    expect([name, (await refusalOf(message)).map(row => row.reason)]).toEqual([name, reason === null ? [] : [reason]]);
   }
   // The same adapter and links do reach the Provider when nothing is wrong, even after the
   // altered copies, and only once for copies that arrive together.
   const handle = await handlerFor(only(adapter()));
   expect((await Promise.all([1, 2, 3].map(async () => (await handle(post(good))).status))).sort()).toEqual([409, 409, 502]);
   expect(issues).toBe(1);
+  expect(await refusalOf(good)).toEqual([]);
 
   for (const unsafe of ['http://verifier.example/v1/credentials', 'https://VERIFIER.example/v1/credentials']) {
     await expect(createDelegatedCredentialHandler({ url: unsafe, audience: 'urn:verifier', database, now: () => clock, holds: () => undefined,
       trusted: [], providers: new Map() })).rejects.toThrow('Invalid verifier URL');
+  }
+
+  // Still recorded when the proof expires and its replay record is pruned before the decision.
+  // Last, because pruning also refuses every other proof that expires by then.
+  const pruned = await present();
+  const late = await handlerFor(only({ ...adapter(), resolve: async (_, requested) => {
+    clock = proofEnds;
+    await new PresentationReplayStore(database).prune(proofEnds);
+    return { ...evidence(requested), integration: 'mine', issue: lost };
+  } }));
+  expect((await late(post(pruned))).status).toBe(403);
+  expect(await refusalOf(pruned)).toMatchObject([{ reason: 'not-authorized', proof_expires_at: proofEnds, refused_at: proofEnds }]);
+  for (const sql of ['UPDATE presentation_refusals SET reason = reason', 'DELETE FROM presentation_refusals']) {
+    await expect(query(sql)).rejects.toThrow('immutable');
   }
 }, 30_000);

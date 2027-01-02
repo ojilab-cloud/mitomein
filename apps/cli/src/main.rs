@@ -24,12 +24,12 @@ Usage: mitomein --help | --version
        mitomein permission-set list|show <id>|delete <id>|clone <id> <new-name> --config <path> --session <name>
        mitomein permission-set create <name> --permission <resource=operation>... [--description <text>] --config <path> --session <name>
        mitomein policy list|show <id>|revoke <id>|clone <id> <new-name> --config <path> --session <name>
-       mitomein policy create <name> --permission-set <id> (--cli | --cli-session <id|self>) --rule <Permit|ApprovalRequest> [--expires-at <unix-seconds>] [--max-grant-duration <1..3600>] [--description <text>] --config <path> --session <name>
+       mitomein policy create <name> --permission-set <id> (--cli | --cli-session <id|self>) --rule <Permit|ApprovalRequest> [--expires-at <unix-seconds>] [--description <text>] --config <path> --session <name>
        mitomein permissions list --config <path> --session <name>
 
 Resource and operation use provider-specific strings, such as github:repository:42=github:contents:read.
 Policy and Permission Set writes only propose changes; explicitly accept them in Console within 15 minutes.
-No update or replacement exists. Clone creates a new immutable object. Policies default to no expiry and a 600-second maximum Grant.
+No update or replacement exists. Clone creates a new immutable object. Policies default to no expiry.
 --cli matches this owner's CLI sessions; --cli-session self binds to this exact workload session, not its local name.
 
 Without --session, run pairs a memory-only session and attempts logout.

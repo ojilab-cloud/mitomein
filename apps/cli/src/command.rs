@@ -211,12 +211,7 @@ fn parse_delegation(
                 permissions
                     .push(json!({"provider":"github","resource":resource,"operation":operation}));
             }
-            "--description"
-            | "--permission-set"
-            | "--cli-session"
-            | "--rule"
-            | "--expires-at"
-            | "--max-grant-duration"
+            "--description" | "--permission-set" | "--cli-session" | "--rule" | "--expires-at"
                 if verb == "create" =>
             {
                 if options
@@ -274,12 +269,7 @@ fn parse_delegation(
                     .remove("--expires-at")
                     .map(|v| v.parse::<u64>().map_err(|_| UsageError))
                     .transpose()?;
-                let duration = options
-                    .remove("--max-grant-duration")
-                    .map(|v| v.parse::<u64>().map_err(|_| UsageError))
-                    .transpose()?
-                    .unwrap_or(600);
-                json!({"kind":"policy_create","name":name.trim(),"description":description,"condition":condition,"permissionSetId":permission_set,"rule":rule,"expiresAt":expires,"maxGrantDuration":duration})
+                json!({"kind":"policy_create","name":name.trim(),"description":description,"condition":condition,"permissionSetId":permission_set,"rule":rule,"expiresAt":expires})
             };
             if !options.is_empty() {
                 return Err(UsageError);

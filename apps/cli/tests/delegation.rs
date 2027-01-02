@@ -123,7 +123,7 @@ fn discovery_is_independent_and_has_no_provider_query() {
 }
 #[test]
 fn self_is_exact_session_id_and_does_not_extend_expiry() {
-    let change = json!({"kind":"policy_create","name":"Task","description":"","condition":{"kind":"cli-session","sessionId":"self"},"permissionSetId":id(),"rule":"ApprovalRequest","expiresAt":null,"maxGrantDuration":600});
+    let change = json!({"kind":"policy_create","name":"Task","description":"","condition":{"kind":"cli-session","sessionId":"self"},"permissionSetId":id(),"rule":"ApprovalRequest","expiresAt":null});
     let (result, requests) = run(
         Action::Create { change },
         vec![response(200, catalog()), response(202, json!({"id":id()}))],
@@ -176,7 +176,7 @@ fn invalid_sets_and_nonexistent_sessions_never_post() {
     }
     let (result, requests) = run(
         Action::Create {
-            change: json!({"kind":"policy_create","name":"Task","description":"","condition":{"kind":"cli-session","sessionId":"dev"},"permissionSetId":id(),"rule":"Permit","expiresAt":null,"maxGrantDuration":600}),
+            change: json!({"kind":"policy_create","name":"Task","description":"","condition":{"kind":"cli-session","sessionId":"dev"},"permissionSetId":id(),"rule":"Permit","expiresAt":null}),
         },
         vec![response(200, catalog())],
     );
@@ -202,7 +202,7 @@ fn reads_do_not_post() {
 }
 #[test]
 fn policy_clone_keeps_condition_rule_and_expiry_but_not_identity() {
-    let original = json!({"id":"b".repeat(43),"name":"Original","description":"Task","condition":{"kind":"cli-session","sessionId":"actual-session"},"permissionSetId":id(),"rule":"ApprovalRequest","expiresAt":500,"maxGrantDuration":240,"createdAt":90,"revokedAt":null});
+    let original = json!({"id":"b".repeat(43),"name":"Original","description":"Task","condition":{"kind":"cli-session","sessionId":"actual-session"},"permissionSetId":id(),"rule":"ApprovalRequest","expiresAt":500,"createdAt":90,"revokedAt":null});
     let mut view = catalog();
     view["policies"] = json!([original.clone()]);
     let (result, requests) = run(
@@ -216,13 +216,13 @@ fn policy_clone_keeps_condition_rule_and_expiry_but_not_identity() {
     result.unwrap();
     assert_eq!(
         body(&requests[1]),
-        json!({"kind":"policy_create","name":"Copy","description":"Task","condition":original["condition"],"permissionSetId":id(),"rule":"ApprovalRequest","expiresAt":500,"maxGrantDuration":240})
+        json!({"kind":"policy_create","name":"Copy","description":"Task","condition":original["condition"],"permissionSetId":id(),"rule":"ApprovalRequest","expiresAt":500})
     );
 }
 #[test]
 fn policy_revoke_never_uses_set_retirement_or_approval_endpoints() {
     let mut view = catalog();
-    view["policies"] = json!([{"id":"b".repeat(43),"name":"Original","description":"","condition":{"kind":"cli"},"permissionSetId":id(),"rule":"Permit","expiresAt":null,"maxGrantDuration":600,"createdAt":90,"revokedAt":null}]);
+    view["policies"] = json!([{"id":"b".repeat(43),"name":"Original","description":"","condition":{"kind":"cli"},"permissionSetId":id(),"rule":"Permit","expiresAt":null,"createdAt":90,"revokedAt":null}]);
     let (result, requests) = run(
         Action::Remove {
             target: Target::Policy,
@@ -239,7 +239,7 @@ fn policy_revoke_never_uses_set_retirement_or_approval_endpoints() {
 }
 #[test]
 fn retired_sets_and_expired_policy_inputs_never_post() {
-    let change = json!({"kind":"policy_create","name":"Task","description":"","condition":{"kind":"cli"},"permissionSetId":id(),"rule":"Permit","expiresAt":null,"maxGrantDuration":600});
+    let change = json!({"kind":"policy_create","name":"Task","description":"","condition":{"kind":"cli"},"permissionSetId":id(),"rule":"Permit","expiresAt":null});
     let mut view = catalog();
     view["sets"][0]["retiredAt"] = json!(99);
     let (result, requests) = run(
@@ -250,12 +250,7 @@ fn retired_sets_and_expired_policy_inputs_never_post() {
     );
     assert_eq!(result.unwrap_err(), Error::Invalid);
     assert_eq!(requests.len(), 1);
-    for (field, value) in [
-        ("expiresAt", json!(100)),
-        ("maxGrantDuration", json!(0)),
-        ("maxGrantDuration", json!(3601)),
-        ("rule", json!("Deny")),
-    ] {
+    for (field, value) in [("expiresAt", json!(100)), ("rule", json!("Deny"))] {
         let mut change = change.clone();
         change[field] = value;
         let (result, requests) = run(Action::Create { change }, vec![response(200, catalog())]);

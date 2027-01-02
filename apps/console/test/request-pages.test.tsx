@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import * as fc from "fast-check";
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
@@ -38,6 +39,27 @@ it("separates Broker authority, self reports, impacts and deadlines without inse
   expect(identity?.textContent).toContain(detail.contentHash);
   expect(root.querySelector("img")).toBeNull(); expect(root.textContent).not.toContain("retry-key-not-for-display"); expect(root.textContent).not.toContain("[object Object]");
 });
+it("keeps any self-report out of what the Broker verified and limits the approval to the reviewed request", async () => {
+  const declared = "Workload の自己申告（未検証）";
+  const show = async (intent: string, environment: string) => {
+    const client = api(); const detail = fixture(); Object.assign(detail.content, { intent, environment });
+    vi.mocked(client.detail).mockResolvedValue(detail);
+    const { root, dispose } = mount(client); await settle();
+    const sections = [...root.querySelectorAll("article > section")];
+    const own = sections.filter(section => section.querySelector("h2")?.textContent === declared);
+    const values = own.map(section => [...section.querySelectorAll("dd")].map(node => node.textContent));
+    for (const section of own) section.remove();
+    const rest = root.textContent; dispose(); root.remove();
+    return { values, rest };
+  };
+  const { rest } = await show("目的", "環境");
+  expect(rest).toContain("この申請だけ（別の申請には、同じ内容でも改めて承認が必要）");
+  expect(rest).not.toContain("Assertion");
+  const text = fc.oneof(fc.string({ minLength: 1, unit: "grapheme" }), fc.constantFrom(declared, "Broker が確認した主体", "</dd></section>"));
+  await fc.assert(fc.asyncProperty(text, text, async (intent, environment) => {
+    expect(await show(intent, environment)).toEqual({ values: [[intent, environment]], rest });
+  }), { numRuns: 50 });
+});
 it.each(["pending", "resolved"] as const)("loads %s with standard request links and guarded pagination", async state => {
   const client = api(); vi.mocked(client.list).mockResolvedValueOnce({ requests: [fixture()], nextCursor: "next-cursor" }).mockResolvedValueOnce({ requests: [], nextCursor: null });
   const { root } = mount(client, state); await settle();
@@ -51,7 +73,7 @@ it.each(["pending", "resolved"] as const)("loads %s with standard request links 
 it("refetches stale decisions, binds the displayed hash, and ignores duplicate and detached actions", async () => {
   const client = api(); vi.mocked(client.decide).mockResolvedValue("stale");
   const { root } = mount(client); await settle();
-  const approve = button(root, "この内容を承認"); approve.click(); approve.click(); await settle(); approve.click();
+  const approve = button(root, "この申請を承認"); approve.click(); approve.click(); await settle(); approve.click();
   expect(client.decide).toHaveBeenCalledExactlyOnceWith("request-1", "approve", fixture().contentHash);
   expect(client.detail).toHaveBeenCalledTimes(2); expect(root.textContent).toContain("申請の状態が変わりました");
 });
@@ -63,7 +85,7 @@ it("reads the final result after success without resending", async () => {
 });
 it("removes the approval target after a lost POST response without retrying", async () => {
   const client = api(); vi.mocked(client.decide).mockRejectedValue(new Error("lost"));
-  const { root } = mount(client); await settle(); const approve = button(root, "この内容を承認"); approve.click(); await settle(); approve.click();
+  const { root } = mount(client); await settle(); const approve = button(root, "この申請を承認"); approve.click(); await settle(); approve.click();
   expect(client.decide).toHaveBeenCalledTimes(1); expect(root.textContent).toContain("最新の状態を確認できません"); expect(root.textContent).not.toContain("human-1"); expect(root.querySelector("article")).toBeNull();
 });
 it.each([{ ...fixture(), state: "rejected" as const, resolvedAt: 123 }, { ...fixture(), content: { ...fixture().content, approvalExpiresAt: 1 } }])("does not offer decisions for resolved or expired requests", async detail => {
@@ -205,7 +227,7 @@ it("retries failed list reads without retaining the old retry button", async () 
 });
 it("binds a new decision to the freshly displayed hash after a conflict", async () => {
   const client = api(); vi.mocked(client.decide).mockResolvedValue("stale"); vi.mocked(client.detail).mockResolvedValueOnce(fixture()).mockResolvedValue({ ...fixture(), contentHash: "b".repeat(43) });
-  const { root } = mount(client); await settle(); button(root, "拒否").click(); await settle(); button(root, "この内容を承認").click(); await settle(); expect(client.decide).toHaveBeenLastCalledWith("request-1", "approve", "b".repeat(43));
+  const { root } = mount(client); await settle(); button(root, "拒否").click(); await settle(); button(root, "この申請を承認").click(); await settle(); expect(client.decide).toHaveBeenLastCalledWith("request-1", "approve", "b".repeat(43));
 });
 it("preserves CLI input through unrelated reactive updates", async () => {
   const root = document.createElement("div"); document.body.append(root); const [count, setCount] = createSignal(0); const client = api();

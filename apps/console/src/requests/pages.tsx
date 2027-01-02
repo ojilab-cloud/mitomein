@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { AuditTrail } from "../audit/view.js";
 import { ApiError, type ConsoleApi } from "./api.js";
+import { formatContentHash, formatProviderLifetime, formatRequestId, formatResolvedAt, messages as m } from "./messages.js";
 import { RequestSummary } from "./RequestSummary.js";
 import { normalizeConfirmationCode, stateLabels, type CliLoginDecision, type CliLoginDetail, type RequestDetail, type RequestPage as RequestListPage } from "./model.js";
 
@@ -60,26 +61,25 @@ export function RequestList(props: { api: ConsoleApi; state: ListState; onLogged
 function RequestEvidence(props: { detail: RequestDetail }): JSX.Element {
   const detail = props.detail;
   const c = detail.content;
-  return <><div class="toolbar"><h1>申請の確認</h1><p class="status-chip" data-status={detail.state}>{stateLabels[detail.state]}</p></div>
-    <Section title="Workload の自己申告（未検証）" rows={[["作業の目的", c.intent], ["実行環境", c.environment]]} />
-    <Section title="Broker が確認した対象・実効権限" rows={[
-      ["GitHub Installation ID", String(c.github.installationId)], ["Organization ID", String(c.github.organizationId)], ["Repository IDs", c.github.repositoryIds.join(", ")],
+  return <><div class="toolbar"><h1>{m.review}</h1><p class="status-chip" data-status={detail.state}>{stateLabels[detail.state]}</p></div>
+    <Section title={m.subjects} rows={[[m.workload, c.workload], [m.delegator, c.delegator], [m.recipient, c.recipient]]} />
+    <Section title={m.scope} rows={[
+      [m.installation, String(c.github.installationId)], [m.organization, String(c.github.organizationId)], [m.repositories, c.github.repositoryIds.join(", ")],
       ...Object.entries(c.github.permissions).map(([name, level]): [string, string] => [name, level]),
     ]} />
-    <Show when={detail.impacts.length > 0}><Section title="操作の影響" rows={detail.impacts.map(impact => ["影響", impact])} /></Show>
-    <Section title="Broker が確認した主体" rows={[
-      ["申請者・委譲先（Workload）", c.workload], ["委譲者（Delegator）", c.delegator], ["認証情報の受領者", c.recipient],
+    <Show when={detail.impacts.length > 0}><Section title={m.impacts} rows={detail.impacts.map(impact => [m.impact, impact])} /></Show>
+    <Section title={m.limits} rows={[
+      [m.approvalScope, m.thisRequestOnly],
+      [m.approvalExpiry, time(c.approvalExpiresAt)], [m.grantExpiry, time(c.grantExpiresAt)],
+      [m.tokenLifetime, formatProviderLifetime(c.providerMaxDurationSeconds)], [m.maxIssuances, String(c.maxIssuances)],
+      [m.revocationLimit, m.revocationLimitDetail],
     ]} />
-    <Section title="期限と発行条件" rows={[
-      ["承認期限", time(c.approvalExpiresAt)], ["認証情報を取得できる期間の上限（Grant 期限）", time(c.grantExpiresAt)],
-      ["取得後のトークン自体の最長有効期間", `${c.providerMaxDurationSeconds} 秒（Provider の上限）`], ["発行回数の上限", String(c.maxIssuances)],
-      ["失効の限界", "発行済みトークンの早期失効保証なし・利用先の鍵やアクセス権は残存し得る"],
-    ]} />
-    <Show when={detail.resolvedAt !== null}><p>判断・終了日時: {time(detail.resolvedAt!)}</p></Show>
-    <details><summary>対象別の権限</summary><ul><For each={c.capabilities}>{item =>
+    <Section title={m.declared} rows={[[m.intent, c.intent], [m.environment, c.environment]]} />
+    <Show when={detail.resolvedAt !== null}><p>{formatResolvedAt(time(detail.resolvedAt!))}</p></Show>
+    <details><summary>{m.capabilities}</summary><ul><For each={c.capabilities}>{item =>
       <li><code>{item.resource}</code> · <code>{item.operation}</code></li>
     }</For></ul></details>
-    <details><summary>識別情報</summary><p>申請 ID: {c.requestId}</p><p>表示内容のハッシュ: {detail.contentHash}</p></details>
+    <details><summary>{m.identifiers}</summary><p>{formatRequestId(c.requestId)}</p><p>{formatContentHash(detail.contentHash)}</p></details>
   </>;
 }
 
@@ -117,7 +117,7 @@ export function RequestPage(props: { api: ConsoleApi; id: string; onLoggedOut: (
     const expired = current.value.content.approvalExpiresAt <= Math.floor(Date.now() / 1000);
     return <><Show when={current.notice}><Status>{current.notice}</Status></Show><article><RequestEvidence detail={current.value} />
       <Show when={current.value.state === "pending"}>
-        <Show when={!expired} fallback={<p>承認期限切れ</p>}><div class="actions"><button type="button" on:click={() => void send("approve", current)}>この内容を承認</button><button type="button" class="secondary" on:click={() => void send("reject", current)}>拒否</button></div></Show>
+        <Show when={!expired} fallback={<p>承認期限切れ</p>}><div class="actions"><button type="button" on:click={() => void send("approve", current)}>{m.approve}</button><button type="button" class="secondary" on:click={() => void send("reject", current)}>{m.reject}</button></div></Show>
       </Show>
       <AuditTrail id={props.id} kind="request" onLoggedOut={props.onLoggedOut} />
     </article></>;

@@ -1,11 +1,12 @@
 import type { GithubAppConfig } from '../config/github.js';
+import { deliverCredential, issueCredential, type ClaimedIssuance } from '../domain/credential-delivery.js';
 import { canonicalJson, exactKeys, isObject, type RequestContent } from '../domain/request-content.js';
 import { githubAppJwt } from '../github/app-auth.js';
-import { createInstallationToken, revokeInstallationToken, type ProviderToken } from '../github/installation-token.js';
+import { createInstallationToken, revokeInstallationToken } from '../github/installation-token.js';
 import { unavailableGithubScopeResolver, type GithubScopeResolver } from '../github/resolver.js';
 import { prepareInstallationTokenRequest, verifyInstallationTokenScope } from '../github/scope.js';
 import type { OidcFetch } from '../oidc/client.js';
-import { BrokerStore, type StoreDatabase, type WithheldReason } from '../store/index.js';
+import { BrokerStore, type StoreDatabase } from '../store/index.js';
 import { RequestSnapshotStore } from '../store/snapshot.js';
 import { problem } from './problem.js';
 import type { VerifiedCaller } from './signature.js';
@@ -33,12 +34,6 @@ export function createCredentialHandlers(deps: CredentialDependencies) {
     const issuance = snapshot?.issuances.find(i => i.issuanceId === issuanceId);
     return issuance ? json(issuance, status) : problem(503);
   }
-  async function revoke(id: string, token: ProviderToken) {
-    // Attempt provider revocation even when persistence is unavailable. Never include its errors in responses.
-    try { await store.recordRevocation(id, 'requested', 'broker', deps.now(), null); } catch { /* best effort audit */ }
-    const result = await revokeInstallationToken(token, network);
-    await store.recordRevocation(id, result, 'broker', deps.now(), null);
-  }
   return {
     async get(id: string, caller: VerifiedCaller): Promise<Response> {
       try {
@@ -47,9 +42,6 @@ export function createCredentialHandlers(deps: CredentialDependencies) {
       } catch { return problem(503); }
     },
     async acquire(request: Request, id: string, caller: VerifiedCaller): Promise<Response> {
-      let token: ProviderToken | undefined;
-      let issuanceId: string | undefined;
-      let revocationAttempted = false;
       try {
         const sessionId = caller.workloadSessionId;
         let status = await store.issuanceStatus(id, sessionId);
@@ -74,42 +66,39 @@ export function createCredentialHandlers(deps: CredentialDependencies) {
         if (prepared.status !== 'prepared') return problem(409);
         now = deps.now();
         if (!trustedTime(now)) return problem(503);
-        issuanceId = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+        const issuanceId = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
           .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
         if (!await store.claim(issuanceId, id, body.acquisitionId, sessionId, now)) {
           status = await store.issuanceStatus(id, sessionId);
           const winner = status?.issuances.find(i => i.acquisitionId === body.acquisitionId);
           return winner ? json(winner, 409) : problem(409);
         }
-        const result = await createInstallationToken(prepared.request, { ...network, now: deps.now,
-          jwt: () => githubAppJwt(app.key, app.clientId, deps.now()) });
-        if (result.status === 'issued') token = result.token;
-        const resultAt = deps.now();
-        if (!trustedTime(resultAt)) throw new Error('Unavailable clock');
-        if (!await store.recordProviderResult(issuanceId, result.status, result.status === 'issued' ? result.expiresAt : null, resultAt)) {
-          throw new Error('Provider result not recorded');
-        }
+        const { github } = content;
+        const issuance: ClaimedIssuance = { id: issuanceId, recipient: sessionId, records: store,
+          now: () => {
+            const at = deps.now();
+            if (!trustedTime(at)) throw new Error('Unavailable clock');
+            return at;
+          },
+          // This request was accepted once, and `deliver` checks its Grant and sessions again.
+          stillAuthorized: () => true };
+        const result = await issueCredential(issuance, async () => {
+          const created = await createInstallationToken(prepared.request, { ...network, now: deps.now,
+            jwt: () => githubAppJwt(app.key, app.clientId, deps.now()) });
+          if (created.status !== 'issued') return { status: created.status };
+          const { token, expiresAt, response } = created;
+          return { status: 'issued', credential: token, expiresAt, revoke: () => revokeInstallationToken(token, network),
+            scopeMatches: () => verifyInstallationTokenScope({ status: 'verified', value: github }, response,
+              { organizationId: github.organizationId }).status === 'matched' };
+        });
+        if (result.status === 'unconfirmed') return problem(503);
         if (result.status !== 'issued') return await statusResponse(id, sessionId, issuanceId, 502);
-        let reason: WithheldReason | undefined;
-        if (verifyInstallationTokenScope({ status: 'verified', value: content.github }, result.response, { organizationId: content.github.organizationId }).status !== 'matched') reason = 'scope-mismatch';
-        else if (result.expiresAt <= now || result.expiresAt > now + 3660) reason = 'expiry-out-of-range';
-        const deliveryAt = deps.now();
-        if (!trustedTime(deliveryAt)) throw new Error('Unavailable clock');
-        if (!reason && !await store.deliver(issuanceId, sessionId, deliveryAt)) reason = 'basis-changed';
-        if (reason) {
-          await store.withhold(issuanceId, reason, deliveryAt);
-          revocationAttempted = true;
-          await revoke(issuanceId, result.token);
-          return await statusResponse(id, sessionId, issuanceId, 409);
-        }
-        return json({ issuanceId, token: result.token.reveal(), expiresAt: result.expiresAt,
-          revocation: { target: 'github-installation-access-token' } }, 201);
-      } catch {
-        if (token && issuanceId && !revocationAttempted) {
-          try { await revoke(issuanceId, token); } catch { /* fail closed without exposing provider diagnostics */ }
-        }
-        return problem(503);
-      }
+        const delivery = await deliverCredential(issuance, result, now + 3660, token =>
+          json({ issuanceId, token: token.reveal(), expiresAt: result.expiresAt,
+            revocation: { target: 'github-installation-access-token' } }, 201));
+        if (delivery.status === 'delivered') return delivery.value;
+        return delivery.status === 'withheld' ? await statusResponse(id, sessionId, issuanceId, 409) : problem(503);
+      } catch { return problem(503); }
     },
     async report(request: Request, id: string, caller: VerifiedCaller): Promise<Response> {
       try {

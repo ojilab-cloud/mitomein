@@ -129,7 +129,6 @@ export async function createCliHttpsHarness({ assets, cliSessionMaxHours, execut
         PUBLIC_ORIGIN: { type: 'text', value: origin },
         DELEGATION_ISSUER_PRIVATE_KEY: { type: 'text', value: JSON.stringify(key) },
         DELEGATION_TRUSTED_ISSUER_A: { type: 'text', value: JSON.stringify({ issuer: `${origin}/da`, publicKey: key.pub }) },
-        DELEGATION_GITHUB_READ_REPOSITORY_ID: { type: 'text', value: '3' },
         ...(cliSessionMaxHours === undefined ? {} : { CLI_SESSION_MAX_HOURS: { type: 'text', value: String(cliSessionMaxHours) } }),
         CLOCK: { type: 'fetcher', handler: () => RuntimeResponse.json(now()) },
         GITHUB: { type: 'fetcher', async handler(request) {

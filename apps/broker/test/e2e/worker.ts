@@ -1,6 +1,6 @@
 import { createBroker } from '../../src/app.js';
 import { productionDependencies } from '../../src/config/env.js';
-import { createGithubProviderAdapter, GITHUB_RPRV } from '../../src/github/provider-adapter.js';
+import { createGithubProviderAdapter, GITHUB_RPRV, githubApplication } from '../../src/github/provider-adapter.js';
 import type { GithubScopeResolver } from '../../src/github/resolver.js';
 import { GithubBindingStore } from '../../src/store/github-bindings.js';
 import { GitHubInstallationStore } from '../../src/store/github-installations.js';
@@ -15,7 +15,6 @@ interface Env {
   PUBLIC_ORIGIN?: string;
   DELEGATION_ISSUER_PRIVATE_KEY?: string;
   DELEGATION_TRUSTED_ISSUER_A?: string;
-  DELEGATION_GITHUB_READ_REPOSITORY_ID?: string;
   CLI_SESSION_MAX_HOURS?: string;
   GITHUB_APP_CLIENT_ID?: string; GITHUB_APP_PRIVATE_KEY?: string;
 }
@@ -52,7 +51,6 @@ export default {
       DELEGATION_ISSUER_PRIVATE_KEY_STORE: { get: async () => env.DELEGATION_ISSUER_PRIVATE_KEY },
       DELEGATION_AUDIENCE: `${origin}/v1/credentials`, DELEGATION_ACCEPTANCE_SECONDS: '300',
       DELEGATION_TRUSTED_ISSUER_A: env.DELEGATION_TRUSTED_ISSUER_A,
-      DELEGATION_GITHUB_READ_REPOSITORY_ID: env.DELEGATION_GITHUB_READ_REPOSITORY_ID,
     });
     const resolve: GithubScopeResolver = async input => {
       if (!await new GitHubInstallationStore(env.DB).findBinding(input.installationId, input.organizationId)) {
@@ -63,10 +61,10 @@ export default {
       }))).json()) as Evidence<ResolvedScope>;
     };
     // Keep production trust and condition checks; only replace the upstream scope lookup and clock.
-    const github = app && createGithubProviderAdapter({ repositoryId: Number(env.DELEGATION_GITHUB_READ_REPOSITORY_ID),
+    const github = app && createGithubProviderAdapter({
       delegators, app, resolve, bindings: new GithubBindingStore(env.DB), fetch: globalThis.fetch, now: () => now });
     return createBroker({ database: env.DB, now: () => now, cliIssuer,
-      ...(authority && applicationWindowSeconds ? { authority, applicationWindowSeconds } : {}),
+      ...(authority && applicationWindowSeconds ? { authority: { ...authority, ...githubApplication(new GithubBindingStore(env.DB), resolve) }, applicationWindowSeconds } : {}),
       ...(verifier && github ? { verifier: { ...verifier, providers: new Map([[GITHUB_RPRV, github]]) } } : {}),
       signature: { publicOrigin: config.consoleOrigin, clockSkewSeconds: 0, maxValiditySeconds: 60 },
       cliLogin: { loginLifetimeSeconds: 120, cliSessionLifetimeSeconds: 1000, workloadSessionLifetimeSeconds: 1000,

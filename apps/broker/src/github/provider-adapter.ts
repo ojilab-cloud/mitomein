@@ -2,7 +2,7 @@ import type { GithubAppConfig } from '../config/github.js';
 import type { Permission as ManagedPermission } from '../domain/authority.js';
 import type { AuthenticatedSubject } from '../domain/authenticated-subject.js';
 import type { Application } from '../domain/delegation-candidate.js';
-import type { ConsistentPresentation } from '../domain/delegated-exercise.js';
+import type { ConfirmedApproval, ConsistentPresentation } from '../domain/delegated-exercise.js';
 import type { Condition, Permission } from '../domain/delegation-assertion.js';
 import type { ProviderAdapter } from '../http/delegated-credentials.js';
 import type { GithubBindingStore } from '../store/github-bindings.js';
@@ -100,11 +100,12 @@ function target({ assertions }: ConsistentPresentation, requested: readonly Perm
 /** Issues a token for one explicitly delegated repository and exact permissions. Workflow
  * editing remains mandatory approval; an assertion alone is never evidence of that approval.
  * docs/contracts/github/index.html#target-resolution */
-export function createGithubProviderAdapter({ delegators, app, resolve, bindings, fetch, now }: {
+export function createGithubProviderAdapter({ delegators, app, resolve, confirm, bindings, fetch, now }: {
   /** The issuer under which a delegator's subject is a Human ID of this Broker. */
   readonly delegators: string;
   readonly app: GithubAppConfig | Promise<GithubAppConfig | undefined>;
   readonly resolve: GithubScopeResolver;
+  readonly confirm?: (proofs: ConsistentPresentation['assertions']) => Promise<readonly ConfirmedApproval[]>;
   readonly bindings: Pick<GithubBindingStore, 'installations'>;
   readonly fetch: typeof globalThis.fetch;
   /** Unix seconds. */
@@ -139,7 +140,7 @@ export function createGithubProviderAdapter({ delegators, app, resolve, bindings
       const effective = prepared.capabilities.map(({ resource, operation }): Permission => ({ rprv: GITHUB_RPRV, resource, operation }));
       return {
         integration: named.bindingId,
-        approvals: [],
+        approvals: mandatory.length && confirm ? await confirm(presented.assertions) : [],
         authority: { status: 'verified', value: { delegator, requested, permissions: effective.map(permission => ({ permission, held: true,
           approvalRequired: mandatory.some(c => c.resource === permission.resource && c.operation === permission.operation) })) } },
         async issue() {

@@ -5,6 +5,7 @@ import { productionDependencies, type ProductionEnvironment } from '../src/confi
 import { createAssertionVerifier, type DelegationAssertion } from '../src/domain/delegation-assertion.js';
 import { signPresentation } from '../src/http/delegation-presentation.js';
 import worker from '../src/index.js';
+import { createBroker } from '../src/app.js';
 import { ManagementStore } from '../src/store/management.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { hashCredential } from '../src/store/login.js';
@@ -70,14 +71,9 @@ it('enables each side only by its own complete settings, and neither by default'
   expect(binding.get).not.toHaveBeenCalled();
 });
 
-it('requires an explicit GitHub repository ceiling and confines binding conditions to GitHub', () => {
-  const settings = (id: unknown) => productionDependencies({ ...verifying(trust(0)),
-    DB: { prepare() { throw new Error('configuration must not query the DA'); } },
-    DELEGATION_GITHUB_READ_REPOSITORY_ID: id }).verifier!;
-  for (const invalid of [undefined, '', '0', '-1', '01', '1,2', '9007199254740992', 1]) {
-    expect(settings(invalid).providers.size).toBe(0);
-  }
-  const verifier = settings('31');
+it('confines installation binding conditions to GitHub', () => {
+  const verifier = productionDependencies({ ...verifying(trust(0)),
+    DB: { prepare() { throw new Error('configuration must not query the DA'); } } }).verifier!;
   expect([...verifier.providers.keys()]).toEqual(['github']);
   const binding = { type: 'github:installation-binding', value: 'binding' };
   expect(verifier.holds(binding, 'github')).toBe(true);
@@ -135,7 +131,7 @@ it('connects both sides through the Worker settings and reads the key only to si
     DELEGATION_ACCEPTANCE_SECONDS: '600',
     OIDC_ISSUER: 'https://issuer.example', OIDC_CLIENT_ID: 'client', OIDC_CLIENT_SECRET_STORE: store(() => 'synthetic'), OIDC_HOSTED_DOMAIN: 'example.test',
     OIDC_ALGORITHMS: 'RS256', CONSOLE_SESSION_LIFETIME_SECONDS: '600', CONSOLE_LOGIN_LIFETIME_SECONDS: '300' };
-  const env = { ...base, ...issuing(binding), ...verifying(trust(1), trust(0)), DELEGATION_GITHUB_READ_REPOSITORY_ID: '31' };
+  const env = { ...base, ...issuing(binding), ...verifying(trust(1), trust(0)) };
   const permissionSetId = await management.save('s'.repeat(43), actor.humanId, actor.sessionId, { kind: 'set_create', name: 'Read', description: '',
     permissions: [{ provider: 'github', resource: permission.resource, operation: permission.operation }] }, now);
   await management.save('p'.repeat(43), actor.humanId, actor.sessionId, { kind: 'policy_create', name: 'Review', description: '',
@@ -144,7 +140,13 @@ it('connects both sides through the Worker settings and reads the key only to si
   let nonce = 0;
   const url = `${origin}/v1/requests`;
   const body = JSON.stringify({ applicationId: 'application', audience, expiresAt: now + 500, requests: [{ permission, conditions }], intent: null });
-  const apply = async (settings: ProductionEnvironment) => worker.fetch(await workload.sign(Math.floor(Date.now() / 1000), { method: 'POST', url, body, nonce: `n-${nonce++}` }), settings);
+  const apply = async (settings: ProductionEnvironment) => {
+    const deps = productionDependencies(settings);
+    // Issue a single proof to exercise the verifier's rejection of missing Metadata.
+    const broker = createBroker({ ...deps, ...(deps.authority ? { authority: { ...deps.authority,
+      resolvePolicies: async (_, policies) => policies } } : {}) });
+    return broker.fetch(await workload.sign(Math.floor(Date.now() / 1000), { method: 'POST', url, body, nonce: `n-${nonce++}` }));
+  };
   expect((await apply(base)).status).toBe(404);
   const pending = await apply(env);
   expect(pending.status).toBe(202);
@@ -170,9 +172,8 @@ it('connects both sides through the Worker settings and reads the key only to si
   // Well-formed text that is no key, and one key given twice.
   for (const slots of [[JSON.stringify({ issuer: da, publicKey: 'x' }), trust(0)], [trust(0), trust(0)]]) expect(await present(verifying(...slots))).toBe(503);
   expect(used()).toBe(0);
-  // Without a Provider the binding condition cannot be checked. With one, Metadata is still missing.
+  // A trusted proof for Contents does not delegate the accompanying Metadata permission.
   expect(await present(verifying(trust(0)))).toBe(403);
-  expect(await present({ ...verifying(trust(0)), DELEGATION_GITHUB_READ_REPOSITORY_ID: '31' })).toBe(403);
   expect(used()).toBe(1);
   expect(await present(env)).toBe(409);
   expect(db.prepare('SELECT count(*) AS n FROM verified_issuances').get()!.n).toBe(0);

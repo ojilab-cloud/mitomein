@@ -8,6 +8,7 @@ import worker from '../src/index.js';
 import { principalNames } from '../src/domain/principal-names.js';
 import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { contents, metadata, managedPolicies } from './support/delegation.js';
+import { confirmedApprovals } from '../src/store/confirmed-approvals.js';
 import { AssertionIssuer, pruneAssertionResponses, type Issuance } from '../src/store/assertion-issuance.js';
 import type { StoreDatabase } from '../src/store/index.js';
 import { applyMigrationsInWorkerd, migrationWorker } from './support/migrations.js';
@@ -26,7 +27,7 @@ const seed = [
 ];
 
 let signer: (assertion: DelegationAssertion) => Promise<string>;
-let verify: (signed: string) => Promise<DelegationAssertion | null>;
+let verify: Awaited<ReturnType<typeof createAssertionVerifier>>;
 beforeAll(async () => {
   const keys = await crypto.subtle.generateKey('ML-DSA-65', true, ['sign', 'verify']) as CryptoKeyPair;
   const { pub } = await crypto.subtle.exportKey('jwk', keys.publicKey) as { pub: string };
@@ -97,6 +98,18 @@ it('establishes one delegation per Permission and repeats the same response', as
   expect(count('assertion_delegations')).toBe(2);
   expect(db.prepare("SELECT count(*) AS n FROM audit_events WHERE event = 'assertion_delegation_established'").get()).toEqual({ n: 2 });
   for (const table of ['permission_requests', 'decisions', 'grants', 'issuances']) expect(count(table)).toBe(0);
+});
+
+it('publishes only the exact approved delegation, not a Permit or a substituted binding', async () => {
+  const { database, issuer } = await prepared();
+  const signed = assertions(await issuer.issue(application(), null)) as string[];
+  const permit = (await verify(signed[0]!))!, approved = (await verify(signed[1]!))!;
+  const substituted = (await verify(await signer({ ...approved, delegation: { ...approved.delegation,
+    conditions: [{ type: 'github:installation-binding', value: 'other' }] } })))!;
+  const confirm = confirmedApprovals(database);
+  expect(await confirm([permit, substituted])).toEqual([]);
+  expect(await confirm([approved])).toEqual([{ issuer: approved.issuer, delegationId: approved.delegation.id,
+    delegator: approved.delegation.delegator, delegatee: approved.delegation.delegatee, permission: metadata }]);
 });
 
 it('issues nothing without support, approval, a known classification or a configured name', async () => {

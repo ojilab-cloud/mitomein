@@ -19,7 +19,7 @@
       <p>次の条件をすべて満たさなければ、通信前に終了コード 2 で止める。</p>
       <ul>
         <li><code>providerRevocation</code> が <code>"recipient"</code> である。</li>
-        <li><a href="index.html#request-file">申請ファイル</a>の対象が一つのリポジトリで、権限が Contents と Metadata の読み取りに正確に一致する。Metadata が書かれていなくても補わない。</li>
+        <li><a href="index.html#request-file">申請ファイル</a>の対象が一つのリポジトリで、Metadata の読み取りを含めて必要な権限を明記している。操作に応じて Contents、Issues、Pull requests、Actions の読み取りか書き込み、Checks、Commit statuses の読み取り、Workflows の書き込みを指定できる。Workflows の書き込みには申請ごとの本人承認が必要になる。</li>
       </ul>
       <p>提示への 401 は証明の拒否として扱い、<a href="session.html#exit-codes">名前付きセッション</a>の保存記録を削除しない。</p>
     </article>

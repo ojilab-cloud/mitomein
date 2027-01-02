@@ -147,10 +147,18 @@ it('runs scheduled sync with local D1 and Secrets Store; GitHub failure does not
     await db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000)").run();
     await db.prepare("INSERT INTO workload_sessions VALUES ('ws', 'cli', 'public', 'thumb', 'ml-dsa-65', 1000, NULL)").run();
     await db.prepare("INSERT INTO used_nonces VALUES ('ws', 'old', 19)").run();
+    await db.prepare("INSERT INTO presentation_replays VALUES ('verifier', 'key', 'due', 20), ('verifier', 'key', 'live', 21)").run();
     mode = 'failed';
     expect((await run()).outcome).toBe('exception');
+    expect((await db.prepare('SELECT nonce FROM presentation_replays').all()).results).toEqual([{ nonce: 'live' }]);
     expect(await db.prepare('SELECT count(*) AS n FROM used_nonces').first()).toEqual({ n: 0 });
     expect(await db.prepare('SELECT removed_at FROM github_installations WHERE installation_id = 1').first()).toEqual({ removed_at: null });
     expect(urls).toEqual([1, 2, 1, 1].map(page => `https://api.github.com/app/installations?per_page=100&page=${page}`));
+    // A replay cleanup failure is reported, but does not stop the sync.
+    await db.prepare('DROP TABLE presentation_replay_floor').run();
+    await db.prepare('UPDATE github_installations SET removed_at = 20 WHERE installation_id = 1').run();
+    mode = 'missing';
+    expect((await run()).outcome).toBe('exception');
+    expect(await db.prepare('SELECT removed_at FROM github_installations WHERE installation_id = 1').first()).toEqual({ removed_at: null });
   } finally { await runtime.dispose(); }
 }, 30_000);

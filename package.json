@@ -32,6 +32,7 @@
     "@cloudflare/workers-types": "5.20261025.1",
     "@types/node": "26.6.5",
     "cf": "1.0.0-beta.21",
+    "fast-check": "5.0.1",
     "miniflare": "5.20261019.2-beta",
     "typescript": "6.0.3",
     "jsdom": "31.2.0",

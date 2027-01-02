@@ -1,3 +1,4 @@
+import type { AuthenticatedSubject } from './authenticated-subject.js';
 import type { Capability } from './policy.js';
 import type { ResolvedScope } from '../github/scope.js';
 
@@ -25,6 +26,16 @@ export interface RequestContent {
   providerMaxDurationSeconds: 3600;
   /** Binds retries even when target resolution is unavailable. Not authorization evidence. */
   submission: RequestSubmission;
+}
+export type RequestTerms = Pick<RequestContent,
+  'requestId' | 'github' | 'capabilities' | 'approvalExpiresAt' | 'grantExpiresAt' | 'maxIssuances'>;
+/** Identity comes only from the subject; the submission is kept as a declaration. */
+export function bindRequestContent(subject: AuthenticatedSubject, submission: RequestSubmission, terms: RequestTerms): RequestContent {
+  return { schema: 'mitomein-request-content-v1', requestId: terms.requestId, workload: subject.principal,
+    delegator: subject.delegator, recipient: subject.principal, intent: submission.intent,
+    environment: submission.environment, github: terms.github, capabilities: terms.capabilities,
+    approvalExpiresAt: terms.approvalExpiresAt, grantExpiresAt: terms.grantExpiresAt,
+    maxIssuances: terms.maxIssuances, providerMaxDurationSeconds: 3600, submission };
 }
 export const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);

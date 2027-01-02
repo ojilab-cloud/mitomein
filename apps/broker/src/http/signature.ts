@@ -3,6 +3,7 @@ import { selectSignature, verifyMlDsa65Request, type SelectedSignature } from "@
 import { jwkThumbprint } from "@mitomein/jwk-thumbprint";
 import { parseDictionary } from "@mitomein/structured-fields";
 import { signatureConfig } from "../config/signature.js";
+import type { AuthenticatedSubject } from "../domain/authenticated-subject.js";
 import { BrokerStore, type StoreDatabase } from "../store/index.js";
 import { findSigningSession } from "../store/sessions.js";
 
@@ -13,6 +14,13 @@ export interface VerifiedCaller {
   keyThumbprint: string;
   sessionExpiresAt: number;
   nonce: string;
+}
+/** CLI adapter: one Workload Session is both the principal and its registration.
+ * Other authentication methods supply their own mapping. */
+export function cliSubject(caller: VerifiedCaller): AuthenticatedSubject {
+  return { principal: caller.workloadSessionId, delegator: caller.humanId, binding: {
+    id: caller.workloadSessionId, keyThumbprint: caller.keyThumbprint, validUntil: caller.sessionExpiresAt,
+  } };
 }
 export type Verification = { ok: true; caller: VerifiedCaller } | { ok: false; status: 401 | 409 | 503 };
 const denied = { ok: false, status: 401 } as const;

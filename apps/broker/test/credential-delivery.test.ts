@@ -5,8 +5,7 @@ import { carriesExactly } from '../src/domain/delegated-exercise.js';
 import { createAssertionSigner } from '../src/domain/delegation-assertion.js';
 import { signPresentation } from '../src/http/delegation-presentation.js';
 import { createDelegationVerifier } from '../src/http/delegation-verifier.js';
-import { BrokerStore } from '../src/store/index.js';
-import { seedDelegation } from './support/delegation.js';
+import { integrationCondition, VerifiedIssuanceStore } from '../src/store/verified-issuance.js';
 import { createSigner } from './support/signer.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
@@ -20,7 +19,7 @@ const delegatee = { issuer: 'urn:idp', subject: 'workload' };
 const permission = (i: number) => ({ rprv: 'urn:rprv', resource: `r${i}`, operation: 'read' });
 const lost = (): never => { throw new Error(`lost: ${secret}`); };
 
-const clean = { response: 'issued', claimSeconds: 0, issueSeconds: 0, scope: [0, 1], expiresAt: start + 3600, recipient: 'ws', basisRevoked: false,
+const clean = { response: 'issued', claimSeconds: 0, issueSeconds: 0, scope: [0, 1], expiresAt: start + 3600, otherRecipient: false, unlinked: false,
   handOverFails: false, revocation: 'confirmed' as RevocationResult | 'lost', storage: null as { nth: number; when: string } | null };
 /** Mostly as it should be, so that each defect is also met alone. */
 const usually = <T>(good: T, bad: fc.Arbitrary<T>) => fc.oneof({ weight: 6, arbitrary: fc.constant(good) }, { weight: 1, arbitrary: bad });
@@ -32,16 +31,16 @@ const world: fc.Arbitrary<typeof clean> = fc.record({
   // 0 and 1 are authorized; 1 only as implied by 0.
   scope: usually([0, 1], fc.subarray([0, 1, 2])),
   expiresAt: usually(start + 3600, fc.constantFrom(notAfter, notAfter + 1, start, NaN)),
-  recipient: usually('ws', fc.constant('ws2')),
-  basisRevoked: usually(false, fc.constant(true)),
+  otherRecipient: usually(false, fc.constant(true)),
+  unlinked: usually(false, fc.constant(true)),
   handOverFails: usually(false, fc.constant(true)),
   revocation: fc.constantFrom<(RevocationResult | 'lost')[]>('confirmed', 'failed', 'unknown', 'lost'),
   // The nth statement after the claim fails, either before or after it took effect.
   storage: usually<typeof clean.storage>(null, fc.record({ nth: fc.integer({ min: 1, max: 5 }), when: fc.constantFrom('before', 'after') })),
 });
 const examples = [{}, { response: 'failed' }, { response: 'lost' }, { scope: [0, 1, 2] }, { scope: [0] }, { expiresAt: notAfter + 1 },
-  { recipient: 'ws2' }, { claimSeconds: 30 }, { issueSeconds: 30 }, { basisRevoked: true }, { handOverFails: true },
-  { storage: { nth: 1, when: 'after' } }, { storage: { nth: 2, when: 'after' } }, { basisRevoked: true, storage: { nth: 5, when: 'before' } }]
+  { otherRecipient: true }, { claimSeconds: 30 }, { issueSeconds: 30 }, { unlinked: true }, { handOverFails: true },
+  { storage: { nth: 1, when: 'after' } }, { storage: { nth: 2, when: 'after' } }, { unlinked: true, storage: { nth: 5, when: 'before' } }]
   .map((defect): [typeof clean] => [{ ...clean, ...defect }]);
 
 it('hands over only what was authorized, to whom it was, and accounts for everything else', async () => {
@@ -55,36 +54,28 @@ it('hands over only what was authorized, to whom it was, and accounts for everyt
   await fc.assert(fc.asyncProperty(world, async w => {
     const db = migratedSqlite();
     try {
-      db.exec(`INSERT INTO humans VALUES ('human', 'issuer', 'subject');
-        INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'human', 'cli', 1000), ('console', 'human', 'console', 1000);
-        INSERT INTO workload_sessions VALUES ('ws', 'cli', 'key', 'thumb', 'ml-dsa-65', 1000, NULL), ('ws2', 'cli', 'key2', 'thumb2', 'ml-dsa-65', 1000, NULL);`);
-      const capabilities = [{ resource: 'github:repository:3', operation: 'github:metadata:read' }];
-      seedDelegation(db, { permissions: capabilities });
-      const store = new BrokerStore(sqliteAdapter(db));
-      await store.recordRequest({ id: 'grant', sessionId: 'ws', contentHash: 'hash', content: '{}', createdAt: start,
-        approvalExpiresAt: 200, grantExpiresAt: 200, maxIssuances: 3 });
-      await store.recordDecision({ id: 'decision', requestId: 'grant', reason: 'test', evaluatedAt: start, status: 'evaluated', outcome: 'permit',
-        policies: [{ policyId: 'policy', capabilities }] });
-      expect(await store.grantPermit('grant', 'hash', start)).toBe(true);
+      db.exec("CREATE TABLE links (id TEXT, owner TEXT); INSERT INTO links VALUES ('link', 'human')");
+      const integrations = new Map([['urn:rprv', integrationCondition`EXISTS (SELECT 1 FROM links WHERE id = i.integration AND owner = i.delegator_subject)`]]);
 
       let clock = start;
       let statements = 0;
       const fault = (when: string) => () => { if (w.storage?.nth === statements && w.storage.when === when) lost(); };
-      const records = new BrokerStore(sqliteAdapter(db, { beforeAll: () => { statements++; fault('before')(); }, afterAll: fault('after') }));
+      const records = new VerifiedIssuanceStore(sqliteAdapter(db, { beforeAll: () => { statements++; fault('before')(); }, afterAll: fault('after') }), integrations);
       const calls = { issue: 0, revoke: 0 };
       const received: string[] = [];
       const verify = await createDelegationVerifier({ url, audience: 'urn:verifier', database: sqliteAdapter(db), now: () => clock, holds: () => undefined,
         trusted: [{ issuer: 'urn:da', publicKey: (da.publicJwk as { pub: string }).pub }] });
       const send = () => verify(message, async (_, requested) => ({ approvals: [], authority: { status: 'verified', value: { delegator, requested,
         permissions: [0, 1].map(i => ({ permission: permission(i), held: true, approvalRequired: false })) } } }),
-      async (exercise, _, stillAuthorized) => {
-        expect(await store.claim('issuance', 'grant', 'acquisition', 'ws', clock)).toBe(true);
+      async (exercise, { presenterKeyThumbprint, nonce }, stillAuthorized) => {
+        expect(await new VerifiedIssuanceStore(sqliteAdapter(db), integrations).claim({ id: 'issuance', integration: 'link', notAfter, exercise,
+          presentation: { audience: 'urn:verifier', presenterKeyThumbprint, nonce } }, clock)).toBe(true);
         clock += w.claimSeconds;
-        const claimed: ClaimedIssuance = { id: 'issuance', recipient: w.recipient, records, now: () => clock, stillAuthorized };
+        const claimed: ClaimedIssuance = { id: 'issuance', recipient: w.otherRecipient ? 'other' : presenterKeyThumbprint, records, now: () => clock, stillAuthorized };
         const result = await issueCredential(claimed, async () => {
           calls.issue++;
           clock += w.issueSeconds;
-          if (w.basisRevoked) await store.revoke('policy', 'policy', clock, { humanId: 'human', authorityReference: 'admin', humanSessionId: 'console' });
+          if (w.unlinked) db.exec('DELETE FROM links');
           if (w.response === 'lost') return lost();
           if (w.response === 'failed') return { status: 'failed' };
           return { status: 'issued', credential: secret, expiresAt: w.expiresAt,
@@ -105,18 +96,20 @@ it('hands over only what was authorized, to whom it was, and accounts for everyt
       expect(calls.issue).toBe(start + w.claimSeconds < proofEnds ? 1 : 0);
       const issued = asked && w.response === 'issued';
       const good = issued && clock < proofEnds && w.scope.join() === '0,1' && w.expiresAt > clock && w.expiresAt <= notAfter
-        && w.recipient === 'ws' && !w.basisRevoked && !w.handOverFails && !(w.storage && w.storage.nth <= 2);
+        && !w.otherRecipient && !w.unlinked && !w.handOverFails && !(w.storage && w.storage.nth <= 2);
       expect(outcome.status === 'delivered').toBe(good);
       expect(received).toEqual(good ? [secret] : []);
       expect(calls.revoke).toBe(issued && !good ? 1 : 0);
 
       // The records agree with every definite outcome, and never overstate an uncertain one.
-      const row = (await store.issuanceStatus('grant', 'ws'))!.issuances[0]!;
+      const steps = Object.fromEntries(db.prepare('SELECT step, outcome FROM verified_issuance_events').all().map(e => [e.step, e.outcome]));
       const revocation = w.revocation === 'lost' ? 'unknown' : w.revocation;
-      if (outcome.status === 'withheld') expect(row).toMatchObject({ state: 'issued', withheldReason: outcome.reason, revocation: { state: revocation } });
-      else if (outcome.status !== 'unconfirmed') expect(row.state).toBe(outcome.status);
-      if (asked && w.response === 'lost') expect(['unknown', 'claimed']).toContain(row.state);
-      if (row.revocation.state === 'confirmed') expect([calls.revoke, w.revocation]).toEqual([1, 'confirmed']);
+      if (outcome.status === 'withheld') expect(steps).toEqual({ result: 'issued', handover: outcome.reason, revocation_request: 'requested', revocation_result: revocation });
+      else if (outcome.status === 'delivered') expect(steps).toEqual({ result: 'issued', handover: 'delivered' });
+      else if (outcome.status !== 'unconfirmed') expect(steps).toEqual({ result: outcome.status });
+      // Without a result, the claim itself says that it may have issued.
+      if (asked && w.response === 'lost') expect(['unknown', undefined]).toContain(steps.result);
+      if (steps.revocation_result === 'confirmed') expect([calls.revoke, w.revocation]).toEqual([1, 'confirmed']);
       if (!w.storage && !w.handOverFails && !(issued && Number.isNaN(w.expiresAt))) expect(outcome.status).not.toBe('unconfirmed');
 
       // The same request never issues again, whatever became of it.
@@ -124,7 +117,7 @@ it('hands over only what was authorized, to whom it was, and accounts for everyt
       clock = start;
       expect(await send()).toEqual({ ok: false, status: 409 });
       expect({ calls, received: received.length }).toEqual({ calls: before, received: good ? 1 : 0 });
-      const kept = ['issuances', 'audit_events'].map(table => db.prepare(`SELECT * FROM ${table}`).all());
+      const kept = ['verified_issuances', 'verified_issuance_events'].map(table => db.prepare(`SELECT * FROM ${table}`).all());
       expect(JSON.stringify([outcome, kept])).not.toContain(secret);
     } finally { db.close(); }
   }), { numRuns: 100, examples });

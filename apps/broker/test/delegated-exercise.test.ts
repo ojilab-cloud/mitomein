@@ -87,7 +87,7 @@ describe('exercise of several delegations in one request', () => {
       const c = complete(f, requested);
       if (reversed) c.assertions.reverse();
       expect(decide(c)).toEqual({ delegator: c.authority.delegator, delegatee: c.presentation.request.recipient,
-        grounds: c.authority.permissions.map(({ permission }, i) => ({ permission, issuer: 'da', delegationId: `delegation-${i}` })) });
+        grounds: c.authority.permissions.map(({ permission, approvalRequired }, i) => ({ permission, issuer: 'da', delegationId: `delegation-${i}`, approvalRequired })) });
     }));
   });
 

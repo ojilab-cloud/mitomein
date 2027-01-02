@@ -50,7 +50,11 @@ export interface ConfirmedApproval {
 export interface AuthorizedExercise {
   readonly delegator: Principal;
   readonly delegatee: Principal;
-  readonly grounds: readonly { readonly permission: Permission; readonly issuer: string; readonly delegationId: string }[];
+  readonly grounds: readonly {
+    readonly permission: Permission; readonly issuer: string; readonly delegationId: string;
+    /** The Provider required the explicit approval, which was confirmed. */
+    readonly approvalRequired: boolean;
+  }[];
 }
 
 const samePrincipal = (a: Principal, b: Principal): boolean => a.issuer === b.issuer && a.subject === b.subject;
@@ -109,7 +113,7 @@ export function authorizeExercise(now: number, presentation: ExercisePresentatio
         && samePrincipal(approval.delegator, delegator) && samePrincipal(approval.delegatee, delegatee)
         && samePermission(approval.permission, permission))));
     if (held !== true || !ground) return null;
-    grounds.push({ permission, issuer: ground.issuer, delegationId: ground.delegation.id });
+    grounds.push({ permission, issuer: ground.issuer, delegationId: ground.delegation.id, approvalRequired });
   }
   return { delegator, delegatee, grounds };
 }

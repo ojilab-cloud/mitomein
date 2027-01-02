@@ -61,6 +61,7 @@ export interface BrokerDependencies {
   signedRoutes?: readonly SignedRoute[];
   /** Each side is provisioned independently. A signing key never establishes verifier trust. */
   authority?: Omit<ConstructorParameters<typeof AssertionIssuer>[1], 'clock'>;
+  applicationWindowSeconds?: number;
   verifier?: Omit<DelegatedCredentialSettings, 'database' | 'now'>;
 }
 
@@ -112,9 +113,10 @@ export function createBroker(dependencies: BrokerDependencies = {}) {
     ...(dependencies.consoleLogin ? { config: dependencies.consoleLogin } : {}), now }) : undefined;
   const { authority, verifier, database } = dependencies;
   const authorityRoutes: Route[] = [];
-  if (database && authority && dependencies.limits) {
+  if (database && authority) {
+    // Stopping intake must not prevent a delegator from withdrawing a prior decision.
     const applications = createAssertionApplicationHandlers({ now, issuer: new AssertionIssuer(database, { ...authority, clock: now }),
-      maxAcceptanceSeconds: dependencies.limits.approvalDurationSeconds });
+      maxAcceptanceSeconds: dependencies.applicationWindowSeconds });
     authorityRoutes.push({ method: 'POST', pattern: '/v1/assertion-applications', auth: 'signed',
       handle: (request, caller) => applications.submit(request, cliSubject(caller)) });
     if (dependencies.consoleLogin) authorityRoutes.push(...consoleAssertionRoutes({ database, now,

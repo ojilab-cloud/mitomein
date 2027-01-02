@@ -57,7 +57,7 @@ async function fixture() {
   const handlers = createAssertionApplicationHandlers({ maxAcceptanceSeconds, now: () => clock.time,
     issuer: new AssertionIssuer(database, { ...authority, clock: () => clock.time }) });
   const broker = createBroker({ database, signature, now: () => clock.time, authority,
-    limits: { approvalDurationSeconds: maxAcceptanceSeconds, maxGrantDurationSeconds: 600, permitMaxIssuances: 1 } });
+    applicationWindowSeconds: maxAcceptanceSeconds });
   let nonce = 0;
   const sign = (signer: Signer, content: unknown) => signer.sign(clock.time, { method: 'POST', url, body: JSON.stringify(content), nonce: `nonce-${nonce++}` });
   const submit = async (signer: Signer, content: unknown) => {

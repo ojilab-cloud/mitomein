@@ -52,8 +52,9 @@ it('enables each side only by its own complete settings, and neither by default'
     ...slots.map(name => [name, badSlot]), ['DELEGATION_ISSUER_PRIVATE_KEY_STORE', bad],
   ]) as Record<string, fc.Arbitrary<unknown>>, { requiredKeys: [] });
   const mvp = Object.keys(productionDependencies({ PUBLIC_ORIGIN: origin }));
-  fc.assert(fc.property(broken, changes => {
-    const { authority, verifier, ...rest } = productionDependencies({ ...valid, ...changes });
+  await fc.assert(fc.property(broken, changes => {
+    const { authority, verifier, applicationWindowSeconds, ...rest } = productionDependencies({ ...valid, ...changes });
+    expect(Number.isSafeInteger(applicationWindowSeconds)).toBe(false);
     expect(authority !== undefined).toBe(!authoritySettings.some(name => name in changes));
     expect(verifier !== undefined).toBe(![...verifierSettings, ...slots].some(name => name in changes));
     expect(Object.keys(rest)).toEqual(mvp);
@@ -114,7 +115,7 @@ it('connects both sides through the Worker settings and reads the key only to si
   let secret: string | undefined;
   const binding = store(() => secret);
   const base = { DB: database, PUBLIC_ORIGIN: origin, SIGNATURE_CLOCK_SKEW_SECONDS: '0', SIGNATURE_MAX_VALIDITY_SECONDS: '60',
-    APPROVAL_DURATION_SECONDS: '600', MAX_GRANT_DURATION_SECONDS: '600', PERMIT_MAX_ISSUANCES: '1',
+    DELEGATION_ACCEPTANCE_SECONDS: '600',
     OIDC_ISSUER: 'https://issuer.example', OIDC_CLIENT_ID: 'client', OIDC_CLIENT_SECRET_STORE: store(() => 'synthetic'), OIDC_HOSTED_DOMAIN: 'example.test',
     OIDC_ALGORITHMS: 'RS256', CONSOLE_SESSION_LIFETIME_SECONDS: '600', CONSOLE_LOGIN_LIFETIME_SECONDS: '300' };
   const env = { ...base, ...issuing(binding), ...verifying(trust(1), trust(0)) };
@@ -165,7 +166,9 @@ it('connects both sides through the Worker settings and reads the key only to si
   expect(await (await apply(env)).json()).toEqual({ status: 'issued', assertions });
   const withdraw = async (settings: ProductionEnvironment) => (await worker.fetch(new Request(`${origin}/v1/console/assertions/applications/${id}/withdrawal`, {
     method: 'POST', headers: { Cookie: `__Host-mitomein-session=${token}`, Origin: origin, 'Content-Type': 'application/json' }, body: '{}' }), settings)).status;
-  expect(await withdraw(env)).toBe(200);
+  const stopped = { ...env, DELEGATION_ACCEPTANCE_SECONDS: undefined, APPROVAL_DURATION_SECONDS: '600' };
+  expect((await apply(stopped)).status).toBe(503);
+  expect(await withdraw(stopped)).toBe(200);
   expect((await apply(env)).status).toBe(403);
   expect(binding.get).toHaveBeenCalledTimes(2);
 });

@@ -56,7 +56,7 @@ export function productionDependencies(env: ProductionEnvironment = {}): BrokerD
     ...(validRequestLimits(limits) ? { limits } : {}),
     ...(validConsoleLoginConfig(consoleLogin) ? { consoleLogin } : {}),
     ...(validCliLoginLifetimes(cliLogin) ? { cliLogin } : {}),
-    ...(authority ? { authority } : {}),
+    ...(authority ? { authority, applicationWindowSeconds: integer(env.DELEGATION_ACCEPTANCE_SECONDS) } : {}),
     ...(verifier ? { verifier } : {}),
     githubApp: app,
     ...(githubUser ? { githubUser } : {}),

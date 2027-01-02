@@ -39,6 +39,19 @@
       </table>
     </article>
 
+    <article id="delegation-settings" data-kind="contract" data-status="draft">
+      <h2>委譲証明の発行と検証を独立に設定する</h2>
+      <p>適用範囲：確定済み・製品未導入。<a href="#mode-github-issuance">github-issuance</a> の追加設定。環境に依存しない Release は鍵を含まず、本番の配布設定は別途管理する。設定しない側の経路は開かない。</p>
+      <table>
+        <thead><tr><th>役割</th><th>設定と停止時の扱い</th></tr></thead>
+        <tbody>
+          <tr><td>DA</td><td><code>DELEGATION_ISSUER</code> は発行者、<code>DELEGATION_DELEGATOR_ISSUER</code> と <code>DELEGATION_CLI_ISSUER</code> は本人と CLI の主体をそれぞれ識別する別々の名前空間。署名時だけ <code>DELEGATION_ISSUER_PRIVATE_KEY_STORE</code> から専用の ML-DSA-65 秘密 JWK を読む。Store 名は <code>MITOMEIN_DELEGATION_ISSUER_PRIVATE_KEY</code>。既存の GitHub App 鍵や平文の環境変数は使わない。</td></tr>
+          <tr><td>申請受付</td><td><code>DELEGATION_ACCEPTANCE_SECONDS</code> は申請の受付期限を現在から何秒先まで指定できるかを定める正の整数。登録の期限も超えられない。既定値はなく、未設定では申請も再取得も停止する。発行者の設定と本人認証を残せば管理と撤回は続けられる。現行の承認期間や証明の寿命を流用しない。</td></tr>
+          <tr><td>検証者</td><td><code>DELEGATION_AUDIENCE</code> と <code>PUBLIC_ORIGIN</code> から提示先と受付 URL を定める。<code>DELEGATION_TRUSTED_ISSUER_A</code>、<code>DELEGATION_TRUSTED_ISSUER_B</code> にはそれぞれ <code>issuer</code> と公開鍵の <code>pub</code> を値とする <code>publicKey</code> の組を JSON で指定する。両方未設定ならすべて拒否する。DA 側の設定から公開鍵を補わない。</td></tr>
+        </tbody>
+      </table>
+      <p><a href="../../operations/deploy/index.html#authority-cutover">通常の更新と侵害時の停止</a>を区別する。署名鍵を止めても発行済み応答の再取得や提示を止める効果はない。検証者の信頼設定を外す場合は、反映済みの検証者と未反映の検証者を区別する。Provider が未登録なら認証情報を払い出さない。</p>
+    </article>
     <article id="settings-validation" data-kind="contract" data-status="accepted">
       <h2>設定値の検証と利用不可時の応答</h2>
       <p>適用範囲：現行 MVP。</p>

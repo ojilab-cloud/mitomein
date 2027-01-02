@@ -58,7 +58,7 @@ function outcome(result: Issuance) {
 
 /** Receives an application and returns what came of it. Sending the same application again,
  * authenticated anew, is also the only way to ask for a lost response.
- * Not registered as a route: the product does not issue Assertions yet. */
+ * The Broker authenticates the caller before passing the application to this handler. */
 export function createAssertionApplicationHandlers({ issuer, maxAcceptanceSeconds: max, now }: AssertionApplicationDependencies) {
   return {
     /** `applicant` must come from authenticating this very request, by a signature that covers

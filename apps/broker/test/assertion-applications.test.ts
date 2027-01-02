@@ -3,6 +3,7 @@ import * as fc from 'fast-check';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { createBroker } from '../src/app.js';
 import { signPresentation } from '../src/http/delegation-presentation.js';
+import { integrationCondition } from '../src/store/verified-issuance.js';
 import type { AuthenticatedSubject } from '../src/domain/authenticated-subject.js';
 import { createAssertionSigner, type DelegationAssertion } from '../src/domain/delegation-assertion.js';
 import { principalNames } from '../src/domain/principal-names.js';
@@ -101,6 +102,60 @@ it('checks the issued response on a separate verifier with no DA records and no 
   expect(await send(verifier([]), again)).toBe(401);
   expect(db.prepare('SELECT count(*) AS n FROM presentation_replays').get()!.n).toBe(2);
   expect(db.prepare('SELECT count(*) AS n FROM verified_issuances').get()!.n).toBe(0);
+  const refused = db.prepare(`SELECT reason, json_extract(delegations, '$[0].delegationId') AS id FROM presentation_refusals`).all();
+  expect(refused).toHaveLength(2);
+  for (const row of refused) expect(row.reason).toBe('rules-unavailable');
+});
+
+it('traces both granted permissions back to one review after delivery, even on a new presentation after withdrawal', async () => {
+  const { db: records, basis, policy, submit } = await fixture();
+  const permissions = [write, read];
+  const policyId = await policy('ApprovalRequest', permissions);
+  const application = { ...body, requests: permissions.map(entry) };
+  const pending = await submit(a, application);
+  const review = pending.json.id!;
+  await basis.decide(review, 'approved', actor, now);
+  const issued = await submit(a, application);
+  const assertions = issued.json.assertions!.map(token => { if (!token) throw new Error('Missing assertion'); return token; });
+  const db = migratedSqlite();
+  databases.push(db);
+  const endpoint = 'https://verifier.example/v1/credentials';
+  const delegator = { issuer: long('humans'), subject: 'owner' };
+  const verifier = createBroker({ database: sqliteAdapter(db), now: () => now, verifier: {
+    url: endpoint, audience: body.audience, holds: () => undefined,
+    trusted: [{ issuer: long('da'), publicKey: (da.publicJwk as { pub: string }).pub }],
+    providers: new Map([[read.rprv, {
+      condition: integrationCondition`i.integration = 'link' AND i.delegator_subject = 'owner'`, maxLifetime: 600,
+      resolve: async () => ({ integration: 'link', approvals: [], authority: { status: 'verified', value: {
+        delegator, requested: [write], permissions: permissions.map(permission => ({ permission, held: true, approvalRequired: false })),
+      } }, issue: async () => ({ status: 'issued', expiresAt: now + 500, credential: { reveal: () => 'example' },
+        observed: () => ({ status: 'verified', value: permissions }), revoke: async () => 'confirmed' }) }),
+    }]]),
+  } });
+  const present = async (tokens: string[]) => {
+    const signed = await signPresentation(endpoint, { recipient: { issuer: long('sessions'), subject: 'ws-a' },
+      permissions: [write], assertions: tokens }, a.keys, { createdAt: now, expiresAt: now + 60 });
+    return verifier.fetch(new Request(endpoint, signed));
+  };
+  expect((await present(assertions.slice(0, 1))).status).toBe(403);
+  const denied = db.prepare(`SELECT json_extract(delegations, '$[0].issuer') AS issuer,
+    json_extract(delegations, '$[0].delegationId') AS id FROM presentation_refusals WHERE reason = 'not-authorized'`).get();
+  expect(denied).toEqual(records.prepare(`SELECT issuer, id FROM assertion_delegations
+    WHERE application_id = ? AND approval_id = ? AND request_index = 0`).get(review, review));
+  const deliver = async () => {
+    const response = await present(assertions);
+    expect(response.status).toBe(201);
+    const { issuanceId } = await response.json() as { issuanceId: string };
+    const grounds = db.prepare(`SELECT json_extract(g.value,'$.issuer') AS issuer, json_extract(g.value,'$.delegationId') AS id
+      FROM verified_issuances i, json_each(i.grounds) g WHERE i.id = ? ORDER BY id`).all(issuanceId);
+    expect(grounds).toHaveLength(2);
+    expect(grounds).toEqual(records.prepare(`SELECT issuer, id FROM assertion_delegations
+      WHERE application_id = ? AND approval_id = ? AND policy_id = ? ORDER BY id`).all(review, review, policyId));
+  };
+  await deliver();
+  await basis.withdrawApproval(review, actor, now);
+  expect((await submit(a, application)).status).toBe(403);
+  await deliver();
 });
 
 it('takes the applicant only from the signature, whatever is declared, and repeats one response', async () => {

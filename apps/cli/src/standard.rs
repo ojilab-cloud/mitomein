@@ -8,6 +8,7 @@ use mitomein::{
 use serde_json::{Value, json};
 use std::{
     env, fs,
+    os::unix::fs::DirBuilderExt,
     path::PathBuf,
     process::{Command, ExitCode},
 };
@@ -145,7 +146,7 @@ pub fn run() -> Option<ExitCode> {
         .map(|a| a.into_string().ok())
         .collect::<Option<Vec<_>>>()?;
     let words = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let plan = match words.as_slice() {
+    let mut plan = match words.as_slice() {
         ["git", args @ ..] => git(args)?,
         ["gh", args @ ..] => gh::plan(args, origin)?,
         _ => return None,
@@ -178,7 +179,34 @@ pub fn run() -> Option<ExitCode> {
         }
     });
     let submission = request_body(&serde_json::to_vec(&request).ok()?, &mut SystemEntropy).ok()?;
-    Some(super::named(&config, &session, &submission, plan.command))
+    // gh downloads the entire log archive before printing it. Keep the isolated
+    // HOME read-only and never share that archive across delegated commands.
+    let cache = if plan.command.get_program() == "gh"
+        && plan
+            .command
+            .get_args()
+            .any(|arg| arg == "--log" || arg == "--log-failed")
+    {
+        let root = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
+        if !root.is_absolute() {
+            return None;
+        }
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).ok()?;
+        let dir = root.join(format!("mitomein-gh-{:032x}", u128::from_ne_bytes(random)));
+        fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+        plan.command.env("XDG_CACHE_HOME", &dir);
+        Some(dir)
+    } else {
+        None
+    };
+    let result = super::named(&config, &session, &submission, plan.command);
+    if let Some(dir) = cache
+        && fs::remove_dir_all(dir).is_err()
+    {
+        eprintln!("Could not remove the temporary GitHub Actions log cache.");
+    }
+    Some(result)
 }
 
 #[cfg(test)]

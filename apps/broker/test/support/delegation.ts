@@ -1,5 +1,27 @@
+import { base64urlEncode } from '@mitomein/base64url';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Capability } from '../../src/domain/policy.js';
+import type { Capability, PolicyCondition } from '../../src/domain/policy.js';
+import type { StoreDatabase } from '../../src/store/index.js';
+import { ManagementStore } from '../../src/store/management.js';
+
+export const contents = { rprv: 'github', resource: 'github:repository:42', operation: 'github:contents:read' };
+export const metadata = { ...contents, operation: 'github:metadata:read' };
+
+/** Use the same creation and revocation path as Console, on a synthetic repository. */
+export function managedPolicies(db: StoreDatabase, now: number, human = 'owner', session = 'console') {
+  const management = new ManagementStore(db);
+  const newId = () => base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  return {
+    async create(permissions: readonly Capability[], rule: 'Permit' | 'ApprovalRequest', expiresAt: number | null = null,
+      condition: PolicyCondition = { kind: 'cli' }) {
+      const permissionSetId = await management.save(newId(), human, session, { kind: 'set_create', name: 'set', description: '',
+        permissions: permissions.map(({ resource, operation }) => ({ provider: 'github', resource, operation })) }, now);
+      return management.save(newId(), human, session, { kind: 'policy_create', name: 'policy', description: '',
+        permissionSetId, rule, condition, expiresAt, maxGrantDuration: 600 }, now);
+    },
+    revoke: (id: string, at = now) => management.save(newId(), human, session, { kind: 'policy_revoke', id }, at),
+  };
+}
 
 export interface DelegationFixture {
   policyId?: string;

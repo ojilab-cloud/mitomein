@@ -69,6 +69,20 @@ it('enables each side only by its own complete settings, and neither by default'
   expect(binding.get).not.toHaveBeenCalled();
 });
 
+it('requires an explicit GitHub repository ceiling and confines binding conditions to GitHub', () => {
+  const settings = (id: unknown) => productionDependencies({ ...verifying(trust(0)),
+    DB: { prepare() { throw new Error('configuration must not query the DA'); } },
+    DELEGATION_GITHUB_READ_REPOSITORY_ID: id }).verifier!;
+  for (const invalid of [undefined, '', '0', '-1', '01', '1,2', '9007199254740992', 1]) {
+    expect(settings(invalid).providers.size).toBe(0);
+  }
+  const verifier = settings('31');
+  expect([...verifier.providers.keys()]).toEqual(['github']);
+  const binding = { type: 'github:installation-binding', value: 'binding' };
+  expect(verifier.holds(binding, 'github')).toBe(true);
+  expect(verifier.holds(binding, 'other')).toBeUndefined();
+});
+
 it('accepts a signature exactly while its key is in a slot for this issuer, through any rotation', async () => {
   const slot = fc.option(fc.record({ key: fc.constantFrom(0, 1), issuer: fc.constantFrom(da, da, 'urn:other') }), { nil: undefined });
   // One key for two entries is refused as a whole.

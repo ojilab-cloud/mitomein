@@ -7,7 +7,8 @@ import { AssertionBasisStore } from '../src/store/assertion-basis.js';
 import { hashCredential } from '../src/store/login.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
 
-const origin = 'https://broker.test', token = 'a'.repeat(43), now = 200;
+const origin = 'https://broker.test', token = 'a'.repeat(43);
+let now = 200;
 const config: ConsoleLoginConfig = { issuer: 'https://issuer.test', clientId: 'client', clientSecret: 'synthetic',
   hostedDomain: 'example.test', algorithms: ['RS256'], consoleOrigin: origin, sessionLifetimeSeconds: 2000, loginLifetimeSeconds: 600 };
 const permission = (operation: string) => ({ rprv: 'rprv', resource: 'repository', operation });
@@ -16,12 +17,15 @@ const draft = { condition: { kind: 'cli' }, audiences: ['verifier'], permissions
 const approvalRequired = ({ operation }: { operation: string }) => operation === 'read' ? false : operation === 'admin' ? true : undefined;
 
 let db: DatabaseSync, handlers: ReturnType<typeof createConsoleAssertionBasisHandlers>, store: AssertionBasisStore;
+const get = (query = '', headers: Record<string, string> = {}) => new Request(`${origin}/${query}`, { headers: { Cookie: `__Host-mitomein-session=${token}`, ...headers } });
 const post = (body: unknown, headers: Record<string, string> = {}) => new Request(`${origin}/`, { method: 'POST', body: JSON.stringify(body),
   headers: { Cookie: `__Host-mitomein-session=${token}`, Origin: origin, 'Content-Type': 'application/json', ...headers } });
 const count = (table: string) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n;
 beforeEach(async () => {
-  db = migratedSqlite();
+  db = migratedSqlite(); now = 200;
   db.exec("INSERT INTO humans VALUES ('alice','issuer','alice')");
+  db.exec(`INSERT INTO human_sessions (id, human_id, kind, expires_at) VALUES ('cli', 'alice', 'cli', 2000);
+    INSERT INTO workload_sessions VALUES ('workload', 'cli', 'public', 'thumb', 'ml-dsa-65', 1500, NULL)`);
   db.prepare("INSERT INTO human_sessions (id, human_id, kind, expires_at, token_hash) VALUES ('console','alice','console',2000,?)").run(await hashCredential(token));
   handlers = createConsoleAssertionBasisHandlers({ database: sqliteAdapter(db), config, now: () => now, approvalRequired });
   store = new AssertionBasisStore(sqliteAdapter(db));
@@ -63,22 +67,118 @@ it('records nothing for input it does not fully understand', async () => {
   expect(count('assertion_policies')).toBe(0);
 });
 
-it('requires the existing Console session and origin for both operations', async () => {
-  const { id } = await (await handlers.confirmPolicy(post(draft))).json() as { id: string };
-  const refused = async (headers: Record<string, string>, status: number) => {
-    expect((await handlers.confirmPolicy(post(draft, headers))).status).toBe(status);
-    expect((await handlers.withdrawPolicy(post({}, headers), id)).status).toBe(status);
+async function policy(operations: string[], changes: object = {}): Promise<string> {
+  const response = await handlers.confirmPolicy(post({ ...draft, rule: 'ApprovalRequest', permissions: operations.map(permission), ...changes }));
+  expect(response.status).toBe(201);
+  return (await response.json() as { id: string }).id;
+}
+async function received(operations: string[], id = 'chosen by the applicant', at = now): Promise<string> {
+  const receipt = await store.receive({ id, audience: 'verifier', expiresAt: 300, requests: operations.map(o => ({ permission: permission(o), conditions: [] })),
+    applicant: { principal: 'workload', delegator: 'alice', binding: { method: 'cli', id: 'workload', keyThumbprint: 'thumb', validUntil: 1500 } } },
+  'release', at, approvalRequired);
+  if (receipt.status !== 'received') throw new Error(receipt.status);
+  return receipt.id;
+}
+interface Shown { content: { id: string; requests: unknown[] }; reviewHash: string; state: string; decision: unknown; policyWithdrawals: unknown[] }
+const shown = async (id: string) => (await (await handlers.review(get(), id)).json() as { application: Shown }).application;
+const decide = async (id: string, action: string, reviewHash?: string) => {
+  const response = await handlers.decide(post({ action, reviewHash: reviewHash ?? (await shown(id)).reviewHash }), id);
+  return [response.status, (await response.json() as { reason?: string }).reason];
+};
+
+it('shows what was verified apart from what was declared, then keeps one decision and its withdrawal', async () => {
+  const asked = await policy(['admin'], { validUntil: 280 }), permit = await policy(['read'], { rule: 'Permit' });
+  const id = await received(['admin', 'read']);
+  const content = { id, receivedAt: now, expiresAt: 300, audience: 'verifier',
+    verified: { method: 'cli', principal: 'workload', bindingId: 'workload', keyThumbprint: 'thumb', delegator: 'alice' },
+    declared: { applicationId: 'chosen by the applicant', intent: 'release' },
+    requests: [{ permission: permission('admin'), conditions: [], policy: { id: asked, rule: 'ApprovalRequest', validUntil: 280 } },
+      { permission: permission('read'), conditions: [], policy: { id: permit, rule: 'Permit', validUntil: null } }] };
+  const pending = { content, state: 'pending', decision: null, policyWithdrawals: [null, null], reviewHash: expect.any(String) };
+  expect(await shown(id)).toEqual(pending);
+  expect(await (await handlers.pending(get())).json()).toEqual({ now, applications: [pending] });
+  expect((await handlers.withdrawApproval(post({}), id)).status).toBe(409);
+
+  expect(await decide(id, 'approve')).toEqual([200, undefined]);
+  expect(await decide(id, 'reject')).toEqual([409, 'already_decided']);
+  const act = { sessionId: 'console', at: now };
+  expect(await shown(id)).toMatchObject({ state: 'approved', decision: { outcome: 'approved', ...act, withdrawn: null } });
+  expect((await handlers.withdrawApproval(post({}), id)).status).toBe(200);
+  expect((await handlers.withdrawApproval(post({}), id)).status).toBe(409);
+  const withdrawn = { ...pending, state: 'withdrawn', decision: { outcome: 'approved', ...act, withdrawn: act } };
+  expect(await (await handlers.history(get())).json()).toEqual({ now, applications: [withdrawn], next: null });
+  expect(await (await handlers.pending(get())).json()).toEqual({ now, applications: [] });
+  const { policies } = await (await handlers.policies(get())).json() as { policies: { withdrawn: unknown }[] };
+  expect(policies.map(p => p.withdrawn)).toEqual([null, null]);
+});
+
+it('never decides an application by what was shown of another, even one with the same content', async () => {
+  await policy(['admin']);
+  const [first, second] = [await received(['admin'], 'first'), await received(['admin'], 'second')];
+  const { reviewHash } = await shown(first);
+  for (const action of ['approve', 'reject']) expect(await decide(second, action, reviewHash)).toEqual([409, 'review_changed']);
+  expect(await decide(first, 'approve', reviewHash)).toEqual([200, undefined]);
+  expect((await shown(second)).state).toBe('pending');
+  expect(count('assertion_decisions')).toBe(1);
+});
+
+it('tells why an approval is refused, and still records a rejection while the application is open', async () => {
+  const asked = await policy(['admin']);
+  const id = await received(['admin']), partly = await received(['admin', 'other'], 'partly'), unsupported = await received(['other'], 'unsupported');
+  expect((await shown(partly)).content.requests).toMatchObject([{ policy: { id: asked } }, { policy: null }]);
+  expect(await decide(partly, 'approve')).toEqual([409, 'basis_changed']);
+  expect((await shown(unsupported)).state).toBe('not_awaiting_decision');
+  expect(await decide(unsupported, 'reject')).toEqual([409, 'not_awaiting_decision']);
+  // The hash covers only what cannot change, so a withdrawal is reported as such.
+  const { reviewHash } = await shown(id);
+  await handlers.withdrawPolicy(post({}), asked);
+  expect(await shown(id)).toMatchObject({ state: 'pending', reviewHash, policyWithdrawals: [{ sessionId: 'console', at: now }] });
+  expect(await decide(id, 'approve', reviewHash)).toEqual([409, 'basis_changed']);
+  expect(await decide(id, 'reject', reviewHash)).toEqual([200, undefined]);
+  now = 300;
+  expect((await shown(partly)).state).toBe('expired');
+  expect(await decide(partly, 'reject')).toEqual([409, 'not_awaiting_decision']);
+});
+
+it('pages through every application once, newest first', async () => {
+  await policy(['admin']);
+  const ids: string[] = [];
+  for (let i = 0; i < 203; i++) ids.push(await received(['admin'], `application-${i}`, now + i % 3));
+  const seen: { id: string; receivedAt: number }[] = [], sizes: number[] = [];
+  for (let next: string | null = ''; next !== null;) {
+    const body = await (await handlers.history(get(next && `?before=${next}`))).json() as { applications: { content: { id: string; receivedAt: number } }[]; next: string | null };
+    seen.push(...body.applications.map(a => a.content));
+    sizes.push(body.applications.length);
+    next = body.next;
+  }
+  expect(sizes).toEqual([100, 100, 3]);
+  expect(seen.map(a => a.id).sort()).toEqual(ids.sort());
+  expect(seen.map(a => a.receivedAt)).toEqual(seen.map(a => a.receivedAt).sort((a, b) => b - a));
+  for (const query of ['?before=', '?before=1', '?other=1', `?before=1.${'a'.repeat(43)}&before=1.${'a'.repeat(43)}`]) {
+    expect((await handlers.history(get(query))).status, query).toBe(400);
+  }
+});
+
+it('requires the existing Console session and origin for every operation', async () => {
+  const asked = await policy(['admin']), id = await received(['admin']), { reviewHash } = await shown(id);
+  const refused = async (headers: Record<string, string>, status: number, reads = false) => {
+    const responses = await Promise.all([handlers.confirmPolicy(post(draft, headers)), handlers.withdrawPolicy(post({}, headers), asked),
+      handlers.decide(post({ action: 'approve', reviewHash }, headers), id), handlers.withdrawApproval(post({}, headers), id),
+      ...(reads ? [handlers.policies(get('', headers)), handlers.pending(get('', headers)), handlers.history(get('', headers)), handlers.review(get('', headers), id)] : [])]);
+    expect(responses.map(r => r.status)).toEqual(responses.map(() => status));
   };
   await refused({ Origin: 'https://evil.test' }, 403);
   await refused({ 'Content-Type': 'text/plain' }, 403);
-  await refused({ Cookie: '' }, 401);
+  await refused({ Cookie: '' }, 401, true);
   db.exec("UPDATE human_sessions SET revoked_at = 150 WHERE id = 'console'");
-  await refused({}, 401);
-  expect([count('assertion_policies'), count('assertion_policy_withdrawals')]).toEqual([1, 0]);
+  await refused({}, 401, true);
+  expect(['assertion_policies', 'assertion_policy_withdrawals', 'assertion_decisions'].map(count)).toEqual([1, 0, 0]);
 });
 
 it('reports an outage as such, and a target that is not the caller\'s as forbidden', async () => {
   expect((await handlers.withdrawPolicy(post({}), 'missing')).status).toBe(403);
+  expect((await handlers.withdrawApproval(post({}), 'missing')).status).toBe(403);
+  expect((await handlers.review(get(), 'missing')).status).toBe(404);
   db.exec("CREATE TRIGGER offline BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'offline'); END");
   expect((await handlers.confirmPolicy(post(draft))).status).toBe(503);
   expect(count('assertion_policies')).toBe(0);

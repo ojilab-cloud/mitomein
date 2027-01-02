@@ -19,6 +19,14 @@ export type Issuance =
   | { readonly status: 'pending'; readonly id: string }
   | { readonly status: 'rejected' | 'conflict' | 'refused' };
 
+/** Deletes a bounded batch of responses that can no longer be repeated. Needs no DA configuration
+ * or key. Repeating checks the time itself, so a late or early run never extends or reissues. */
+export async function pruneAssertionResponses(db: StoreDatabase, now: number): Promise<void> {
+  await db.prepare(`DELETE FROM assertion_responses WHERE delegation_id IN (
+    SELECT delegation_id FROM assertion_responses WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`)
+    .bind(now, MAINTENANCE_BATCH_SIZE).all();
+}
+
 /** Establishes Delegations from the recorded basis and repeats the same response. Holds no key:
  * `sign` belongs to the DA. An exception leaves the outcome unknown; the same application may
  * be sent again, and is never issued twice. */
@@ -76,13 +84,6 @@ export class AssertionIssuer {
     if (!await this.commit(receipt.id, application.expiresAt, signed)) return { status: 'refused' };
     // A concurrent call may have been first. Only what is recorded leaves the DA.
     return await this.established(receipt.id, submitted) ?? { status: 'refused' };
-  }
-
-  /** Deletes a bounded batch of responses that can no longer be repeated. */
-  async prune(now: number): Promise<void> {
-    await this.db.prepare(`DELETE FROM assertion_responses WHERE delegation_id IN (
-      SELECT delegation_id FROM assertion_responses WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`)
-      .bind(now, MAINTENANCE_BATCH_SIZE).all();
   }
 
   /** All or nothing; false when the basis changed since it was read. */

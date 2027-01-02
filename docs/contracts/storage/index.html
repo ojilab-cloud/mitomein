@@ -99,6 +99,24 @@
       <p>連携先の現在の有効性と、その連携を委譲元のために使えることは、RPrv ごとにコードへ固定した条件で確かめる。発行の開始と引き渡しの記録は、この確認と同じ文で確定する。条件のない RPrv と、複数の RPrv にまたがる発行は拒否する。表の定義だけではこの確認を強制できないため、書き込みは<a href="../../../apps/broker/src/store/verified-issuance.ts">発行記録の保存処理</a>に限る。</p>
       <p>DA の申請、規則、承認は照会しない。監査では DA と Delegation の識別子の組から DA の記録をたどる。</p>
     </article>
+    <article id="assertion-response-records" data-kind="contract" data-status="draft">
+      <h2>DA の委譲の記録と、再取得用の Assertion</h2>
+      <p>適用範囲：確定済み・製品未導入。</p>
+      <p><a href="../delegation/authority.html#issuance-retry">申請の再送と発行の確定</a>を満たすため、DA は成立した委譲の記録と、応答を再び返すための署名済み Assertion を別の表に保存する。表と制約は <a href="../../../apps/broker/src/store/migrations/0019_assertion_delegations.sql">0019</a> が定める。現行 MVP の Grant と発行記録には影響しない。</p>
+      <table>
+        <thead>
+          <tr><th>記録</th><th>保持する内容</th><th>期間</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>委譲の記録</td><td>Delegation の識別子、申請とその中の Permission の位置、採用した規則と個別承認、発行者、委譲元、委譲先、発行時刻と満了時刻</td><td>期限を定めず保持し、変更も削除もしない</td></tr>
+          <tr><td>再取得用の Assertion</td><td>署名済み Assertion の本体と、再取得の期限</td><td>再取得の期限は、Assertion の満了と申請の受付期限のうち早い方とする。期限に達した行は定期処理で削除する</td></tr>
+        </tbody>
+      </table>
+      <p>署名済み Assertion の本体は再取得用の表だけに置き、委譲の記録と監査イベントには含めない。DA の署名鍵と Credential は、どの表にも保存しない。</p>
+      <p>再取得を許すかどうかは、行の有無ではなく、読み出し時の期限と根拠の有効性で決める。根拠を失った Assertion は、行が残っていても返さない。削除が遅れても再取得の期限は延びず、早く削除しても委譲の記録が残るため、同じ申請から発行し直すことはない。</p>
+      <p>定期処理が一回に削除する件数には上限があるため、期限の直後に本体が消えることは保証しない。削除には DA の設定も署名鍵も使わない。</p>
+      <p>D1 を過去の時点へ復元すると、その後の委譲の記録と撤回が失われ、同じ申請からの再発行や、撤回した根拠による発行を防げなくなる。復元後に発行を再開する条件は決まっていない。</p>
+    </article>
   </main>
 </body>
 </html>

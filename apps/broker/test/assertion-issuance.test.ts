@@ -4,9 +4,10 @@ import { Miniflare } from 'miniflare';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { createAssertionSigner, createAssertionVerifier, type DelegationAssertion } from '../src/domain/delegation-assertion.js';
 import type { Application } from '../src/domain/delegation-candidate.js';
+import worker from '../src/index.js';
 import { principalNames } from '../src/domain/principal-names.js';
 import { AssertionBasisStore, type PolicyDraft } from '../src/store/assertion-basis.js';
-import { AssertionIssuer, type Issuance } from '../src/store/assertion-issuance.js';
+import { AssertionIssuer, pruneAssertionResponses, type Issuance } from '../src/store/assertion-issuance.js';
 import type { StoreDatabase } from '../src/store/index.js';
 import { applyMigrationsInWorkerd, migrationWorker } from './support/migrations.js';
 import { migratedSqlite, sqliteAdapter } from './support/sqlite.js';
@@ -59,7 +60,7 @@ function open() {
     return Promise.resolve();
   } };
   const count = (table: string) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!['n'];
-  return { db, count, ...build(batched) };
+  return { db, database: batched, count, ...build(batched) };
 }
 type Opened = ReturnType<typeof open>;
 /** A Permit for reading and an ApprovalRequest for writing. */
@@ -154,7 +155,7 @@ it('never issues a second assertion, and returns the first only while the whole 
     for (const { act, wait } of steps) {
       facts.da.time += wait;
       const { time } = facts.da;
-      if (act === 'prune') await facts.issuer.prune(time);
+      if (act === 'prune') await pruneAssertionResponses(facts.database, time);
       else if (act === 'issue') {
         const result = assertions(await facts.issuer.issue(application(), null));
         if (ended.has('registration')) expect(result).toBe('refused');
@@ -174,15 +175,17 @@ it('never issues a second assertion, and returns the first only while the whole 
 }, 30_000);
 
 it('stops repeating at the deadline of the application, and then deletes only the response', async () => {
-  const { issuer, basis, da, count }: Opened = open();
+  const { issuer, basis, da, count, database }: Opened = open();
+  // As in production: no issuer, key or GitHub configuration.
+  const scheduled = (time: number) => worker.scheduled({ scheduledTime: time * 1000, cron: '', noRetry() {} }, { DB: database });
   await basis.confirmPolicy(draft, actor, now, () => false);
   const short = application({ expiresAt: 1100, requests: [entry(read)] });
   expect(assertions(await issuer.issue(short, null))).toEqual([expect.any(String)]);
-  await issuer.prune(1099);
+  await scheduled(1099);
   expect(count('assertion_responses')).toBe(1);
   da.time = 1100;
   expect(await issuer.issue(short, null)).toEqual({ status: 'refused' });
-  await issuer.prune(1100);
+  await scheduled(1100);
   expect([count('assertion_responses'), count('assertion_delegations')]).toEqual([0, 1]);
 });
 

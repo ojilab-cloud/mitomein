@@ -154,8 +154,9 @@ it('runs scheduled sync with local D1 and Secrets Store; GitHub failure does not
     expect(await db.prepare('SELECT count(*) AS n FROM used_nonces').first()).toEqual({ n: 0 });
     expect(await db.prepare('SELECT removed_at FROM github_installations WHERE installation_id = 1').first()).toEqual({ removed_at: null });
     expect(urls).toEqual([1, 2, 1, 1].map(page => `https://api.github.com/app/installations?per_page=100&page=${page}`));
-    // A replay cleanup failure is reported, but does not stop the sync.
+    // Cleanup failures are reported, but do not stop the sync.
     await db.prepare('DROP TABLE presentation_replay_floor').run();
+    await db.prepare('DROP TABLE assertion_responses').run();
     await db.prepare('UPDATE github_installations SET removed_at = 20 WHERE installation_id = 1').run();
     mode = 'missing';
     expect((await run()).outcome).toBe('exception');

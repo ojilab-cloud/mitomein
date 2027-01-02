@@ -22,10 +22,13 @@ pub const SHELL: &str = r#"git() {
 }
 gh() { command mitomein github gh "$@"; }"#;
 
+mod gh;
+
 struct Plan {
     repository: String,
     command: Command,
     intent: String,
+    permissions: Value,
 }
 
 fn origin() -> Option<String> {
@@ -98,27 +101,7 @@ fn git(args: &[&str]) -> Option<Plan> {
         repository,
         command: cmd,
         intent: format!("git {op}"),
-    })
-}
-
-fn gh(args: &[&str]) -> Option<Plan> {
-    let ["api", path, opts @ ..] = args else {
-        return None;
-    };
-    let path = path.trim_start_matches('/').strip_prefix("repos/")?;
-    let (repository, operation) = path.rsplit_once('/')?;
-    if !matches!(operation, "branches" | "commits") || !matches!(opts, [] | ["--jq", _]) {
-        return None;
-    }
-    let mut command = isolated("gh");
-    command
-        .args(["api", "--method", "GET", "--hostname", "github.com"])
-        .args(opts)
-        .arg(format!("repos/{path}"));
-    Some(Plan {
-        repository: repository.to_owned(),
-        command,
-        intent: "gh api GET".into(),
+        permissions: json!({"metadata":"read", "contents":"read"}),
     })
 }
 
@@ -130,7 +113,7 @@ pub fn run() -> Option<ExitCode> {
     let words = args.iter().map(String::as_str).collect::<Vec<_>>();
     let plan = match words.as_slice() {
         ["git", args @ ..] => git(args)?,
-        ["gh", args @ ..] => gh(args)?,
+        ["gh", args @ ..] => gh::plan(args, origin)?,
         _ => return None,
     };
     let (owner, name) = plan.repository.split_once('/')?;
@@ -157,7 +140,7 @@ pub fn run() -> Option<ExitCode> {
         "intent": plan.intent, "environment": "development", "grantDurationSeconds": 120,
         "github": {
             "organizationId": registry["organizationId"], "installationId": registry["installationId"],
-            "repositoryIds": [id], "permissions": {"metadata":"read","contents":"read"},
+            "repositoryIds": [id], "permissions": plan.permissions,
         }
     });
     let submission = request_body(&serde_json::to_vec(&request).ok()?, &mut SystemEntropy).ok()?;

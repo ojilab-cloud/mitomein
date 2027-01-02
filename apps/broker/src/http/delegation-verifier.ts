@@ -35,6 +35,8 @@ export type ExerciseResult<T> = { readonly ok: true; readonly value: T } | { rea
  *
  * `gather` confirms the Provider's rules and required approvals for this request now. Its
  * `requested` must be what the Provider's rules were really asked, not a copy made later.
+ * `stillAuthorized` repeats the final decision on the same evidence with a new `now`. Issuing
+ * takes time, so `payOut` passes it to `deliverCredential`, which asks again before handing over.
  * A presentation stays used even when a later step refuses or throws. An exception after
  * that leaves the outcome unknown, so never repeat the call automatically. */
 export async function createDelegationVerifier({ url, audience, trusted, database, now, holds }: DelegationVerifierSettings) {
@@ -43,7 +45,7 @@ export async function createDelegationVerifier({ url, audience, trusted, databas
 
   return async <T>(message: PresentationMessage,
     gather: (presented: ConsistentPresentation, requested: readonly Permission[]) => Promise<ExerciseEvidence>,
-    payOut: (exercise: AuthorizedExercise, presentation: AuthenticatedPresentation) => Promise<T>): Promise<ExerciseResult<T>> => {
+    payOut: (exercise: AuthorizedExercise, presentation: AuthenticatedPresentation, stillAuthorized: () => boolean) => Promise<T>): Promise<ExerciseResult<T>> => {
     const presentation = await verifyPresentation(url, message);
     if (!presentation) return { ok: false, status: 401 };
     const { request, presenterKeyThumbprint, nonce, expiresAt } = presentation;
@@ -56,8 +58,9 @@ export async function createDelegationVerifier({ url, audience, trusted, databas
     const { authority, approvals } = await gather(presented, request.permissions);
     if (authority.status !== 'verified') return { ok: false, status: 503 };
     // Time has passed since the first check, so everything is decided again with a new `now`.
-    const exercise = authorizeExercise(now(), presentation, assertions, holds, authority, approvals);
+    const decide = () => authorizeExercise(now(), presentation, assertions, holds, authority, approvals);
+    const exercise = decide();
     if (!exercise) return { ok: false, status: 403 };
-    return { ok: true, value: await payOut(exercise, presentation) };
+    return { ok: true, value: await payOut(exercise, presentation, () => decide() !== null) };
   };
 }

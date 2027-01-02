@@ -1,3 +1,5 @@
+import type { WithheldReason } from '../domain/credential-delivery.js';
+
 /** D1's prepare/bind/all subset; tests execute these exact statements in node:sqlite. */
 export interface StoreStatement {
   bind(...values: (string | number | null)[]): StoreStatement;
@@ -31,7 +33,7 @@ export interface BasisRevocationActor {
   authorityReference: string;
   humanSessionId: string;
 }
-export type WithheldReason = 'scope-mismatch' | 'expiry-out-of-range' | 'basis-changed';
+export type { WithheldReason };
 export interface IssuanceStatus {
   grantId: string;
   validUntil: number | null;

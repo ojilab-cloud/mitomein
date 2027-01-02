@@ -113,3 +113,10 @@ export function authorizeExercise(now: number, presentation: ExercisePresentatio
   }
   return { delegator, delegatee, grounds };
 }
+
+/** Whether a Credential carries exactly what was authorized, neither more nor less. `observed`
+ * is every permission the Provider's response shows, including implied ones. */
+export function carriesExactly({ grounds }: AuthorizedExercise, observed: Evidence<readonly Permission[]>): boolean {
+  const authorized = grounds.map(ground => ground.permission);
+  return observed.status === 'verified' && includesAll(authorized, observed.value) && includesAll(observed.value, authorized);
+}

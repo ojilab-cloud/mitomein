@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { isCapability, parsePolicyCondition } from '../src/domain/policy-content.js';
 import { evaluatePolicy, type DelegationPolicy, type Evidence } from '../src/domain/policy.js';
+import { cliRegistration } from './support/registration.js';
 import { resolveRepositoryRules } from '../src/github/repository-policy.js';
 import { prepareInstallationTokenRequest, type ResolvedScope } from '../src/github/scope.js';
 
@@ -31,7 +32,8 @@ it('requires all provider-expanded permissions and preserves provider mandatory 
     expect(prepared.status).toBe('prepared');
     if (prepared.status !== 'prepared') throw new Error('Expected prepared scope');
     const policies = resolveRepositoryRules({ policies: verified([{ ...policy, permissions: Object.entries(resolved.permissions).map(([name, level]) => ({ resource: group.resource, operation: `github:${name}:${level}` })) }]) }, resolved);
-    const input = { now: 10, request: verified({ id: 'request', delegator: 'owner', workload: 'workload', session: 'session', recipient: 'recipient', expiresAt: 30, grantExpiresAt: 60, effectiveCapabilities: verified(prepared.capabilities) }), session: verified({ id: 'session', delegator: 'owner', workload: 'workload', recipient: 'recipient', active: true, loginActive: true, expiresAt: 100 }), ...policies, mandatoryApproval: prepared.mandatoryApproval };
+    const registration = cliRegistration('workload', 'owner', 100);
+    const input = { now: 10, request: verified({ id: 'request', delegator: 'owner', workload: 'workload', binding: registration.binding, recipient: 'workload', expiresAt: 30, grantExpiresAt: 60, effectiveCapabilities: verified(prepared.capabilities) }), registration: verified(registration), ...policies, mandatoryApproval: prepared.mandatoryApproval };
     expect(evaluatePolicy(input)).toMatchObject({ status: 'evaluated', decision: mandatory ? 'RequireApproval' : 'Permit' });
     // Group expansion must not authorize an unverified repository.
     if (input.request.status !== 'verified') throw new Error('Expected verified request');

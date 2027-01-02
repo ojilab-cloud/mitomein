@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePolicy, type Capability, type DelegationPolicy, type EvaluationInput, type Evidence, type Session, type VerifiedRequest } from '../src/domain/policy.js';
+import { evaluatePolicy, type Capability, type DelegationPolicy, type EvaluationInput, type Evidence, type VerifiedRequest } from '../src/domain/policy.js';
+import { cliRegistration } from './support/registration.js';
 
 const read = { resource: 'repo:1', operation: 'contents:read' };
 const push = { resource: 'repo:1', operation: 'contents:write' };
 const workflow = { resource: 'repo:1', operation: 'workflows:write' };
 const verified = <T>(value: T): Evidence<T> => ({ status: 'verified', value });
-const session: Session = { id: 's1', delegator: 'h1', workload: 'w1', recipient: 'r1', active: true, loginActive: true, expiresAt: 500 };
-const request: VerifiedRequest = { id: 'request', delegator: 'h1', workload: 'w1', recipient: 'r1', session: 's1', expiresAt: 200, grantExpiresAt: 300, effectiveCapabilities: verified([read]) };
+const registration = cliRegistration('s1', 'h1', 500);
+const request: VerifiedRequest = { id: 'request', delegator: 'h1', workload: 's1', recipient: 's1', binding: registration.binding, expiresAt: 200, grantExpiresAt: 300, effectiveCapabilities: verified([read]) };
 function policy(changes: Partial<DelegationPolicy> = {}): DelegationPolicy {
   return { id: 'p1', delegator: 'h1', permissionSetId: 'set1', condition: { kind: 'cli' }, rule: 'Permit', validFrom: 0, validUntil: null, maxGrantDuration: 300, permissions: [read, push], ...changes };
 }
 function input(policies: readonly DelegationPolicy[] = [policy()], capabilities: readonly Capability[] = [read], changes: Partial<EvaluationInput> = {}): EvaluationInput {
-  return { now: 100, request: verified({ ...request, effectiveCapabilities: verified(capabilities) }), session: verified(session), policies: verified(policies), mandatoryApproval: verified([workflow]), ...changes };
+  return { now: 100, request: verified({ ...request, effectiveCapabilities: verified(capabilities) }), registration: verified(registration), policies: verified(policies), mandatoryApproval: verified([workflow]), ...changes };
 }
 function decision(value: EvaluationInput, expected: string, reason?: string) {
   expect(evaluatePolicy(value)).toMatchObject({ status: 'evaluated', decision: expected, ...(reason ? { reason } : {}) });
@@ -60,11 +61,11 @@ describe('owner, session and duration bounds', () => {
     decision(input([policy({ condition: { kind: 'cli-session', sessionId: 's2' } })]), 'Deny');
     decision(input([policy({ delegator: 'h2' })]), 'Deny');
   });
-  it.each([{ active: false }, { loginActive: false }, { expiresAt: 100 }])('denies inactive sessions %j', changes => {
-    decision(input(undefined, undefined, { session: verified({ ...session, ...changes }) }), 'Deny', 'session-inactive');
+  it.each([{ active: false }, { binding: { ...registration.binding, validUntil: 100 } }])('denies inactive registrations %j', changes => {
+    decision(input(undefined, undefined, { registration: verified({ ...registration, ...changes }) }), 'Deny', 'session-inactive');
   });
-  it.each([{ id: 's2' }, { delegator: 'h2' }, { workload: 'w2' }, { recipient: 'r2' }])('checks every verified binding %j', changes => {
-    decision(input(undefined, undefined, { session: verified({ ...session, ...changes }) }), 'Deny', 'session-mismatch');
+  it.each([{ delegator: 'h2' }, { workload: 'w2' }, { recipient: 'r2' }])('checks every verified binding %j', changes => {
+    decision(input(undefined, undefined, { request: verified({ ...request, ...changes }) }), 'Deny', 'session-mismatch');
   });
   it('expires pending requests at the exact boundary', () => {
     decision(input(undefined, undefined, { now: 200 }), 'Deny', 'request-expired');
@@ -74,7 +75,7 @@ describe('owner, session and duration bounds', () => {
   });
   it('accepts exact TTL boundaries but nullable expiry never extends grant or session TTL', () => {
     decision(input([policy({ validFrom: 100, validUntil: 300, maxGrantDuration: 200 })]), 'Permit');
-    decision(input(undefined, undefined, { session: verified({ ...session, expiresAt: 299 }) }), 'Deny');
+    decision(input(undefined, undefined, { registration: verified({ ...registration, binding: { ...registration.binding, validUntil: 299 } }) }), 'Deny');
     decision(input([policy({ validUntil: null, maxGrantDuration: 199 })]), 'Deny');
   });
   it('checks TTL independently per supporting atom rather than borrowing another policy duration', () => {
@@ -83,8 +84,8 @@ describe('owner, session and duration bounds', () => {
 });
 
 describe('failed evidence is never approval fallback', () => {
-  it.each(['request', 'session', 'policies', 'mandatoryApproval'] as const)('fails closed on %s', stage => {
-    expect(evaluatePolicy(input(undefined, undefined, { [stage]: { status: 'unavailable', reason: 'offline' } }))).toEqual({ status: 'failed', stage, reason: 'offline' });
+  it.each([['request', 'request'], ['registration', 'session'], ['policies', 'policies'], ['mandatoryApproval', 'mandatoryApproval']] as const)('fails closed on %s', (evidence, stage) => {
+    expect(evaluatePolicy(input(undefined, undefined, { [evidence]: { status: 'unavailable', reason: 'offline' } }))).toEqual({ status: 'failed', stage, reason: 'offline' });
   });
   it('fails when effective provider capabilities are unavailable', () => {
     expect(evaluatePolicy(input(undefined, undefined, { request: verified({ ...request, effectiveCapabilities: { status: 'unavailable', reason: 'offline' } }) }))).toMatchObject({ status: 'failed', stage: 'effectiveCapabilities' });

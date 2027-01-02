@@ -1,10 +1,13 @@
 import { expect, it } from 'vitest';
 import { evaluateDelegatedCapabilities, evaluatePolicy, type Capability, type DelegationPolicy, type EvaluationInput } from '../src/domain/policy.js';
 
+import { cliRegistration } from './support/registration.js';
+
 const atoms: Capability[] = [{ resource: 'r1', operation: 'read' }, { resource: 'r1', operation: 'write' }, { resource: 'r2', operation: 'read' }];
 const verified = <T>(value: T) => ({ status: 'verified' as const, value });
 function snapshot(policies: DelegationPolicy[], sessionId: string, mandatory: Capability[] = []): EvaluationInput {
-  return { now: 10, request: verified({ id: 'request', delegator: 'owner', workload: 'worker', session: sessionId, recipient: 'recipient', expiresAt: 20, grantExpiresAt: 50, effectiveCapabilities: verified(atoms) }), session: verified({ id: sessionId, delegator: 'owner', workload: 'worker', recipient: 'recipient', active: true, loginActive: true, expiresAt: 100 }), policies: verified(policies), mandatoryApproval: verified(mandatory) };
+  const registration = cliRegistration(sessionId, 'owner', 100);
+  return { now: 10, request: verified({ id: 'request', delegator: 'owner', workload: sessionId, binding: registration.binding, recipient: sessionId, expiresAt: 20, grantExpiresAt: 50, effectiveCapabilities: verified(atoms) }), registration: verified(registration), policies: verified(policies), mandatoryApproval: verified(mandatory) };
 }
 
 it('keeps the pure union provider-independent, exact, and free of redundant dependencies', () => {

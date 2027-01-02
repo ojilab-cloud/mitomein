@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluatePolicy, type Evidence } from "../src/domain/policy";
+import { cliRegistration } from "./support/registration";
 import {
   classifyPermission, prepareInstallationTokenRequest, verifyInstallationTokenScope as verifyScope,
   type ResolvedScope,
@@ -26,12 +27,12 @@ function decision(value: ResolvedScope, omitMetadata = false) {
   const prepared = prepareInstallationTokenRequest(verified(value));
   if (prepared.status !== "prepared") return prepared;
   const capabilities = prepared.capabilities;
+  const registration = cliRegistration("workload", "human", 20);
   return evaluatePolicy({
     now: 1,
-    request: verified({ id: "request", delegator: "human", workload: "workload", session: "session",
-      recipient: "cli", expiresAt: 10, grantExpiresAt: 10, effectiveCapabilities: verified(capabilities) }),
-    session: verified({ id: "session", delegator: "human", workload: "workload", recipient: "cli",
-      active: true, loginActive: true, expiresAt: 20 }),
+    request: verified({ id: "request", delegator: "human", workload: "workload", binding: registration.binding,
+      recipient: "workload", expiresAt: 10, grantExpiresAt: 10, effectiveCapabilities: verified(capabilities) }),
+    registration: verified(registration),
     policies: verified([{ id: "policy", permissionSetId: "set", condition: { kind: "cli" }, rule: "Permit",
       validFrom: 0, validUntil: 20, delegator: "human", maxGrantDuration: 15,
       permissions: capabilities.filter(c => !omitMetadata || c.operation !== "github:metadata:read") }]),

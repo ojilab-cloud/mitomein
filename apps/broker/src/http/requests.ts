@@ -95,14 +95,14 @@ export function createRequestHandlers(deps: RequestDependencies) {
         }
         if (row.status === null && row.state === 'pending') {
           const prepared = prepareInstallationTokenRequest(resolution);
-          const snapshot = await snapshots.read(subject.binding.id, subject.delegator, caller.humanSessionId, now);
+          const snapshot = await snapshots.read(subject, caller.humanSessionId, now);
           let result: EvaluationResult;
           if (resolution.status === 'unavailable') result = { status: 'failed', stage: 'effectiveCapabilities', reason: 'unresolved-target' };
           else if (prepared.status === 'rejected') result = { status: 'evaluated', decision: 'Deny', reason: 'authority-out-of-scope', policies: [] };
-          else result = evaluatePolicy({ session: snapshot.session, ...resolveRepositoryRules(snapshot, resolution.value),
+          else result = evaluatePolicy({ registration: snapshot.registration, ...resolveRepositoryRules(snapshot, resolution.value),
             now, mandatoryApproval: prepared.mandatoryApproval,
             request: { status: 'verified', value: { id, delegator: content.delegator, workload: content.workload,
-              session: subject.binding.id, recipient: content.recipient, expiresAt: content.approvalExpiresAt,
+              binding: subject.binding, recipient: content.recipient, expiresAt: content.approvalExpiresAt,
               grantExpiresAt: content.grantExpiresAt, effectiveCapabilities: { status: 'verified', value: prepared.capabilities } } } });
           const base = { id: 'decision:' + id, requestId: id, evaluatedAt: now };
           let decision: DecisionRecord;
